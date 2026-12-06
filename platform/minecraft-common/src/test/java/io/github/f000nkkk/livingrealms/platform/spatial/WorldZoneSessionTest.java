@@ -1,0 +1,107 @@
+package io.github.f000nkkk.livingrealms.platform.spatial;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class WorldZoneSessionTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("test", "world");
+    private static final NamespacedId OTHER = new NamespacedId("test", "other");
+    private static final NamespacedId ROAD = new NamespacedId("test", "road");
+    private static final UUID PLAYER = new UUID(0, 1);
+    private static final UUID SECOND = new UUID(0, 2);
+    private static final UUID ZONE = new UUID(0, 3);
+    private static final BlockPoint FIRST = new BlockPoint(3, 5, 7);
+    private static final BlockPoint LAST = new BlockPoint(-2, 0, -3);
+    private static final Cuboid BOUNDS = Cuboid.between(FIRST, LAST);
+    private static final Map<NamespacedId, Cuboid> DIMENSIONS = Map.of(WORLD,
+            new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100)));
+    private static final Map<NamespacedId, ZoneType> TYPES = Map.of(ROAD, new ZoneType(ROAD, false));
+
+    @TempDir
+    Path directory;
+
+    private static WorldZoneSession open(Path path) throws IOException {
+        return WorldZoneSession.open(path, DIMENSIONS, TYPES, 8, 10000);
+    }
+
+    @Test
+    void selectionIsBoundedNormalizedAndClearedOnDimensionChange() throws Exception {
+        assertThrows(IllegalArgumentException.class, () -> new RealmSelection(0));
+        var selection = new RealmSelection(1);
+        assertFalse(selection.second(PLAYER, WORLD, LAST));
+        assertTrue(selection.bounds(PLAYER, WORLD).isNone());
+        assertTrue(selection.first(PLAYER, WORLD, FIRST));
+        assertFalse(selection.first(SECOND, WORLD, FIRST));
+        assertTrue(selection.first(PLAYER, WORLD, FIRST));
+        assertTrue(selection.bounds(PLAYER, WORLD).isNone());
+        assertTrue(selection.second(PLAYER, WORLD, LAST));
+        assertTrue(selection.bounds(PLAYER, WORLD).isSomeAnd(BOUNDS::equals));
+        assertFalse(selection.second(PLAYER, OTHER, LAST));
+        assertTrue(selection.bounds(PLAYER, WORLD).isNone());
+        assertTrue(selection.first(SECOND, WORLD, FIRST));
+        assertTrue(selection.bounds(SECOND, OTHER).isNone());
+        assertTrue(selection.first(PLAYER, OTHER, LAST));
+        assertTrue(selection.second(PLAYER, OTHER, FIRST));
+        assertTrue(selection.bounds(PLAYER, OTHER).isSomeAnd(BOUNDS::equals));
+        var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, () -> selection.clear(PLAYER)));
+        new Thread(task).start();
+        task.get(5, TimeUnit.SECONDS);
+        selection.clear(PLAYER);
+        assertTrue(selection.bounds(PLAYER, OTHER).isNone());
+        assertTrue(selection.first(SECOND, WORLD, LAST));
+    }
+
+    @Test
+    void dirtySaveReloadAndCorruptionNeverSilentlyResetWorld() throws IOException {
+        var path = directory.resolve("zones.bin");
+        var session = open(path);
+        assertFalse(session.isDirty());
+        session.save();
+        assertFalse(Files.exists(path));
+        var access = session.access(PLAYER, WORLD);
+        var created = access.create(ZONE, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertTrue(session.isDirty());
+        session.save();
+        assertFalse(session.isDirty());
+        var loaded = open(path);
+        assertFalse(loaded.isDirty());
+        assertTrue(loaded.access(PLAYER, WORLD).inspect(ZONE).isSomeAnd(created::equals));
+        assertTrue(loaded.access(SECOND, WORLD).inspect(ZONE).isNone());
+        assertThrows(IOException.class, () -> WorldZoneSession.open(path, DIMENSIONS, Map.of(), 8, 10000));
+        Files.write(path, new byte[]{1, 2, 3});
+        assertThrows(IOException.class, () -> open(path));
+        assertEquals(3, Files.size(path));
+    }
+
+    @Test
+    void failedSaveRemainsDirtyUntilExplicitRetry() throws IOException {
+        var folder = directory.resolve("missing");
+        var path = folder.resolve("zones.bin");
+        var session = open(path);
+        assertTrue(session.access(PLAYER, WORLD).create(ZONE, ROAD, BOUNDS).isOk());
+        assertThrows(IOException.class, session::save);
+        assertTrue(session.isDirty());
+        Files.createDirectory(folder);
+        session.save();
+        assertFalse(session.isDirty());
+        assertTrue(open(path).access(PLAYER, WORLD).inspect(ZONE).isSome());
+    }
+}

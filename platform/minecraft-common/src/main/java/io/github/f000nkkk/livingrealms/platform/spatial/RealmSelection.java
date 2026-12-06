@@ -1,0 +1,83 @@
+package io.github.f000nkkk.livingrealms.platform.spatial;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+
+/** Bounded server-thread transient selections; no world reads or client authority. */
+public final class RealmSelection {
+
+    private record Corners(NamespacedId dimension, BlockPoint first, Option<BlockPoint> second) {}
+
+    private final Thread owner = Thread.currentThread();
+    private final int capacity;
+    private final Map<UUID, Corners> selections = new HashMap<>();
+
+    public RealmSelection(int capacity) {
+        if (capacity <= 0) {
+            throw new IllegalArgumentException("Invalid selection capacity");
+        }
+        this.capacity = capacity;
+    }
+
+    /** First corner replaces the previous selection; full capacity rejects new players. */
+    public boolean first(UUID player, NamespacedId dimension, BlockPoint point) {
+        checkOwner();
+        requireNonNull(player);
+        requireNonNull(dimension);
+        requireNonNull(point);
+        if (!selections.containsKey(player) && selections.size() >= capacity) {
+            return false;
+        }
+        selections.put(player, new Corners(dimension, point, none()));
+        return true;
+    }
+
+    /** Cross-dimension second corner clears the obsolete selection. */
+    public boolean second(UUID player, NamespacedId dimension, BlockPoint point) {
+        checkOwner();
+        requireNonNull(point);
+        var previous = current(player, dimension);
+        if (previous == null) {
+            return false;
+        }
+        selections.put(player, new Corners(dimension, previous.first(), some(point)));
+        return true;
+    }
+
+    public Option<Cuboid> bounds(UUID player, NamespacedId dimension) {
+        checkOwner();
+        var previous = current(player, dimension);
+        return previous == null ? none() : previous.second().map(point -> Cuboid.between(previous.first(), point));
+    }
+
+    public void clear(UUID player) {
+        checkOwner();
+        selections.remove(requireNonNull(player));
+    }
+
+    private Corners current(UUID player, NamespacedId dimension) {
+        requireNonNull(dimension);
+        var previous = selections.get(requireNonNull(player));
+        if (previous != null && !previous.dimension().equals(dimension)) {
+            selections.remove(player);
+            return null;
+        }
+        return previous;
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) {
+            throw new IllegalStateException("Selection belongs to another thread");
+        }
+    }
+}
