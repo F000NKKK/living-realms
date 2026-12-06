@@ -1,0 +1,155 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
+import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
+
+/** Shared vanilla server adapter, compiled separately against each loader. */
+public final class MinecraftRealmZones {
+
+    private static final String COMMAND = "realm";
+    private static final String TYPE_ARGUMENT = "type";
+    private static final String ARCHIVE = "livingrealms-zones.lrzn";
+    private static final int WORLD_LIMIT = 29_999_984;
+    private static final int MAX_ZONES = 10_000;
+    private static final long MAX_ZONE_VOLUME = 16_777_216L;
+    private static final int MAX_SELECTIONS = 256;
+    private static final NamespacedId INFRASTRUCTURE = id("infrastructure");
+    private static final NamespacedId FUNCTIONAL = id("functional");
+    private static final Map<NamespacedId, ZoneType> TYPES = Map.of(
+            id("roadway"), new ZoneType(INFRASTRUCTURE, false),
+            id("curb"), new ZoneType(INFRASTRUCTURE, false),
+            id("sidewalk"), new ZoneType(INFRASTRUCTURE, false),
+            id("residential"), new ZoneType(FUNCTIONAL, true));
+
+    private WorldZoneSession session;
+    private RealmSelection selection;
+
+    private static NamespacedId id(String path) {
+        return new NamespacedId(LivingRealmsCore.MOD_ID, path);
+    }
+
+    private static NamespacedId dimension(Level level) {
+        return NamespacedId.parse(level.dimension().identifier().toString())
+                .unwrapOrElse(error -> { throw new IllegalStateException("Invalid server dimension: " + error); });
+    }
+
+    public void start(MinecraftServer server) {
+        if (session != null) {
+            throw new IllegalStateException("Zone session already exists");
+        }
+        var dimensions = new HashMap<NamespacedId, Cuboid>();
+        for (var level : server.getAllLevels()) {
+            int minY = level.getMinY();
+            int maxY = Math.addExact(minY, level.getHeight()) - 1;
+            dimensions.put(dimension(level), new Cuboid(new BlockPoint(-WORLD_LIMIT, minY, -WORLD_LIMIT),
+                    new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
+        }
+        try {
+            session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
+                    dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
+            selection = new RealmSelection(MAX_SELECTIONS);
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot load Living Realms world zones", failure);
+        }
+    }
+
+    public void tick(MinecraftServer server) {
+        if (selection != null) {
+            selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
+        }
+    }
+
+    public void stop() {
+        if (session == null) {
+            return;
+        }
+        try {
+            session.save();
+        } catch (IOException failure) {
+            throw new IllegalStateException("Cannot save Living Realms world zones", failure);
+        }
+        session = null;
+        selection = null;
+    }
+
+    /** Temporary diagnostic commands until the real item and client visualization are added. */
+    public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        dispatcher.register(Commands.literal(COMMAND)
+                .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
+                .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
+                .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
+                .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.word())
+                        .executes(context -> create(context.getSource(),
+                                StringArgumentType.getString(context, TYPE_ARGUMENT))))));
+    }
+
+    private int select(CommandSourceStack source, boolean first) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        var pos = player.blockPosition();
+        var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        if (selection == null) {
+            return reject(source, "Zone session unavailable");
+        }
+        var dimension = dimension(player.level());
+        boolean accepted = first ? selection.first(player.getUUID(), dimension, point)
+                : selection.second(player.getUUID(), dimension, point);
+        if (!accepted) {
+            return reject(source, "Selection rejected; choose the first corner again");
+        }
+        source.sendSuccess(() -> Component.literal("Realm corner " + (first ? 1 : 2) + ": " + point), false);
+        return 1;
+    }
+
+    private int clear(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (selection == null) {
+            return reject(source, "Zone session unavailable");
+        }
+        selection.clear(player.getUUID());
+        source.sendSuccess(() -> Component.literal("Realm selection cleared"), false);
+        return 1;
+    }
+
+    private int create(CommandSourceStack source, String type) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (session == null || selection == null) {
+            return reject(source, "Zone session unavailable");
+        }
+        var parsed = NamespacedId.parse(type);
+        var dimension = dimension(player.level());
+        return parsed.match(validType -> selection.bounds(player.getUUID(), dimension).match(bounds ->
+                session.access(player.getUUID(), dimension).create(UUID.randomUUID(), validType, bounds)
+                        .match(zone -> {
+                            selection.clear(player.getUUID());
+                            source.sendSuccess(() -> Component.literal("Created zone " + zone.id()
+                                    + " (revision " + zone.revision().value() + ")"), false);
+                            return 1;
+                        }, error -> reject(source, "Zone rejected: " + error)),
+                () -> reject(source, "Select both corners in the current dimension")),
+                error -> reject(source, "Use a namespaced type such as livingrealms:roadway"));
+    }
+
+    private static int reject(CommandSourceStack source, String message) {
+        source.sendFailure(Component.literal(message));
+        return 0;
+    }
+}

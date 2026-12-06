@@ -67,6 +67,10 @@ final class WorldZoneSessionTest {
         selection.clear(PLAYER);
         assertTrue(selection.bounds(PLAYER, OTHER).isNone());
         assertTrue(selection.first(SECOND, WORLD, LAST));
+        selection.retain(SECOND::equals);
+        assertFalse(selection.first(PLAYER, WORLD, FIRST));
+        selection.retain(PLAYER::equals);
+        assertTrue(selection.first(PLAYER, WORLD, FIRST));
     }
 
     @Test

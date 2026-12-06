@@ -2,7 +2,9 @@ package io.github.f000nkkk.livingrealms.fabric;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import org.slf4j.Logger;
@@ -15,9 +17,23 @@ public final class LivingRealmsMod implements ModInitializer {
     @Override
     public void onInitialize() {
         var lifecycle = new ServerSimulationLifecycle();
-        ServerLifecycleEvents.SERVER_STARTED.register(server -> lifecycle.start());
-        ServerTickEvents.END_SERVER_TICK.register(server -> lifecycle.tick());
-        ServerLifecycleEvents.SERVER_STOPPING.register(server -> lifecycle.stop());
+        var zones = new MinecraftRealmZones();
+        CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
+        ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+            zones.start(server);
+            lifecycle.start();
+        });
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            lifecycle.tick();
+            zones.tick(server);
+        });
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+            try {
+                zones.stop();
+            } finally {
+                lifecycle.stop();
+            }
+        });
         LOGGER.info("Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
     }
 }

@@ -60,6 +60,12 @@ public final class RealmSelection {
         return previous == null ? none() : previous.second().map(point -> Cuboid.between(previous.first(), point));
     }
 
+    /** Prune disconnected players on the server owner; no unbounded offline state. */
+    public void retain(java.util.function.Predicate<UUID> connected) {
+        checkOwner();
+        selections.keySet().removeIf(requireNonNull(connected).negate());
+    }
+
     public void clear(UUID player) {
         checkOwner();
         selections.remove(requireNonNull(player));
