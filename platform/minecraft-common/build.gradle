@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'jacoco'
+    id 'info.solidsoft.pitest' version '1.19.0'
 }
 
 dependencies {
@@ -32,4 +33,39 @@ tasks.named('jacocoTestCoverageVerification') {
 }
 tasks.named('check') {
     dependsOn jacocoTestReport, jacocoTestCoverageVerification
+}
+
+pitest {
+    pitestVersion = '1.20.3'
+    junit5PluginVersion = '1.2.3'
+    targetClasses = ['io.github.f000nkkk.livingrealms.platform.logging.*']
+    targetTests = ['*Slf4jLoggerTest']
+    threads = 2
+    outputFormats = ['HTML', 'XML']
+    timestampedReports = false
+    mutationThreshold = 95
+    failWhenNoMutations = true
+}
+
+sourceSets {
+    jmh {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+dependencies {
+    jmhImplementation project(':modules:core')
+    jmhImplementation 'org.slf4j:slf4j-api:2.0.17'
+    jmhImplementation 'org.openjdk.jmh:jmh-core:1.37'
+    jmhAnnotationProcessor 'org.openjdk.jmh:jmh-generator-annprocess:1.37'
+    jmhImplementation 'ch.qos.logback:logback-classic:1.5.18'
+}
+tasks.register('jmhSmoke', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '-f', '1', '-wi', '1', '-w', '100ms', '-i', '1', '-r', '100ms',
+         '-prof', 'gc', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/smoke.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }

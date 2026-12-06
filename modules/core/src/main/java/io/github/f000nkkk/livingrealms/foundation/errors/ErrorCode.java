@@ -20,7 +20,7 @@ public record ErrorCode(String value) {
 
     /** Parses untrusted input without exceptions for invalid syntax. */
     public static Result<ErrorCode, InvalidErrorCode> parse(String value) {
-        if (value == null || !FORMAT.matcher(value).matches()) {
+        if (!NamespacedId.isValid(value)) {
             return err(InvalidErrorCode.fromInput(value));
         }
         return ok(new ErrorCode(value));

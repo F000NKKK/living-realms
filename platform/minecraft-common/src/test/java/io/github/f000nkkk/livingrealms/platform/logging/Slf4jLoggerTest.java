@@ -29,7 +29,8 @@ final class Slf4jLoggerTest {
 
     @Test
     void mapsEveryLevelAndPreservesStructuredFields() {
-        try (var context = new LoggerContext()) {
+        var context = new LoggerContext();
+        try {
             context.start();
             var backend = context.getLogger(CATEGORY.toString());
             backend.setLevel(ch.qos.logback.classic.Level.TRACE);
@@ -60,12 +61,15 @@ final class Slf4jLoggerTest {
             logger.emit(LogLevel.INFO, new LogEvent(CATEGORY, MESSAGE, Map.of(), some(root), none()));
             logger.emit(LogLevel.INFO, new LogEvent(CATEGORY, MESSAGE, Map.of(), none(), none()));
             assertEquals(LogLevel.values().length + 2, appender.list.size());
+        } finally {
+            context.stop();
         }
     }
 
     @Test
     void disabledLoggingAndInvalidArguments() {
-        try (var context = new LoggerContext()) {
+        var context = new LoggerContext();
+        try {
             var backend = context.getLogger(CATEGORY.toString());
             backend.setLevel(ch.qos.logback.classic.Level.OFF);
             var logger = new Slf4jLogger(backend);
@@ -73,6 +77,8 @@ final class Slf4jLoggerTest {
             logger.log(LogLevel.INFO, () -> fail("Disabled supplier evaluated"));
             assertThrows(NullPointerException.class, () -> logger.isEnabled(null));
             assertThrows(NullPointerException.class, () -> logger.emit(LogLevel.INFO, null));
+        } finally {
+            context.stop();
         }
         assertThrows(NullPointerException.class, () -> new Slf4jLogger(null));
         var factory = new Slf4jLoggerFactory();
