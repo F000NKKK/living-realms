@@ -1,7 +1,5 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
-import java.util.ArrayList;
-
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -26,11 +24,11 @@ public final class EcsStorage implements AutoCloseable {
     private final EntityRegistry registry;
     private final EntityLocationIndex locations;
     private final ComponentTypeRegistry catalog;
-    private final ArrayList<ArchetypeChunk> chunks = new ArrayList<>();
+    private final ChunkDirectory<OwnedChunk> chunks;
     private final FreeChunkIndex freeChunks = new FreeChunkIndex();
-    private final ArrayList<MemoryScope> chunkScopes = new ArrayList<>();
     private MemoryBudget chunkBudget;
-    private int liveChunks;
+    private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
+
 
     private EcsStorage(MemoryScope scope, ArenaStorage arena, EntityRegistry registry,
             EntityLocationIndex locations, ComponentTypeRegistry catalog) {
@@ -39,6 +37,7 @@ public final class EcsStorage implements AutoCloseable {
         this.registry = registry;
         this.locations = locations;
         this.catalog = catalog;
+        chunks = new ChunkDirectory<>(registry.capacity());
     }
 
     /** The dedicated scope rolls back the full reservation on failed initialization. */
@@ -93,7 +92,7 @@ public final class EcsStorage implements AutoCloseable {
 
     public int chunkCount() {
         registry.size();
-        return liveChunks;
+        return chunks.size();
     }
 
     public Result<Integer, ScratchError> addChunk(ArchetypeLayout layout, int capacity) {
@@ -106,9 +105,10 @@ public final class EcsStorage implements AutoCloseable {
         if (layout.signature().catalog() != catalog) {
             throw new IllegalArgumentException("Foreign component catalog");
         }
-        int id = chunks.size();
-        chunks.ensureCapacity(Math.incrementExact(id));
-        chunkScopes.ensureCapacity(Math.incrementExact(id));
+        if (!chunks.canAdd()) {
+            return err(new ScratchCapacityExceeded(capacity, Long.BYTES, 0));
+        }
+        int id = chunks.nextId();
         if (chunkBudget == null) {
             return ArchetypeChunk.allocate(arena, registry, layout, capacity)
                     .map(chunk -> registerChunk(id, chunk, null));
@@ -139,34 +139,25 @@ public final class EcsStorage implements AutoCloseable {
 
     private int registerChunk(int id, ArchetypeChunk chunk, MemoryScope owned) {
         freeChunks.register(chunk.layout().signature());
-        chunks.add(chunk);
-        chunkScopes.add(owned);
-        liveChunks++;
+        chunks.add(new OwnedChunk(chunk, owned));
         return id;
     }
 
     /** Explicit cold-path reclamation; nonempty, already removed and fixed-arena chunks are retained. */
     public boolean reclaimEmptyChunk(int chunkId) {
         registry.size();
-        var chunk = chunks.get(chunkId);
-        var owned = chunkScopes.get(chunkId);
-        if (owned == null || chunk.size() != 0) {
+        var entry = chunks.find(chunkId);
+        if (entry == null || entry.scope() == null || entry.chunk().size() != 0) {
             return false;
         }
-        owned.close();
-        freeChunks.markFull(chunkId);
-        chunks.set(chunkId, null);
-        chunkScopes.set(chunkId, null);
-        liveChunks--;
+        entry.scope().close();
+        freeChunks.remove(chunkId);
+        chunks.remove(chunkId);
         return true;
     }
 
     private ArchetypeChunk requireChunk(int id) {
-        var chunk = chunks.get(id);
-        if (chunk == null) {
-            throw new IllegalArgumentException("Chunk has been reclaimed");
-        }
-        return chunk;
+        return chunks.require(id).chunk();
     }
 
     /**
@@ -227,7 +218,7 @@ public final class EcsStorage implements AutoCloseable {
         }
         int chunkId = EntityLocationIndex.chunkId(address);
         int row = EntityLocationIndex.row(address);
-        var chunk = chunks.get(chunkId);
+        var chunk = requireChunk(chunkId);
         int last = chunk.size() - 1;
         long moved = chunk.removeAt(row);
         if (moved != GenerationalSlots.NO_HANDLE) {
@@ -249,73 +240,73 @@ public final class EcsStorage implements AutoCloseable {
 
     public byte getByte(long handle, int component, int field) {
         long address = requireLocation(handle);
-        return chunks.get(EntityLocationIndex.chunkId(address))
+        return requireChunk(EntityLocationIndex.chunkId(address))
                 .getByte(EntityLocationIndex.row(address), component, field);
     }
 
     public void setByte(long handle, int component, int field, byte value) {
         long address = requireLocation(handle);
-        chunks.get(EntityLocationIndex.chunkId(address))
+        requireChunk(EntityLocationIndex.chunkId(address))
                 .setByte(EntityLocationIndex.row(address), component, field, value);
     }
 
     public short getShort(long handle, int component, int field) {
         long address = requireLocation(handle);
-        return chunks.get(EntityLocationIndex.chunkId(address))
+        return requireChunk(EntityLocationIndex.chunkId(address))
                 .getShort(EntityLocationIndex.row(address), component, field);
     }
 
     public void setShort(long handle, int component, int field, short value) {
         long address = requireLocation(handle);
-        chunks.get(EntityLocationIndex.chunkId(address))
+        requireChunk(EntityLocationIndex.chunkId(address))
                 .setShort(EntityLocationIndex.row(address), component, field, value);
     }
 
     public int getInt(long handle, int component, int field) {
         long address = requireLocation(handle);
-        return chunks.get(EntityLocationIndex.chunkId(address))
+        return requireChunk(EntityLocationIndex.chunkId(address))
                 .getInt(EntityLocationIndex.row(address), component, field);
     }
 
     public void setInt(long handle, int component, int field, int value) {
         long address = requireLocation(handle);
-        chunks.get(EntityLocationIndex.chunkId(address))
+        requireChunk(EntityLocationIndex.chunkId(address))
                 .setInt(EntityLocationIndex.row(address), component, field, value);
     }
 
     public long getLong(long handle, int component, int field) {
         long address = requireLocation(handle);
-        return chunks.get(EntityLocationIndex.chunkId(address))
+        return requireChunk(EntityLocationIndex.chunkId(address))
                 .getLong(EntityLocationIndex.row(address), component, field);
     }
 
     public void setLong(long handle, int component, int field, long value) {
         long address = requireLocation(handle);
-        chunks.get(EntityLocationIndex.chunkId(address))
+        requireChunk(EntityLocationIndex.chunkId(address))
                 .setLong(EntityLocationIndex.row(address), component, field, value);
     }
 
     public float getFloat(long handle, int component, int field) {
         long address = requireLocation(handle);
-        return chunks.get(EntityLocationIndex.chunkId(address))
+        return requireChunk(EntityLocationIndex.chunkId(address))
                 .getFloat(EntityLocationIndex.row(address), component, field);
     }
 
     public void setFloat(long handle, int component, int field, float value) {
         long address = requireLocation(handle);
-        chunks.get(EntityLocationIndex.chunkId(address))
+        requireChunk(EntityLocationIndex.chunkId(address))
                 .setFloat(EntityLocationIndex.row(address), component, field, value);
     }
 
     public double getDouble(long handle, int component, int field) {
         long address = requireLocation(handle);
-        return chunks.get(EntityLocationIndex.chunkId(address))
+        return requireChunk(EntityLocationIndex.chunkId(address))
                 .getDouble(EntityLocationIndex.row(address), component, field);
     }
 
     public void setDouble(long handle, int component, int field, double value) {
         long address = requireLocation(handle);
-        chunks.get(EntityLocationIndex.chunkId(address))
+        requireChunk(EntityLocationIndex.chunkId(address))
                 .setDouble(EntityLocationIndex.row(address), component, field, value);
     }
 
@@ -323,14 +314,13 @@ public final class EcsStorage implements AutoCloseable {
     public void close() {
         // scope.state verifies owner before any child mutation.
         scope.state();
-        for (int id = chunkScopes.size() - 1; id >= 0; id--) {
-            var owned = chunkScopes.get(id);
-            if (owned != null) {
-                owned.close();
-                chunkScopes.set(id, null);
-                chunks.set(id, null);
+        for (var entry : chunks.values()) {
+            if (entry.scope() != null) {
+                entry.scope().close();
             }
         }
+        chunks.clear();
+        freeChunks.clear();
         scope.close();
     }
 }
