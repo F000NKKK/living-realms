@@ -78,6 +78,34 @@ final class ChunkDirectoryTest {
     }
 
     @Test
+    void hotLookupCacheNeverRetainsRemovedValuesOrMasksFutureIds() {
+        var directory = new ChunkDirectory<String>(3, 128);
+        assertNull(directory.find(-1));
+        assertNull(directory.find(128));
+        directory.add("first");
+        directory.add("second");
+        assertEquals("first", directory.require(128));
+        assertEquals("first", directory.require(128));
+        directory.remove(129);
+        assertEquals("first", directory.require(128));
+        assertNull(directory.find(129));
+        directory.remove(128);
+        assertNull(directory.find(-1));
+        assertNull(directory.find(128));
+        assertThrows(IllegalArgumentException.class, () -> directory.require(128));
+        directory.add("third");
+        assertEquals("third", directory.require(130));
+        assertEquals("third", directory.require(130));
+        directory.clear();
+        assertNull(directory.find(-1));
+        assertNull(directory.find(130));
+        assertThrows(IllegalArgumentException.class, () -> directory.require(130));
+        directory.add("fourth");
+        assertEquals("fourth", directory.require(131));
+        directory.clear();
+    }
+
+    @Test
     void exhaustedIdentitySpaceRejectsEvenAfterReclamation() {
         var directory = new ChunkDirectory<String>(1, Integer.MAX_VALUE);
         assertEquals(Integer.MAX_VALUE, directory.nextId());

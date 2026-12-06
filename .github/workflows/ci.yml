@@ -51,6 +51,8 @@ jobs:
       - run: ./gradlew -Pplatforms=none :modules:core:jmhSmoke :platform:minecraft-common:jmhSmoke --no-daemon
       - name: Summarize partition benchmark smoke metrics
         run: python3 tools/analyze_partition_jmh.py modules/core/build/jmh/smoke.json modules/core/build/jmh/partition-smoke.md --require-complete
+      - name: Summarize ECS population benchmark smoke metrics
+        run: python3 tools/analyze_ecs_jmh.py modules/core/build/jmh/smoke.json modules/core/build/jmh/ecs-smoke.md --require-complete
       - uses: actions/upload-artifact@v4
         if: always()
         with:

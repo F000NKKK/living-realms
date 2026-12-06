@@ -15,6 +15,9 @@ final class ChunkDirectory<T> {
     private final int limit;
     private long nextId;
     private long revision;
+    private static final int NO_CACHED_ID = -1;
+    private int cachedId = NO_CACHED_ID;
+    private T cachedValue;
 
     ChunkDirectory(int limit) {
         this(limit, 0);
@@ -52,7 +55,16 @@ final class ChunkDirectory<T> {
     }
 
     T find(int id) {
-        return active.get(id);
+        // Consecutive field reads in the same chunk avoid Integer boxing.
+        if (cachedId == id) {
+            return cachedValue;
+        }
+        T value = active.get(id);
+        if (value != null) {
+            cachedId = id;
+            cachedValue = value;
+        }
+        return value;
     }
 
     T require(int id) {
@@ -68,6 +80,10 @@ final class ChunkDirectory<T> {
 
     void remove(int id) {
         if (active.remove(id) != null) {
+            if (cachedId == id) {
+                cachedId = NO_CACHED_ID;
+                cachedValue = null;
+            }
             revision++;
         }
     }
@@ -96,6 +112,8 @@ final class ChunkDirectory<T> {
     void clear() {
         if (!active.isEmpty()) {
             active.clear();
+            cachedId = NO_CACHED_ID;
+            cachedValue = null;
             revision++;
         }
     }
