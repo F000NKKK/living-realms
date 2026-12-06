@@ -1,11 +1,9 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
-import java.util.ArrayList;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
-import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
@@ -37,6 +35,7 @@ public final class EcsStorage implements AutoCloseable {
     private final ComponentTypeRegistry catalog;
     private final ChunkDirectory<OwnedChunk> chunks;
     private final FreeChunkIndex freeChunks = new FreeChunkIndex();
+    private final ArchetypeTransitionCache transitions = new ArchetypeTransitionCache();
     private MemoryBudget chunkBudget;
     private final EmptyChunkTracker emptyChunks = new EmptyChunkTracker();
     private long maintenanceTick;
@@ -504,7 +503,7 @@ public final class EcsStorage implements AutoCloseable {
         }
         var source = requireChunk(sourceChunkId);
         int sourceRow = EntityLocationIndex.row(address);
-        var plan = ArchetypeTransition.plan(source.layout(), target.layout());
+        var plan = transitions.plan(source.layout(), target.layout());
         int targetRow = target.tryAppend(handle);
         try {
             source.transferRetainedTo(sourceRow, target, targetRow, plan);
@@ -541,7 +540,7 @@ public final class EcsStorage implements AutoCloseable {
             long handle, int component, int chunkCapacity, boolean add, Runnable beforeCommit) {
         checkStructuralMutation();
         registry.size();
-        var type = catalog.at(component);
+        catalog.at(component);
         if (chunkCapacity <= 0) {
             throw new IllegalArgumentException("Chunk capacity must be positive");
         }
@@ -553,23 +552,13 @@ public final class EcsStorage implements AutoCloseable {
         if (signature.contains(component) == add) {
             return ok(RelocationStatus.UNCHANGED);
         }
-        var ids = new ArrayList<NamespacedId>();
-        for (int i = 0; i < signature.size(); i++) {
-            int ordinal = signature.ordinalAt(i);
-            if (ordinal != component) {
-                ids.add(catalog.at(ordinal).schema().id());
-            }
-        }
-        if (add) {
-            ids.add(type.schema().id());
-        }
-        var target = ArchetypeSignature.of(catalog, ids);
-        int targetId = freeChunks.firstAvailable(target);
+        var target = transitions.toggledLayout(signature, component);
+        int targetId = freeChunks.firstAvailable(target.signature());
         if (targetId != FreeChunkIndex.ABSENT) {
             return ok(relocateLocal(handle, targetId, beforeCommit));
         }
         // Migration does not consume a registry slot, even when the registry is full.
-        return addChunk(new ArchetypeLayout(target), Math.min(chunkCapacity, registry.capacity()))
+        return addChunk(target, Math.min(chunkCapacity, registry.capacity()))
                 .map(id -> relocateNewChunk(handle, id, beforeCommit));
     }
 
@@ -606,7 +595,7 @@ public final class EcsStorage implements AutoCloseable {
         long address = requireLocation(handle);
         var source = requireChunk(EntityLocationIndex.chunkId(address));
         var layout = source.layout();
-        var plan = ArchetypeTransition.plan(layout, layout);
+        var plan = transitions.plan(layout, layout);
         int existing = target.freeChunks.firstAvailable(layout.signature());
         return target.tryCreateLocal(layout, chunkCapacity).match(newHandle -> {
             if (newHandle == GenerationalSlots.NO_HANDLE) {
