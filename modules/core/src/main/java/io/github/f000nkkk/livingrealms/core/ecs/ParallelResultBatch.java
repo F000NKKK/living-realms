@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.concurrent.Future;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.IntSnapshotPublisher;
@@ -67,6 +68,25 @@ public final class ParallelResultBatch {
             return ParallelResultAdmission.DUPLICATE;
         }
         return ParallelResultAdmission.ACCEPTED;
+    }
+
+    /**
+     * Nonblocking admission from an actual submitted job. Publisher identity is
+     * checked before reading the completed result; equal keys and revisions in
+     * another partition or a reopened publisher cannot authorize admission.
+     * Pending, cancelled, failed and empty-result jobs are not admitted.
+     */
+    public ParallelResultAdmission admitJob(ParallelSnapshotJob job) {
+        checkOwner();
+        requireNonNull(job);
+        if (!job.isFrom(publisher)) {
+            return ParallelResultAdmission.FOREIGN_PUBLISHER;
+        }
+        var future = job.future();
+        if (future.state() != Future.State.SUCCESS) {
+            return ParallelResultAdmission.RESULT_UNAVAILABLE;
+        }
+        return future.resultNow().match(this::admit, () -> ParallelResultAdmission.RESULT_UNAVAILABLE);
     }
 
     public int acceptedCount() {

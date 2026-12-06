@@ -5,5 +5,7 @@ public enum ParallelResultAdmission {
     ACCEPTED,
     UNKNOWN_TASK,
     STALE_REVISION,
-    DUPLICATE
+    DUPLICATE,
+    FOREIGN_PUBLISHER,
+    RESULT_UNAVAILABLE
 }

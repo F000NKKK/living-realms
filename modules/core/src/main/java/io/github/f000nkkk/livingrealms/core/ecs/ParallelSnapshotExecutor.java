@@ -32,7 +32,7 @@ public final class ParallelSnapshotExecutor {
     /** Tracks actual exit separately from Future cancellation/completion. */
     public ParallelSnapshotJob submitTracked(ParallelIntTask task) {
         requireNonNull(task);
-        var job = new ParallelSnapshotJob(task.key(), task.expectedRevision(),
+        var job = new ParallelSnapshotJob(task.key(), task.expectedRevision(), publisher,
                 () -> publisher.tryBorrow().andThen(task::evaluate));
         workers.execute(job::run);
         return job;

@@ -5,6 +5,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.IntSnapshotPublisher;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 /** A submitted job; cancellation is not evidence that borrowed memory has been released. */
@@ -12,12 +13,15 @@ public final class ParallelSnapshotJob {
 
     private final ParallelTaskKey key;
     private final Revision revision;
+    private final IntSnapshotPublisher publisher;
     private final FutureTask<Option<ParallelIntResult>> future;
     private volatile boolean quiescent;
 
-    ParallelSnapshotJob(ParallelTaskKey key, Revision revision, Callable<Option<ParallelIntResult>> body) {
+    ParallelSnapshotJob(ParallelTaskKey key, Revision revision, IntSnapshotPublisher publisher,
+            Callable<Option<ParallelIntResult>> body) {
         this.key = key;
         this.revision = revision;
+        this.publisher = publisher;
         future = new FutureTask<>(body);
     }
 
@@ -27,6 +31,10 @@ public final class ParallelSnapshotJob {
         } finally {
             quiescent = true;
         }
+    }
+
+    boolean isFrom(IntSnapshotPublisher expected) {
+        return publisher == expected;
     }
 
     public ParallelTaskKey key() {
