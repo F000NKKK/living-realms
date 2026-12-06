@@ -20,16 +20,16 @@ final class ArenaByteColumn implements ByteColumn {
 
     @Override
     public long byteSize() {
-        return (long) length * Byte.BYTES;
+        return length;
     }
 
     @Override
     public byte get(int index) {
-        return allocator.readByte(offset + java.util.Objects.checkIndex(index, length) * Byte.BYTES);
+        return allocator.readByte(offset + java.util.Objects.checkIndex(index, length));
     }
 
     @Override
     public void set(int index, byte value) {
-        allocator.writeByte(offset + java.util.Objects.checkIndex(index, length) * Byte.BYTES, value);
+        allocator.writeByte(offset + java.util.Objects.checkIndex(index, length), value);
     }
 }
