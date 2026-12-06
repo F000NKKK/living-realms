@@ -7,58 +7,104 @@
       "request": "attach",
       "hostName": "127.0.0.1",
       "port": 5005,
-      "preLaunchTask": "Living Realms: Fabric Client (debug)"
+      "preLaunchTask": "Living Realms: Fabric Client (debug)",
+      "presentation": {
+        "group": "Living Realms - Fabric",
+        "order": 0
+      }
+    },
+    {
+      "name": "Living Realms: Fabric Debug Server",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Fabric Server (debug)",
+      "presentation": {
+        "group": "Living Realms - Fabric",
+        "order": 1
+      }
     },
     {
       "name": "Living Realms: Attach to Fabric JVM",
       "type": "java",
       "request": "attach",
       "hostName": "127.0.0.1",
-      "port": 5005
+      "port": 5005,
+      "presentation": {
+        "group": "Living Realms - Fabric",
+        "order": 2
+      }
     },
     {
+      "name": "Living Realms: NeoForge Debug Client",
       "type": "java",
-      "request": "launch",
-      "name": "neoforge - Client",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: NeoForge Client (debug)",
       "presentation": {
-        "group": "Mod Development - neoforge",
+        "group": "Living Realms - NeoForge",
         "order": 0
-      },
-      "projectName": "neoforge",
-      "mainClass": "net.neoforged.devlaunch.Main",
-      "args": [
-        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/clientRunProgramArgs.txt"
-      ],
-      "vmArgs": [
-        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/clientRunVmArgs.txt",
-        "-Dfml.modFolders\u003dlivingrealms%%/home/f000nk/Projects/living-realms/platform/neoforge/bin/main"
-      ],
-      "cwd": "${workspaceFolder}/platform/neoforge/run",
-      "env": {},
-      "console": "internalConsole",
-      "shortenCommandLine": "none"
+      }
     },
     {
+      "name": "Living Realms: NeoForge Debug Server",
       "type": "java",
-      "request": "launch",
-      "name": "neoforge - Server",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: NeoForge Server (debug)",
       "presentation": {
-        "group": "Mod Development - neoforge",
+        "group": "Living Realms - NeoForge",
         "order": 1
-      },
-      "projectName": "neoforge",
-      "mainClass": "net.neoforged.devlaunch.Main",
-      "args": [
-        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/serverRunProgramArgs.txt"
-      ],
-      "vmArgs": [
-        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/serverRunVmArgs.txt",
-        "-Dfml.modFolders\u003dlivingrealms%%/home/f000nk/Projects/living-realms/platform/neoforge/bin/main"
-      ],
-      "cwd": "${workspaceFolder}/platform/neoforge/run",
-      "env": {},
-      "console": "internalConsole",
-      "shortenCommandLine": "none"
+      }
+    },
+    {
+      "name": "Living Realms: Attach to NeoForge JVM",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "presentation": {
+        "group": "Living Realms - NeoForge",
+        "order": 2
+      }
+    },
+    {
+      "name": "Living Realms: Forge Debug Client",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Forge Client (debug)",
+      "presentation": {
+        "group": "Living Realms - Forge",
+        "order": 0
+      }
+    },
+    {
+      "name": "Living Realms: Forge Debug Server",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Forge Server (debug)",
+      "presentation": {
+        "group": "Living Realms - Forge",
+        "order": 1
+      }
+    },
+    {
+      "name": "Living Realms: Attach to Forge JVM",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "presentation": {
+        "group": "Living Realms - Forge",
+        "order": 2
+      }
     }
   ]
 }

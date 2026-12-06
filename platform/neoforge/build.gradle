@@ -9,9 +9,13 @@ sourceSets.main.java.srcDir rootProject.file('platform/minecraft-shared/src/clie
 neoForge {
     version = neo_version
     runs {
-        client { client() }
+        client {
+            client()
+            disableIdeRun()
+        }
         server {
             server()
+            disableIdeRun()
             programArgument '--nogui'
         }
     }

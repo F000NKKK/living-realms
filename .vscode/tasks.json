@@ -57,7 +57,7 @@
           "background": {
             "activeOnStart": true,
             "beginsPattern": "^> Task :platform:fabric:runClient\\b.*$",
-            "endsPattern": "^.*Listening for transport dt_socket at address: 5005\\s*$"
+            "endsPattern": "^.*Listening for transport dt_socket at address: (?:127\\.0\\.0\\.1:|localhost:)?5005\\s*$"
           }
         }
       ],
@@ -86,12 +86,344 @@
       "problemMatcher": []
     },
     {
+      "label": "Living Realms: Fabric Server (debug)",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=fabric",
+        ":platform:fabric:runServer",
+        "--console=plain",
+        "--debug-jvm"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "livingrealms-gradle-debug",
+          "pattern": {
+            "regexp": "^(.*):(\\d+):\\s+(error|warning):\\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^> Task :platform:fabric:runServer\\b.*$",
+            "endsPattern": "^.*Listening for transport dt_socket at address: (?:127\\.0\\.0\\.1:|localhost:)?5005\\s*$"
+          }
+        }
+      ],
+      "isBackground": true
+    },
+    {
       "label": "Living Realms: Fabric Build",
       "type": "shell",
       "command": "./gradlew",
       "args": [
         "-Pplatforms=fabric",
         ":platform:fabric:build",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: NeoForge Client",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=neoforge",
+        ":platform:neoforge:runClient",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: NeoForge Client (debug)",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=neoforge",
+        ":platform:neoforge:runClient",
+        "--console=plain",
+        "--debug-jvm"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "livingrealms-gradle-debug",
+          "pattern": {
+            "regexp": "^(.*):(\\d+):\\s+(error|warning):\\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^> Task :platform:neoforge:runClient\\b.*$",
+            "endsPattern": "^.*Listening for transport dt_socket at address: (?:127\\.0\\.0\\.1:|localhost:)?5005\\s*$"
+          }
+        }
+      ],
+      "isBackground": true
+    },
+    {
+      "label": "Living Realms: NeoForge Server",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=neoforge",
+        ":platform:neoforge:runServer",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: NeoForge Server (debug)",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=neoforge",
+        ":platform:neoforge:runServer",
+        "--console=plain",
+        "--debug-jvm"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "livingrealms-gradle-debug",
+          "pattern": {
+            "regexp": "^(.*):(\\d+):\\s+(error|warning):\\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^> Task :platform:neoforge:runServer\\b.*$",
+            "endsPattern": "^.*Listening for transport dt_socket at address: (?:127\\.0\\.0\\.1:|localhost:)?5005\\s*$"
+          }
+        }
+      ],
+      "isBackground": true
+    },
+    {
+      "label": "Living Realms: NeoForge Build",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=neoforge",
+        ":platform:neoforge:build",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: Forge Client",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=forge",
+        ":platform:forge:runClient",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: Forge Client (debug)",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=forge",
+        ":platform:forge:runClient",
+        "--console=plain",
+        "--debug-jvm"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "livingrealms-gradle-debug",
+          "pattern": {
+            "regexp": "^(.*):(\\d+):\\s+(error|warning):\\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^> Task :platform:forge:runClient\\b.*$",
+            "endsPattern": "^.*Listening for transport dt_socket at address: (?:127\\.0\\.0\\.1:|localhost:)?5005\\s*$"
+          }
+        }
+      ],
+      "isBackground": true
+    },
+    {
+      "label": "Living Realms: Forge Server",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=forge",
+        ":platform:forge:runServer",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: Forge Server (debug)",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=forge",
+        ":platform:forge:runServer",
+        "--console=plain",
+        "--debug-jvm"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "livingrealms-gradle-debug",
+          "pattern": {
+            "regexp": "^(.*):(\\d+):\\s+(error|warning):\\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^> Task :platform:forge:runServer\\b.*$",
+            "endsPattern": "^.*Listening for transport dt_socket at address: (?:127\\.0\\.0\\.1:|localhost:)?5005\\s*$"
+          }
+        }
+      ],
+      "isBackground": true
+    },
+    {
+      "label": "Living Realms: Forge Build",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=forge",
+        ":platform:forge:build",
         "--console=plain"
       ],
       "windows": {

@@ -1,6 +1,6 @@
 # Development client and Realm Wand smoke test
 
-Open the repository root, not platform/fabric, in VS Code. Install JDK 25 and make sure `java -version` and `./gradlew --version` use the intended JDK (set JAVA_HOME and PATH if needed). The tracked .vscode files recommend Java and Gradle extensions. The Gradle Wrapper retrieves its pinned distribution, Loom obtains the Minecraft client, libraries, assets, natives, and Fabric dependencies. First run requires internet access; there is no separate install or launcher setup.
+Open the repository root in VS Code. Install JDK 25 and make sure `java -version` and `./gradlew --version` use the intended JDK (set JAVA_HOME and PATH if needed). The tracked .vscode files recommend Java and Gradle extensions. The Gradle Wrapper retrieves its pinned distribution; Loom, ModDevGradle and ForgeGradle prepare the selected Minecraft client, libraries, assets, natives and loader dependencies. First run requires internet access; there is no separate install or launcher setup.
 
 ## Linux / macOS
 
@@ -8,23 +8,30 @@ Open the repository root, not platform/fabric, in VS Code. Install JDK 25 and ma
 git pull --ff-only origin master
 chmod +x gradlew
 ./gradlew -Pplatforms=fabric :platform:fabric:runClient
+./gradlew -Pplatforms=neoforge :platform:neoforge:runClient
+./gradlew -Pplatforms=forge :platform:forge:runClient
 ```
 
-On Windows use `gradlew.bat -Pplatforms=fabric :platform:fabric:runClient` (PowerShell: `.\gradlew.bat`). Select only Fabric to avoid configuring other loaders. Do not pass --offline on the first run. If a dependency download failed, rerun normally; use --refresh-dependencies only for a suspected stale dependency. Normal subsequent launches reuse Gradle caches.
+Choose one command, not all three. Replace runClient with runServer for a dedicated development server. On Windows replace ./gradlew with .\\gradlew.bat (PowerShell) or gradlew.bat (cmd). Do not pass --offline on the first run. If a dependency download failed, rerun normally; use --refresh-dependencies only for a suspected stale dependency. Normal subsequent launches reuse Gradle caches.
 
 ## VS Code
 
-- Ctrl+Shift+P → Tasks: Run Task → Living Realms: Fabric Client (no debugger).
-- Run and Debug → Living Realms: Fabric Debug Client → F5. The task starts Gradle runClient with --debug-jvm, the Java debug adapter attaches to local port 5005 once JDWP prints its listening line. Default JavaExec debugging suspends the game JVM until attach; if the debug adapter does not attach, use the separate Attach to Fabric JVM configuration once the listening line appears. Close the game or terminate the task to stop its Gradle process; detaching alone may leave the game running.
-- Fabric Build and Core Checks are independent tasks. Fabric Server is separate; read and accept the Minecraft EULA locally if launching a dedicated development server. Never commit personal run directories, world saves or logs.
+- Ctrl+Shift+P → Tasks: Run Task → Living Realms: Fabric Client / NeoForge Client / Forge Client (no debugger).
+- Run and Debug → Living Realms: Fabric Debug Client / NeoForge Debug Client / Forge Debug Client → F5. Each configuration runs only its corresponding Gradle platform and attaches to port 5005 after JDWP reports readiness. Debug Server configurations work the same way for dedicated servers.
+- Default JavaExec debugging suspends the game JVM until attach; if the debug adapter does not attach, use the corresponding Attach to ... JVM configuration once the listening line appears. Close the game or terminate the task to stop its Gradle process; detaching alone may leave the game running.
+- All debug configurations intentionally share local port 5005: run only one debug JVM at a time. Normal non-debug clients do not use that port.
+- Each loader has separate Client, Server and Build tasks. Core Checks is independent. Read and accept the Minecraft EULA locally before running a dedicated development server. Never commit personal run directories, world saves or logs.
+- ModDevGradle automatic IDE run generation is disabled for these two runs: repository-owned configurations use Gradle preparation rather than machine-specific absolute arg-file paths.
 
-Terminal debug equivalent:
+Terminal debug equivalents (choose one):
 
 ```sh
 ./gradlew -Pplatforms=fabric :platform:fabric:runClient --debug-jvm --console=plain
+./gradlew -Pplatforms=neoforge :platform:neoforge:runClient --debug-jvm --console=plain
+./gradlew -Pplatforms=forge :platform:forge:runClient --debug-jvm --console=plain
 ```
 
-Keep JDWP local. Do not expose port 5005 to other machines. VS Code task/attach configuration is committed, but actual interactive launch and F5 have not been executed in CI. The runClient task is provided by Loom, not a bespoke game launcher.
+Keep JDWP local. Do not expose port 5005 to other machines. The task names and JavaExec debug option follow the loader Gradle plugins; actual interactive launch and F5 must still be verified locally.
 
 ## First in-game smoke
 
@@ -41,6 +48,6 @@ Check the approved B texture. With the wand held, right-click a block, then snea
 /realm view
 ```
 
-Expect a cyan owned-zone outline and translucent fill on Fabric. Keep the zone within the local 16-block interest cube. Test clearing the hand, changing dimension, selecting negative coordinates, and /realm clear. Use /realm inspect with the UUID printed by create, /realm edit <uuid> <revision> <type> after selecting two new corners, /realm update <uuid> <revision>, and /realm erase <uuid> <revision>. Inspect again after each edit to obtain the fresh revision. Erase deletes metadata only. Tool mode UI is not implemented yet.
+Expect a cyan owned-zone outline and translucent fill on each supported loader (verify in game). Keep the zone within the local 16-block interest cube. Test clearing the hand, changing dimension, selecting negative coordinates, and /realm clear. Use /realm inspect with the UUID printed by create, /realm edit <uuid> <revision> <type> after selecting two new corners, /realm update <uuid> <revision>, and /realm erase <uuid> <revision>. Inspect again after each edit to obtain the fresh revision. Erase deletes metadata only. Tool mode UI is not implemented yet.
 
-Verify normal save and quit/reopen in the same world, and autosave after 1200 running server ticks (~60 seconds at 20 TPS). The archive should be in the actual world root as livingrealms-zones.lrzn. Test with a throwaway world, not a valuable save; do not corrupt a real save. The usual Loom run directory is platform/fabric/run; logs/latest.log is useful for client startup failures. Record exact commit, loader, JDK, GPU, logs, screenshots and unexpected behavior. Do not claim a visual/runtime pass merely because Gradle build succeeded.
+Verify normal save and quit/reopen in the same world, and autosave after 1200 running server ticks (~60 seconds at 20 TPS). The archive should be in the actual world root as livingrealms-zones.lrzn. Test with a throwaway world, not a valuable save; do not corrupt a real save. The usual run directory is platform/<loader>/run; logs/latest.log is useful for client startup failures. Record exact commit, loader, JDK, GPU, logs, screenshots and unexpected behavior. Do not claim a visual/runtime pass merely because Gradle build succeeded.
