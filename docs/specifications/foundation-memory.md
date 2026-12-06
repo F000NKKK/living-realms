@@ -66,3 +66,7 @@ ArenaStorage places int/long/float/double columns in one fixed, aligned native a
 ## M3.2/M3.4 backend parity increment
 
 Arena and scratch now inherit HEAP/NATIVE policy from MemoryScope. Heap uses a byte-array MemorySegment and releases its reference on close; native uses the existing confined aligned arena. All six primitive column types share the same logical offset layout and lifetime. Typed accesses use unaligned layouts to support heap byte-array alignment; native base alignment remains 64 bytes, heap guarantees logical offsets only, not physical SIMD alignment. Scratch reset retains storage and invalidates generations for either backend. JMH now compares both backends and both descriptor APIs. Tests cover six mixed types, bounds, capacity, budget, closure and scratch generation across backends. Batch atomic layout planning, worker lifecycle reuse, measured allocation rates and mutation survivor review remain open; CI pending.
+
+## Mutation quality recovery
+
+The mixed arena introduction failed PIT (440/467 killed, 94%, run 47634002397). Do not lower the threshold. Additional assertions cover nonzero offsets, distinct adjacent values across every primitive width, alignment edges, maximum element count and scratch admission/reset. CI emits surviving mutation details even on failure. Previous artifact listing returned 404, so individual historical survivors could not be inspected; new assertions target likely semantic gaps rather than claiming exact survivor resolution. Recheck CI before marking M3.2/M3.4 complete.

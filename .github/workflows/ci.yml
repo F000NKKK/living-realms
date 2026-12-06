@@ -16,6 +16,20 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build :platform:minecraft-common:check --no-daemon
       - run: ./gradlew -Pplatforms=none :modules:core:pitest :platform:minecraft-common:pitest --no-daemon
+      - name: Report surviving PIT mutations
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for report in Path('.').glob('**/build/reports/pitest/**/mutations.xml'):
+              print(report)
+              for m in ET.parse(report).getroot().findall('mutation'):
+                  if m.get('status') != 'KILLED':
+                      print(m.get('status'), m.findtext('mutatedClass'),
+                            m.findtext('mutatedMethod'), m.findtext('lineNumber'),
+                            m.findtext('description'))
+          PY
       - run: ./gradlew -Pplatforms=none :modules:core:jmhSmoke :platform:minecraft-common:jmhSmoke --no-daemon
       - uses: actions/upload-artifact@v4
         if: always()
