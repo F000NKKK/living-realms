@@ -15,6 +15,50 @@
       "request": "attach",
       "hostName": "127.0.0.1",
       "port": 5005
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "neoforge - Client",
+      "presentation": {
+        "group": "Mod Development - neoforge",
+        "order": 0
+      },
+      "projectName": "neoforge",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/clientRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dlivingrealms%%/home/f000nk/Projects/living-realms/platform/neoforge/bin/main"
+      ],
+      "cwd": "${workspaceFolder}/platform/neoforge/run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "neoforge - Server",
+      "presentation": {
+        "group": "Mod Development - neoforge",
+        "order": 1
+      },
+      "projectName": "neoforge",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/serverRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@/home/f000nk/Projects/living-realms/platform/neoforge/build/moddev/serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dlivingrealms%%/home/f000nk/Projects/living-realms/platform/neoforge/bin/main"
+      ],
+      "cwd": "${workspaceFolder}/platform/neoforge/run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
     }
   ]
 }
