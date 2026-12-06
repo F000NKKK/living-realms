@@ -98,6 +98,24 @@ public final class EcsStorage implements AutoCloseable {
         return registry.size();
     }
 
+    /**
+     * Binds a deferred command buffer to this storage. Its caller-owned arena
+     * must remain open for the buffer lifetime and belongs to the same owner.
+     */
+    public Result<StructuralCommandBuffer, ScratchError> allocateCommandBuffer(ArenaStorage commandArena, int capacity) {
+        registry.size();
+        return StructuralCommandBuffer.allocate(this, commandArena, capacity);
+    }
+
+    void validateCommandComponent(int component) {
+        catalog.at(component);
+    }
+
+    void checkCommandFlush() {
+        checkStructuralMutation();
+        registry.size();
+    }
+
     /** Caller-owned reusable plan; the storage does not retain registered queries. */
     public PreparedQuery prepareQuery(QuerySpecification query) {
         checkQuery(query);
