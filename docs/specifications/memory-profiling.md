@@ -1,0 +1,23 @@
+# LRMS and simulation memory profiling (M9.1)
+
+## Separate three measurement layers
+
+| Observation | Meaning | Not a substitute for |
+| --- | --- | --- |
+| MemoryBudget.snapshot() | Logical capacity, reserved/effective available bytes, peak and live reservation tokens, including descendants | JVM overhead or resident memory |
+| SimulationSession.snapshot() | Owner-side partition, entity, chunk, tracked job and lifecycle state; executor estimates | Quiescence or a release authorization |
+| JvmMemorySnapshot.capture() | Process-wide managed heap/nonheap usage and GC collector counters | Native allocations or per-session attribution |
+
+The budget snapshot is coherent under its existing admission monitor; each active token charges exactly once along its ancestor chain, with idempotent release. Counts cannot exceed charged bytes since reservations are positive. Session inspection must run on its owner; registeredPartitions includes every live directory identity (active, draining and unattached). Closed sessions retain the last runtime failure flag and historical peak; passed-in budget may also account for other clients. Worker counters are approximate, not a combined atomic sample. JVM samples are non-atomic and GC counters may be -1 (unsupported). No periodic task, external telemetry or JVM management query is inserted into normal ticks.
+
+## Reproducible profiling protocol
+
+1. Record commit, JDK, OS, CPU, physical RAM, JVM flags, workload, backend, warmup and run duration.
+2. Run the existing JMH ECS and partition tasks on the same host for each revision; retain JSON, gc.alloc.rate.norm and analyzer summaries. A normalized allocation score is JVM allocation traffic, not retained bytes.
+3. At defined owner-safe boundaries record session/budget snapshots before population, after warmup, after workload and after complete drain. Verify both reserved bytes and active reservations return to the expected baseline; do not require a shared parent budget to be zero.
+4. For JVM allocation and GC investigation, start a separate profiling run with JFR, e.g. `-XX:StartFlightRecording=filename=lrms.jfr,settings=profile,dumponexit=true`. Inspect allocation stacks, GC events and old-object samples where available. Do not compare profiled latency directly with an unprofiled run.
+5. For HotSpot native-memory accounting, launch with `-XX:NativeMemoryTracking=summary`; use `jcmd <pid> VM.native_memory baseline` then `jcmd <pid> VM.native_memory summary.diff` after comparable workload/drain phases. NMT is optional, adds overhead and does not account for all external/native allocations.
+6. On Linux collect process RSS/PSS from `/proc/<pid>/smaps_rollup` at those same phases where permitted. RSS includes shared mappings and retained allocator/heap pages; stable or high RSS is not by itself proof of a leak. Repeat load/drain cycles; compare live allocations, reservations, JFR and NMT trends before attributing a leak.
+7. For shutdown, verify no tracked jobs, no retained reader leases, terminated workers and exact budget/token baseline. If closure fails, preserve the session and collect diagnostics; do not force-free live storage.
+
+No physical profiling session has been run as part of this commit. Native physical release, controlled-host throughput and actual Minecraft startup/shutdown still require measurement. M9.2 adds measured kernel improvements and optional SIMD; M9.3 acceptance records remaining evidence.

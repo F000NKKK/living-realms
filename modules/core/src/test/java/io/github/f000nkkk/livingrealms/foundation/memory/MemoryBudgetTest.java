@@ -55,6 +55,26 @@ final class MemoryBudgetTest {
     }
 
     @Test
+    void snapshotsIncludeDescendantReservationsAndAncestorPressure() {
+        var root = new MemoryBudget(CAPACITY);
+        var child = root.child(CAPACITY / 2);
+        var sibling = root.child(CAPACITY);
+        assertEquals(new MemoryBudgetSnapshot(CAPACITY, 0, CAPACITY, 0, 0), root.snapshot());
+        try (var a = acquire(child, 128); var b = acquire(sibling, 768)) {
+            assertEquals(new MemoryBudgetSnapshot(CAPACITY, 896, 128, 896, 2), root.snapshot());
+            assertEquals(new MemoryBudgetSnapshot(512, 128, 128, 128, 1), child.snapshot());
+            assertTrue(child.reserve(129).isErr());
+            assertEquals(new MemoryBudgetSnapshot(CAPACITY, 896, 128, 896, 2), root.snapshot());
+            a.close();
+            a.close();
+            assertEquals(new MemoryBudgetSnapshot(512, 0, 256, 128, 0), child.snapshot());
+            assertEquals(new MemoryBudgetSnapshot(CAPACITY, 768, 256, 896, 1), root.snapshot());
+        }
+        assertEquals(new MemoryBudgetSnapshot(CAPACITY, 0, CAPACITY, 896, 0), root.snapshot());
+        assertEquals(new MemoryBudgetSnapshot(512, 0, 512, 128, 0), child.snapshot());
+    }
+
+    @Test
     void rejectsInvalidSizesAndNeverOverflows() {
         assertThrows(IllegalArgumentException.class, () -> new MemoryBudget(-1));
         var empty = new MemoryBudget(0);
@@ -109,6 +129,7 @@ final class MemoryBudgetTest {
             }
             assertEquals(WORKERS, tokens.size());
             assertEquals(WORKERS, budget.reservedBytes());
+            assertEquals(WORKERS, budget.snapshot().activeReservations());
             var releases = new ArrayList<Future<?>>();
             for (var token : tokens) {
                 releases.add(pool.submit(token::close));
@@ -119,6 +140,7 @@ final class MemoryBudgetTest {
             }
             assertEquals(0, budget.reservedBytes());
             assertEquals(WORKERS, budget.peakBytes());
+            assertEquals(0, budget.snapshot().activeReservations());
         } finally {
             start.countDown();
             pool.shutdownNow();

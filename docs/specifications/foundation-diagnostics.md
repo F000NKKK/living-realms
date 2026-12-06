@@ -13,3 +13,7 @@ Quality gates cover all new core classes, including disabled-path supplier behav
 ## SLF4J bridge
 
 Shared platform sources use the SLF4J 2 fluent API. Structured metadata keys are named constants; user fields are prefixed to avoid reserved-key collisions. Causes stay internal, optional context is forwarded without MDC. The adapter does not provide nonblocking delivery itself; the configured backend owns delivery and buffering. Logback is a test-only dependency of the standalone common adapter module and is not packaged into loader JARs. Adapter tests check all levels, metadata and cause forwarding, disabled paths and null contracts; JaCoCo gates apply independently. Adapter mutation and disabled-path JMH smoke checks are configured; verification pending. Adapter property checks and concurrent backend delivery verification remain outstanding.
+
+## M9.1 memory observations
+
+Explicit LRMS, session and JVM snapshots are available without registering an unbounded per-entity metric series. Worker pool measurements are estimates and never used to authorize release; owner-side session sampling is separate from JVM-wide management sampling. See [memory profiling](memory-profiling.md) for interpretation and measurement procedures.

@@ -95,6 +95,24 @@ final class SimulationSessionTest {
             });
             try (var lease = background.publisher().tryBorrow().unwrapOrElse(() -> { throw new AssertionError(); })) {
                 assertTrue(started.await(TIMEOUT, TimeUnit.SECONDS));
+                var task = new ParallelIntTask(new ParallelTaskKey(0, SYSTEM, 0), Revision.INITIAL,
+                        (length, read) -> read.applyAsInt(0));
+                background.jobs().trySubmit(task).unwrapOrElse(error -> { throw new AssertionError(error); });
+                var active = session.snapshot();
+                assertEquals(2, active.registeredPartitions());
+                assertEquals(1, active.activePartitions());
+                assertEquals(0, active.drainingPartitions());
+                assertEquals(1, active.entities());
+                assertEquals(1, active.chunks());
+                assertEquals(1, active.trackedJobs());
+                assertEquals(2, active.jobCapacity());
+                assertEquals(1, active.workers().activeWorkers());
+                assertEquals(1, active.workers().queuedTasks());
+                assertEquals(0, active.workers().completedTasks());
+                assertEquals(memory.snapshot(), active.memory());
+                assertFalse(active.stopping());
+                assertFalse(active.closed());
+                assertFalse(active.failed());
                 var foreign = new FutureTask<>(() -> assertThrows(WrongThreadException.class, session::beginStop));
                 new Thread(foreign).start();
                 foreign.get(TIMEOUT, TimeUnit.SECONDS);
@@ -104,6 +122,14 @@ final class SimulationSessionTest {
                 assertFalse(session.awaitWorkers(0, TimeUnit.SECONDS));
                 assertFalse(session.pollStop());
                 assertFalse(registry.isLive(unused));
+                var draining = session.snapshot();
+                assertTrue(draining.stopping());
+                assertFalse(draining.closed());
+                assertEquals(1, draining.registeredPartitions());
+                assertEquals(0, draining.activePartitions());
+                assertEquals(1, draining.drainingPartitions());
+                assertEquals(1, draining.trackedJobs());
+                assertEquals(1, draining.entities());
                 assertTrue(store.isLiveLocal(handle));
                 assertEquals(42, lease.lease().get(0));
                 gate.countDown();
@@ -119,6 +145,23 @@ final class SimulationSessionTest {
             assertTrue(session.pollStop());
             session.beginStop();
             assertEquals(MemoryScopeState.CLOSED, session.scope().state());
+            var closed = session.snapshot();
+            assertTrue(closed.stopping());
+            assertTrue(closed.closed());
+            assertFalse(closed.failed());
+            assertEquals(0, closed.registeredPartitions());
+            assertEquals(0, closed.activePartitions());
+            assertEquals(0, closed.drainingPartitions());
+            assertEquals(0, closed.entities());
+            assertEquals(0, closed.chunks());
+            assertEquals(0, closed.trackedJobs());
+            assertEquals(2, closed.jobCapacity());
+            assertEquals(0, closed.workers().activeWorkers());
+            assertEquals(0, closed.workers().queuedTasks());
+            assertEquals(2, closed.workers().completedTasks());
+            assertEquals(0, closed.memory().reservedBytes());
+            assertEquals(0, closed.memory().activeReservations());
+            assertEquals(memory.peakBytes(), closed.memory().peakBytes());
             assertEquals(0, memory.reservedBytes());
         }
     }

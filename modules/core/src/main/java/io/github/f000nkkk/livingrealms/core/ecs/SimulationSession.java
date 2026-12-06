@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static java.util.Objects.requireNonNull;
 
@@ -16,8 +17,10 @@ public final class SimulationSession {
     private final PartitionRegistry registry;
     private final SystemWorkerPool workers;
     private final SimulationRuntime runtime;
+    private final int jobCapacity;
     private boolean stopping;
     private boolean closed;
+    private boolean terminalFailure;
 
     private SimulationSession(MemoryBudget memory, MemoryScope scope, PartitionRegistry registry,
             SystemWorkerPool workers) {
@@ -26,6 +29,7 @@ public final class SimulationSession {
         this.registry = registry;
         this.workers = workers;
         runtime = new SimulationRuntime(registry);
+        jobCapacity = registry.backgroundCapacity();
     }
 
     /** Startup transfers no resources on failure. All allocation is on the server owner. */
@@ -70,6 +74,35 @@ public final class SimulationSession {
     public SimulationRuntime runtime() {
         scope.state();
         return runtime;
+    }
+
+    /** Explicit owner-side diagnostic sample, never required for a normal tick. */
+    public SimulationSessionSnapshot snapshot() {
+        scope.state();
+        int registered = 0;
+        int active = 0;
+        int draining = 0;
+        long entities = 0;
+        long chunks = 0;
+        int jobs = 0;
+        if (!closed) {
+            registered = registry.size();
+            for (var ref : registry.snapshot()) {
+                if (registry.storage(ref) instanceof Some<EcsStorage>(var attached)) {
+                    if (attached.isDraining()) {
+                        draining++;
+                    } else {
+                        active++;
+                    }
+                    entities += attached.size();
+                    chunks += attached.chunkCount();
+                }
+            }
+            jobs = registry.backgroundActiveCount();
+        }
+        return new SimulationSessionSnapshot(memory.snapshot(), registered, active, draining,
+                entities, chunks, jobs, jobCapacity, workers.snapshot(), stopping, closed,
+                closed ? terminalFailure : runtime.isFailed());
     }
 
     /** Stop admission, request cancellation and retire snapshots. Never waits. */
@@ -123,6 +156,7 @@ public final class SimulationSession {
         if (registry.size() != 0 || !workers.isTerminated()) {
             return false;
         }
+        terminalFailure = runtime.isFailed();
         scope.close();
         closed = true;
         return true;

@@ -13,6 +13,7 @@ public final class MemoryBudget {
     private final Object monitor;
     private long reservedBytes;
     private long peakBytes;
+    private long activeReservations;
 
     public MemoryBudget(long capacityBytes) {
         this(capacityBytes, new MemoryBudget[0], new Object());
@@ -57,6 +58,14 @@ public final class MemoryBudget {
         }
     }
 
+    /** Consistent logical accounting for this budget and its descendant reservations. */
+    public MemoryBudgetSnapshot snapshot() {
+        synchronized (monitor) {
+            return new MemoryBudgetSnapshot(capacityBytes, reservedBytes, effectiveAvailable(),
+                    peakBytes, activeReservations);
+        }
+    }
+
     public Result<MemoryReservation, MemoryError> reserve(long bytes) {
         synchronized (monitor) {
             if (bytes <= 0) {
@@ -86,14 +95,17 @@ public final class MemoryBudget {
 
     private void charge(long bytes) {
         reservedBytes += bytes;
+        activeReservations++;
         peakBytes = Math.max(peakBytes, reservedBytes);
     }
 
     void release(long bytes) {
         synchronized (monitor) {
             reservedBytes -= bytes;
+            activeReservations--;
             for (var ancestor : ancestors) {
                 ancestor.reservedBytes -= bytes;
+                ancestor.activeReservations--;
             }
         }
     }

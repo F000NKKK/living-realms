@@ -38,6 +38,12 @@ public final class SystemWorkerPool implements Executor {
         executor.shutdown();
     }
 
+    /** Observational only: executor counters may change between individual reads. */
+    public WorkerPoolSnapshot snapshot() {
+        return new WorkerPoolSnapshot(executor.getActiveCount(), executor.getQueue().size(),
+                executor.getCompletedTaskCount());
+    }
+
     public boolean isTerminated() {
         return executor.isTerminated();
     }
