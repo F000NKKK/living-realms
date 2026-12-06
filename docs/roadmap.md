@@ -1,6 +1,6 @@
 # Roadmap
 
-0.1: repository bootstrap, core spatial primitives, zone registry and persistence; Realm Wand create/view/edit/update with colored overlays.
+0.1: repository bootstrap, core spatial primitives, zone registry and persistence; Realm Wand create/view/edit/update with colored overlays. Establish bounded job execution, scalar spatial kernels and benchmark fixtures; evaluate optional SIMD in the first measured hot paths.
 
 0.2: event scheduler, persistent citizens, entity materialization and simulation LOD.
 0.3: blueprint construction, work orders and material reservations.

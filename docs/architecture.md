@@ -20,6 +20,10 @@ Extract reusable components, material palettes, spatial relationships, road cros
 
 Persistent citizen identity is separate from a Minecraft entity. Use compact component stores, event scheduling and simulation LOD: nearby physical actors, distant virtual individuals and aggregate regional activity. All 100,000 citizens need not be active entities. The target is 20 TPS with measured budgets, not a guarantee. Server is authoritative; workers process immutable snapshots and return revision-tagged proposals. World writes and commits occur on the server thread under quotas. Test determinism, time budgets, cancellation, entity handoff and memory.
 
+## Performance-first runtime
+
+Use bounded dedicated CPU executors, asynchronous I/O via virtual threads, dependency-aware partitioned jobs and revision-checked server commits. Keep hot data in primitive SoA/AoSoA stores; use word-level bit operations and optional SIMD kernels with scalar fallback. Avoid mandatory incubator JVM flags. Spatial queries, geometry analysis, population batches and learning are initial candidates. See [ADR 0003](adr/0003-performance-first.md) for scheduling, ownership, budgets and benchmarks.
+
 ## Production and logistics
 
 Discover server recipes, registries and tags. Use an operation hypergraph with inputs, outputs, equipment, durations, conditions and executors. Inventory capabilities alone do not describe arbitrary machine operation; explicit adapters handle unsupported mod interactions. JEI is optional presentation/discovery assistance, never a server dependency. Reserve resources, plan supply chains and assign work orders; reconcile physical and virtual inventory with idempotent transfers. Unsupported machines pause while unloaded. No duplication or speculative creation of items.

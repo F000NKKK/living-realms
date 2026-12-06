@@ -10,3 +10,13 @@
 - Tests accompany domain changes. Dedicated server, client, migration, multiplayer and performance tests are separate gates.
 - Avoid direct GPU API calls. Keep client entrypoints isolated.
 - Record consequential architecture decisions in ADRs. Use small, coherent commits.
+
+## Performance and concurrency
+
+- Design for partitionable batches and explicit ownership from the start; parallelize independent jobs rather than individual tiny operations.
+- Use bounded, named CPU executors and virtual threads for blocking I/O. Never block the Minecraft tick waiting for a worker or use the common pool implicitly.
+- Prefer primitive contiguous storage in measured hot paths. SIMD is optional and must preserve scalar behavior; keep incubator APIs isolated from the default runtime.
+- Apply backpressure, cancellation, stale-result validation and per-tick commit budgets. Coordinate thread counts across executors.
+- Add repeatable benchmarks and profiling metrics with each performance-sensitive subsystem. Record workload, hardware and loaded entities when publishing results.
+
+See [ADR 0003](adr/0003-performance-first.md).
