@@ -4,7 +4,11 @@ import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
+import io.github.f000nkkk.livingrealms.forge.client.LivingRealmsClient;
+import io.github.f000nkkk.livingrealms.forge.network.ForgeOverlayNetwork;
+import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraft.core.registries.Registries;
@@ -18,7 +22,9 @@ import org.slf4j.LoggerFactory;
 public final class LivingRealmsMod {
     public LivingRealmsMod(FMLJavaModLoadingContext context) {
         var lifecycle = new ServerSimulationLifecycle();
-        var zones = new MinecraftRealmZones();
+        var network = new ForgeOverlayNetwork(FMLEnvironment.dist == Dist.CLIENT
+                ? LivingRealmsClient.register() : (frame, connection) -> {});
+        var zones = new MinecraftRealmZones(network);
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(context.getModBusGroup());
