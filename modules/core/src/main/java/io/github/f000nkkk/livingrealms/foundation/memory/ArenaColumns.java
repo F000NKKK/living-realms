@@ -15,6 +15,16 @@ public final class ArenaColumns {
         return (ArenaRowColumn) columns.get(index);
     }
 
+    /** Clears one element in a selected column. */
+    public void clearRow(int column, int row) {
+        rowColumn(column).clearRow(row);
+    }
+
+    /** Copies one element within a selected column. */
+    public void moveRow(int column, int source, int destination) {
+        rowColumn(column).moveRow(source, destination);
+    }
+
     public int size() {
         return columns.size();
     }
