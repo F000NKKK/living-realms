@@ -45,6 +45,7 @@ public final class MinecraftRealmZones {
 
     private WorldZoneSession session;
     private RealmSelection selection;
+    private RealmOverlayRenderer overlay;
 
     private static NamespacedId id(String path) {
         return new NamespacedId(LivingRealmsCore.MOD_ID, path);
@@ -70,6 +71,7 @@ public final class MinecraftRealmZones {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
+            overlay = new RealmOverlayRenderer();
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
         }
@@ -78,6 +80,7 @@ public final class MinecraftRealmZones {
     public void tick(MinecraftServer server) {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            overlay.tick(server, this);
         }
     }
 
@@ -92,6 +95,7 @@ public final class MinecraftRealmZones {
         }
         session = null;
         selection = null;
+        overlay = null;
     }
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
@@ -115,6 +119,10 @@ public final class MinecraftRealmZones {
 
     Option<Cuboid> selectionBounds(ServerPlayer player) {
         return selection.bounds(player.getUUID(), dimension(player.level()));
+    }
+
+    Option<Cuboid> selectionPreview(ServerPlayer player) {
+        return selection.preview(player.getUUID(), dimension(player.level()));
     }
 
     void clearSelection(ServerPlayer player) {

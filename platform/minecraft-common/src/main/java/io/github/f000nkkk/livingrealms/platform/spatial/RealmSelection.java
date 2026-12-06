@@ -60,6 +60,14 @@ public final class RealmSelection {
         return previous == null ? none() : previous.second().map(point -> Cuboid.between(previous.first(), point));
     }
 
+    /** Render the first block while waiting for the second corner. */
+    public Option<Cuboid> preview(UUID player, NamespacedId dimension) {
+        checkOwner();
+        var previous = current(player, dimension);
+        return previous == null ? none() : some(Cuboid.between(previous.first(),
+                previous.second().unwrapOr(previous.first())));
+    }
+
     /** Prune disconnected players on the server owner; no unbounded offline state. */
     public void retain(java.util.function.Predicate<UUID> connected) {
         checkOwner();

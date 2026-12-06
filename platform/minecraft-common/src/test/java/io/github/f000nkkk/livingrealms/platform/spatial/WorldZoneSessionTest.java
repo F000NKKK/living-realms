@@ -48,12 +48,15 @@ final class WorldZoneSessionTest {
         var selection = new RealmSelection(1);
         assertFalse(selection.second(PLAYER, WORLD, LAST));
         assertTrue(selection.bounds(PLAYER, WORLD).isNone());
+        assertTrue(selection.preview(PLAYER, WORLD).isNone());
         assertTrue(selection.first(PLAYER, WORLD, FIRST));
         assertFalse(selection.first(SECOND, WORLD, FIRST));
+        assertTrue(selection.preview(PLAYER, WORLD).isSomeAnd(new Cuboid(FIRST, FIRST)::equals));
         assertTrue(selection.first(PLAYER, WORLD, FIRST));
         assertTrue(selection.bounds(PLAYER, WORLD).isNone());
         assertTrue(selection.second(PLAYER, WORLD, LAST));
         assertTrue(selection.bounds(PLAYER, WORLD).isSomeAnd(BOUNDS::equals));
+        assertTrue(selection.preview(PLAYER, WORLD).isSomeAnd(BOUNDS::equals));
         assertFalse(selection.second(PLAYER, OTHER, LAST));
         assertTrue(selection.bounds(PLAYER, WORLD).isNone());
         assertTrue(selection.first(SECOND, WORLD, FIRST));
@@ -65,6 +68,7 @@ final class WorldZoneSessionTest {
             assertThrows(IllegalStateException.class, () -> selection.first(PLAYER, OTHER, FIRST));
             assertThrows(IllegalStateException.class, () -> selection.second(PLAYER, OTHER, LAST));
             assertThrows(IllegalStateException.class, () -> selection.bounds(PLAYER, OTHER));
+            assertThrows(IllegalStateException.class, () -> selection.preview(PLAYER, OTHER));
             assertThrows(IllegalStateException.class, () -> selection.retain(player -> false));
             return assertThrows(IllegalStateException.class, () -> selection.clear(PLAYER));
         });
