@@ -96,13 +96,59 @@ public final class EcsStorage implements AutoCloseable {
         return registry.size();
     }
 
-    /** Counts matching live rows without inspecting individual entity handles. */
-    public int countMatching(QuerySpecification query) {
+    /** Caller-owned reusable plan; the storage does not retain registered queries. */
+    public PreparedQuery prepareQuery(QuerySpecification query) {
+        checkQuery(query);
+        return new PreparedQuery(this, query);
+    }
+
+    private void checkQuery(QuerySpecification query) {
         registry.size();
         requireNonNull(query);
         if (query.catalog() != catalog) {
             throw new IllegalArgumentException("Foreign component catalog");
         }
+    }
+
+    long queryRevision() {
+        registry.size();
+        return chunks.revision();
+    }
+
+    int[] matchingChunkIds(QuerySpecification query) {
+        checkQuery(query);
+        return chunks.matchingIds(entry -> query.matches(entry.chunk().layout().signature()));
+    }
+
+    int countMatchingChunks(int[] ids) {
+        int count = 0;
+        for (int id : ids) {
+            count += requireChunk(id).size();
+        }
+        return count;
+    }
+
+    int copyMatchingChunkHandles(int[] ids, long[] destination, int offset) {
+        int count = countMatchingChunks(ids);
+        java.util.Objects.checkFromIndexSize(offset, count, requireNonNull(destination).length);
+        int cursor = offset;
+        for (int id : ids) {
+            cursor = copyChunkHandles(requireChunk(id), destination, cursor);
+        }
+        return count;
+    }
+
+    private static int copyChunkHandles(ArchetypeChunk chunk, long[] destination, int offset) {
+        int rows = chunk.size();
+        for (int row = 0; row < rows; row++) {
+            destination[offset++] = chunk.handleAt(row);
+        }
+        return offset;
+    }
+
+    /** Counts matching live rows without inspecting individual entity handles. */
+    public int countMatching(QuerySpecification query) {
+        checkQuery(query);
         int count = 0;
         for (var entry : chunks.values()) {
             var chunk = entry.chunk();
@@ -125,10 +171,7 @@ public final class EcsStorage implements AutoCloseable {
         for (var entry : chunks.values()) {
             var chunk = entry.chunk();
             if (query.matches(chunk.layout().signature())) {
-                int rows = chunk.size();
-                for (int row = 0; row < rows; row++) {
-                    destination[cursor++] = chunk.handleAt(row);
-                }
+                cursor = copyChunkHandles(chunk, destination, cursor);
             }
         }
         return count;

@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
+import java.util.Arrays;
 import java.util.List;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -8,6 +9,7 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -41,6 +43,38 @@ final class ChunkDirectoryTest {
         directory.clear();
         assertEquals(0, directory.size());
         assertEquals(3, directory.nextId());
+    }
+
+    @Test
+    void membershipRevisionTracksOnlySuccessfulDirectoryChanges() {
+        var directory = new ChunkDirectory<String>(2);
+        assertEquals(0L, directory.revision());
+        directory.clear();
+        directory.remove(0);
+        assertEquals(0L, directory.revision());
+        assertThrows(NullPointerException.class, () -> directory.add(null));
+        assertEquals(0L, directory.revision());
+        directory.add("match");
+        directory.add("other");
+        assertEquals(2L, directory.revision());
+        assertThrows(IllegalStateException.class, () -> directory.add("overflow"));
+        assertEquals(2L, directory.revision());
+        assertArrayEquals(new int[] {0}, directory.matchingIds("match"::equals));
+        assertArrayEquals(new int[0], directory.matchingIds("absent"::equals));
+        int[] all = directory.matchingIds(value -> true);
+        Arrays.sort(all);
+        assertArrayEquals(new int[] {0, 1}, all);
+        directory.remove(0);
+        assertEquals(3L, directory.revision());
+        directory.remove(0);
+        assertEquals(3L, directory.revision());
+        directory.add("match");
+        assertEquals(4L, directory.revision());
+        assertArrayEquals(new int[] {2}, directory.matchingIds("match"::equals));
+        directory.clear();
+        assertEquals(5L, directory.revision());
+        directory.clear();
+        assertEquals(5L, directory.revision());
     }
 
     @Test
