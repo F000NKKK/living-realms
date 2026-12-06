@@ -25,7 +25,7 @@ public final class GenerationalSlots {
     private int liveCount;
     private int retiredCount;
 
-    private GenerationalSlots(ArenaColumns columns, int generationLimit) {
+    GenerationalSlots(ArenaColumns columns, int generationLimit) {
         generations = columns.ints(0);
         nextFree = columns.ints(1);
         states = columns.bytes(2);
