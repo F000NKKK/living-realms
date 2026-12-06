@@ -4,7 +4,7 @@ import net.fabricmc.api.ClientModInitializer;
 
 public final class LivingRealmsClient implements ClientModInitializer {
     @Override
-    public void onInitialize() {
+    public void onInitializeClient() {
         // Client rendering and tools are registered here as they are implemented.
     }
 }
