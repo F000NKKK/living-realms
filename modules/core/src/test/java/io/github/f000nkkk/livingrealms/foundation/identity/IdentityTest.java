@@ -58,6 +58,13 @@ final class IdentityTest {
     }
 
     @Test
+    void validationMatchesCanonicalSyntax() {
+        assertTrue(NamespacedId.isValid("livingrealms:spatial/road"));
+        org.junit.jupiter.api.Assertions.assertFalse(NamespacedId.isValid(null));
+        org.junit.jupiter.api.Assertions.assertFalse(NamespacedId.isValid("invalid"));
+    }
+
+    @Test
     void ordersIdsByNamespaceThenPath() {
         var a = new NamespacedId("a", "z");
         var b = new NamespacedId("b", "a");

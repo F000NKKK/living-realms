@@ -1,0 +1,35 @@
+plugins {
+    id 'java-library'
+    id 'jacoco'
+}
+
+dependencies {
+    implementation project(':modules:core')
+    implementation 'org.slf4j:slf4j-api:2.0.17'
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'ch.qos.logback:logback-classic:1.5.18'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+jacoco { toolVersion = '0.8.14' }
+tasks.named('jacocoTestReport') {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn test
+    violationRules {
+        rule {
+            element = 'CLASS'
+            limit { counter = 'LINE'; minimum = 1.0 }
+            limit { counter = 'BRANCH'; minimum = 1.0 }
+        }
+    }
+}
+tasks.named('check') {
+    dependsOn jacocoTestReport, jacocoTestCoverageVerification
+}

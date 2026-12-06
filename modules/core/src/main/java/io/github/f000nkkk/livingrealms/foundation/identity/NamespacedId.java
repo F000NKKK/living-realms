@@ -33,6 +33,10 @@ public record NamespacedId(String namespace, String path) implements Comparable<
         }
     }
 
+    public static boolean isValid(String value) {
+        return value != null && FULL.matcher(value).matches();
+    }
+
     public static Result<NamespacedId, InvalidNamespacedId> parse(String value) {
         if (value == null) {
             return err(new InvalidNamespacedId(fromNullable(value)));

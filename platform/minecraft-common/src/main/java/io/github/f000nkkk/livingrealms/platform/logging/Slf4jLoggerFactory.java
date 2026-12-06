@@ -1,0 +1,16 @@
+package io.github.f000nkkk.livingrealms.platform.logging;
+
+import java.util.Objects;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
+import io.github.f000nkkk.livingrealms.foundation.logging.LoggerFactory;
+
+public final class Slf4jLoggerFactory implements LoggerFactory {
+
+    @Override
+    public Logger get(NamespacedId category) {
+        Objects.requireNonNull(category, "category");
+        return new Slf4jLogger(org.slf4j.LoggerFactory.getLogger(category.toString()));
+    }
+}
