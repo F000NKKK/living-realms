@@ -102,7 +102,7 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
                 .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> create(context.getSource(),
-                                StringArgumentType.getString(context, TYPE_ARGUMENT)))), this));
+                                StringArgumentType.getString(context, TYPE_ARGUMENT))))), this));
     }
 
     boolean isAvailable() {
