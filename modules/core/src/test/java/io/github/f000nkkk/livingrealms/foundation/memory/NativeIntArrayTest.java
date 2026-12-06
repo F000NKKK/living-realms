@@ -15,6 +15,19 @@ final class NativeIntArrayTest {
     private static final int TIMEOUT_SECONDS = 5;
 
     @Test
+    void allocationFailureClosesArenaAndPreservesDefect() {
+        var captured = new java.util.concurrent.atomic.AtomicReference<java.lang.foreign.Arena>();
+        var failure = new IllegalStateException();
+        var actual = assertThrows(IllegalStateException.class, () -> new NativeIntArray(LENGTH, (arena, count) -> {
+            captured.set(arena);
+            throw failure;
+        }));
+        org.junit.jupiter.api.Assertions.assertSame(failure, actual);
+        org.junit.jupiter.api.Assertions.assertFalse(captured.get().scope().isAlive());
+        assertThrows(NullPointerException.class, () -> new NativeIntArray(LENGTH, null));
+    }
+
+    @Test
     void nativeColumnStoresPrimitivesAndStartsZeroed() {
         try (var column = new NativeIntArray(LENGTH)) {
             assertEquals(LENGTH, column.length());

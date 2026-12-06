@@ -3,6 +3,9 @@ package io.github.f000nkkk.livingrealms.foundation.memory;
 import java.lang.foreign.Arena;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
+import java.util.function.BiFunction;
+
+import static java.util.Objects.requireNonNull;
 
 /** Fixed-size native primitive column with confined, explicitly owned lifetime. */
 public final class NativeIntArray implements AutoCloseable {
@@ -12,13 +15,18 @@ public final class NativeIntArray implements AutoCloseable {
     private final int length;
 
     public NativeIntArray(int length) {
+        this(length, (owner, count) -> owner.allocate(ValueLayout.JAVA_INT, count));
+    }
+
+    NativeIntArray(int length, BiFunction<Arena, Integer, MemorySegment> allocation) {
+        requireNonNull(allocation);
         if (length <= 0) {
             throw new IllegalArgumentException("Native array length must be positive");
         }
         this.length = length;
         arena = Arena.ofConfined();
         try {
-            segment = arena.allocate(ValueLayout.JAVA_INT, length);
+            segment = requireNonNull(allocation.apply(arena, length));
         } catch (RuntimeException | Error failure) {
             arena.close();
             throw failure;

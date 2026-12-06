@@ -22,7 +22,8 @@ def foundationTypes = [
     '**/foundation/registry/**',
     '**/foundation/messaging/command/**',
     '**/foundation/messaging/query/**',
-    '**/foundation/persistence/repository/**'
+    '**/foundation/persistence/repository/**',
+    '**/foundation/memory/**'
 ]
 tasks.named('jacocoTestReport') {
     dependsOn test
@@ -61,8 +62,9 @@ pitest {
                      'io.github.f000nkkk.livingrealms.foundation.registry.*',
                      'io.github.f000nkkk.livingrealms.foundation.messaging.command.*',
                      'io.github.f000nkkk.livingrealms.foundation.messaging.query.*',
-                     'io.github.f000nkkk.livingrealms.foundation.persistence.repository.*']
-    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest', '*RegistryTest', '*CommandTest', '*QueryTest', '*RepositoryTest', '*NativeIntArrayTest']
+                     'io.github.f000nkkk.livingrealms.foundation.persistence.repository.*',
+                     'io.github.f000nkkk.livingrealms.foundation.memory.*']
+    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest', '*RegistryTest', '*CommandTest', '*QueryTest', '*RepositoryTest', '*NativeIntArrayTest', '*MemoryBudgetTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false
