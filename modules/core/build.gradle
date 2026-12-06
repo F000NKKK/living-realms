@@ -1,8 +1,79 @@
 plugins {
     id 'java-library'
+    id 'jacoco'
+    id 'info.solidsoft.pitest' version '1.19.0'
 }
 dependencies {
     testImplementation platform('org.junit:junit-bom:5.13.4')
     testImplementation 'org.junit.jupiter:junit-jupiter'
+    testImplementation 'net.jqwik:jqwik:1.9.3'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+jacoco { toolVersion = '0.8.14' }
+def foundationTypes = [
+    '**/foundation/types/**',
+    '**/foundation/prelude/**'
+]
+tasks.named('jacocoTestReport') {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn test
+    classDirectories.setFrom(sourceSets.main.output.classesDirs.asFileTree.matching {
+        include foundationTypes
+    })
+    violationRules {
+        rule {
+            element = 'CLASS'
+            limit { counter = 'LINE'; minimum = 1.0 }
+            limit { counter = 'BRANCH'; minimum = 1.0 }
+        }
+    }
+}
+tasks.named('check') {
+    dependsOn jacocoTestReport, jacocoTestCoverageVerification
+}
+pitest {
+    pitestVersion = '1.20.3'
+    junit5PluginVersion = '1.2.3'
+    targetClasses = ['io.github.f000nkkk.livingrealms.foundation.types.*',
+                     'io.github.f000nkkk.livingrealms.foundation.prelude.*']
+    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest']
+    threads = 2
+    outputFormats = ['HTML', 'XML']
+    timestampedReports = false
+    mutationThreshold = 95
+    failWhenNoMutations = true
+}
+
+sourceSets {
+    jmh {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+dependencies {
+    jmhImplementation 'org.openjdk.jmh:jmh-core:1.37'
+    jmhAnnotationProcessor 'org.openjdk.jmh:jmh-generator-annprocess:1.37'
+}
+tasks.register('jmh', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '-f', '2', '-wi', '5', '-i', '5', '-prof', 'gc', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/results.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+}
+tasks.register('jmhSmoke', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '-f', '1', '-wi', '1', '-w', '100ms', '-i', '1', '-r', '100ms',
+         '-prof', 'gc', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/smoke.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }

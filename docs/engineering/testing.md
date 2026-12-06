@@ -22,3 +22,17 @@ Document behavior and contracts, implement a coherent vertical slice, add tests,
 ## Releases
 
 Maintain one mod version and a game/loader compatibility matrix. Pin toolchains and dependencies, use reproducible build inputs where possible, record changelogs, publish separate loader artifacts. License remains the owner's decision. No public distribution promise until licensing and runtime verification are resolved.
+
+## Mandatory per-stage quality policy
+
+No completed implementation stage without explicit test evidence. Every public contract gets success, failure, boundary, null (where relevant), branch, lazy evaluation and invariant tests. Use property-based tests for algebraic and numerical laws, mutation testing for assertion strength, concurrency stress tests for shared data and scheduling, and JMH for performance-sensitive code. If a method is not concurrent or performance-sensitive, explain why a dedicated stress/benchmark case is not applicable.
+
+Foundation Types gates: 100% measured line and branch coverage per class, 95% initial mutation threshold with review of all surviving mutants (target 100% non-equivalent mutants). jqwik uses reproducible seeds and shrinking. Parallel-reader tests are not exhaustive memory-model proofs. Add JCStress for shared mutable or lock-free algorithms when introduced. JMH smoke checks execution only, not a latency regression threshold; full runs report allocation and timings on controlled hardware. Coverage never substitutes for meaningful assertions.
+
+Run:
+- ./gradlew -Pplatforms=none :modules:core:check
+- ./gradlew -Pplatforms=none :modules:core:pitest
+- ./gradlew -Pplatforms=none :modules:core:jmhSmoke
+- ./gradlew -Pplatforms=none :modules:core:jmh
+
+CI publishes reports even on failures. A stage is verified only after the actual gates pass; do not describe configured tools as successful runs. Review equivalent mutations, generated-code filters and coverage exclusions explicitly; never lower a gate merely to make CI green.

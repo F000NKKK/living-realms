@@ -15,6 +15,17 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build --no-daemon
+      - run: ./gradlew -Pplatforms=none :modules:core:pitest --no-daemon
+      - run: ./gradlew -Pplatforms=none :modules:core:jmhSmoke --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: core-quality-reports
+          path: |
+            modules/core/build/reports/
+            modules/core/build/test-results/
+            modules/core/build/jmh/
+          if-no-files-found: warn
   platforms:
     runs-on: ubuntu-latest
     strategy:

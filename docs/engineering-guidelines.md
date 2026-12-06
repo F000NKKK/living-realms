@@ -32,3 +32,7 @@ See [ADR 0003](adr/0003-performance-first.md).
 ## Foundation contracts
 
 Expected failures use typed Result and structured error records; normal absence uses Option. Use Java-style static Prelude factories. Prefer explicit injected handlers, domain-owned repositories, consistent revisioned snapshots, post-commit events and a logging port. See [Foundation](specifications/foundation.md). No generic CRUD framework or speculative abstraction without a consumer.
+
+## Stage quality gates
+
+Every stage requires comprehensive contract, boundary, branch and failure tests, measurable coverage, property and mutation checks where applicable, concurrency verification for shared state, and reproducible performance benchmarks for hot paths. See [testing](engineering/testing.md). No next implementation stage is considered complete until its required gates pass or limitations are explicitly reviewed.
