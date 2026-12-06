@@ -12,7 +12,9 @@ dependencies {
 jacoco { toolVersion = '0.8.14' }
 def foundationTypes = [
     '**/foundation/types/**',
-    '**/foundation/prelude/**'
+    '**/foundation/prelude/**',
+    '**/foundation/errors/**',
+    '**/foundation/validation/**'
 ]
 tasks.named('jacocoTestReport') {
     dependsOn test
@@ -41,8 +43,10 @@ pitest {
     pitestVersion = '1.20.3'
     junit5PluginVersion = '1.2.3'
     targetClasses = ['io.github.f000nkkk.livingrealms.foundation.types.*',
-                     'io.github.f000nkkk.livingrealms.foundation.prelude.*']
-    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest']
+                     'io.github.f000nkkk.livingrealms.foundation.prelude.*',
+                     'io.github.f000nkkk.livingrealms.foundation.errors.*',
+                     'io.github.f000nkkk.livingrealms.foundation.validation.*']
+    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false
