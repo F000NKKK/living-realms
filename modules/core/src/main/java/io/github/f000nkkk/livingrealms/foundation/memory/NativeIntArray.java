@@ -8,7 +8,7 @@ import java.util.function.BiFunction;
 import static java.util.Objects.requireNonNull;
 
 /** Fixed-size native primitive column with confined, explicitly owned lifetime. */
-public final class NativeIntArray implements AutoCloseable {
+public final class NativeIntArray implements AutoCloseable, IntColumn {
 
     private final Arena arena;
     private final MemorySegment segment;
