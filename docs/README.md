@@ -9,6 +9,7 @@ This index is the source of truth for navigating the project. Documentation is w
 | [Product vision](vision.md) | Player experience, goals and non-goals |
 | [Architecture](architecture.md) | System boundaries and dependencies |
 | [Foundation](specifications/foundation.md) | Shared contracts, runtime, messaging, repositories and diagnostics |
+| [Foundation identity](specifications/foundation-identity.md) | Namespaced IDs, revisions and handles |
 | [Foundation types](specifications/foundation-types.md) | Result, Option, Prelude and structured errors |
 | [Spatial and tools](specifications/spatial.md) | Zone semantics, editing and learning contract |
 | [Intelligence and construction](specifications/intelligence.md) | Architecture, roads, engineering, execution |
