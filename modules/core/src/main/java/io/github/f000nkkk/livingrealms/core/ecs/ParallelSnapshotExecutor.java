@@ -1,7 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
 import java.util.concurrent.Future;
-import java.util.concurrent.FutureTask;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.IntSnapshotPublisher;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -27,10 +26,15 @@ public final class ParallelSnapshotExecutor {
      * the publisher or the worker pool.
      */
     public Future<Option<ParallelIntResult>> submit(ParallelIntTask task) {
+        return submitTracked(task).future();
+    }
+
+    /** Tracks actual exit separately from Future cancellation/completion. */
+    public ParallelSnapshotJob submitTracked(ParallelIntTask task) {
         requireNonNull(task);
-        var future = new FutureTask<Option<ParallelIntResult>>(
+        var job = new ParallelSnapshotJob(task.key(), task.expectedRevision(),
                 () -> publisher.tryBorrow().andThen(task::evaluate));
-        workers.execute(future);
-        return future;
+        workers.execute(job::run);
+        return job;
     }
 }
