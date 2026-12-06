@@ -10,6 +10,10 @@ Repository bootstrap, independent core and three Minecraft 26.3 loader adapters,
 
 Living Realms Memory System is a first-class Foundation milestone, not an optional optimization. Complete M0–M6 in the [Memory System specification](specifications/foundation-memory.md) before production ECS storage; integrate M7–M9 alongside ECS, job runtime and simulation. The ordered track is budgets/reservations → ownership scopes → allocators and scratch → primitive columns/bitsets → generational slots → shared leases → ECS storage → runtime/simulation integration → diagnostics and measured optimization. Foundation messaging, repositories, transactions and events can progress independently where they do not depend on native memory. Every ECS and simulation-owned resource must use the memory ownership contract; no direct unmanaged storage. Release readiness requires lifecycle, cancellation, leak, concurrency and scale verification.
 
+## Foundation acceptance
+
+See [M0–M9 acceptance](specifications/foundation-acceptance.md) for implemented contracts, CI gates, reproducible diagnostics and outstanding platform/runtime measurements. Implementation completion is not release readiness. The next development track after technical acceptance is the first playable vertical slice below.
+
 ## First playable vertical slice
 
 1. Spatial: registry, dimension-scoped cuboids, layered semantics, revisions, indexing, permissions and persistence.

@@ -16,6 +16,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build :platform:minecraft-common:check --no-daemon
       - run: ./gradlew -Pplatforms=none :modules:core:vectorCoverage :modules:core:vectorJar :modules:core:jmhVectorSmoke --no-daemon
+      - name: Validate benchmark report and artifact tools
+        run: python3 -m unittest discover -s tools -p 'test_foundation_acceptance.py'
+      - name: Summarize SIMD benchmark smoke metrics
+        run: python3 tools/analyze_vector_jmh.py modules/core/build/jmh/vector-smoke.json modules/core/build/jmh/vector-smoke.md --require-complete
+      - name: Verify ordinary core and optional vector artifact isolation
+        run: python3 tools/verify_foundation_artifacts.py modules/core/build/libs --require-vector
       - run: ./gradlew -Pplatforms=none :modules:core:pitest :platform:minecraft-common:pitest --no-daemon
       - name: Report uncovered JaCoCo lines and branches
         if: always()
@@ -62,6 +68,7 @@ jobs:
             modules/core/build/reports/
             platform/minecraft-common/build/reports/
             modules/core/build/test-results/
+            modules/core/build/libs/*-vector.jar
             modules/core/build/jmh/
             platform/minecraft-common/build/jmh/
             platform/minecraft-common/build/test-results/
@@ -80,6 +87,8 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=${{ matrix.loader }} :platform:${{ matrix.loader }}:build --no-daemon
+      - name: Verify scalar loader artifact isolation
+        run: python3 tools/verify_foundation_artifacts.py platform/${{ matrix.loader }}/build/libs
       - uses: actions/upload-artifact@v4
         with:
           name: living-realms-${{ matrix.loader }}-mc26.3
