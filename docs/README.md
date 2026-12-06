@@ -9,6 +9,7 @@ This index is the source of truth for navigating the project. Documentation is w
 | [Product vision](vision.md) | Player experience, goals and non-goals |
 | [Architecture](architecture.md) | System boundaries and dependencies |
 | [Foundation](specifications/foundation.md) | Shared contracts, runtime, messaging, repositories and diagnostics |
+| [Foundation memory](specifications/foundation-memory.md) | Native memory, ownership and allocation |
 | [Foundation repository](specifications/foundation-repository.md) | Reference storage and revision checks |
 | [Foundation messaging](specifications/foundation-messaging.md) | Commands and future queries |
 | [Foundation registry](specifications/foundation-registry.md) | Versioned immutable registry snapshots |

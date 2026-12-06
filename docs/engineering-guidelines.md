@@ -42,3 +42,7 @@ Every stage requires comprehensive contract, boundary, branch and failure tests,
 No magic strings or numbers for domain semantics, configuration, limits or protocol identifiers. Feature-owned typed catalogs derive keys from common roots; tests share constants except independent compatibility fixtures. Follow the mandatory Java Style Guide policy.
 
 Use static requireNonNull(value) guards without redundant parameter-name string literals. See Java Style Guide.
+
+## Memory ownership and allocation
+
+Prefer primitive columns, reusable buffers and allocation-free steady-state kernels. Native memory uses scoped FFM arenas and explicit ownership, bounded budgets and deterministic release; ordinary Java objects remain GC-managed. No Unsafe or per-entity native allocation. Benchmark heap and off-heap alternatives before selection. See [Foundation memory](specifications/foundation-memory.md).

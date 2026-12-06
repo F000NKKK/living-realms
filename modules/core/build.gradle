@@ -62,7 +62,7 @@ pitest {
                      'io.github.f000nkkk.livingrealms.foundation.messaging.command.*',
                      'io.github.f000nkkk.livingrealms.foundation.messaging.query.*',
                      'io.github.f000nkkk.livingrealms.foundation.persistence.repository.*']
-    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest', '*RegistryTest', '*CommandTest', '*QueryTest', '*RepositoryTest']
+    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest', '*RegistryTest', '*CommandTest', '*QueryTest', '*RepositoryTest', '*NativeIntArrayTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false
