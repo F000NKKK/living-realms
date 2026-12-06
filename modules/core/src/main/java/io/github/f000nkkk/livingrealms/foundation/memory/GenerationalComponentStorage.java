@@ -119,6 +119,36 @@ public final class GenerationalComponentStorage {
         return slots.release(handle);
     }
 
+    /** Adds a constant to every live row in one float field; no handle lookup per row. */
+    public void addFloat(int field, float delta) {
+        int count = size();
+        var column = columns.floats(fieldIndex(field, ArenaColumnType.FLOAT));
+        for (int row = 0; row < count; row++) {
+            column.set(row, column.get(row) + delta);
+        }
+    }
+
+    /** Updates target from source over the current dense prefix; aliasing is supported. */
+    public void addScaledFloat(int targetField, int sourceField, float scale) {
+        int count = size();
+        var target = columns.floats(fieldIndex(targetField, ArenaColumnType.FLOAT));
+        var source = columns.floats(fieldIndex(sourceField, ArenaColumnType.FLOAT));
+        for (int row = 0; row < count; row++) {
+            target.set(row, target.get(row) + source.get(row) * scale);
+        }
+    }
+
+    /** Sums the live prefix in dense order using double accumulation. */
+    public double sumFloat(int field) {
+        int count = size();
+        var column = columns.floats(fieldIndex(field, ArenaColumnType.FLOAT));
+        double sum = 0;
+        for (int row = 0; row < count; row++) {
+            sum += column.get(row);
+        }
+        return sum;
+    }
+
     private int fieldIndex(int field, ArenaColumnType expected) {
         if (types.get(checkIndex(field, fieldCount())) != expected) {
             throw new IllegalArgumentException("Component field type mismatch");

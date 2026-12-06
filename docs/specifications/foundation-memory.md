@@ -118,3 +118,7 @@ Slab commits verified in runs 47637663754 and 47637872911. GenerationalComponent
 ## M5.4 quality-gate repair
 
 Run 47638651729 failed the per-class branch gate (0.9) in GenerationalComponentStorage. The two exhaustive enum switch statements are suspected to expose unreachable default edges in compiled bytecode. Replaced row clear/move dispatch with package-local ArenaRowColumn operations implemented by the six existing arena views and cached once per schema. No generated lambdas or row-level wrapper allocation. Existing typed field access and lifecycle semantics remain unchanged. CI now reports exact uncovered JaCoCo source lines and branch counts even on failed builds. The 100% line/branch and 95% mutation gates remain unchanged. Verification pending; dense iteration intentionally deferred until quality gate is green.
+
+## M5.4.2 dense scalar kernels (first increment)
+
+GenerationalComponentStorage adds closed-form float add, scaled add, and double-accumulated sum over the live dense prefix. Field selection and validation occur before the loop; no handle lookup, callback, writable view escape or structural mutation during execution. Aliased source/target is supported. All operations are owner-confined, including empty storage. Scalar Java floating-point semantics apply; no SIMD claim. Added unit tests for swap removal, zeroed reuse, aliasing, invalid schema and ownership, and a 100k live-row JMH workload. General typed kernels, partition scheduling, shared leases and measured performance remain outstanding. CI pending.
