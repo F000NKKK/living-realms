@@ -41,9 +41,34 @@ public record ZoneOverlay(List<Outline> outlines) {
         if (selection instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
             result.add(new Outline(bounds, SELECTION_COLOR));
         }
-        access.intersecting(interest).stream().filter(visible).limit(MAX_ZONES)
-                .forEach(zone -> result.add(new Outline(zone.definition().bounds(),
-                        COLORS.getOrDefault(zone.definition().type(), DEFAULT_COLOR))));
+        var origin = OverlayDistance.center(interest);
+        var nearest = new ArrayList<RankedZone>(MAX_ZONES);
+        for (var zone : access.intersecting(interest)) {
+            if (visible.test(zone)) {
+                insertNearest(nearest, zone, OverlayDistance.toBounds(origin, zone.definition().bounds()));
+            }
+        }
+        for (var ranked : nearest) {
+            var definition = ranked.zone().definition();
+            result.add(new Outline(definition.bounds(), COLORS.getOrDefault(definition.type(), DEFAULT_COLOR)));
+        }
         return new ZoneOverlay(result);
+    }
+
+    private record RankedZone(SpatialZone zone, long distance) {}
+
+    /** Keep at most MAX_ZONES entries; equal distances retain registry UUID order. */
+    private static void insertNearest(List<RankedZone> nearest, SpatialZone zone, long distance) {
+        int position = 0;
+        while (position < nearest.size() && nearest.get(position).distance() <= distance) {
+            position++;
+        }
+        if (position == MAX_ZONES) {
+            return;
+        }
+        if (nearest.size() == MAX_ZONES) {
+            nearest.removeLast();
+        }
+        nearest.add(position, new RankedZone(zone, distance));
     }
 }

@@ -91,6 +91,44 @@ final class ZoneOverlayTest {
     }
 
     @Test
+    void overlayKeepsNearestBoundsWithStableTiesAndSelectionOutsideBudget() {
+        var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS),
+                Map.of(ROAD, new ZoneType(ROAD, false)), 12, 1000);
+        var access = new PlayerZoneAccess(registry, OWNER, WORLD);
+        var distant = box(8, 0, 0, 8, 0, 0);
+        var middle = box(-4, 0, 0, -4, 0, 0);
+        var tieFirst = box(0, 2, 0, 0, 2, 0);
+        var tieSecond = box(0, 0, -2, 0, 0, -2);
+        var nearer = box(1, 0, 0, 1, 0, 0);
+        var containsOrigin = box(-2, -2, -2, 4, 4, 4);
+        var laterFar = box(-8, 0, 0, -8, 0, 0);
+        var candidates = List.of(distant, middle, tieFirst, tieSecond, nearer, containsOrigin, laterFar);
+        for (int i = 0; i < candidates.size(); i++) {
+            assertTrue(access.create(new UUID(0, i), ROAD, candidates.get(i)).isOk());
+        }
+        var actual = ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST).outlines();
+        assertEquals(List.of(SELECTED, containsOrigin, nearer, tieFirst, tieSecond),
+                actual.stream().map(ZoneOverlay.Outline::bounds).toList());
+    }
+
+    @Test
+    void distanceUsesAllAxesAndWidenedArithmetic() {
+        var origin = new BlockPoint(0, 0, 0);
+        assertEquals(0, OverlayDistance.toBounds(origin, SELECTED));
+        assertEquals(7, OverlayDistance.toBounds(origin, box(7, -1, -2, 8, 1, 2)));
+        assertEquals(9, OverlayDistance.toBounds(origin, box(-1, -10, -2, 1, -9, 2)));
+        assertEquals(6, OverlayDistance.toBounds(origin, box(-1, -2, 6, 1, 2, 7)));
+        assertEquals(4_294_967_295L, OverlayDistance.toBounds(
+                new BlockPoint(Integer.MIN_VALUE, 0, 0),
+                box(Integer.MAX_VALUE, 0, 0, Integer.MAX_VALUE, 0, 0)));
+        assertEquals(4_294_967_295L, OverlayDistance.toBounds(
+                new BlockPoint(Integer.MAX_VALUE, 0, 0),
+                box(Integer.MIN_VALUE, 0, 0, Integer.MIN_VALUE, 0, 0)));
+        assertEquals(new BlockPoint(-1, -3, 5), OverlayDistance.center(
+                box(Integer.MIN_VALUE, -5, 2, Integer.MAX_VALUE, 0, 8)));
+    }
+
+    @Test
     void wireframeSamplesExactlyTwelveEdgesAndEightCornersWithoutOverflow() {
         for (var bounds : List.of(SELECTED, box(0, 0, 0, 0, 0, 0),
                 box(Integer.MIN_VALUE, -2, -3, Integer.MAX_VALUE, 2, 3))) {
