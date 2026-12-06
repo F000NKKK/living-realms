@@ -12,11 +12,18 @@ public final class ClientZoneOverlay {
     public static final int TTL_TICKS = 40;
     private static final ZoneOverlay EMPTY = new ZoneOverlay(List.of());
 
+    private static final ZoneRenderGeometry EMPTY_GEOMETRY = ZoneRenderGeometry.from(EMPTY);
+
     private ZoneOverlayFrame frame;
+    private ZoneRenderGeometry geometry = EMPTY_GEOMETRY;
     private int remaining;
 
     public void accept(ZoneOverlayFrame next) {
-        frame = requireNonNull(next);
+        requireNonNull(next);
+        if (!next.equals(frame)) {
+            geometry = ZoneRenderGeometry.from(next.overlay());
+        }
+        frame = next;
         remaining = TTL_TICKS;
     }
 
@@ -33,8 +40,13 @@ public final class ClientZoneOverlay {
         return frame == null ? EMPTY : frame.overlay();
     }
 
+    public ZoneRenderGeometry geometry() {
+        return geometry;
+    }
+
     public void clear() {
         frame = null;
+        geometry = EMPTY_GEOMETRY;
         remaining = 0;
     }
 }

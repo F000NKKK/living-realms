@@ -40,7 +40,7 @@ pitest {
     junit5PluginVersion = '1.2.3'
     targetClasses = ['io.github.f000nkkk.livingrealms.platform.logging.*', 'io.github.f000nkkk.livingrealms.platform.runtime.*',
                      'io.github.f000nkkk.livingrealms.platform.spatial.*']
-    targetTests = ['*Slf4jLoggerTest', '*ServerSimulationLifecycleTest', '*PlayerZoneAccessTest', '*WorldZoneSessionTest', '*ZoneOverlayTest', '*ZoneOverlayProtocolTest']
+    targetTests = ['*Slf4jLoggerTest', '*ServerSimulationLifecycleTest', '*PlayerZoneAccessTest', '*WorldZoneSessionTest', '*ZoneOverlayTest', '*ZoneOverlayProtocolTest', '*ZoneRenderGeometryTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false

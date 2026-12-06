@@ -54,7 +54,9 @@ final class RealmOverlayRenderer {
         var interest = new Cuboid(new BlockPoint(pos.getX() - RADIUS, pos.getY() - RADIUS, pos.getZ() - RADIUS),
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest);
-        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay));
+        if (transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay))) {
+            return;
+        }
         ServerLevel level = player.level();
         for (var outline : overlay.outlines()) {
             var dust = new DustParticleOptions(outline.rgb(), PARTICLE_SCALE);

@@ -49,7 +49,7 @@ public final class MinecraftRealmZones {
     private RealmOverlayRenderer overlay;
 
     public MinecraftRealmZones() {
-        this((player, frame) -> {});
+        this((player, frame) -> false);
     }
 
     public MinecraftRealmZones(RealmOverlayTransport transport) {

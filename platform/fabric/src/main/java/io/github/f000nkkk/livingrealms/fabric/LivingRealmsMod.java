@@ -27,7 +27,9 @@ public final class LivingRealmsMod implements ModInitializer {
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (ServerPlayNetworking.canSend(player, RealmOverlayPayload.TYPE)) {
                 ServerPlayNetworking.send(player, new RealmOverlayPayload(frame));
+                return true;
             }
+            return false;
         });
         Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));

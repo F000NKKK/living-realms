@@ -27,6 +27,7 @@ public final class LivingRealmsClient implements ClientModInitializer {
             dimension.match(id -> {
                 overlay.tick(id, client.player.getMainHandItem().getItem() instanceof RealmWandItem
                         || client.player.getOffhandItem().getItem() instanceof RealmWandItem);
+                RealmClientRenderer.submit(client, overlay.geometry());
                 return true;
             }, error -> {
                 overlay.clear();
