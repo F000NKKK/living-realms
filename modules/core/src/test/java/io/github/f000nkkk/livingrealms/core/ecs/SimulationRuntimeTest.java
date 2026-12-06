@@ -323,6 +323,96 @@ final class SimulationRuntimeTest {
         }
     }
 
+    @Test
+    void workerRejectionDoesNotRetainProposalAndApplyFailureStopsRuntime() throws Exception {
+        try (var f = new Fixture(MemoryBackend.HEAP)) {
+            var runtime = new SimulationRuntime(f.registry);
+            var a = f.open("a");
+            var b = f.open("b");
+            var pool = new SystemWorkerPool(1, COMMAND_CAPACITY);
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var started = new java.util.concurrent.CountDownLatch(1);
+            var source = f.scope.allocateIntArray(1)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var failure = new AssertionError("Injected apply failure");
+            long first = a.store().tryCreateLocal(f.empty, 2)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            long second = b.store().tryCreateLocal(f.empty, 2)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            try {
+                for (var part : List.of(a, b)) {
+                    f.bind(runtime, part, (tick, store) -> {});
+                    var background = f.registry.openBackground(part.ref(), f.memory, f.backend, 1, pool, 1);
+                    publish(background, Revision.INITIAL, source);
+                }
+                var target = a.store().referenceLocal(first).unwrapOrElse(() -> { throw new AssertionError(); });
+                var other = b.store().referenceLocal(second).unwrapOrElse(() -> { throw new AssertionError(); });
+                var task = new ParallelIntTask(new ParallelTaskKey(0, SYSTEM, 0), Revision.INITIAL,
+                        (length, read) -> read.applyAsInt(0));
+                var broken = new SimulationJobOffer(a.ref(), task, target, result -> { throw failure; });
+                var suffix = new SimulationJobOffer(b.ref(), task, other, result -> {
+                    throw new AssertionError("Suffix applied");
+                });
+                pool.execute(() -> {
+                    started.countDown();
+                    try {
+                        assertTrue(release.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(interrupted);
+                    }
+                });
+                assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                for (int i = 0; i < COMMAND_CAPACITY; i++) {
+                    pool.execute(() -> {});
+                }
+                var rejected = runtime.schedule(List.of(broken), 1).getFirst().outcome();
+                assertEquals(io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                        ParallelJobRejection.WORKER_REJECTED), rejected);
+                assertFalse(runtime.hasPending(a.ref()));
+                assertEquals(0, f.registry.backgroundActiveCount());
+                release.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+                var marker = new FutureTask<>(() -> 0);
+                while (true) {
+                    try {
+                        pool.execute(marker);
+                        break;
+                    } catch (java.util.concurrent.RejectedExecutionException busy) {
+                        assertTrue(System.nanoTime() - deadline < 0);
+                        Thread.yield();
+                    }
+                }
+                marker.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                // Admission cursor advanced on worker rejection. Submit A alone
+                // first to make callback disposition order independent of it.
+                var accepted = runtime.schedule(List.of(broken), 1).getFirst().outcome()
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var next = runtime.schedule(List.of(suffix), 1).getFirst().outcome()
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                for (var job : List.of(accepted, next)) {
+                    job.future().get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+                    while (!job.isQuiescent() && System.nanoTime() - deadline < 0) {
+                        java.util.concurrent.locks.LockSupport.parkNanos(1);
+                    }
+                    assertTrue(job.isQuiescent());
+                }
+                assertSame(failure, assertThrows(AssertionError.class, () -> runtime.tick(0, 2)));
+                assertTrue(runtime.isFailed());
+                assertFalse(runtime.hasPending(a.ref()));
+                assertFalse(runtime.hasPending(b.ref()));
+                assertThrows(IllegalStateException.class, () -> runtime.schedule(List.of(broken), 1));
+            } finally {
+                release.countDown();
+                pool.shutdown();
+                assertTrue(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                assertTrue(a.store().destroyLocal(first));
+                assertTrue(b.store().destroyLocal(second));
+            }
+        }
+    }
+
     private static void publish(PartitionBackground background, Revision revision,
             io.github.f000nkkk.livingrealms.foundation.memory.IntColumn source) {
         assertEquals(io.github.f000nkkk.livingrealms.foundation.memory.SnapshotPublishStatus.PUBLISHED,
