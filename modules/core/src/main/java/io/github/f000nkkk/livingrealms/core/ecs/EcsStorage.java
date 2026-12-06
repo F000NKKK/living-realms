@@ -27,6 +27,8 @@ public final class EcsStorage implements AutoCloseable {
     private final ChunkDirectory<OwnedChunk> chunks;
     private final FreeChunkIndex freeChunks = new FreeChunkIndex();
     private MemoryBudget chunkBudget;
+    private final EmptyChunkTracker emptyChunks = new EmptyChunkTracker();
+    private long maintenanceTick;
     private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
 
 
@@ -140,6 +142,9 @@ public final class EcsStorage implements AutoCloseable {
     private int registerChunk(int id, ArchetypeChunk chunk, MemoryScope owned) {
         freeChunks.register(chunk.layout().signature());
         chunks.add(new OwnedChunk(chunk, owned));
+        if (owned != null) {
+            emptyChunks.add(id, chunk.layout().signature(), maintenanceTick);
+        }
         return id;
     }
 
@@ -152,8 +157,33 @@ public final class EcsStorage implements AutoCloseable {
         }
         entry.scope().close();
         freeChunks.remove(chunkId);
+        emptyChunks.remove(chunkId);
         chunks.remove(chunkId);
         return true;
+    }
+
+    /**
+     * Owner-driven maintenance. The supplied tick must be monotonic and also
+     * defines the timestamp of subsequent occupancy transitions.
+     */
+    public int maintainEmptyChunks(long tick, ChunkReclamationPolicy policy) {
+        registry.size();
+        requireNonNull(policy);
+        if (tick < maintenanceTick) {
+            throw new IllegalArgumentException("Maintenance tick moved backwards");
+        }
+        maintenanceTick = tick;
+        int inspections = Math.min(policy.maxInspections(), emptyChunks.size());
+        int reclaimed = 0;
+        for (int i = 0; i < inspections; i++) {
+            var candidate = emptyChunks.rotateFirst();
+            if (tick - candidate.sinceTick() >= policy.idleTicks()
+                    && emptyChunks.count(candidate.signature()) > policy.reservePerArchetype()) {
+                reclaimEmptyChunk(candidate.id());
+                reclaimed++;
+            }
+        }
+        return reclaimed;
     }
 
     private ArchetypeChunk requireChunk(int id) {
@@ -197,6 +227,9 @@ public final class EcsStorage implements AutoCloseable {
         }
         int row = chunk.tryAppend(handle);
         locations.tryBind(handle, EntityLocationIndex.pack(chunkId, row));
+        if (row == 0) {
+            emptyChunks.remove(chunkId);
+        }
         if (chunk.size() == chunk.capacity()) {
             freeChunks.markFull(chunkId);
         }
@@ -227,6 +260,9 @@ public final class EcsStorage implements AutoCloseable {
         locations.tryUnbind(handle, address);
         registry.destroyLocal(handle);
         freeChunks.markAvailable(chunkId);
+        if (chunkBudget != null && chunk.size() == 0) {
+            emptyChunks.add(chunkId, chunk.layout().signature(), maintenanceTick);
+        }
         return true;
     }
 
@@ -321,6 +357,7 @@ public final class EcsStorage implements AutoCloseable {
         }
         chunks.clear();
         freeChunks.clear();
+        emptyChunks.clear();
         scope.close();
     }
 }
