@@ -1,0 +1,9 @@
+# Foundation messaging
+
+Status: command contracts and direct invocation implemented; CI verification pending. Query contracts, dispatch, cancellation/deadlines, authorization middleware, transactions and events remain planned.
+
+Command<R,E> describes an immutable request and its typed result/error. CommandHandler<C,R,E> and AsyncCommandHandler<C,R,E> are injected directly. E implements StructuredError. CommandContext carries command UUID, trusted actor UUID, diagnostic scope/correlation and optional expected revision. The application boundary establishes identity and authorization; constructing a context alone does not authenticate anyone. Commands.execute validates trusted non-null arguments and returns a non-null Result. Commands.submit schedules a synchronous handler on an explicitly selected executor; the caller owns thread affinity and must not schedule owner-thread mutations on arbitrary workers. Commands.executeAsync initiates asynchronous handlers on the explicit executor and flattens their stage. No blocking, implicit common pool, global dispatcher, retries or automatic error translation.
+
+Expected failures are returned as Err; unexpected exceptions remain exceptional. Rejection from supplyAsync may be thrown synchronously; rejection of a dependent stage completes exceptionally. Cancelling an observation does not cancel underlying work; runtime cancellation and deadline semantics remain planned. Handler authors own validation, authorization, revision checks, transaction boundaries and commit/event semantics until those mechanisms are implemented. No command deduplication guarantee.
+
+Tests exercise direct and deferred calls, typed failure, null boundaries, explicit executor, exception and rejection handling, concurrent context isolation and synchronous/asynchronous property parity. JMH measures direct invocation and completed-stage overhead, not real worker throughput. Coverage and mutation gates apply.
