@@ -1,9 +1,17 @@
 # Foundation messaging
 
-Status: command contracts and direct invocation implemented; CI verification pending. Query contracts, dispatch, cancellation/deadlines, authorization middleware, transactions and events remain planned.
+Status: command contracts verified in CI run 47630968026 (179/179 core PIT mutants killed, adapter 1/1). Query contracts and pagination added; verification pending. Dispatch, cancellation/deadlines, authorization middleware, transactions and events remain planned.
 
 Command<R,E> describes an immutable request and its typed result/error. CommandHandler<C,R,E> and AsyncCommandHandler<C,R,E> are injected directly. E implements StructuredError. CommandContext carries command UUID, trusted actor UUID, diagnostic scope/correlation and optional expected revision. The application boundary establishes identity and authorization; constructing a context alone does not authenticate anyone. Commands.execute validates trusted non-null arguments and returns a non-null Result. Commands.submit schedules a synchronous handler on an explicitly selected executor; the caller owns thread affinity and must not schedule owner-thread mutations on arbitrary workers. Commands.executeAsync initiates asynchronous handlers on the explicit executor and flattens their stage. No blocking, implicit common pool, global dispatcher, retries or automatic error translation.
 
 Expected failures are returned as Err; unexpected exceptions remain exceptional. Rejection from supplyAsync may be thrown synchronously; rejection of a dependent stage completes exceptionally. Cancelling an observation does not cancel underlying work; runtime cancellation and deadline semantics remain planned. Handler authors own validation, authorization, revision checks, transaction boundaries and commit/event semantics until those mechanisms are implemented. No command deduplication guarantee.
 
 Tests exercise direct and deferred calls, typed failure, null boundaries, explicit executor, exception and rejection handling, concurrent context isolation and synchronous/asynchronous property parity. JMH measures direct invocation and completed-stage overhead, not real worker throughput. Coverage and mutation gates apply.
+
+## Queries and pagination
+
+Query and its synchronous/asynchronous handlers mirror typed direct invocation while requiring read-only application behavior. QueryContext carries trusted actor, diagnostics, optional minimum snapshot revision and bounded PageLimit. Default limit is 64; maximum is 1024. Per-query policy may impose stricter limits. validateRevision compares revisions belonging to the same owner; it does not fetch or wait for a snapshot. Handlers must call it where read-your-writes is required.
+
+Page copies membership and rejects over-limit results or a cursor with a different revision. CursorBinding binds query type, scope, actor, server-issued filter identity and snapshot revision. PageCursor is an internal token reference; validation checks binding equality. External token authentication/resolution, expiry, authorization, snapshot retention, stable keyset ordering and concrete repository selection are future application/infrastructure work. Never accept a client-constructed binding as proof of authorization. No unbounded selection API is introduced.
+
+Quality gates extend to query classes. Unit tests cover limit boundaries, revision consistency, cursor binding, immutable pages, invocation and concurrent context isolation; property tests cover limit range and execution parity. JMH smoke measures invocation and page construction, not actual query/index throughput.
