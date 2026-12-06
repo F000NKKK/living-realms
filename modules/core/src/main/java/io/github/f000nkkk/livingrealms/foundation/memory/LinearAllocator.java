@@ -15,6 +15,10 @@ public final class LinearAllocator {
 
     public static final int MAX_ALIGNMENT = 64;
 
+    /** Primitive status codes for allocation-free admission. Nonnegative results are offsets. */
+    public static final int INVALID_REQUEST = -1;
+    public static final int CAPACITY_EXCEEDED = -2;
+
     private final Thread owner = Thread.currentThread();
     private final Arena arena;
     private final MemorySegment segment;
@@ -49,19 +53,61 @@ public final class LinearAllocator {
 
     public Result<ScratchBlock, ScratchError> allocate(int bytes, int alignment) {
         checkOpen();
-        if (bytes <= 0 || alignment <= 0 || alignment > MAX_ALIGNMENT
-                || Integer.bitCount(alignment) != 1) {
+        int offset = candidate(bytes, alignment);
+        if (offset == INVALID_REQUEST) {
             return err(new InvalidScratchRequest(bytes, alignment));
         }
-        long aligned = ((long) used + alignment - 1) & -((long) alignment);
-        long end = aligned + bytes;
-        if (end > capacity) {
+        if (offset == CAPACITY_EXCEEDED) {
             return err(new ScratchCapacityExceeded(bytes, alignment, capacity - used));
         }
         Result<ScratchBlock, ScratchError> outcome =
-                ok(new ScratchBlock(this, generation, (int) aligned, bytes));
-        used = (int) end;
+                ok(new ScratchBlock(this, generation, offset, bytes));
+        used = offset + bytes;
         return outcome;
+    }
+
+    /**
+     * Allocation-free admission. Returns an offset or a named negative status.
+     * The caller retains its region length and generation as primitive values.
+     */
+    public int tryAllocateOffset(int bytes, int alignment) {
+        checkOpen();
+        int offset = candidate(bytes, alignment);
+        if (offset >= 0) {
+            used = offset + bytes;
+        }
+        return offset;
+    }
+
+    private int candidate(int bytes, int alignment) {
+        if (bytes <= 0 || alignment <= 0 || alignment > MAX_ALIGNMENT
+                || Integer.bitCount(alignment) != 1) {
+            return INVALID_REQUEST;
+        }
+        long aligned = ((long) used + alignment - 1) & -((long) alignment);
+        if (aligned + bytes > capacity) {
+            return CAPACITY_EXCEEDED;
+        }
+        return (int) aligned;
+    }
+
+    public long generation() {
+        checkOpen();
+        return generation;
+    }
+
+    /**
+     * Raw scratch access is scoped to the current generation and allocated prefix.
+     * Individual region boundaries are a caller contract for this low-level API.
+     */
+    public byte readByte(long expectedGeneration, int offset) {
+        checkGeneration(expectedGeneration);
+        return segment.get(ValueLayout.JAVA_BYTE, java.util.Objects.checkIndex(offset, used));
+    }
+
+    public void writeByte(long expectedGeneration, int offset, byte value) {
+        checkGeneration(expectedGeneration);
+        segment.set(ValueLayout.JAVA_BYTE, java.util.Objects.checkIndex(offset, used), value);
     }
 
     /** Invalidates all previous blocks. Contents are unspecified on reuse; callers initialize them. */
@@ -79,6 +125,46 @@ public final class LinearAllocator {
     void write(long expectedGeneration, int index, byte value) {
         checkGeneration(expectedGeneration);
         segment.set(ValueLayout.JAVA_BYTE, index, value);
+    }
+
+    int readInt(int offset) {
+        checkOpen();
+        return segment.get(ValueLayout.JAVA_INT, offset);
+    }
+
+    void writeInt(int offset, int value) {
+        checkOpen();
+        segment.set(ValueLayout.JAVA_INT, offset, value);
+    }
+
+    long readLong(int offset) {
+        checkOpen();
+        return segment.get(ValueLayout.JAVA_LONG, offset);
+    }
+
+    void writeLong(int offset, long value) {
+        checkOpen();
+        segment.set(ValueLayout.JAVA_LONG, offset, value);
+    }
+
+    float readFloat(int offset) {
+        checkOpen();
+        return segment.get(ValueLayout.JAVA_FLOAT, offset);
+    }
+
+    void writeFloat(int offset, float value) {
+        checkOpen();
+        segment.set(ValueLayout.JAVA_FLOAT, offset, value);
+    }
+
+    double readDouble(int offset) {
+        checkOpen();
+        return segment.get(ValueLayout.JAVA_DOUBLE, offset);
+    }
+
+    void writeDouble(int offset, double value) {
+        checkOpen();
+        segment.set(ValueLayout.JAVA_DOUBLE, offset, value);
     }
 
     void closeOwned() {

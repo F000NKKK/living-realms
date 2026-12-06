@@ -1,0 +1,35 @@
+package io.github.f000nkkk.livingrealms.foundation.memory;
+
+/** Borrowed typed view of an arena-owned region. */
+final class ArenaFloatColumn implements FloatColumn {
+
+    private final LinearAllocator allocator;
+    private final int offset;
+    private final int length;
+
+    ArenaFloatColumn(LinearAllocator allocator, int offset, int length) {
+        this.allocator = allocator;
+        this.offset = offset;
+        this.length = length;
+    }
+
+    @Override
+    public int length() {
+        return length;
+    }
+
+    @Override
+    public long byteSize() {
+        return (long) length * Float.BYTES;
+    }
+
+    @Override
+    public float get(int index) {
+        return allocator.readFloat(offset + java.util.Objects.checkIndex(index, length) * Float.BYTES);
+    }
+
+    @Override
+    public void set(int index, float value) {
+        allocator.writeFloat(offset + java.util.Objects.checkIndex(index, length) * Float.BYTES, value);
+    }
+}

@@ -35,6 +35,19 @@ public class LinearAllocatorBenchmark {
     }
 
     @Benchmark
+    public int primitiveBatchAndReset() {
+        long generation = allocator.generation();
+        int sum = 0;
+        for (int i = 0; i < CAPACITY / BLOCK_BYTES; i++) {
+            int offset = allocator.tryAllocateOffset(BLOCK_BYTES, BLOCK_BYTES);
+            allocator.writeByte(generation, offset, (byte) i);
+            sum += allocator.readByte(generation, offset);
+        }
+        allocator.reset();
+        return sum;
+    }
+
+    @Benchmark
     public int allocateBatchAndReset() {
         int sum = 0;
         for (int i = 0; i < CAPACITY / BLOCK_BYTES; i++) {

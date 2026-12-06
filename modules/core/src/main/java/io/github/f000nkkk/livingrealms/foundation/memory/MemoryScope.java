@@ -139,6 +139,11 @@ public final class MemoryScope implements AutoCloseable {
         });
     }
 
+    /** Persistent native columns share one budgeted allocation and scope lifetime. */
+    public Result<ArenaStorage, MemoryError> allocateArena(int capacityBytes) {
+        return allocateScratch(capacityBytes).map(ArenaStorage::new);
+    }
+
     private void checkOwner() {
         if (Thread.currentThread() != owner) {
             throw new WrongThreadException();
