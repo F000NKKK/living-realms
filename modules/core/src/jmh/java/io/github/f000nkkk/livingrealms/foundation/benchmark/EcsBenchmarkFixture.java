@@ -19,7 +19,9 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 final class EcsBenchmarkFixture implements AutoCloseable {
 
     static final NamespacedId POSITION = new NamespacedId("benchmark", "position");
+    static final NamespacedId TAG = new NamespacedId("benchmark", "tag");
     static final int POSITION_ORDINAL = 0;
+    static final int TAG_ORDINAL = 1;
     static final int X_FIELD = 0;
     static final int Y_FIELD = 1;
     static final int CHUNK_CAPACITY = 256;
@@ -33,10 +35,15 @@ final class EcsBenchmarkFixture implements AutoCloseable {
     private final long expectedChecksum;
 
     EcsBenchmarkFixture(MemoryBackend backend, int entities) {
+        this(backend, entities, false);
+    }
+
+    EcsBenchmarkFixture(MemoryBackend backend, int entities, boolean structuralReserve) {
         var builder = new ComponentTypeRegistry.Builder();
         builder.register(new ComponentSchema(POSITION, 1, List.of(
                 new ComponentField(new NamespacedId("benchmark", "x"), ArenaColumnType.INT),
                 new ComponentField(new NamespacedId("benchmark", "y"), ArenaColumnType.INT))));
+        builder.register(new ComponentSchema(TAG, 1, List.of()));
         catalog = builder.build(Revision.INITIAL);
         layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(POSITION)));
         int registryBytes = Math.multiplyExact(entities, REGISTRY_BYTES_PER_ENTITY);
@@ -47,10 +54,13 @@ final class EcsBenchmarkFixture implements AutoCloseable {
             chunkBytes = Math.addExact(chunkBytes, layout.endOffset(0, remainder));
         }
         long totalBytes = Math.addExact(registryBytes, chunkBytes);
-        memory = new MemoryBudget(totalBytes);
+        long limit = structuralReserve ? Math.addExact(totalBytes,
+                Math.multiplyExact((long) (fullChunks + (remainder == 0 ? 0 : 1)),
+                        layout.endOffset(0, Math.min(entities, CHUNK_CAPACITY)))) : totalBytes;
+        memory = new MemoryBudget(limit);
         handles = new long[entities];
         expectedChecksum = (long) entities * (entities - 1);
-        store = EcsStorage.openReclaimable(memory, backend, registryBytes, entities, catalog, totalBytes)
+        store = EcsStorage.openReclaimable(memory, backend, registryBytes, entities, catalog, limit)
                 .unwrapOrElse(error -> { throw new AssertionError(error); });
         try {
             for (int index = 0; index < entities; index++) {
@@ -84,6 +94,18 @@ final class EcsBenchmarkFixture implements AutoCloseable {
 
     ArchetypeLayout layout() {
         return layout;
+    }
+
+    long[] handles() {
+        return handles;
+    }
+
+    long reservedBytes() {
+        return memory.reservedBytes();
+    }
+
+    long expectedChecksum() {
+        return expectedChecksum;
     }
 
     long readChecksum() {
