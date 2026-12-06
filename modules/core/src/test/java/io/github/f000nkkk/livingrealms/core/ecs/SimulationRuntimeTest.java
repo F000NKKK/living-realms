@@ -181,6 +181,37 @@ final class SimulationRuntimeTest {
     }
 
     @Test
+    void zeroBudgetStillReapsActuallyCompletedWork() throws Exception {
+        try (var f = new Fixture(MemoryBackend.HEAP)) {
+            var runtime = new SimulationRuntime(f.registry);
+            var a = f.open("a");
+            var pool = new SystemWorkerPool(1, COMMAND_CAPACITY);
+            try {
+                var background = f.registry.openBackground(a.ref(), f.memory, f.backend,
+                        1, pool, COMMAND_CAPACITY);
+                var task = new ParallelIntTask(new ParallelTaskKey(0, SYSTEM, 0), Revision.INITIAL,
+                        (length, read) -> { throw new AssertionError("No published input"); });
+                var job = background.jobs().trySubmit(task)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                assertTrue(job.future().get(TIMEOUT_SECONDS, TimeUnit.SECONDS).isNone());
+                var barrier = new FutureTask<>(() -> 0);
+                pool.execute(barrier);
+                barrier.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                assertTrue(job.isQuiescent());
+                assertEquals(1, f.registry.backgroundActiveCount());
+                var report = runtime.tick(0);
+                assertEquals(1, report.reapedJobs());
+                assertEquals(0, f.registry.backgroundActiveCount());
+                assertEquals(List.of(), report.completed());
+                assertEquals(0, runtime.tick(0).reapedJobs());
+            } finally {
+                pool.shutdown();
+                assertTrue(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test
     void failureStopsSuffixDiscardsSystemCommandsAndRequiresNewCoordinator() throws Exception {
         try (var f = new Fixture(MemoryBackend.NATIVE)) {
             var runtime = new SimulationRuntime(f.registry);
@@ -197,7 +228,7 @@ final class SimulationRuntimeTest {
                 throw failure;
             });
             f.bind(runtime, c, (tick, store) -> calls.add("c"));
-            var foreign = new FutureTask<>(() -> assertThrows(IllegalStateException.class, () -> runtime.tick(1)));
+            var foreign = new FutureTask<>(() -> assertThrows(WrongThreadException.class, () -> runtime.tick(1)));
             var thread = new Thread(foreign);
             thread.start();
             foreign.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
