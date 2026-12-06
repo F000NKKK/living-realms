@@ -129,11 +129,8 @@ public final class StructuralCommandBuffer {
             var result = operation == ADD
                     ? storage.addComponent(handle, component, chunkCapacity)
                     : storage.removeComponent(handle, component, chunkCapacity);
-            if (result.isErr()) {
-                rejected++;
-                continue;
-            }
-            switch (result.unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            // Both typed admission errors and a full destination are playback rejections.
+            switch (result.unwrapOr(RelocationStatus.TARGET_FULL)) {
                 case MOVED -> changed++;
                 case UNCHANGED -> unchanged++;
                 case ENTITY_NOT_FOUND -> stale++;
