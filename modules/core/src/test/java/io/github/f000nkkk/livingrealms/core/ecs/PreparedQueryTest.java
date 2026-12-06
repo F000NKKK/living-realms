@@ -119,7 +119,7 @@ final class PreparedQueryTest {
             });
             thread.start();
             thread.join();
-            assertInstanceOf(IllegalStateException.class, failure.get());
+            assertInstanceOf(WrongThreadException.class, failure.get());
         }
         assertThrows(IllegalStateException.class, plan::count);
         assertThrows(IllegalStateException.class, () -> plan.copyHandles(new long[1], 0));

@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
 import java.util.ArrayList;
+import java.util.function.Consumer;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 
@@ -33,6 +34,7 @@ public final class EcsStorage implements AutoCloseable {
     private MemoryBudget chunkBudget;
     private final EmptyChunkTracker emptyChunks = new EmptyChunkTracker();
     private long maintenanceTick;
+    private boolean traversing;
     private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
 
 
@@ -120,6 +122,38 @@ public final class EcsStorage implements AutoCloseable {
         return chunks.matchingIds(entry -> query.matches(entry.chunk().layout().signature()));
     }
 
+    private void checkStructuralMutation() {
+        scope.state();
+        if (traversing) {
+            throw new IllegalStateException("Structural mutation during query traversal");
+        }
+    }
+
+    void visitMatchingChunks(int[] ids, Consumer<QueryChunk> visitor) {
+        registry.size();
+        requireNonNull(visitor);
+        if (traversing) {
+            throw new IllegalStateException("Nested query traversal");
+        }
+        traversing = true;
+        try {
+            for (int id : ids) {
+                var chunk = requireChunk(id);
+                if (chunk.size() == 0) {
+                    continue;
+                }
+                var view = new QueryChunk(chunk);
+                try {
+                    visitor.accept(view);
+                } finally {
+                    view.invalidate();
+                }
+            }
+        } finally {
+            traversing = false;
+        }
+    }
+
     int countMatchingChunks(int[] ids) {
         int count = 0;
         for (int id : ids) {
@@ -187,6 +221,7 @@ public final class EcsStorage implements AutoCloseable {
     }
 
     Result<Integer, ScratchError> addChunk(ArchetypeLayout layout, int capacity, Runnable beforePublish) {
+        checkStructuralMutation();
         registry.size();
         requireNonNull(layout);
         if (layout.signature().catalog() != catalog) {
@@ -235,6 +270,7 @@ public final class EcsStorage implements AutoCloseable {
 
     /** Explicit cold-path reclamation; nonempty, already removed and fixed-arena chunks are retained. */
     public boolean reclaimEmptyChunk(int chunkId) {
+        checkStructuralMutation();
         registry.size();
         var entry = chunks.find(chunkId);
         if (entry == null || entry.scope() == null || entry.chunk().size() != 0) {
@@ -252,6 +288,7 @@ public final class EcsStorage implements AutoCloseable {
      * defines the timestamp of subsequent occupancy transitions.
      */
     public int maintainEmptyChunks(long tick, ChunkReclamationPolicy policy) {
+        checkStructuralMutation();
         registry.size();
         requireNonNull(policy);
         if (tick < maintenanceTick) {
@@ -281,6 +318,7 @@ public final class EcsStorage implements AutoCloseable {
      * rejected chunk allocation. No chunk is allocated when slots are exhausted.
      */
     public Result<Long, ScratchError> tryCreateLocal(ArchetypeLayout layout, int chunkCapacity) {
+        checkStructuralMutation();
         registry.size();
         requireNonNull(layout);
         if (layout.signature().catalog() != catalog) {
@@ -301,6 +339,7 @@ public final class EcsStorage implements AutoCloseable {
     }
 
     public long tryCreateLocal(int chunkId) {
+        checkStructuralMutation();
         registry.size();
         var chunk = requireChunk(chunkId);
         if (chunk.size() == chunk.capacity()) {
@@ -335,6 +374,7 @@ public final class EcsStorage implements AutoCloseable {
 
     /** Test seam runs after copying and before publication; must not reenter storage. */
     RelocationStatus relocateLocal(long handle, int targetChunkId, Runnable beforeCommit) {
+        checkStructuralMutation();
         long address = locations.findLocal(handle);
         if (address == EntityLocationIndex.ABSENT) {
             return RelocationStatus.ENTITY_NOT_FOUND;
@@ -384,6 +424,7 @@ public final class EcsStorage implements AutoCloseable {
 
     Result<RelocationStatus, ScratchError> changeComponent(
             long handle, int component, int chunkCapacity, boolean add, Runnable beforeCommit) {
+        checkStructuralMutation();
         registry.size();
         var type = catalog.at(component);
         if (chunkCapacity <= 0) {
@@ -445,6 +486,7 @@ public final class EcsStorage implements AutoCloseable {
     }
 
     public boolean destroyLocal(long handle) {
+        checkStructuralMutation();
         long address = locations.findLocal(handle);
         if (address == EntityLocationIndex.ABSENT) {
             return false;
@@ -552,6 +594,7 @@ public final class EcsStorage implements AutoCloseable {
 
     @Override
     public void close() {
+        checkStructuralMutation();
         // scope.state verifies owner before any child mutation.
         scope.state();
         for (var entry : chunks.values()) {
