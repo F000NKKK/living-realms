@@ -9,5 +9,9 @@
   "message.livingrealms.realm.invalid_id": "Invalid zone UUID.",
   "message.livingrealms.realm.invalid_type": "Use a namespaced zone type.",
   "message.livingrealms.realm.mutation_rejected": "Zone operation rejected: %s",
-  "message.livingrealms.realm.erased": "Removed zone metadata: %s"
+  "message.livingrealms.realm.erased": "Removed zone metadata: %s",
+  "message.livingrealms.realm.invalid_layer": "Unknown semantic layer. Use livingrealms:infrastructure or livingrealms:functional.",
+  "message.livingrealms.realm.layer_shown": "Showing layer %s.",
+  "message.livingrealms.realm.layer_hidden": "Hiding layer %s.",
+  "message.livingrealms.realm.layers_reset": "All semantic layers are visible."
 }

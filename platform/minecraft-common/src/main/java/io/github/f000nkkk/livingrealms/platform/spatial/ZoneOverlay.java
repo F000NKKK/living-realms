@@ -3,8 +3,10 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
@@ -29,11 +31,17 @@ public record ZoneOverlay(List<Outline> outlines) {
 
     /** The access scope must be constructed for this request on the server owner. */
     public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest) {
+        return capture(access, selection, interest, zone -> true);
+    }
+
+    /** Apply the visibility predicate after authorization and before the visible-zone budget. */
+    public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
+            Predicate<SpatialZone> visible) {
         var result = new ArrayList<Outline>(MAX_ZONES + 1);
         if (selection instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
             result.add(new Outline(bounds, SELECTION_COLOR));
         }
-        access.intersecting(interest).stream().limit(MAX_ZONES)
+        access.intersecting(interest).stream().filter(visible).limit(MAX_ZONES)
                 .forEach(zone -> result.add(new Outline(zone.definition().bounds(),
                         COLORS.getOrDefault(zone.definition().type(), DEFAULT_COLOR))));
         return new ZoneOverlay(result);

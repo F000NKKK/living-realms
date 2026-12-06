@@ -72,6 +72,25 @@ final class ZoneOverlayTest {
     }
 
     @Test
+    void hiddenZonesDoNotConsumeBudgetAndSelectionIsIndependent() {
+        var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS),
+                Map.of(ROAD, new ZoneType(ROAD, false), CURB, new ZoneType(CURB, false)), 12, 1000);
+        var access = new PlayerZoneAccess(registry, OWNER, WORLD);
+        var other = new PlayerZoneAccess(registry, OTHER_PLAYER, WORLD);
+        assertTrue(other.create(new UUID(0, 0), CURB, SELECTED).isOk());
+        for (int id = 1; id <= ZoneOverlay.MAX_ZONES; id++) {
+            assertTrue(access.create(new UUID(0, id), ROAD, SELECTED).isOk());
+        }
+        assertTrue(access.create(new UUID(0, 5), CURB, SELECTED).isOk());
+        assertEquals(List.of(new ZoneOverlay.Outline(SELECTED, 0xffd34d),
+                new ZoneOverlay.Outline(SELECTED, 0xff963c)),
+                ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST,
+                        zone -> zone.definition().type().equals(CURB)).outlines());
+        assertEquals(List.of(new ZoneOverlay.Outline(SELECTED, 0xffd34d)),
+                ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST, zone -> false).outlines());
+    }
+
+    @Test
     void wireframeSamplesExactlyTwelveEdgesAndEightCornersWithoutOverflow() {
         for (var bounds : List.of(SELECTED, box(0, 0, 0, 0, 0, 0),
                 box(Integer.MIN_VALUE, -2, -3, Integer.MAX_VALUE, 2, 3))) {

@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.UUID;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -13,6 +15,7 @@ import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
@@ -48,6 +51,7 @@ public final class MinecraftRealmZones {
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
     private final RealmOverlayTransport transport;
+    private final Map<UUID, Set<NamespacedId>> hiddenLayers = new HashMap<>();
     private WorldZoneSession session;
     private RealmSelection selection;
     private RealmOverlayRenderer overlay;
@@ -95,6 +99,7 @@ public final class MinecraftRealmZones {
     public void tick(MinecraftServer server) {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            hiddenLayers.keySet().removeIf(player -> server.getPlayerList().getPlayer(player) == null);
             overlay.tick(server, this);
             try {
                 autosave.tick(session);
@@ -117,17 +122,18 @@ public final class MinecraftRealmZones {
         selection = null;
         overlay = null;
         autosave = null;
+        hiddenLayers.clear();
     }
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(RealmZoneCommands.attach(Commands.literal(COMMAND)
+        dispatcher.register(RealmZoneCommands.attach(RealmLayerCommands.attach(Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
                 .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> create(context.getSource(),
-                                StringArgumentType.getString(context, TYPE_ARGUMENT))))), this));
+                                StringArgumentType.getString(context, TYPE_ARGUMENT))))), this), this));
     }
 
     boolean isAvailable() {
@@ -136,6 +142,34 @@ public final class MinecraftRealmZones {
 
     PlayerZoneAccess access(ServerPlayer player) {
         return session.access(player.getUUID(), dimension(player.level()));
+    }
+
+    boolean setLayerVisible(ServerPlayer player, NamespacedId layer, boolean visible) {
+        if (TYPES.values().stream().noneMatch(type -> type.layer().equals(layer))) {
+            return false;
+        }
+        var id = player.getUUID();
+        if (visible) {
+            var hidden = hiddenLayers.get(id);
+            if (hidden != null) {
+                hidden.remove(layer);
+                if (hidden.isEmpty()) {
+                    hiddenLayers.remove(id);
+                }
+            }
+        } else {
+            hiddenLayers.computeIfAbsent(id, key -> new HashSet<>()).add(layer);
+        }
+        return true;
+    }
+
+    void resetLayers(ServerPlayer player) {
+        hiddenLayers.remove(player.getUUID());
+    }
+
+    boolean isLayerVisible(ServerPlayer player, SpatialZone zone) {
+        return !hiddenLayers.getOrDefault(player.getUUID(), Set.of())
+                .contains(TYPES.get(zone.definition().type()).layer());
     }
 
     Option<Cuboid> selectionBounds(ServerPlayer player) {

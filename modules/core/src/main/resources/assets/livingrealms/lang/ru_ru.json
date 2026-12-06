@@ -9,5 +9,9 @@
   "message.livingrealms.realm.invalid_id": "Некорректный UUID зоны.",
   "message.livingrealms.realm.invalid_type": "Укажите тип зоны с пространством имён.",
   "message.livingrealms.realm.mutation_rejected": "Операция отклонена: %s",
-  "message.livingrealms.realm.erased": "Метаданные зоны удалены: %s"
+  "message.livingrealms.realm.erased": "Метаданные зоны удалены: %s",
+  "message.livingrealms.realm.invalid_layer": "Неизвестный слой. Используйте livingrealms:infrastructure или livingrealms:functional.",
+  "message.livingrealms.realm.layer_shown": "Слой %s отображается.",
+  "message.livingrealms.realm.layer_hidden": "Слой %s скрыт.",
+  "message.livingrealms.realm.layers_reset": "Все семантические слои отображаются."
 }
