@@ -24,6 +24,7 @@ public final class EcsStorage implements AutoCloseable {
     private final EntityLocationIndex locations;
     private final ComponentTypeRegistry catalog;
     private final ArrayList<ArchetypeChunk> chunks = new ArrayList<>();
+    private final FreeChunkIndex freeChunks = new FreeChunkIndex();
 
     private EcsStorage(MemoryScope scope, ArenaStorage arena, EntityRegistry registry,
             EntityLocationIndex locations, ComponentTypeRegistry catalog) {
@@ -85,13 +86,14 @@ public final class EcsStorage implements AutoCloseable {
         int id = chunks.size();
         chunks.ensureCapacity(Math.incrementExact(id));
         return ArchetypeChunk.allocate(arena, registry, layout, capacity).map(chunk -> {
+            freeChunks.register(layout.signature());
             chunks.add(chunk);
             return id;
         });
     }
 
     /**
-     * Reuses the first non-full chunk with this exact signature, or allocates one.
+     * Reuses an indexed non-full chunk with this exact signature, or allocates one.
      * NO_HANDLE indicates exhausted entity slots; typed scratch errors indicate
      * rejected chunk allocation. No chunk is allocated when slots are exhausted.
      */
@@ -108,11 +110,9 @@ public final class EcsStorage implements AutoCloseable {
         if (available == 0) {
             return ok(GenerationalSlots.NO_HANDLE);
         }
-        for (int id = 0; id < chunks.size(); id++) {
-            var chunk = chunks.get(id);
-            if (chunk.layout().signature().equals(layout.signature()) && chunk.size() < chunk.capacity()) {
-                return ok(tryCreateLocal(id));
-            }
+        int id = freeChunks.firstAvailable(layout.signature());
+        if (id != FreeChunkIndex.ABSENT) {
+            return ok(tryCreateLocal(id));
         }
         return addChunk(layout, Math.min(chunkCapacity, available)).map(this::tryCreateLocal);
     }
@@ -129,6 +129,9 @@ public final class EcsStorage implements AutoCloseable {
         }
         int row = chunk.tryAppend(handle);
         locations.tryBind(handle, EntityLocationIndex.pack(chunkId, row));
+        if (chunk.size() == chunk.capacity()) {
+            freeChunks.markFull(chunkId);
+        }
         return handle;
     }
 
@@ -155,6 +158,7 @@ public final class EcsStorage implements AutoCloseable {
         }
         locations.tryUnbind(handle, address);
         registry.destroyLocal(handle);
+        freeChunks.markAvailable(chunkId);
         return true;
     }
 
