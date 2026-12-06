@@ -48,6 +48,15 @@ public final class StructuralCommandBuffer {
                 .map(columns -> new StructuralCommandBuffer(storage, columns));
     }
 
+    void validateEmptyFor(EcsStorage expected) {
+        if (storage != expected) {
+            throw new IllegalArgumentException("Foreign structural command buffer");
+        }
+        if (size() != 0) {
+            throw new IllegalStateException("Tick requires an empty structural command buffer");
+        }
+    }
+
     public int capacity() {
         return handles.length();
     }

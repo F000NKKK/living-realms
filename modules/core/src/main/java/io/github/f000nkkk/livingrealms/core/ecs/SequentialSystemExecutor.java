@@ -39,6 +39,27 @@ public final class SequentialSystemExecutor {
     }
 
     /**
+     * Executes a tick with an empty caller-owned command buffer. The buffer must
+     * belong to this storage; its fixed capacity bounds the end-of-tick playback.
+     * System bodies may capture the buffer to record commands. A failed system
+     * discards recorded commands, but does not roll back component values.
+     */
+    public SystemTickReport runTickWithCommands(long tick, StructuralCommandBuffer commands) {
+        storage.checkCommandFlush();
+        requireNonNull(commands).validateEmptyFor(storage);
+        int completed;
+        try {
+            completed = runTick(tick);
+        } catch (RuntimeException | Error failure) {
+            EcsStorage.rollbackCleanup(failure, commands::clear);
+            throw failure;
+        }
+        // Playback is outside the frozen execution phase. If it unexpectedly
+        // fails, the command buffer retains its unattempted suffix.
+        return new SystemTickReport(completed, commands.flush(commands.capacity()));
+    }
+
+    /**
      * Executes one caller-numbered logical tick in wave/member order.
      * Failure propagates unchanged, stops the suffix and releases the phase barrier.
      * Prior writes are not rolled back; the caller decides how to recover.
