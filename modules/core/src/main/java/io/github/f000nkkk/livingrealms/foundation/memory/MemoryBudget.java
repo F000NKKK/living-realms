@@ -5,52 +5,96 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
-/** Thread-safe logical byte accounting. No allocator or external callback runs under its monitor. */
+/** Hierarchical logical byte accounting. A tree shares one admission monitor. */
 public final class MemoryBudget {
 
     private final long capacityBytes;
+    private final MemoryBudget[] ancestors;
+    private final Object monitor;
     private long reservedBytes;
     private long peakBytes;
 
     public MemoryBudget(long capacityBytes) {
+        this(capacityBytes, new MemoryBudget[0], new Object());
+    }
+
+    private MemoryBudget(long capacityBytes, MemoryBudget[] ancestors, Object monitor) {
         if (capacityBytes < 0) {
             throw new IllegalArgumentException("Negative trusted memory budget");
         }
         this.capacityBytes = capacityBytes;
+        this.ancestors = ancestors;
+        this.monitor = monitor;
+    }
+
+    /** Child limits are additional ceilings, not reservations from the parent. */
+    public MemoryBudget child(long capacityBytes) {
+        var chain = java.util.Arrays.copyOf(ancestors, ancestors.length + 1);
+        chain[ancestors.length] = this;
+        return new MemoryBudget(capacityBytes, chain, monitor);
     }
 
     public long capacityBytes() {
         return capacityBytes;
     }
 
-    public synchronized long reservedBytes() {
-        return reservedBytes;
-    }
-
-    public synchronized long availableBytes() {
-        return capacityBytes - reservedBytes;
-    }
-
-    public synchronized long peakBytes() {
-        return peakBytes;
-    }
-
-    public synchronized Result<MemoryReservation, MemoryError> reserve(long bytes) {
-        if (bytes <= 0) {
-            return err(new InvalidMemorySize(bytes));
+    public long reservedBytes() {
+        synchronized (monitor) {
+            return reservedBytes;
         }
+    }
+
+    /** Effective admission capacity, including every ancestor. */
+    public long availableBytes() {
+        synchronized (monitor) {
+            return effectiveAvailable();
+        }
+    }
+
+    public long peakBytes() {
+        synchronized (monitor) {
+            return peakBytes;
+        }
+    }
+
+    public Result<MemoryReservation, MemoryError> reserve(long bytes) {
+        synchronized (monitor) {
+            if (bytes <= 0) {
+                return err(new InvalidMemorySize(bytes));
+            }
+            long available = effectiveAvailable();
+            if (bytes > available) {
+                return err(new MemoryBudgetExceeded(bytes, available));
+            }
+            var reservation = new MemoryReservation(this, bytes);
+            Result<MemoryReservation, MemoryError> outcome = ok(reservation);
+            charge(bytes);
+            for (var ancestor : ancestors) {
+                ancestor.charge(bytes);
+            }
+            return outcome;
+        }
+    }
+
+    private long effectiveAvailable() {
         long available = capacityBytes - reservedBytes;
-        if (bytes > available) {
-            return err(new MemoryBudgetExceeded(bytes, available));
+        for (var ancestor : ancestors) {
+            available = Math.min(available, ancestor.capacityBytes - ancestor.reservedBytes);
         }
-        var reservation = new MemoryReservation(this, bytes);
-        Result<MemoryReservation, MemoryError> outcome = ok(reservation);
+        return available;
+    }
+
+    private void charge(long bytes) {
         reservedBytes += bytes;
         peakBytes = Math.max(peakBytes, reservedBytes);
-        return outcome;
     }
 
-    synchronized void release(long bytes) {
-        reservedBytes -= bytes;
+    void release(long bytes) {
+        synchronized (monitor) {
+            reservedBytes -= bytes;
+            for (var ancestor : ancestors) {
+                ancestor.reservedBytes -= bytes;
+            }
+        }
     }
 }

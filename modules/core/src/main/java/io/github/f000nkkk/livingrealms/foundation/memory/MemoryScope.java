@@ -58,6 +58,12 @@ public final class MemoryScope implements AutoCloseable {
         return own(new MemoryScope(budget, backend));
     }
 
+    /** Child has its own ceiling and charges the entire ancestor budget chain. */
+    public MemoryScope child(long capacityBytes) {
+        checkOpen();
+        return own(new MemoryScope(budget.child(capacityBytes), backend));
+    }
+
     /** Budget is released only after the owned column successfully closes. */
     public Result<IntColumn, MemoryError> allocateIntArray(int length) {
         return allocateIntArray(length, count -> MemoryAllocator.allocateInt(backend, count));
