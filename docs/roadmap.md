@@ -4,7 +4,7 @@ Status: scope ordering, not release dates or completed milestones.
 
 ## Foundation (current)
 
-Repository bootstrap, independent core and three Minecraft 26.3 loader adapters, pinned toolchains and CI. Core spatial primitives exist. Confirm each build and actual client/server startup. Finalize engineering standards and performance baseline. Design Spatial Engine in detail before expanding code.
+Repository bootstrap, independent core and three Minecraft 26.3 loader adapters, pinned toolchains and CI. Core spatial primitives exist. Confirm each build and actual client/server startup. Finalize engineering standards and performance baseline. Design and implement the minimal Foundation contracts (Result/Option, identity, registries, logging, commands/queries, repositories, lifecycle and bounded jobs) alongside the first Spatial Engine consumer. See [Foundation](specifications/foundation.md).
 
 ## First playable vertical slice
 

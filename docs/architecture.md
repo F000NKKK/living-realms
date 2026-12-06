@@ -49,3 +49,7 @@ Use Minecraft rendering abstractions compatible with native Vulkan, never direct
 Proposed bounded contexts: Spatial, Knowledge, Architecture, Infrastructure, Construction, Population, Simulation, Intelligence, Economy, Production, Logistics, Governance, Diplomacy and Persistence. Application commands/queries orchestrate domain services; platform and storage adapters implement inward-facing ports. The API exposes deliberately stable contracts, not all internals. Core must not depend on adapters, client, Create or JEI. Domain events and immutable queries connect contexts; avoid dependency cycles and shared mutable global state. Extract Gradle modules only when boundaries are concrete, keeping the initial modular monolith deployable as one mod per loader.
 
 Read the detailed [specifications](README.md) for product requirements, proposed contracts and validation rules. ADRs are authoritative for accepted cross-cutting decisions.
+
+## Foundation
+
+Shared loader-independent infrastructure supplies typed Result/Option, identity, registries, commands/queries, domain-owned repository contracts, lifecycle, diagnostics, async jobs and numerical kernels. See [Foundation specification](specifications/foundation.md). Rust-inspired semantics are implemented in idiomatic Java, with Java naming and formatting.

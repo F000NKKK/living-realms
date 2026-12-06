@@ -28,3 +28,7 @@ See [ADR 0003](adr/0003-performance-first.md).
 - Prefer asynchronous and SIMD-friendly designs in computation-heavy modules; retain scalar reference paths and explicit ownership. Performance targets require evidence.
 - Keep player intent, permissions, resource conservation and learning provenance explicit. Do not introduce mandatory preset buildings or hard dependencies on integrations.
 - Document accepted requirements separately from proposed design and measured results. Update the relevant specification and ADR when behavior or contracts change.
+
+## Foundation contracts
+
+Expected failures use typed Result and structured error records; normal absence uses Option. Use Java-style static Prelude factories. Prefer explicit injected handlers, domain-owned repositories, consistent revisioned snapshots, post-commit events and a logging port. See [Foundation](specifications/foundation.md). No generic CRUD framework or speculative abstraction without a consumer.

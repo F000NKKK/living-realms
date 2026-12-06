@@ -8,4 +8,6 @@
 | [0004](0004-spatial-knowledge.md) | Semantic zones and explicit learning | Accepted direction |
 | [0005](0005-extension-production.md) | Extensible production and optional Create | Accepted direction |
 
+| [0006](0006-foundation-contracts.md) | Foundation contracts, structured errors and Java-style Prelude | Accepted direction |
+
 ADRs record context, decision and consequences. Do not silently rewrite history when superseding a decision. A design decision is not verification of implementation.
