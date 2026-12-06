@@ -98,8 +98,9 @@ final class SimulationSessionIntegrationTest {
         return new Region(ref, store, background, citizens);
     }
 
-    private static void publish(Region region, Revision revision, IntColumn source, int value) {
-        source.set(0, value);
+    private static void publish(Region region, Revision revision, IntColumn source) {
+        var citizen = region.citizens()[0];
+        source.set(0, region.store().getInt(citizen.ref().handle(), VALUE_ORDINAL, VALUE_FIELD));
         var publisher = region.background().publisher();
         assertEquals(SnapshotPublishStatus.PUBLISHED,
                 publisher.publish(revision, source).unwrapOrElse(error -> { throw new AssertionError(error); }));
@@ -189,7 +190,7 @@ final class SimulationSessionIntegrationTest {
                     var offers = new ArrayList<SimulationJobOffer>();
                     for (int part = 0; part < PARTITIONS; part++) {
                         var region = regions.get(part);
-                        publish(region, revision, source, model[region.citizens()[0].id()]);
+                        publish(region, revision, source);
                         offers.add(offer(region, part, round, revision, applied));
                     }
                     Collections.shuffle(offers, random);
@@ -208,7 +209,7 @@ final class SimulationSessionIntegrationTest {
                     var secondTarget = second.citizens()[0];
                     int mode = round % 3;
                     if (mode == 0) {
-                        publish(second, new Revision(2L * round + 1), source, model[secondTarget.id()]);
+                        publish(second, new Revision(2L * round + 1), source);
                     } else if (mode == 1) {
                         exchange(registry, second, first);
                     }
