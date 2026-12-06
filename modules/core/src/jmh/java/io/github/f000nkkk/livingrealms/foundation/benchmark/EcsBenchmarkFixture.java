@@ -25,7 +25,7 @@ final class EcsBenchmarkFixture implements AutoCloseable {
     static final int X_FIELD = 0;
     static final int Y_FIELD = 1;
     static final int CHUNK_CAPACITY = 256;
-    private static final int REGISTRY_BYTES_PER_ENTITY = 64;
+    static final int REGISTRY_BYTES_PER_ENTITY = 64;
 
     private final MemoryBudget memory;
     private final ComponentTypeRegistry catalog;
@@ -39,12 +39,7 @@ final class EcsBenchmarkFixture implements AutoCloseable {
     }
 
     EcsBenchmarkFixture(MemoryBackend backend, int entities, boolean structuralReserve) {
-        var builder = new ComponentTypeRegistry.Builder();
-        builder.register(new ComponentSchema(POSITION, 1, List.of(
-                new ComponentField(new NamespacedId("benchmark", "x"), ArenaColumnType.INT),
-                new ComponentField(new NamespacedId("benchmark", "y"), ArenaColumnType.INT))));
-        builder.register(new ComponentSchema(TAG, 1, List.of()));
-        catalog = builder.build(Revision.INITIAL);
+        catalog = createCatalog();
         layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(POSITION)));
         int registryBytes = Math.multiplyExact(entities, REGISTRY_BYTES_PER_ENTITY);
         int fullChunks = entities / CHUNK_CAPACITY;
@@ -82,6 +77,15 @@ final class EcsBenchmarkFixture implements AutoCloseable {
             store.close();
             throw failure;
         }
+    }
+
+    static ComponentTypeRegistry createCatalog() {
+        var builder = new ComponentTypeRegistry.Builder();
+        builder.register(new ComponentSchema(POSITION, 1, List.of(
+                new ComponentField(new NamespacedId("benchmark", "x"), ArenaColumnType.INT),
+                new ComponentField(new NamespacedId("benchmark", "y"), ArenaColumnType.INT))));
+        builder.register(new ComponentSchema(TAG, 1, List.of()));
+        return builder.build(Revision.INITIAL);
     }
 
     EcsStorage store() {
