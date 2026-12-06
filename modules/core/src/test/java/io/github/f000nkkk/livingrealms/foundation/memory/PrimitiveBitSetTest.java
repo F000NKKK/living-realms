@@ -117,6 +117,25 @@ final class PrimitiveBitSetTest {
     }
 
     @Test
+    void everyWordOperationRejectsDifferentLogicalSizesBeforeMutation() {
+        try (var scope = new MemoryScope(new MemoryBudget(CAPACITY))) {
+            var arena = scope.allocateArena(CAPACITY).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var a = mask(arena, 63);
+            var b = mask(arena, 64);
+            a.set(1);
+            b.set(63);
+            assertThrows(IllegalArgumentException.class, () -> a.and(b));
+            assertThrows(IllegalArgumentException.class, () -> a.or(b));
+            assertThrows(IllegalArgumentException.class, () -> a.xor(b));
+            assertThrows(IllegalArgumentException.class, () -> a.andNot(b));
+            assertThrows(IllegalArgumentException.class, () -> a.intersects(b));
+            assertEquals(1, a.cardinality());
+            assertTrue(a.get(1));
+            assertEquals(1, b.cardinality());
+        }
+    }
+
+    @Test
     void allocationAndForeignOwnershipFailuresDoNotModifyMask() throws Exception {
         var budget = new MemoryBudget(CAPACITY);
         try (var scope = new MemoryScope(budget, MemoryBackend.HEAP)) {
