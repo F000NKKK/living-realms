@@ -27,3 +27,13 @@ References: Java language specification and API docs for Java 25; project .edito
 ## Rust-inspired contracts, Java style
 
 Use Result<T,E>, Option<T>, Unit and explicit static Prelude imports (ok, err, some, none). Type names follow PascalCase (Ok, Err, Some, None); methods follow lowerCamelCase without Rust or C# naming exceptions. Borrow semantics only, not formatting conventions. See [Foundation types](../specifications/foundation-types.md).
+
+## Named constants and stable identifiers (mandatory)
+
+No magic strings or numbers in executable logic. Name protocol IDs, registry keys, error codes, localization keys, configuration keys, masks, bit widths, limits, units, timeouts and domain thresholds at their narrowest owning scope. Reuse standard constants such as Integer.SIZE rather than redefining them. Use UPPER_SNAKE_CASE and immutable typed constants where possible. Do not scatter repeated identifiers across handlers, adapters and tests.
+
+Compose identifiers from stable namespace/domain roots and one local key; derive error code and translation key from the same suffix. Define public typed descriptors in feature-owned catalogs. Keep constants independent of Java class names and user-facing message text. No reflection-based identifier generation. Do not rename published persisted/network identifiers without compatibility review and migration.
+
+Ordinary unit tests reference the same typed descriptors and constants as production; never assert transient exception message wording. Independent compatibility fixtures intentionally assert literal published identifiers, formats and boundary results to detect accidental drift. Give meaningful names to repeated fixture values, concurrency limits and seeds. Inline 0/1 for obvious arithmetic, empty counts, increment, comparison and elementary indexing, literal test inputs/expected results and local diagnostic argument labels are not magic values. Do not invent meaningless ZERO/ONE/STRING constants or global dumping grounds.
+
+Resource files that cannot import Java constants retain explicit stable identifiers; cross-check their consistency in integration tests. Code review enforces this policy; automated lint is a future gate and must avoid false positives for literal fixtures.

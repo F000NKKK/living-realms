@@ -36,3 +36,7 @@ Expected failures use typed Result and structured error records; normal absence 
 ## Stage quality gates
 
 Every stage requires comprehensive contract, boundary, branch and failure tests, measurable coverage, property and mutation checks where applicable, concurrency verification for shared state, and reproducible performance benchmarks for hot paths. See [testing](engineering/testing.md). No next implementation stage is considered complete until its required gates pass or limitations are explicitly reviewed.
+
+## Stable constants
+
+No magic strings or numbers for domain semantics, configuration, limits or protocol identifiers. Feature-owned typed catalogs derive keys from common roots; tests share constants except independent compatibility fixtures. Follow the mandatory Java Style Guide policy.

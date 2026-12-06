@@ -12,9 +12,15 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 /** Canonical, case-sensitive resource identity independent of Minecraft. */
 public record NamespacedId(String namespace, String path) implements Comparable<NamespacedId> {
 
-    private static final Pattern NAMESPACE = Pattern.compile("[a-z0-9_.-]+");
-    private static final Pattern PATH = Pattern.compile("[a-z0-9_./-]+");
-    private static final Pattern FULL = Pattern.compile("([a-z0-9_.-]+):([a-z0-9_./-]+)");
+    private static final String NAMESPACE_PATTERN = "[a-z0-9_.-]+";
+    private static final String PATH_PATTERN = "[a-z0-9_./-]+";
+    private static final String SEPARATOR = ":";
+    private static final int NAMESPACE_GROUP = 1;
+    private static final int PATH_GROUP = 2;
+    private static final Pattern NAMESPACE = Pattern.compile(NAMESPACE_PATTERN);
+    private static final Pattern PATH = Pattern.compile(PATH_PATTERN);
+    private static final Pattern FULL = Pattern.compile("(" + NAMESPACE_PATTERN + ")" + SEPARATOR
+            + "(" + PATH_PATTERN + ")");
 
     public NamespacedId {
         Objects.requireNonNull(namespace, "namespace");
@@ -35,12 +41,12 @@ public record NamespacedId(String namespace, String path) implements Comparable<
         if (!matcher.matches()) {
             return err(new InvalidNamespacedId(fromNullable(value)));
         }
-        return ok(new NamespacedId(matcher.group(1), matcher.group(2)));
+        return ok(new NamespacedId(matcher.group(NAMESPACE_GROUP), matcher.group(PATH_GROUP)));
     }
 
     @Override
     public String toString() {
-        return namespace + ":" + path;
+        return namespace + SEPARATOR + path;
     }
 
     @Override

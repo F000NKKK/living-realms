@@ -39,7 +39,22 @@ final class IdentityTest {
         assertThrows(NullPointerException.class, () -> new InvalidNamespacedId(null));
         var error = new InvalidNamespacedId(some("bad"));
         assertEquals(some("bad"), error.input());
-        assertEquals("livingrealms:identity/invalid_id", error.descriptor().code().value());
+        assertEquals(IdentityErrors.INVALID_NAMESPACED_ID, error.descriptor());
+    }
+
+    @Test
+    void publishedErrorIdentifiersRemainCompatible() {
+        // Independent compatibility fixtures: changing these requires a migration review.
+        assertEquals("livingrealms:identity/invalid_id", IdentityErrors.INVALID_NAMESPACED_ID.code().value());
+        assertEquals("error.livingrealms.identity.invalid_id", IdentityErrors.INVALID_NAMESPACED_ID.messageKey());
+        assertEquals("livingrealms:identity/invalid_revision", IdentityErrors.INVALID_REVISION.code().value());
+        assertEquals("error.livingrealms.identity.invalid_revision", IdentityErrors.INVALID_REVISION.messageKey());
+        assertEquals("livingrealms:identity/revision_exhausted", IdentityErrors.REVISION_EXHAUSTED.code().value());
+        assertEquals("error.livingrealms.identity.revision_exhausted", IdentityErrors.REVISION_EXHAUSTED.messageKey());
+        assertEquals(io.github.f000nkkk.livingrealms.foundation.errors.ErrorCategory.VALIDATION,
+                IdentityErrors.INVALID_NAMESPACED_ID.category());
+        assertEquals(io.github.f000nkkk.livingrealms.foundation.errors.ErrorCategory.VALIDATION, IdentityErrors.INVALID_REVISION.category());
+        assertEquals(io.github.f000nkkk.livingrealms.foundation.errors.ErrorCategory.CAPACITY, IdentityErrors.REVISION_EXHAUSTED.category());
     }
 
     @Test
@@ -68,11 +83,9 @@ final class IdentityTest {
         assertTrue(Revision.INITIAL.compareTo(max) < 0);
         assertEquals(0, max.compareTo(max));
         assertEquals(-1L, new InvalidRevision(-1).value());
-        assertEquals("livingrealms:identity/invalid_revision",
-                new InvalidRevision(-1).descriptor().code().value());
+        assertEquals(IdentityErrors.INVALID_REVISION, new InvalidRevision(-1).descriptor());
         assertEquals(max, new RevisionExhausted(max).revision());
-        assertEquals("livingrealms:identity/revision_exhausted",
-                new RevisionExhausted(max).descriptor().code().value());
+        assertEquals(IdentityErrors.REVISION_EXHAUSTED, new RevisionExhausted(max).descriptor());
         assertThrows(NullPointerException.class, () -> new RevisionExhausted(null));
     }
 

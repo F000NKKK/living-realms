@@ -13,6 +13,6 @@ public record EntityHandle(int index, int generation) {
     }
 
     public long packed() {
-        return ((long) generation << 32) | Integer.toUnsignedLong(index);
+        return ((long) generation << Integer.SIZE) | Integer.toUnsignedLong(index);
     }
 }
