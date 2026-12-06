@@ -143,6 +143,16 @@ public final class EcsStorage implements AutoCloseable {
         return background;
     }
 
+    Result<ParallelSnapshotJob, ParallelJobRejection> trySubmitBackground(ParallelIntTask task) {
+        registry.size();
+        if (background == null) {
+            return err(ParallelJobRejection.PARTITION_UNAVAILABLE);
+        }
+        var jobs = background.jobs();
+        jobs.reapQuiescent();
+        return jobs.trySubmit(task);
+    }
+
     boolean pollDrain() {
         checkCommandFlush();
         return draining && (background == null || background.pollDrained());

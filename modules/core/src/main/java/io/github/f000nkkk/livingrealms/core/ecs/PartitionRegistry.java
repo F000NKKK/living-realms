@@ -31,6 +31,7 @@ public final class PartitionRegistry {
     private final TreeMap<NamespacedId, PartitionRef> byName = new TreeMap<>();
     private final Map<PartitionRef, EcsStorage> stores = new HashMap<>();
     private final Map<UUID, PartitionRef> routes = new HashMap<>();
+    private final PartitionWorkDistributor distributor = new PartitionWorkDistributor();
 
     private PartitionRegistry(UUID registryId, GenerationalSlots slots) {
         this.registryId = registryId;
@@ -164,6 +165,26 @@ public final class PartitionRegistry {
         slots.liveCount();
         var store = stores.get(requireNonNull(ref));
         return store != null && store.pollDrain();
+    }
+
+    /**
+     * Attempts at most the supplied budget of detached jobs, one per offered
+     * partition, in rotating namespaced order. Unattempted offers remain with
+     * the caller; no retry queue or worker wait is introduced.
+     */
+    public List<PartitionWorkDistributor.Dispatch> dispatchBackground(
+            List<PartitionWorkDistributor.Offer> offers, int attemptBudget) {
+        slots.liveCount();
+        return distributor.dispatch(this, offers, attemptBudget);
+    }
+
+    Result<ParallelSnapshotJob, ParallelJobRejection> submitBackground(
+            PartitionRef ref, ParallelIntTask task) {
+        var store = stores.get(ref);
+        if (store == null) {
+            return err(ParallelJobRejection.PARTITION_UNAVAILABLE);
+        }
+        return store.trySubmitBackground(task);
     }
 
     /** Owner-local lookup. A stale or foreign identity cannot resolve a store. */
