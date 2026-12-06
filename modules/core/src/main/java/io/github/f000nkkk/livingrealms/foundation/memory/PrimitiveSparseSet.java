@@ -18,8 +18,12 @@ public final class PrimitiveSparseSet {
     private int size;
 
     private PrimitiveSparseSet(ArenaColumns columns) {
-        sparse = columns.ints(0);
-        dense = columns.ints(1);
+        this(columns.ints(0), columns.ints(1));
+    }
+
+    PrimitiveSparseSet(IntColumn sparse, IntColumn dense) {
+        this.sparse = sparse;
+        this.dense = dense;
     }
 
     /** Allocates both columns atomically. Dense capacity may be smaller than the index universe. */
