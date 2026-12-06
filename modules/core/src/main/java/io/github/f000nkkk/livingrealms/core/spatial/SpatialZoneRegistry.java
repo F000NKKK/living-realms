@@ -1,0 +1,185 @@
+package io.github.f000nkkk.livingrealms.core.spatial;
+
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.function.Function;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+
+/**
+ * Bounded, owner-confined cold metadata registry. Reads are trusted server-side
+ * operations; immutable returned values can be transferred to other threads.
+ * All mutations use a single monotonic registry revision, preventing stale ABA
+ * even if a deleted UUID is explicitly reused in this registry lifetime.
+ */
+public final class SpatialZoneRegistry {
+
+    private final Thread owner = Thread.currentThread();
+    private final Map<NamespacedId, Cuboid> dimensions;
+    private final Map<NamespacedId, ZoneType> types;
+    private final int capacity;
+    private final long maxVolume;
+    private final TreeMap<UUID, SpatialZone> zones = new TreeMap<>();
+    private Revision revision;
+
+    public SpatialZoneRegistry(Map<NamespacedId, Cuboid> dimensions,
+            Map<NamespacedId, ZoneType> types, int capacity, long maxVolume) {
+        this(dimensions, types, capacity, maxVolume, Revision.INITIAL);
+    }
+
+    SpatialZoneRegistry(Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
+            int capacity, long maxVolume, Revision revision) {
+        this.dimensions = Map.copyOf(dimensions);
+        this.types = Map.copyOf(types);
+        if (capacity <= 0 || maxVolume <= 0) {
+            throw new IllegalArgumentException("Invalid trusted zone limits");
+        }
+        this.capacity = capacity;
+        this.maxVolume = maxVolume;
+        this.revision = requireNonNull(revision);
+    }
+
+    public Revision revision() {
+        checkOwner();
+        return revision;
+    }
+
+    public Option<SpatialZone> find(UUID id) {
+        checkOwner();
+        return fromNullable(zones.get(requireNonNull(id)));
+    }
+
+    /** Stable UUID order, exact dimension and inclusive cuboid intersection. */
+    public List<SpatialZone> intersecting(NamespacedId dimension, Cuboid bounds) {
+        checkOwner();
+        requireNonNull(dimension);
+        requireNonNull(bounds);
+        return zones.values().stream()
+                .filter(zone -> zone.definition().dimension().equals(dimension))
+                .filter(zone -> zone.definition().bounds().intersects(bounds))
+                .toList();
+    }
+
+    public List<SpatialZone> snapshot() {
+        checkOwner();
+        return List.copyOf(zones.values());
+    }
+
+    public Result<SpatialZone, ZoneMutationError> create(UUID actor, UUID id, ZoneDefinition definition) {
+        checkOwner();
+        requireNonNull(actor);
+        requireNonNull(id);
+        requireNonNull(definition);
+        if (zones.containsKey(id)) {
+            return err(ZoneMutationError.DUPLICATE_ID);
+        }
+        if (zones.size() >= capacity) {
+            return err(ZoneMutationError.CAPACITY_EXCEEDED);
+        }
+        return validate(id, definition).andThen(valid ->
+                publish(next -> new SpatialZone(id, actor, valid, next, next, Revision.INITIAL)));
+    }
+
+    public Result<SpatialZone, ZoneMutationError> edit(UUID actor, UUID id, Revision expected,
+            ZoneDefinition replacement) {
+        checkOwner();
+        requireNonNull(replacement);
+        return authorized(actor, id, expected).andThen(old -> validate(id, replacement)
+                .andThen(valid -> publish(next -> new SpatialZone(id, old.owner(), valid,
+                        next, next, old.contentRevision()))));
+    }
+
+    /** Explicit content refresh intent; geometry and type remain unchanged. */
+    public Result<SpatialZone, ZoneMutationError> refresh(UUID actor, UUID id, Revision expected) {
+        checkOwner();
+        return authorized(actor, id, expected).andThen(old -> publish(next ->
+                new SpatialZone(id, old.owner(), old.definition(), next, old.geometryRevision(), next)));
+    }
+
+    /** Removes metadata only, never blocks in the world. Returns the removed record. */
+    public Result<SpatialZone, ZoneMutationError> remove(UUID actor, UUID id, Revision expected) {
+        checkOwner();
+        return authorized(actor, id, expected).andThen(old -> nextRevision().map(next -> {
+            zones.remove(id);
+            revision = next;
+            return old;
+        }));
+    }
+
+    private Result<SpatialZone, ZoneMutationError> authorized(UUID actor, UUID id, Revision expected) {
+        requireNonNull(actor);
+        requireNonNull(id);
+        requireNonNull(expected);
+        var zone = zones.get(id);
+        if (zone == null) {
+            return err(ZoneMutationError.NOT_FOUND);
+        }
+        if (!zone.owner().equals(actor)) {
+            return err(ZoneMutationError.FORBIDDEN);
+        }
+        if (!zone.revision().equals(expected)) {
+            return err(ZoneMutationError.STALE_REVISION);
+        }
+        return ok(zone);
+    }
+
+    private Result<ZoneDefinition, ZoneMutationError> validate(UUID id, ZoneDefinition definition) {
+        var world = dimensions.get(definition.dimension());
+        if (world == null) {
+            return err(ZoneMutationError.UNKNOWN_DIMENSION);
+        }
+        var type = types.get(definition.type());
+        if (type == null) {
+            return err(ZoneMutationError.UNKNOWN_TYPE);
+        }
+        if (!world.contains(definition.bounds().min()) || !world.contains(definition.bounds().max())) {
+            return err(ZoneMutationError.OUT_OF_BOUNDS);
+        }
+        try {
+            if (definition.bounds().volume() > maxVolume) {
+                return err(ZoneMutationError.VOLUME_EXCEEDED);
+            }
+        } catch (ArithmeticException overflow) {
+            return err(ZoneMutationError.VOLUME_EXCEEDED);
+        }
+        for (var existing : intersecting(definition.dimension(), definition.bounds())) {
+            if (existing.id().equals(id)) {
+                continue;
+            }
+            var other = types.get(existing.definition().type());
+            if (type.layer().equals(other.layer()) && (type.exclusive() || other.exclusive())) {
+                return err(ZoneMutationError.OVERLAP);
+            }
+        }
+        return ok(definition);
+    }
+
+    private Result<Revision, ZoneMutationError> nextRevision() {
+        return revision.next().mapErr(error -> ZoneMutationError.REVISION_EXHAUSTED);
+    }
+
+    private Result<SpatialZone, ZoneMutationError> publish(Function<Revision, SpatialZone> build) {
+        return nextRevision().map(next -> {
+            var zone = build.apply(next);
+            zones.put(zone.id(), zone);
+            revision = next;
+            return zone;
+        });
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) {
+            throw new IllegalStateException("Spatial zone registry belongs to another thread");
+        }
+    }
+}

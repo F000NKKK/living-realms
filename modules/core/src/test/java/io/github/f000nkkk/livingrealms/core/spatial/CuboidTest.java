@@ -22,6 +22,20 @@ class CuboidTest {
     }
 
     @Test
+    void eachAxisContributesToBoundsAndIntersection() {
+        var zone = Cuboid.between(new BlockPoint(3, 5, 7), new BlockPoint(1, 2, 4));
+        for (var point : new BlockPoint[]{new BlockPoint(0, 3, 5), new BlockPoint(4, 3, 5),
+                new BlockPoint(2, 1, 5), new BlockPoint(2, 6, 5),
+                new BlockPoint(2, 3, 3), new BlockPoint(2, 3, 8)}) {
+            assertFalse(zone.contains(point));
+            assertFalse(zone.intersects(new Cuboid(point, point)));
+        }
+        assertTrue(zone.intersects(zone));
+        assertThrows(IllegalArgumentException.class, () -> new Cuboid(new BlockPoint(0, 1, 0), new BlockPoint(0, 0, 0)));
+        assertThrows(IllegalArgumentException.class, () -> new Cuboid(new BlockPoint(0, 0, 1), new BlockPoint(0, 0, 0)));
+    }
+
+    @Test
     void rejectsInvalidBoundsAndVolumeOverflow() {
         assertThrows(IllegalArgumentException.class,
                 () -> new Cuboid(new BlockPoint(1, 0, 0), new BlockPoint(0, 0, 0)));

@@ -1,0 +1,165 @@
+package io.github.f000nkkk.livingrealms.core.spatial;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class SpatialZoneRegistryTest {
+
+    private static final NamespacedId WORLD = id("world");
+    private static final NamespacedId OTHER = id("other");
+    private static final NamespacedId FUNCTION = id("functional");
+    private static final NamespacedId INFRASTRUCTURE = id("infrastructure");
+    private static final NamespacedId ROAD = id("road");
+    private static final NamespacedId CURB = id("curb");
+    private static final NamespacedId EXCLUSIVE = id("exclusive");
+    private static final NamespacedId HOME = id("home");
+    private static final UUID OWNER = new UUID(0, 100);
+    private static final UUID STRANGER = new UUID(0, 200);
+    private static final UUID A = new UUID(0, 1);
+    private static final UUID B = new UUID(0, 2);
+    private static final UUID C = new UUID(0, 3);
+    private static final UUID D = new UUID(0, 4);
+    private static final UUID E = new UUID(0, 5);
+    private static final Cuboid LIMITS = box(-100, -64, -100, 100, 319, 100);
+    private static final Cuboid SELECTED = box(-2, 0, -2, 2, 0, 2);
+    private static final Map<NamespacedId, Cuboid> DIMENSIONS = Map.of(WORLD, LIMITS, OTHER, LIMITS);
+    private static final Map<NamespacedId, ZoneType> TYPES = Map.of(
+            ROAD, new ZoneType(INFRASTRUCTURE, false),
+            CURB, new ZoneType(INFRASTRUCTURE, false),
+            EXCLUSIVE, new ZoneType(INFRASTRUCTURE, true),
+            HOME, new ZoneType(FUNCTION, true));
+
+    private static NamespacedId id(String value) {
+        return new NamespacedId("livingrealms", value);
+    }
+
+    private static Cuboid box(int x, int y, int z, int endX, int endY, int endZ) {
+        return new Cuboid(new BlockPoint(x, y, z), new BlockPoint(endX, endY, endZ));
+    }
+
+    private static ZoneDefinition def(NamespacedId dimension, NamespacedId type, Cuboid bounds) {
+        return new ZoneDefinition(dimension, type, bounds);
+    }
+
+    private static SpatialZoneRegistry registry() {
+        return new SpatialZoneRegistry(DIMENSIONS, TYPES, 5, 1000);
+    }
+
+    private static SpatialZone value(Result<SpatialZone, ZoneMutationError> result) {
+        return result.unwrapOrElse(error -> { throw new AssertionError(error); });
+    }
+
+    private static void rejected(ZoneMutationError error, Result<SpatialZone, ZoneMutationError> result) {
+        assertTrue(result.isErrAnd(error::equals));
+    }
+
+    @Test
+    void layeredOverlapIsSymmetricAndQueriesAreDimensionScopedAndOrdered() {
+        var registry = registry();
+        var road = value(registry.create(OWNER, B, def(WORLD, ROAD, SELECTED)));
+        var curb = value(registry.create(OWNER, A, def(WORLD, CURB, SELECTED)));
+        var home = value(registry.create(OWNER, C, def(WORLD, HOME, SELECTED)));
+        var elsewhere = value(registry.create(OWNER, D, def(OTHER, EXCLUSIVE, SELECTED)));
+        assertEquals(List.of(curb, road, home, elsewhere), registry.snapshot());
+        assertEquals(List.of(curb, road, home), registry.intersecting(WORLD, SELECTED));
+        assertEquals(List.of(elsewhere), registry.intersecting(OTHER, SELECTED));
+        assertEquals(List.of(), registry.intersecting(WORLD, box(3, 0, 0, 3, 0, 0)));
+        assertEquals(List.of(curb, road, home), registry.intersecting(WORLD, box(2, 0, 0, 3, 0, 0)));
+        rejected(ZoneMutationError.OVERLAP, registry.create(OWNER, E, def(WORLD, EXCLUSIVE, SELECTED)));
+        rejected(ZoneMutationError.OVERLAP, registry.create(OWNER, E, def(OTHER, CURB, SELECTED)));
+        rejected(ZoneMutationError.DUPLICATE_ID, registry.create(OWNER, B, def(WORLD, ROAD, SELECTED)));
+        assertEquals(new Revision(4), registry.revision());
+        var adjacent = value(registry.create(OWNER, E, def(WORLD, EXCLUSIVE, box(3, 0, 0, 3, 0, 0))));
+        assertEquals(new Revision(5), adjacent.revision());
+        rejected(ZoneMutationError.CAPACITY_EXCEEDED,
+                registry.create(OWNER, new UUID(0, 6), def(WORLD, ROAD, SELECTED)));
+        assertEquals(new Revision(5), registry.revision());
+        assertThrows(UnsupportedOperationException.class, () -> registry.snapshot().clear());
+        assertThrows(UnsupportedOperationException.class, () -> registry.intersecting(WORLD, SELECTED).clear());
+    }
+
+    @Test
+    void editRefreshRemoveAreAuthorizedAndRevisionCheckedWithoutAba() {
+        var registry = registry();
+        var created = value(registry.create(OWNER, A, def(WORLD, ROAD, SELECTED)));
+        assertEquals(new Revision(1), created.revision());
+        assertEquals(created.revision(), created.geometryRevision());
+        assertEquals(Revision.INITIAL, created.contentRevision());
+        assertEquals(OWNER, created.owner());
+        assertTrue(registry.find(A).isSomeAnd(created::equals));
+        var oldView = registry.snapshot();
+        rejected(ZoneMutationError.NOT_FOUND, registry.remove(OWNER, B, created.revision()));
+        rejected(ZoneMutationError.FORBIDDEN, registry.refresh(STRANGER, A, created.revision()));
+        rejected(ZoneMutationError.STALE_REVISION, registry.edit(OWNER, A, Revision.INITIAL, created.definition()));
+        var refreshed = value(registry.refresh(OWNER, A, created.revision()));
+        assertEquals(new Revision(2), refreshed.revision());
+        assertEquals(created.geometryRevision(), refreshed.geometryRevision());
+        assertEquals(refreshed.revision(), refreshed.contentRevision());
+        assertEquals(created.definition(), refreshed.definition());
+        var changed = value(registry.edit(OWNER, A, refreshed.revision(), def(WORLD, EXCLUSIVE, SELECTED)));
+        assertEquals(new Revision(3), changed.revision());
+        assertEquals(changed.revision(), changed.geometryRevision());
+        assertEquals(refreshed.contentRevision(), changed.contentRevision());
+        assertEquals(EXCLUSIVE, changed.definition().type());
+        var second = value(registry.create(OWNER, B, def(WORLD, ROAD, box(3, 0, 0, 3, 0, 0))));
+        rejected(ZoneMutationError.OVERLAP, registry.edit(OWNER, B, second.revision(), def(WORLD, ROAD, SELECTED)));
+        assertTrue(registry.find(B).isSomeAnd(second::equals));
+        assertEquals(new Revision(4), registry.revision());
+        rejected(ZoneMutationError.STALE_REVISION, registry.remove(OWNER, A, refreshed.revision()));
+        assertEquals(changed, value(registry.remove(OWNER, A, changed.revision())));
+        assertTrue(registry.find(A).isNone());
+        assertEquals(new Revision(5), registry.revision());
+        var recreated = value(registry.create(OWNER, A, created.definition()));
+        assertEquals(new Revision(6), recreated.revision());
+        rejected(ZoneMutationError.STALE_REVISION, registry.remove(OWNER, A, created.revision()));
+        assertEquals(List.of(created), oldView);
+        assertEquals(new Revision(6), registry.revision());
+    }
+
+    @Test
+    void invalidGeometryAndExhaustedRevisionsLeaveStateUnchanged() {
+        var registry = registry();
+        assertThrows(IllegalArgumentException.class, () -> new SpatialZoneRegistry(DIMENSIONS, TYPES, 0, 1));
+        assertThrows(IllegalArgumentException.class, () -> new SpatialZoneRegistry(DIMENSIONS, TYPES, 1, 0));
+        rejected(ZoneMutationError.UNKNOWN_DIMENSION, registry.create(OWNER, A, def(id("missing"), ROAD, SELECTED)));
+        rejected(ZoneMutationError.UNKNOWN_TYPE, registry.create(OWNER, A, def(WORLD, id("missing"), SELECTED)));
+        rejected(ZoneMutationError.OUT_OF_BOUNDS, registry.create(OWNER, A, def(WORLD, ROAD, box(-101, 0, 0, 0, 0, 0))));
+        rejected(ZoneMutationError.OUT_OF_BOUNDS, registry.create(OWNER, A, def(WORLD, ROAD, box(0, 0, 0, 101, 0, 0))));
+        rejected(ZoneMutationError.VOLUME_EXCEEDED, registry.create(OWNER, A, def(WORLD, ROAD, box(0, 0, 0, 10, 10, 10))));
+        assertEquals(Revision.INITIAL, registry.revision());
+        assertEquals(List.of(), registry.snapshot());
+        var huge = box(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE,
+                Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        var unlimited = new SpatialZoneRegistry(Map.of(WORLD, huge), TYPES, 1, Long.MAX_VALUE);
+        rejected(ZoneMutationError.VOLUME_EXCEEDED, unlimited.create(OWNER, A, def(WORLD, ROAD, huge)));
+        var exhausted = new SpatialZoneRegistry(DIMENSIONS, TYPES, 2, 1000, new Revision(Long.MAX_VALUE - 1));
+        var last = value(exhausted.create(OWNER, A, def(WORLD, ROAD, SELECTED)));
+        rejected(ZoneMutationError.REVISION_EXHAUSTED, exhausted.create(OWNER, B, last.definition()));
+        rejected(ZoneMutationError.REVISION_EXHAUSTED, exhausted.refresh(OWNER, A, last.revision()));
+        rejected(ZoneMutationError.REVISION_EXHAUSTED, exhausted.edit(OWNER, A, last.revision(), last.definition()));
+        rejected(ZoneMutationError.REVISION_EXHAUSTED, exhausted.remove(OWNER, A, last.revision()));
+        assertEquals(List.of(last), exhausted.snapshot());
+        assertEquals(new Revision(Long.MAX_VALUE), exhausted.revision());
+    }
+
+    @Test
+    void registryAccessIsOwnerConfined() throws Exception {
+        var registry = registry();
+        var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, registry::snapshot));
+        new Thread(task).start();
+        task.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(), registry.snapshot());
+    }
+}

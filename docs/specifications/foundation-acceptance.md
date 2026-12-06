@@ -1,6 +1,6 @@
 # Foundation acceptance — M0–M9
 
-Status: implementation acceptance checklist, final CI required. This is a technical foundation, not a playable release. The last known fully green baseline is M9.1 (47675927863); M9.2 (47677755015) passed main build, vector coverage/companion build/smoke and all three loader builds; PIT and ordinary JMH were still running when this document was authored. Do not equate implementation with completed final acceptance.
+Status: automated foundation acceptance passed in CI 47678033402. This is a technical foundation, not a playable release. Final CI 47678033402 passed main and vector coverage, PIT (2168/2248 core, 9/9 common), artifact isolation, all three loader builds and complete 234-case matrices. Do not equate implementation with completed final acceptance.
 
 ## Evidence map
 
@@ -11,7 +11,7 @@ Status: implementation acceptance checklist, final CI required. This is a techni
 | M8 | Global bounded ticks, validated detached proposals, server session and common loader lifecycle | [Runtime acceptance](runtime-acceptance.md), CI 47675581431 |
 | M9.1 | Atomic logical budget accounting and on-demand session/JVM diagnostics | [Profiling protocol](memory-profiling.md), CI 47675927863 |
 | M9.2 | Confined bulk scalar float kernels, explicit optional vector companion | VectorFloatKernelsTest, vectorCoverage, vectorJar and jmhVectorSmoke in CI 47677755015 |
-| M9.3 | Cross-artifact isolation, complete benchmark matrix, final gate evidence | Current commit CI, new SIMD report and artifact verification |
+| M9.3 | Cross-artifact isolation, complete benchmark matrix, final gate evidence | CI 47678033402, SIMD report and artifact verification |
 
 ## CI acceptance gates
 
@@ -40,3 +40,7 @@ The optional companion requires Java 25 with `--add-modules=jdk.incubator.vector
 2. Controlled host JFR/NMT/RSS and sustained latency measurements remain outstanding; logical LRMS zero does not demonstrate physical leak freedom.
 3. No claim of 100,000 fully simulated citizens at 20 TPS, representative gameplay workload, million-entity support or SIMD acceleration on every CPU. Scalar remains default.
 4. Proceed with existing roadmap: Spatial Engine registry, revisions, indexing, permissions and persistence, followed by Realm Wand and sample-driven road construction. Preserve core/loader separation, LRMS ownership and quality gates. Do not create placeholder modules for future features.
+
+## Diagnostic SIMD observations from final CI
+
+100k live rows, one smoke operation: add HEAP 43.671 us scalar / 192.376 us vector (0.23x), NATIVE 52.417 / 2.742 us (19.12x); scaled add HEAP 62.084 / 297.888 us (0.21x), NATIVE 84.797 / 7.018 us (12.08x). HEAP vector measured about 1.20/1.82 MB JVM allocation per operation; NATIVE 161/3374 B/op. These short measurements show backend-dependent behavior, not a sustained speedup; scalar remains the normal path.
