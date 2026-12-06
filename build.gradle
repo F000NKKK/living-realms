@@ -5,9 +5,7 @@ plugins {
 allprojects {
     group = 'io.github.f000nkkk.livingrealms'
     version = providers.gradleProperty('mod_version').get()
-    repositories {
-        mavenCentral()
-    }
+    repositories { mavenCentral() }
 }
 
 subprojects {
@@ -20,15 +18,15 @@ subprojects {
             options.release = 25
             options.encoding = 'UTF-8'
         }
-        tasks.withType(Test).configureEach {
-            useJUnitPlatform()
-        }
+        tasks.withType(Test).configureEach { useJUnitPlatform() }
     }
 }
 
+def selected = ['fabric', 'neoforge', 'forge'].findAll { findProject(":platform:${it}") != null }
 tasks.named('check') {
-    dependsOn ':modules:core:check', ':modules:api:check', ':platform:fabric:check'
+    dependsOn ':modules:core:check', ':modules:api:check'
+    dependsOn selected.collect { ":platform:${it}:check" }
 }
 tasks.named('assemble') {
-    dependsOn ':platform:fabric:assemble'
+    dependsOn selected.collect { ":platform:${it}:assemble" }
 }

@@ -1,0 +1,25 @@
+modLoader="javafml"
+loaderVersion="[66,)"
+license="All Rights Reserved"
+issueTrackerURL="https://github.com/F000NKKK/living-realms/issues"
+
+[[mods]]
+modId="livingrealms"
+version="${version}"
+displayName="Living Realms"
+authors="Stimul, F000NK"
+description="Build. Teach. Evolve. A civilization simulation for Minecraft."
+
+[[dependencies.livingrealms]]
+modId="forge"
+mandatory=true
+versionRange="[${forge},)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.livingrealms]]
+modId="minecraft"
+mandatory=true
+versionRange="[${minecraft}]"
+ordering="NONE"
+side="BOTH"

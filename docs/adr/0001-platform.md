@@ -1,7 +1,9 @@
 # ADR 0001 — Development baseline
 
-Status: accepted for initial development.
+Status: superseded initial RC selection; accepted baseline is Minecraft 26.3 for all three loaders.
 
-Use Minecraft 26.4-rc-1, Java 25, Fabric and the unobfuscated Loom plugin. Move to stable 26.4 after release and compatibility verification. Keep the simulation loader-independent. Use Minecraft rendering abstractions to support native Vulkan. Create is optional; no legacy game versions or NeoForge port are required initially.
+Use Java 25, Fabric, NeoForge and Forge. Build separate mod artifacts from shared domain sources. Loader-specific dependencies, lifecycle, networking and rendering stay in their adapters. The default Gradle build includes all three; select one with -Pplatforms or none for domain-only work. CI verifies each separately.
 
-Fabric API 0.169.0+26.4 targets this RC. Pin Loom to 1.19.7, the version resolved by the initial CI build.
+Pinned dependencies are in gradle.properties. Upgrades to newer Minecraft releases are coordinated across all three loaders, subject to upstream support and CI. Use Minecraft rendering abstractions, not direct OpenGL. Create is optional. No older Minecraft release is targeted.
+
+Platform builds and runtime smoke tests must pass before claiming full compatibility.

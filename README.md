@@ -8,12 +8,12 @@ A Minecraft civilization simulation mod focused on player-taught architecture, a
 
 ## Development baseline
 
-Minecraft 26.4-rc-1 · Fabric · Java 25. Migrate to 26.4 stable after release. Create integration is optional and planned.
+Minecraft 26.3 · Fabric / NeoForge / Forge · Java 25. Upgrade all loaders together after compatibility verification. Create integration is optional and planned.
 
 See [architecture](docs/architecture.md), [engineering guidelines](docs/engineering-guidelines.md) and [roadmap](docs/roadmap.md).
 
 ## Development
 
-Use JDK 25. Run `./gradlew build` for compilation and tests or `./gradlew :platform:fabric:runClient` to launch a development client. On Windows use `gradlew.bat`. A dedicated server can be launched with `./gradlew :platform:fabric:runServer`.
+Use JDK 25. Run `./gradlew build` for all platforms and tests, or `./gradlew -Pplatforms=fabric :platform:fabric:runClient` to launch a development client. Select `neoforge` or `forge` to build or run only that adapter. Use `-Pplatforms=none` for core-only tests. On Windows use `gradlew.bat`. A dedicated server can be launched with `./gradlew -Pplatforms=fabric :platform:fabric:runServer`.
 
 This is an early development project, not a playable colony mod yet. Licensing is pending the owner's decision; no redistribution license is granted at this time.

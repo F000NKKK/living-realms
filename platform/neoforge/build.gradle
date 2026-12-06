@@ -1,0 +1,24 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version "${moddev_version}"
+}
+apply from: rootProject.file('gradle/shared-platform.gradle')
+
+neoForge {
+    version = neo_version
+    runs {
+        client { client() }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+    mods {
+        livingrealms { sourceSet sourceSets.main }
+    }
+}
+processResources {
+    def metadata = [version: project.version.toString(), minecraft: minecraft_version, neo: neo_version]
+    inputs.properties(metadata)
+    filesMatching('META-INF/neoforge.mods.toml') { expand(metadata) }
+}

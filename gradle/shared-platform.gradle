@@ -1,0 +1,7 @@
+// Compile the same pure Java sources into each loader-specific mod artifact.
+// Domain modules are also built and tested independently.
+sourceSets.main.java.srcDir rootProject.file('modules/core/src/main/java')
+sourceSets.main.java.srcDir rootProject.file('modules/api/src/main/java')
+sourceSets.main.resources.srcDir rootProject.file('modules/core/src/main/resources')
+sourceSets.main.resources.srcDir rootProject.file('modules/api/src/main/resources')
+base.archivesName = "living-realms-${project.name}-mc${minecraft_version}"

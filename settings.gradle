@@ -1,9 +1,19 @@
 pluginManagement {
     repositories {
         maven { url = 'https://maven.fabricmc.net/' }
+        maven { url = 'https://maven.neoforged.net/releases' }
+        maven { url = 'https://maven.minecraftforge.net/' }
         gradlePluginPortal()
         mavenCentral()
     }
 }
 rootProject.name = 'living-realms'
-include 'modules:core', 'modules:api', 'platform:fabric'
+include 'modules:core', 'modules:api'
+
+def supported = ['fabric', 'neoforge', 'forge']
+def selection = providers.gradleProperty('platforms').orElse('fabric,neoforge,forge').get()
+def selected = selection == 'none' ? [] : selection.split(',').collect { it.trim() }.unique()
+if (!supported.containsAll(selected)) {
+    throw new GradleException("Unknown platform: ${selection}")
+}
+selected.each { include "platform:${it}" }

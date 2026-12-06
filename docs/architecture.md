@@ -4,7 +4,7 @@ Status: proposed baseline, not a claim of implemented features.
 
 ## Boundaries
 
-A modular monolith with dependency inversion. Domain and simulation code are plain Java, independent of Minecraft, Fabric, NeoForge and rendering. The Fabric platform owns game lifecycle, networking, registry translation and world mutations. Client-only classes never load on dedicated servers. Future loaders implement the same ports. Add modules only when responsibility and dependency boundaries are established.
+A modular monolith with dependency inversion. Domain and simulation code are plain Java, independent of Minecraft, Fabric, NeoForge and rendering. Fabric, NeoForge and Forge adapters own game lifecycle, networking, registry translation and world mutations. Client-only classes must never load on dedicated servers. Each adapter implements the same ports; common Minecraft integration should be extracted when concrete shared behavior exists. Add modules only when responsibility and dependency boundaries are established.
 
 ## Spatial model
 
