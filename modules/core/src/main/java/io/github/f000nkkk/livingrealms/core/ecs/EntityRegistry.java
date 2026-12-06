@@ -45,6 +45,10 @@ public final class EntityRegistry {
         return entities.size();
     }
 
+    public int availableCount() {
+        return entities.availableCount();
+    }
+
     public long byteSize() {
         return entities.byteSize();
     }

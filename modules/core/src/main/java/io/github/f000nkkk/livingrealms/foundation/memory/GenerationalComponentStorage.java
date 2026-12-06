@@ -62,6 +62,10 @@ public final class GenerationalComponentStorage {
         return slots.liveCount();
     }
 
+    public int availableCount() {
+        return slots.availableCount();
+    }
+
     public int fieldCount() {
         return types.size();
     }

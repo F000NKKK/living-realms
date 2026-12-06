@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
 /** Single-owner coordinator. Registry, locations and chunks never escape as mutable objects. */
 public final class EcsStorage implements AutoCloseable {
@@ -87,6 +88,33 @@ public final class EcsStorage implements AutoCloseable {
             chunks.add(chunk);
             return id;
         });
+    }
+
+    /**
+     * Reuses the first non-full chunk with this exact signature, or allocates one.
+     * NO_HANDLE indicates exhausted entity slots; typed scratch errors indicate
+     * rejected chunk allocation. No chunk is allocated when slots are exhausted.
+     */
+    public Result<Long, ScratchError> tryCreateLocal(ArchetypeLayout layout, int chunkCapacity) {
+        registry.size();
+        requireNonNull(layout);
+        if (layout.signature().catalog() != catalog) {
+            throw new IllegalArgumentException("Foreign component catalog");
+        }
+        if (chunkCapacity <= 0) {
+            throw new IllegalArgumentException("Chunk capacity must be positive");
+        }
+        int available = registry.availableCount();
+        if (available == 0) {
+            return ok(GenerationalSlots.NO_HANDLE);
+        }
+        for (int id = 0; id < chunks.size(); id++) {
+            var chunk = chunks.get(id);
+            if (chunk.layout().signature().equals(layout.signature()) && chunk.size() < chunk.capacity()) {
+                return ok(tryCreateLocal(id));
+            }
+        }
+        return addChunk(layout, Math.min(chunkCapacity, available)).map(this::tryCreateLocal);
     }
 
     public long tryCreateLocal(int chunkId) {
