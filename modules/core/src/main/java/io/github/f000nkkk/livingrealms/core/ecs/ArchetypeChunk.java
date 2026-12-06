@@ -116,6 +116,11 @@ public final class ArchetypeChunk {
                 || !target.layout.signature().equals(plan.target().signature())) {
             throw new IllegalArgumentException("Transfer plan does not match chunk layouts");
         }
+        copyPayloadTo(sourceRow, target, targetRow, plan);
+    }
+
+    /** Trusted coordinator only: rows and exact layouts have been validated by the caller. */
+    void copyPayloadTo(int sourceRow, ArchetypeChunk target, int targetRow, ArchetypeTransition plan) {
         for (var transfer : plan.transfers()) {
             columns.copyElementTo(transfer.sourceColumn(), sourceRow,
                     target.columns, transfer.targetColumn(), targetRow);

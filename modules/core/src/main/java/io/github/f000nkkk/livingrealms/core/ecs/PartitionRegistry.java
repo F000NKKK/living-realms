@@ -159,6 +159,32 @@ public final class PartitionRegistry {
         return stores.get(partition).isLive(entity) ? some(partition) : none();
     }
 
+    /**
+     * Moves a live entity into a different attached store. The old qualified
+     * reference expires on success; the returned reference is the new address.
+     */
+    public Result<EntityRef, PartitionMigrationError> migrate(EntityRef entity,
+            PartitionRef destination, int chunkCapacity) {
+        slots.liveCount();
+        requireNonNull(entity);
+        requireNonNull(destination);
+        if (chunkCapacity <= 0) {
+            throw new IllegalArgumentException("Chunk capacity must be positive");
+        }
+        var source = routes.get(entity.registryId());
+        if (source == null || !stores.get(source).isLive(entity)) {
+            return err(PartitionMigrationError.SOURCE_NOT_FOUND);
+        }
+        var target = stores.get(destination);
+        if (target == null) {
+            return err(PartitionMigrationError.DESTINATION_NOT_FOUND);
+        }
+        if (source.equals(destination)) {
+            return err(PartitionMigrationError.SAME_PARTITION);
+        }
+        return stores.get(source).migrateTo(entity.handle(), target, chunkCapacity, () -> {});
+    }
+
     /** Immutable point-in-time directory in namespaced ID order. */
     public List<PartitionRef> snapshot() {
         slots.liveCount();

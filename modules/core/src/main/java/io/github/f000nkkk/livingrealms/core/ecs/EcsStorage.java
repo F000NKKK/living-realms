@@ -523,6 +523,45 @@ public final class EcsStorage implements AutoCloseable {
         }
     }
 
+    /**
+     * Owner-local exact-signature migration. Caller validates the qualified source
+     * and distinct target; the hook is a test seam and must not reenter either store.
+     */
+    Result<EntityRef, PartitionMigrationError> migrateTo(long handle, EcsStorage target,
+            int chunkCapacity, Runnable beforeCommit) {
+        checkCommandFlush();
+        target.checkCommandFlush();
+        if (catalog != target.catalog) {
+            return err(PartitionMigrationError.INCOMPATIBLE_CATALOG);
+        }
+        long address = requireLocation(handle);
+        var source = requireChunk(EntityLocationIndex.chunkId(address));
+        var layout = source.layout();
+        var plan = ArchetypeTransition.plan(layout, layout);
+        int existing = target.freeChunks.firstAvailable(layout.signature());
+        return target.tryCreateLocal(layout, chunkCapacity).match(newHandle -> {
+            if (newHandle == GenerationalSlots.NO_HANDLE) {
+                return err(PartitionMigrationError.DESTINATION_FULL);
+            }
+            long placed = target.requireLocation(newHandle);
+            int chunkId = EntityLocationIndex.chunkId(placed);
+            var result = new EntityRef(target.registryId(), newHandle);
+            try {
+                source.copyPayloadTo(EntityLocationIndex.row(address), target.requireChunk(chunkId),
+                        EntityLocationIndex.row(placed), plan);
+                beforeCommit.run();
+            } catch (RuntimeException | Error failure) {
+                rollbackCleanup(failure, () -> target.destroyLocal(newHandle));
+                if (existing == FreeChunkIndex.ABSENT) {
+                    rollbackCleanup(failure, () -> target.reclaimEmptyChunk(chunkId));
+                }
+                throw failure;
+            }
+            destroyLocal(handle);
+            return ok(result);
+        }, error -> err(PartitionMigrationError.DESTINATION_ALLOCATION_REJECTED));
+    }
+
     UUID registryId() {
         registry.size();
         return registry.registryId();
