@@ -30,13 +30,30 @@ final class ZoneRenderGeometryTest {
         assertEquals(List.of(
                 new ZoneRenderGeometry.Box(-1, 0, 3, 0, 1, 4, 0xff55caff, 0x2455caff, 2),
                 new ZoneRenderGeometry.Box(Integer.MIN_VALUE, -64, -3, 2147483648.0, 320, 4,
-                        0xffffd34d, 0x24ffd34d, 2)), geometry.boxes());
+                        0xffffd34d, 0x18ffd34d, 3)), geometry.boxes());
         var mutable = new ArrayList<>(geometry.boxes());
         var copied = new ZoneRenderGeometry(mutable);
         mutable.clear();
         assertEquals(geometry, copied);
         assertThrows(UnsupportedOperationException.class, () -> geometry.boxes().clear());
         assertTrue(ZoneRenderGeometry.from(new ZoneOverlay(List.of())).boxes().isEmpty());
+    }
+
+    @Test
+    void selectionStyleIsIndependentOfPositionAndBounds() {
+        var selection = new ZoneOverlay.Outline(ONE.bounds(), ZoneOverlay.SELECTION_COLOR);
+        var geometry = ZoneRenderGeometry.from(new ZoneOverlay(List.of(selection, ONE, HUGE)));
+        var preview = geometry.boxes().getFirst();
+        var zone = geometry.boxes().get(1);
+        assertEquals(0xffffd34d, preview.strokeArgb());
+        assertEquals(0x18ffd34d, preview.fillArgb());
+        assertEquals(3.0f, preview.strokeWidth());
+        assertEquals(0xff55caff, zone.strokeArgb());
+        assertEquals(0x2455caff, zone.fillArgb());
+        assertEquals(2.0f, zone.strokeWidth());
+        assertEquals(preview.minX(), zone.minX());
+        assertEquals(preview.maxX(), zone.maxX());
+        assertEquals(preview.strokeWidth(), geometry.boxes().getLast().strokeWidth());
     }
 
     @Test
