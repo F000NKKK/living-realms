@@ -1,0 +1,41 @@
+# Living Realms architecture
+
+Status: proposed baseline, not a claim of implemented features.
+
+## Boundaries
+
+A modular monolith with dependency inversion. Domain and simulation code are plain Java, independent of Minecraft, Fabric, NeoForge and rendering. The Fabric platform owns game lifecycle, networking, registry translation and world mutations. Client-only classes never load on dedicated servers. Future loaders implement the same ports. Add modules only when responsibility and dependency boundaries are established.
+
+## Spatial model
+
+Territory, settlement, district, plot, structure, facility and zone are distinct concepts. Zones are dimension-scoped, colored 3D semantic regions with namespaced types. Support cuboids first, then polygon prisms and voxel masks, unions and differences. Layers (functional, architectural, infrastructure, engineering, access, learning, planning, territorial) can overlap according to per-layer rules. Use chunk indexing and revisions.
+
+Realm Wand modes: select/create, view, edit geometry, update content, inspect, paint, plan, erase and connect. Explicit content refresh commits a new learning snapshot; incidental block damage does not automatically change knowledge. Geometry revision and sample revision are distinct.
+
+## Architecture and engineering intelligence
+
+Extract reusable components, material palettes, spatial relationships, road cross sections, grammar and constraints from confirmed samples. Generate functional layouts and terrain-aware geometry; validate access, conflicts, protected blocks and budgets before creating immutable blueprints. Shared style models and small learned scorers may rank candidates; the constraint solver, not the model, establishes validity. Store versioned samples and allow explicit correction. Road and curb annotations teach cross sections, transitions, junctions and slopes. Create engineering samples describe ports, kinetic connectivity and configuration.
+
+## Simulation
+
+Persistent citizen identity is separate from a Minecraft entity. Use compact component stores, event scheduling and simulation LOD: nearby physical actors, distant virtual individuals and aggregate regional activity. All 100,000 citizens need not be active entities. The target is 20 TPS with measured budgets, not a guarantee. Server is authoritative; workers process immutable snapshots and return revision-tagged proposals. World writes and commits occur on the server thread under quotas. Test determinism, time budgets, cancellation, entity handoff and memory.
+
+## Production and logistics
+
+Discover server recipes, registries and tags. Use an operation hypergraph with inputs, outputs, equipment, durations, conditions and executors. Inventory capabilities alone do not describe arbitrary machine operation; explicit adapters handle unsupported mod interactions. JEI is optional presentation/discovery assistance, never a server dependency. Reserve resources, plan supply chains and assign work orders; reconcile physical and virtual inventory with idempotent transfers. Unsupported machines pause while unloaded. No duplication or speculative creation of items.
+
+## Construction and infrastructure
+
+Blueprint compilation produces dependency-ordered work orders with material reservations and preconditions. Physical construction executes through controlled world commands; virtual work must reconcile against actual blocks before application. Roads, paths, bridges and rails form an indexed graph for hierarchical pathfinding.
+
+## Civilization
+
+Settlements can be independent or belong to realms, provinces and federations. Model membership, territory, institutions, ownership, trade and policies independently. Player autonomy settings govern proposed versus automatically approved decisions per subsystem. Economics should reduce player resource micromanagement.
+
+## Extension and persistence
+
+Versioned API and data/knowledge packs register zone types, operations, generators and behaviors. Create is a separately distributed optional addon, with kinetic, manufacturing, automation and railway integration. Keep loader-specific interaction code outside the core. Save under the world directory with schema versions, snapshots and recovery journals; preserve unknown addon data. Client subscriptions are interest-scoped and permission-checked.
+
+## Rendering
+
+Use Minecraft rendering abstractions compatible with native Vulkan, never direct OpenGL calls. Batch zone geometry and limit client visibility. Rendering performance and server simulation performance are separately measured.

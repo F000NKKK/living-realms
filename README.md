@@ -12,6 +12,6 @@ See [architecture](docs/architecture.md), [engineering guidelines](docs/engineer
 
 ## Development
 
-Use JDK 25 and Gradle 9.8.2. Run `gradle build` for compilation and tests or `gradle :platform:fabric:runClient` to launch a development client.
+Use JDK 25. Run `./gradlew build` for compilation and tests or `./gradlew :platform:fabric:runClient` to launch a development client. On Windows use `gradlew.bat`. A dedicated server can be launched with `./gradlew :platform:fabric:runServer`.
 
 This is an early development project, not a playable colony mod yet. Licensing is pending the owner's decision; no redistribution license is granted at this time.

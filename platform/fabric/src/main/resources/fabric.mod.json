@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "livingrealms",
+  "version": "${version}",
+  "name": "Living Realms",
+  "description": "Build. Teach. Evolve. A civilization simulation for Minecraft.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["io.github.f000nkkk.livingrealms.fabric.LivingRealmsMod"],
+    "client": ["io.github.f000nkkk.livingrealms.fabric.client.LivingRealmsClient"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader}",
+    "minecraft": "${minecraft}",
+    "java": ">=25",
+    "fabric-api": ">=${fabricApi}"
+  },
+  "contact": {
+    "sources": "https://github.com/F000NKKK/living-realms",
+    "issues": "https://github.com/F000NKKK/living-realms/issues"
+  }
+}

@@ -1,0 +1,34 @@
+plugins {
+    id 'base'
+}
+
+allprojects {
+    group = 'io.github.f000nkkk.livingrealms'
+    version = providers.gradleProperty('mod_version').get()
+    repositories {
+        mavenCentral()
+    }
+}
+
+subprojects {
+    plugins.withType(JavaPlugin).configureEach {
+        java {
+            toolchain { languageVersion = JavaLanguageVersion.of(25) }
+            withSourcesJar()
+        }
+        tasks.withType(JavaCompile).configureEach {
+            options.release = 25
+            options.encoding = 'UTF-8'
+        }
+        tasks.withType(Test).configureEach {
+            useJUnitPlatform()
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn ':modules:core:check', ':modules:api:check', ':platform:fabric:check'
+}
+tasks.named('assemble') {
+    dependsOn ':platform:fabric:assemble'
+}
