@@ -4,7 +4,7 @@ import java.util.List;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
-import static java.util.Objects.checkIndex;
+import static java.util.Objects.checkFromIndexSize;
 import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 
@@ -12,12 +12,12 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 public final class GenerationalSlab {
 
     private final GenerationalSlots slots;
-    private final ByteColumn records;
+    private final ArenaByteColumn records;
     private final int recordBytes;
 
     private GenerationalSlab(ArenaColumns columns, int recordBytes) {
         slots = new GenerationalSlots(columns, Integer.MAX_VALUE);
-        records = columns.bytes(3);
+        records = (ArenaByteColumn) columns.bytes(3);
         this.recordBytes = recordBytes;
     }
 
@@ -68,9 +68,7 @@ public final class GenerationalSlab {
         long handle = slots.tryAcquire();
         if (handle != GenerationalSlots.NO_HANDLE) {
             int offset = (int) handle * recordBytes;
-            for (int i = 0; i < recordBytes; i++) {
-                records.set(offset + i, (byte) 0);
-            }
+            records.fill(offset, recordBytes, (byte) 0);
         }
         return handle;
     }
@@ -84,17 +82,69 @@ public final class GenerationalSlab {
     }
 
     public byte getByte(long handle, int offset) {
-        return records.get(recordOffset(handle, offset));
+        return records.get(recordOffset(handle, offset, Byte.BYTES));
     }
 
     public void setByte(long handle, int offset, byte value) {
-        records.set(recordOffset(handle, offset), value);
+        records.set(recordOffset(handle, offset, Byte.BYTES), value);
     }
 
-    private int recordOffset(long handle, int offset) {
+    public short getShort(long handle, int offset) {
+        return records.getShort(recordOffset(handle, offset, Short.BYTES));
+    }
+
+    public void setShort(long handle, int offset, short value) {
+        records.setShort(recordOffset(handle, offset, Short.BYTES), value);
+    }
+
+    public int getInt(long handle, int offset) {
+        return records.getInt(recordOffset(handle, offset, Integer.BYTES));
+    }
+
+    public void setInt(long handle, int offset, int value) {
+        records.setInt(recordOffset(handle, offset, Integer.BYTES), value);
+    }
+
+    public long getLong(long handle, int offset) {
+        return records.getLong(recordOffset(handle, offset, Long.BYTES));
+    }
+
+    public void setLong(long handle, int offset, long value) {
+        records.setLong(recordOffset(handle, offset, Long.BYTES), value);
+    }
+
+    public float getFloat(long handle, int offset) {
+        return records.getFloat(recordOffset(handle, offset, Float.BYTES));
+    }
+
+    public void setFloat(long handle, int offset, float value) {
+        records.setFloat(recordOffset(handle, offset, Float.BYTES), value);
+    }
+
+    public double getDouble(long handle, int offset) {
+        return records.getDouble(recordOffset(handle, offset, Double.BYTES));
+    }
+
+    public void setDouble(long handle, int offset, double value) {
+        records.setDouble(recordOffset(handle, offset, Double.BYTES), value);
+    }
+
+    /** Fills a checked range of a live record, including an empty range at its end. */
+    public void fill(long handle, int offset, int bytes, byte value) {
+        records.fill(recordOffset(handle, offset, bytes), bytes, value);
+    }
+
+    /** Overlap-safe copy within this slab; both ranges are validated before any write. */
+    public void copy(long source, int sourceOffset, long destination, int destinationOffset, int bytes) {
+        int from = recordOffset(source, sourceOffset, bytes);
+        int to = recordOffset(destination, destinationOffset, bytes);
+        records.copy(from, to, bytes);
+    }
+
+    private int recordOffset(long handle, int offset, int width) {
         if (!slots.isLive(handle)) {
             throw new IllegalArgumentException("Slab handle is not live");
         }
-        return (int) handle * recordBytes + checkIndex(offset, recordBytes);
+        return (int) handle * recordBytes + checkFromIndexSize(offset, width, recordBytes);
     }
 }

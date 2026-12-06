@@ -210,6 +210,16 @@ public final class LinearAllocator {
         segment.set(ValueLayout.JAVA_SHORT_UNALIGNED, offset, value);
     }
 
+    void fill(int offset, int bytes, byte value) {
+        checkOpen();
+        segment.asSlice(offset, bytes).fill(value);
+    }
+
+    void copy(int source, int destination, int bytes) {
+        checkOpen();
+        MemorySegment.copy(segment, source, segment, destination, bytes);
+    }
+
     void closeOwned() {
         checkOpen();
         if (arena != null) {

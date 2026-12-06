@@ -45,6 +45,22 @@ public class GenerationalSlabBenchmark {
     }
 
     @Benchmark
+    public long typedCopyAndFill() {
+        long a = slab.tryAcquire();
+        long b = slab.tryAcquire();
+        long sum = 0;
+        for (int i = 0; i < CAPACITY; i++) {
+            slab.setLong(a, 1, i);
+            slab.copy(a, 0, b, 0, RECORD_BYTES);
+            sum += slab.getLong(b, 1);
+            slab.fill(a, 0, RECORD_BYTES, (byte) 0);
+        }
+        slab.release(a);
+        slab.release(b);
+        return sum;
+    }
+
+    @Benchmark
     public long acquireWriteRelease() {
         long sum = 0;
         for (int i = 0; i < CAPACITY; i++) {
