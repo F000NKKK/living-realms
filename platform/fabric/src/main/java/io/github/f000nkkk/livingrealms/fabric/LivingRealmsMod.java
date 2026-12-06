@@ -5,6 +5,9 @@ import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycl
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import net.fabricmc.api.ModInitializer;
+import io.github.f000nkkk.livingrealms.fabric.network.RealmOverlayPayload;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -20,7 +23,12 @@ public final class LivingRealmsMod implements ModInitializer {
     @Override
     public void onInitialize() {
         var lifecycle = new ServerSimulationLifecycle();
-        var zones = new MinecraftRealmZones();
+        PayloadTypeRegistry.clientboundPlay().register(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC);
+        var zones = new MinecraftRealmZones((player, frame) -> {
+            if (ServerPlayNetworking.canSend(player, RealmOverlayPayload.TYPE)) {
+                ServerPlayNetworking.send(player, new RealmOverlayPayload(frame));
+            }
+        });
         Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {

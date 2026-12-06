@@ -43,15 +43,24 @@ public final class MinecraftRealmZones {
             id("sidewalk"), new ZoneType(INFRASTRUCTURE, false),
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
+    private final RealmOverlayTransport transport;
     private WorldZoneSession session;
     private RealmSelection selection;
     private RealmOverlayRenderer overlay;
+
+    public MinecraftRealmZones() {
+        this((player, frame) -> {});
+    }
+
+    public MinecraftRealmZones(RealmOverlayTransport transport) {
+        this.transport = java.util.Objects.requireNonNull(transport);
+    }
 
     private static NamespacedId id(String path) {
         return new NamespacedId(LivingRealmsCore.MOD_ID, path);
     }
 
-    private static NamespacedId dimension(Level level) {
+    static NamespacedId dimension(Level level) {
         return NamespacedId.parse(level.dimension().identifier().toString())
                 .unwrapOrElse(error -> { throw new IllegalStateException("Invalid server dimension: " + error); });
     }
@@ -71,7 +80,7 @@ public final class MinecraftRealmZones {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
-            overlay = new RealmOverlayRenderer();
+            overlay = new RealmOverlayRenderer(transport);
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
         }

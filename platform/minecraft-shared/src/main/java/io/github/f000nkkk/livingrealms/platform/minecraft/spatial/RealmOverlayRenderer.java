@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlay;
+import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneWireframe;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.server.MinecraftServer;
@@ -17,8 +18,13 @@ final class RealmOverlayRenderer {
     private static final int RADIUS = 16;
     private static final float PARTICLE_SCALE = 0.8f;
 
+    private final RealmOverlayTransport transport;
     private int countdown;
     private int cursor;
+
+    RealmOverlayRenderer(RealmOverlayTransport transport) {
+        this.transport = transport;
+    }
 
     void tick(MinecraftServer server, MinecraftRealmZones zones) {
         if (countdown > 0) {
@@ -43,11 +49,12 @@ final class RealmOverlayRenderer {
         }
     }
 
-    private static void render(ServerPlayer player, MinecraftRealmZones zones) {
+    private void render(ServerPlayer player, MinecraftRealmZones zones) {
         var pos = player.blockPosition();
         var interest = new Cuboid(new BlockPoint(pos.getX() - RADIUS, pos.getY() - RADIUS, pos.getZ() - RADIUS),
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest);
+        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay));
         ServerLevel level = player.level();
         for (var outline : overlay.outlines()) {
             var dust = new DustParticleOptions(outline.rgb(), PARTICLE_SCALE);
