@@ -1,6 +1,5 @@
 package io.github.f000nkkk.livingrealms.foundation.prelude;
 
-import java.util.Objects;
 import java.util.Optional;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
@@ -10,6 +9,8 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+
+import static java.util.Objects.requireNonNull;
 
 /** Java-style factories for Foundation algebraic types. */
 public final class Prelude {
@@ -42,7 +43,7 @@ public final class Prelude {
     }
 
     public static <T> Option<T> fromOptional(Optional<? extends T> value) {
-        Objects.requireNonNull(value, "value");
+        requireNonNull(value);
         return value.isPresent() ? some(value.get()) : none();
     }
 }

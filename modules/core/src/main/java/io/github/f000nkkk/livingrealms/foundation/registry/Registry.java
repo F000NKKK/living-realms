@@ -1,11 +1,11 @@
 package io.github.f000nkkk.livingrealms.foundation.registry;
 
 import java.util.Map;
-import java.util.Objects;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
@@ -19,7 +19,7 @@ public final class Registry<T> {
     }
 
     Registry(RegistrySnapshot<T> initial) {
-        current = Objects.requireNonNull(initial, "initial");
+        current = requireNonNull(initial);
     }
 
     public RegistrySnapshot<T> snapshot() {
@@ -27,8 +27,8 @@ public final class Registry<T> {
     }
 
     public Result<RegistrySnapshot<T>, RegistryError> replace(Revision expected, RegistryBuilder<T> replacement) {
-        Objects.requireNonNull(expected, "expected");
-        Objects.requireNonNull(replacement, "replacement");
+        requireNonNull(expected);
+        requireNonNull(replacement);
         return expected.next()
                 .<RegistryError>mapErr(error -> new RegistryRevisionExhausted(error.revision()))
                 .andThen(next -> publish(expected, replacement.build(next)));

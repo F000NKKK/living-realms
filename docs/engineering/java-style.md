@@ -37,3 +37,7 @@ Compose identifiers from stable namespace/domain roots and one local key; derive
 Ordinary unit tests reference the same typed descriptors and constants as production; never assert transient exception message wording. Independent compatibility fixtures intentionally assert literal published identifiers, formats and boundary results to detect accidental drift. Give meaningful names to repeated fixture values, concurrency limits and seeds. Inline 0/1 for obvious arithmetic, empty counts, increment, comparison and elementary indexing, literal test inputs/expected results and local diagnostic argument labels are not magic values. Do not invent meaningless ZERO/ONE/STRING constants or global dumping grounds.
 
 Resource files that cannot import Java constants retain explicit stable identifiers; cross-check their consistency in integration tests. Code review enforces this policy; automated lint is a future gate and must avoid false positives for literal fixtures.
+
+## Null guards (mandatory)
+
+Use explicit static import java.util.Objects.requireNonNull and the single-argument requireNonNull(value) form for trusted preconditions. Never duplicate argument names as string messages or create a wrapper solely to simulate C# nameof. Use structured Result errors for expected invalid external input. Tests assert exception type and behavior, not incidental null-guard message text. A diagnostic message with genuinely additional context is a separate, explicitly reviewed exception to this convention.

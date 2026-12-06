@@ -2,11 +2,11 @@ package io.github.f000nkkk.livingrealms.foundation.errors;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
@@ -25,11 +25,11 @@ public final class ErrorRegistry {
     }
 
     public Option<ErrorDescriptor> find(ErrorCode code) {
-        return fromNullable(descriptors.get(Objects.requireNonNull(code, "code")));
+        return fromNullable(descriptors.get(requireNonNull(code)));
     }
 
     public Result<ErrorRegistry, DuplicateErrorCode> register(ErrorDescriptor descriptor) {
-        Objects.requireNonNull(descriptor, "descriptor");
+        requireNonNull(descriptor);
         if (descriptors.containsKey(descriptor.code())) {
             return err(new DuplicateErrorCode(descriptor.code()));
         }

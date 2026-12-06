@@ -1,12 +1,12 @@
 package io.github.f000nkkk.livingrealms.foundation.types;
 
-import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
@@ -30,7 +30,7 @@ public sealed interface Option<T> permits Some, None {
     }
 
     default <U> Option<U> andThen(Function<? super T, ? extends Option<U>> mapper) {
-        return match(value -> Objects.requireNonNull(mapper.apply(value)), () -> none());
+        return match(value -> requireNonNull(mapper.apply(value)), () -> none());
     }
 
     default Option<T> filter(Predicate<? super T> predicate) {
@@ -38,7 +38,7 @@ public sealed interface Option<T> permits Some, None {
     }
 
     default Option<T> orElse(Supplier<? extends Option<T>> fallback) {
-        return match(value -> this, () -> Objects.requireNonNull(fallback.get()));
+        return match(value -> this, () -> requireNonNull(fallback.get()));
     }
 
     default <U> U match(Function<? super T, ? extends U> onSome,
@@ -57,11 +57,11 @@ public sealed interface Option<T> permits Some, None {
     }
 
     default T unwrapOr(T fallback) {
-        return match(Function.identity(), () -> Objects.requireNonNull(fallback));
+        return match(Function.identity(), () -> requireNonNull(fallback));
     }
 
     default T unwrapOrElse(Supplier<? extends T> fallback) {
-        return match(Function.identity(), () -> Objects.requireNonNull(fallback.get()));
+        return match(Function.identity(), () -> requireNonNull(fallback.get()));
     }
 
     default <E> Result<T, E> okOr(E error) {

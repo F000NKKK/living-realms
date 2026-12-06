@@ -1,10 +1,10 @@
 package io.github.f000nkkk.livingrealms.foundation.errors;
 
-import java.util.Objects;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
@@ -12,7 +12,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 public record ErrorCode(String value) {
 
     public ErrorCode {
-        Objects.requireNonNull(value, "value");
+        requireNonNull(value);
         if (!NamespacedId.isValid(value)) {
             throw new IllegalArgumentException("Invalid trusted error code: " + value);
         }

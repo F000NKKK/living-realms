@@ -1,12 +1,13 @@
 package io.github.f000nkkk.livingrealms.platform.logging;
 
-import java.util.Objects;
 
 import io.github.f000nkkk.livingrealms.foundation.logging.LogEvent;
 import io.github.f000nkkk.livingrealms.foundation.logging.LogLevel;
 import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
 
 import org.slf4j.event.Level;
+
+import static java.util.Objects.requireNonNull;
 
 /** SLF4J bridge. Delivery and buffering are owned by the configured logging backend. */
 public final class Slf4jLogger implements Logger {
@@ -21,7 +22,7 @@ public final class Slf4jLogger implements Logger {
     private final org.slf4j.Logger delegate;
 
     public Slf4jLogger(org.slf4j.Logger delegate) {
-        this.delegate = Objects.requireNonNull(delegate, "delegate");
+        this.delegate = requireNonNull(delegate);
     }
 
     @Override
@@ -31,7 +32,7 @@ public final class Slf4jLogger implements Logger {
 
     @Override
     public void emit(LogLevel level, LogEvent event) {
-        Objects.requireNonNull(event, "event");
+        requireNonNull(event);
         var builder = delegate.atLevel(toLevel(level));
         builder.addKeyValue(EVENT_ID, event.id().toString());
         event.fields().forEach((key, value) -> builder.addKeyValue(FIELD_PREFIX + key, value));

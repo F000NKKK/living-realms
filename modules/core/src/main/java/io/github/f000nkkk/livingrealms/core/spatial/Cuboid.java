@@ -1,12 +1,13 @@
 package io.github.f000nkkk.livingrealms.core.spatial;
 
-import java.util.Objects;
+import static java.util.Objects.requireNonNull;
+
 
 /** Inclusive block bounds with normalized corners. */
 public record Cuboid(BlockPoint min, BlockPoint max) {
     public Cuboid {
-        Objects.requireNonNull(min, "min");
-        Objects.requireNonNull(max, "max");
+        requireNonNull(min);
+        requireNonNull(max);
         if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z()) {
             throw new IllegalArgumentException("Invalid cuboid bounds");
         }

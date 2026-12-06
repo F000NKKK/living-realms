@@ -1,11 +1,12 @@
 package io.github.f000nkkk.livingrealms.foundation.types;
 
-import java.util.Objects;
+import static java.util.Objects.requireNonNull;
+
 
 /** Failed result with structured error data. */
 public record Err<T, E>(E error) implements Result<T, E> {
 
     public Err {
-        Objects.requireNonNull(error, "error");
+        requireNonNull(error);
     }
 }

@@ -1,7 +1,8 @@
 package io.github.f000nkkk.livingrealms.foundation.logging;
 
-import java.util.Objects;
 import java.util.function.Supplier;
+
+import static java.util.Objects.requireNonNull;
 
 /** Backend-independent logging port. Implementations must not block simulation ticks. */
 public interface Logger {
@@ -12,10 +13,10 @@ public interface Logger {
 
     /** Evaluates the supplier once and only when the level is enabled. */
     default void log(LogLevel level, Supplier<LogEvent> event) {
-        Objects.requireNonNull(level, "level");
-        Objects.requireNonNull(event, "event");
+        requireNonNull(level);
+        requireNonNull(event);
         if (isEnabled(level)) {
-            emit(level, Objects.requireNonNull(event.get(), "log event"));
+            emit(level, requireNonNull(event.get()));
         }
     }
 }

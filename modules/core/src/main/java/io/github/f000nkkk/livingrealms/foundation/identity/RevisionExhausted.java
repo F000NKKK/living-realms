@@ -1,14 +1,15 @@
 package io.github.f000nkkk.livingrealms.foundation.identity;
 
-import java.util.Objects;
 
 import io.github.f000nkkk.livingrealms.foundation.errors.ErrorDescriptor;
 import io.github.f000nkkk.livingrealms.foundation.errors.StructuredError;
 
+import static java.util.Objects.requireNonNull;
+
 public record RevisionExhausted(Revision revision) implements StructuredError {
 
     public RevisionExhausted {
-        Objects.requireNonNull(revision, "revision");
+        requireNonNull(revision);
     }
 
     @Override

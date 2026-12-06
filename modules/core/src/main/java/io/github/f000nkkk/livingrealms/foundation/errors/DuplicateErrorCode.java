@@ -1,10 +1,11 @@
 package io.github.f000nkkk.livingrealms.foundation.errors;
 
-import java.util.Objects;
+import static java.util.Objects.requireNonNull;
+
 
 public record DuplicateErrorCode(ErrorCode code) {
 
     public DuplicateErrorCode {
-        Objects.requireNonNull(code, "code");
+        requireNonNull(code);
     }
 }

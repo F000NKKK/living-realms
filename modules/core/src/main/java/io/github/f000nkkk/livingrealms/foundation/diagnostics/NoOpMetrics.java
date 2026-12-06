@@ -1,8 +1,9 @@
 package io.github.f000nkkk.livingrealms.foundation.diagnostics;
 
-import java.util.Objects;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+
+import static java.util.Objects.requireNonNull;
 
 public enum NoOpMetrics implements Metrics {
     INSTANCE;
@@ -13,19 +14,19 @@ public enum NoOpMetrics implements Metrics {
 
     @Override
     public Counter counter(NamespacedId name) {
-        Objects.requireNonNull(name, "name");
+        requireNonNull(name);
         return COUNTER;
     }
 
     @Override
     public Gauge gauge(NamespacedId name) {
-        Objects.requireNonNull(name, "name");
+        requireNonNull(name);
         return GAUGE;
     }
 
     @Override
     public Histogram histogram(NamespacedId name) {
-        Objects.requireNonNull(name, "name");
+        requireNonNull(name);
         return HISTOGRAM;
     }
 }

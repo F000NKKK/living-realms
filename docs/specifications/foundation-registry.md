@@ -1,6 +1,6 @@
 # Foundation registry
 
-Status: implementation added; verification pending CI.
+Status: verified in CI run 47629491909 (core 174/174 PIT mutants killed, adapter 1/1; JaCoCo gates and JMH smoke passed).
 
 RegistryBuilder<T> is a single-owner staging object; duplicate keys return typed RegistryError and never replace existing entries. RegistrySnapshot<T> copies membership, exposes immutable entries ordered by NamespacedId and provides map lookup with Option. Values must be immutable or otherwise safe for concurrent readers; the registry cannot deep-copy arbitrary generic values.
 

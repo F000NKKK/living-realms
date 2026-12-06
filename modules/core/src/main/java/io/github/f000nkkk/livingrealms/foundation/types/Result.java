@@ -1,10 +1,10 @@
 package io.github.f000nkkk.livingrealms.foundation.types;
 
-import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
@@ -36,11 +36,11 @@ public sealed interface Result<T, E> permits Ok, Err {
     }
 
     default <U> Result<U, E> andThen(Function<? super T, ? extends Result<U, E>> mapper) {
-        return match(value -> Objects.requireNonNull(mapper.apply(value)), Err::new);
+        return match(value -> requireNonNull(mapper.apply(value)), Err::new);
     }
 
     default <F> Result<T, F> orElse(Function<? super E, ? extends Result<T, F>> fallback) {
-        return match(Ok::new, error -> Objects.requireNonNull(fallback.apply(error)));
+        return match(Ok::new, error -> requireNonNull(fallback.apply(error)));
     }
 
     default <U> U match(Function<? super T, ? extends U> onOk,
@@ -66,11 +66,11 @@ public sealed interface Result<T, E> permits Ok, Err {
     }
 
     default T unwrapOr(T fallback) {
-        return match(Function.identity(), error -> Objects.requireNonNull(fallback));
+        return match(Function.identity(), error -> requireNonNull(fallback));
     }
 
     default T unwrapOrElse(Function<? super E, ? extends T> fallback) {
-        return match(Function.identity(), error -> Objects.requireNonNull(fallback.apply(error)));
+        return match(Function.identity(), error -> requireNonNull(fallback.apply(error)));
     }
 
     default Option<T> ok() {

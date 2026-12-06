@@ -1,10 +1,10 @@
 package io.github.f000nkkk.livingrealms.foundation.identity;
 
-import java.util.Objects;
 import java.util.regex.Pattern;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
@@ -23,8 +23,8 @@ public record NamespacedId(String namespace, String path) implements Comparable<
             + "(" + PATH_PATTERN + ")");
 
     public NamespacedId {
-        Objects.requireNonNull(namespace, "namespace");
-        Objects.requireNonNull(path, "path");
+        requireNonNull(namespace);
+        requireNonNull(path);
         if (!NAMESPACE.matcher(namespace).matches()) {
             throw new IllegalArgumentException("Invalid trusted namespace");
         }

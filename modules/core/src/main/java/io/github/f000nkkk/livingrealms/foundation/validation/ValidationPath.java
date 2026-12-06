@@ -2,7 +2,8 @@ package io.github.f000nkkk.livingrealms.foundation.validation;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
+
+import static java.util.Objects.requireNonNull;
 
 /** Immutable path of literal field names or index labels, not a parsed dotted string. */
 public record ValidationPath(List<String> segments) {
@@ -16,7 +17,7 @@ public record ValidationPath(List<String> segments) {
     }
 
     public ValidationPath child(String segment) {
-        Objects.requireNonNull(segment, "segment");
+        requireNonNull(segment);
         var copy = new ArrayList<>(segments);
         copy.add(segment);
         return new ValidationPath(copy);

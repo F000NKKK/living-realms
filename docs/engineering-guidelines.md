@@ -40,3 +40,5 @@ Every stage requires comprehensive contract, boundary, branch and failure tests,
 ## Stable constants
 
 No magic strings or numbers for domain semantics, configuration, limits or protocol identifiers. Feature-owned typed catalogs derive keys from common roots; tests share constants except independent compatibility fixtures. Follow the mandatory Java Style Guide policy.
+
+Use static requireNonNull(value) guards without redundant parameter-name string literals. See Java Style Guide.
