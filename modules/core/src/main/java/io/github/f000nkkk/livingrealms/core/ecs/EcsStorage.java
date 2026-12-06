@@ -41,6 +41,7 @@ public final class EcsStorage implements AutoCloseable {
     private boolean traversing;
     private boolean executingSystems;
     private boolean draining;
+    private PartitionBackground background;
     private SystemAccess activeAccess;
     private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
 
@@ -126,6 +127,25 @@ public final class EcsStorage implements AutoCloseable {
     void beginDrain() {
         checkCommandFlush();
         draining = true;
+        if (background != null) {
+            background.stop();
+        }
+    }
+
+    PartitionBackground openBackground(MemoryBudget budget, MemoryBackend backend,
+            int retirementCapacity, SystemWorkerPool workers, int jobCapacity) {
+        checkCommandFlush();
+        checkAdmission();
+        if (background != null) {
+            throw new IllegalStateException("Partition already owns background work");
+        }
+        background = new PartitionBackground(budget, backend, retirementCapacity, workers, jobCapacity);
+        return background;
+    }
+
+    boolean pollDrain() {
+        checkCommandFlush();
+        return draining && (background == null || background.pollDrained());
     }
 
     boolean isDraining() {
@@ -728,6 +748,9 @@ public final class EcsStorage implements AutoCloseable {
         checkStructuralMutation();
         // scope.state verifies owner before any child mutation.
         scope.state();
+        if (background != null && (!draining || !background.isDrained())) {
+            throw new IllegalStateException("Partition background work is not drained");
+        }
         for (var entry : chunks.values()) {
             if (entry.scope() != null) {
                 entry.scope().close();

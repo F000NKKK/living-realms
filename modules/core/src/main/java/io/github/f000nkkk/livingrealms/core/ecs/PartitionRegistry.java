@@ -133,7 +133,7 @@ public final class PartitionRegistry {
     /**
      * Stops entity admission and system ticks, while leaving routing and
      * outgoing migration available. Idempotent for a draining attachment.
-     * Background work remains caller-managed until coordinated shutdown.
+     * Stops attached background admission and requests cancellation without waiting.
      */
     public boolean beginDrain(PartitionRef ref) {
         slots.liveCount();
@@ -143,6 +143,27 @@ public final class PartitionRegistry {
         }
         store.beginDrain();
         return true;
+    }
+
+    /**
+     * Attaches one snapshot publisher and bounded job tracker to the active store.
+     * The supplied budget accounts for snapshots; the shared pool remains caller-owned.
+     */
+    public PartitionBackground openBackground(PartitionRef ref, MemoryBudget budget,
+            MemoryBackend backend, int retirementCapacity, SystemWorkerPool workers, int jobCapacity) {
+        slots.liveCount();
+        var store = stores.get(requireNonNull(ref));
+        if (store == null) {
+            throw new IllegalArgumentException("Partition has no attached store");
+        }
+        return store.openBackground(budget, backend, retirementCapacity, workers, jobCapacity);
+    }
+
+    /** Nonblocking owner-side reclamation; true means a draining store has no background work. */
+    public boolean pollDrain(PartitionRef ref) {
+        slots.liveCount();
+        var store = stores.get(requireNonNull(ref));
+        return store != null && store.pollDrain();
     }
 
     /** Owner-local lookup. A stale or foreign identity cannot resolve a store. */
