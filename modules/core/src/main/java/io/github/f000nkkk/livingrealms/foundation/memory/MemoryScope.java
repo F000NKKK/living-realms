@@ -14,11 +14,21 @@ public final class MemoryScope implements AutoCloseable {
 
     private final Thread owner = Thread.currentThread();
     private final MemoryBudget budget;
+    private final MemoryBackend backend;
     private final List<AutoCloseable> resources = new ArrayList<>();
     private MemoryScopeState state = MemoryScopeState.OPEN;
 
     public MemoryScope(MemoryBudget budget) {
+        this(budget, MemoryBackend.NATIVE);
+    }
+
+    public MemoryScope(MemoryBudget budget, MemoryBackend backend) {
         this.budget = requireNonNull(budget);
+        this.backend = requireNonNull(backend);
+    }
+
+    public MemoryBackend backend() {
+        return backend;
     }
 
     public MemoryScopeState state() {
@@ -45,23 +55,23 @@ public final class MemoryScope implements AutoCloseable {
     /** Child shares the accounting budget and is closed before earlier parent resources. */
     public MemoryScope child() {
         checkOpen();
-        return own(new MemoryScope(budget));
+        return own(new MemoryScope(budget, backend));
     }
 
-    /** Budget is released only after the native resource successfully closes. */
+    /** Budget is released only after the owned column successfully closes. */
     public Result<IntColumn, MemoryError> allocateIntArray(int length) {
-        return allocateIntArray(length, NativeIntArray::new);
+        return allocateIntArray(length, count -> MemoryAllocator.allocateInt(backend, count));
     }
 
     Result<IntColumn, MemoryError> allocateIntArray(
-            int length, java.util.function.IntFunction<NativeIntArray> allocator) {
+            int length, java.util.function.IntFunction<? extends OwnedIntColumn> allocator) {
         checkOpen();
         requireNonNull(allocator);
         if (length <= 0) {
             return err(new InvalidMemorySize((long) length * Integer.BYTES));
         }
         return budget.reserve((long) length * Integer.BYTES).andThen(reservation -> {
-            NativeIntArray array;
+            OwnedIntColumn array;
             try {
                 array = requireNonNull(allocator.apply(length));
             } catch (RuntimeException | Error failure) {

@@ -1,11 +1,11 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
-/** Non-owning facade prevents callers from independently closing an owned native array. */
+/** Non-owning facade prevents callers from independently closing an owned column. */
 final class ScopedIntColumn implements IntColumn {
 
-    private final NativeIntArray array;
+    private final OwnedIntColumn array;
 
-    ScopedIntColumn(NativeIntArray array) {
+    ScopedIntColumn(OwnedIntColumn array) {
         this.array = array;
     }
 
