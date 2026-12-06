@@ -1,0 +1,136 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Living Realms: Fabric Client",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=fabric",
+        ":platform:fabric:runClient",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: Fabric Client (debug)",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=fabric",
+        ":platform:fabric:runClient",
+        "--console=plain",
+        "--debug-jvm"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "livingrealms-gradle-debug",
+          "pattern": {
+            "regexp": "^(.*):(\\d+):\\s+(error|warning):\\s+(.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          },
+          "background": {
+            "activeOnStart": true,
+            "beginsPattern": "^> Task :platform:fabric:runClient\\b.*$",
+            "endsPattern": "^.*Listening for transport dt_socket at address: 5005\\s*$"
+          }
+        }
+      ],
+      "isBackground": true
+    },
+    {
+      "label": "Living Realms: Fabric Server",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=fabric",
+        ":platform:fabric:runServer",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: Fabric Build",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=fabric",
+        ":platform:fabric:build",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Living Realms: Core Checks",
+      "type": "shell",
+      "command": "./gradlew",
+      "args": [
+        "-Pplatforms=none",
+        ":modules:core:check",
+        ":modules:api:check",
+        ":platform:minecraft-common:check",
+        "--console=plain"
+      ],
+      "windows": {
+        "command": ".\\gradlew.bat"
+      },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": [],
+      "group": "test"
+    }
+  ]
+}

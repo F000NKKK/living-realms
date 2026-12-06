@@ -3,7 +3,10 @@
 **/run/
 .idea/
 *.iml
-.vscode/
+/.vscode/*
+!/.vscode/tasks.json
+!/.vscode/launch.json
+!/.vscode/extensions.json
 out/
 *.log
 .DS_Store

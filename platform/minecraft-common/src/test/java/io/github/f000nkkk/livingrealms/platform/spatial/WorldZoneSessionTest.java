@@ -106,6 +106,41 @@ final class WorldZoneSessionTest {
     }
 
     @Test
+    void autosaveUsesTickCadenceAndRetriesOnlyAtNextInterval() throws IOException {
+        assertThrows(IllegalArgumentException.class, () -> new ZoneAutosave(0));
+        assertThrows(IllegalArgumentException.class, () -> new ZoneAutosave(-1));
+        assertEquals(1200, ZoneAutosave.DEFAULT_INTERVAL_TICKS);
+        var folder = directory.resolve("autosave");
+        var path = folder.resolve("zones.bin");
+        var session = open(path);
+        var autosave = new ZoneAutosave(3);
+        // Clean session does not attempt I/O even when parent is absent.
+        autosave.tick(session);
+        autosave.tick(session);
+        autosave.tick(session);
+        assertFalse(Files.exists(path));
+        assertTrue(session.access(PLAYER, WORLD).create(ZONE, ROAD, BOUNDS).isOk());
+        autosave.tick(session);
+        autosave.tick(session);
+        assertFalse(Files.exists(path));
+        assertThrows(IOException.class, () -> autosave.tick(session));
+        assertTrue(session.isDirty());
+        Files.createDirectory(folder);
+        autosave.tick(session);
+        autosave.tick(session);
+        assertFalse(Files.exists(path));
+        autosave.tick(session);
+        assertFalse(session.isDirty());
+        assertTrue(open(path).access(PLAYER, WORLD).inspect(ZONE).isSome());
+        // A clean interval does not rewrite a deliberately removed archive.
+        Files.delete(path);
+        autosave.tick(session);
+        autosave.tick(session);
+        autosave.tick(session);
+        assertFalse(Files.exists(path));
+    }
+
+    @Test
     void failedSaveRemainsDirtyUntilExplicitRetry() throws IOException {
         var folder = directory.resolve("missing");
         var path = folder.resolve("zones.bin");

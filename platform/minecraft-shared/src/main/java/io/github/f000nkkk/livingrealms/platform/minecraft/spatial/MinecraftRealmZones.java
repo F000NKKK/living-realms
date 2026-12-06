@@ -18,6 +18,9 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
+import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -28,6 +31,7 @@ import net.minecraft.world.level.storage.LevelResource;
 /** Shared vanilla server adapter, compiled separately against each loader. */
 public final class MinecraftRealmZones {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(MinecraftRealmZones.class);
     private static final String COMMAND = "realm";
     private static final String TYPE_ARGUMENT = "type";
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
@@ -47,6 +51,7 @@ public final class MinecraftRealmZones {
     private WorldZoneSession session;
     private RealmSelection selection;
     private RealmOverlayRenderer overlay;
+    private ZoneAutosave autosave;
 
     public MinecraftRealmZones() {
         this((player, frame) -> false);
@@ -81,6 +86,7 @@ public final class MinecraftRealmZones {
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
             overlay = new RealmOverlayRenderer(transport);
+            autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
         }
@@ -90,6 +96,11 @@ public final class MinecraftRealmZones {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             overlay.tick(server, this);
+            try {
+                autosave.tick(session);
+            } catch (IOException failure) {
+                LOGGER.error("Living Realms zone autosave failed; changes remain dirty", failure);
+            }
         }
     }
 
@@ -105,6 +116,7 @@ public final class MinecraftRealmZones {
         session = null;
         selection = null;
         overlay = null;
+        autosave = null;
     }
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */

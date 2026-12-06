@@ -18,4 +18,6 @@ Start with the [documentation index](docs/README.md), [product vision](docs/visi
 
 Use JDK 25. Run `./gradlew build` for all platforms and tests, or `./gradlew -Pplatforms=fabric :platform:fabric:runClient` to launch a development client. Select `neoforge` or `forge` to build or run only that adapter. Use `-Pplatforms=none` for core-only tests. On Windows use `gradlew.bat`. A dedicated server can be launched with `./gradlew -Pplatforms=fabric :platform:fabric:runServer`.
 
+See [development client and Realm Wand smoke test](docs/development-client.md) for VS Code Run Task / F5, first download, and in-game validation.
+
 This is an early development project, not a playable colony mod yet. Licensing is pending the owner's decision; no redistribution license is granted at this time.
