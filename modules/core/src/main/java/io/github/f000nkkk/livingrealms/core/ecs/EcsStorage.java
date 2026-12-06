@@ -96,6 +96,44 @@ public final class EcsStorage implements AutoCloseable {
         return registry.size();
     }
 
+    /** Counts matching live rows without inspecting individual entity handles. */
+    public int countMatching(QuerySpecification query) {
+        registry.size();
+        requireNonNull(query);
+        if (query.catalog() != catalog) {
+            throw new IllegalArgumentException("Foreign component catalog");
+        }
+        int count = 0;
+        for (var entry : chunks.values()) {
+            var chunk = entry.chunk();
+            if (query.matches(chunk.layout().signature())) {
+                count += chunk.size();
+            }
+        }
+        return count;
+    }
+
+    /**
+     * Copies matching live handles into caller-owned storage in unspecified order.
+     * An insufficient destination range is rejected before any writes.
+     * Handles are a point-in-time selection, not a lifetime guarantee.
+     */
+    public int copyMatchingHandles(QuerySpecification query, long[] destination, int offset) {
+        int count = countMatching(query);
+        java.util.Objects.checkFromIndexSize(offset, count, requireNonNull(destination).length);
+        int cursor = offset;
+        for (var entry : chunks.values()) {
+            var chunk = entry.chunk();
+            if (query.matches(chunk.layout().signature())) {
+                int rows = chunk.size();
+                for (int row = 0; row < rows; row++) {
+                    destination[cursor++] = chunk.handleAt(row);
+                }
+            }
+        }
+        return count;
+    }
+
     public int chunkCount() {
         registry.size();
         return chunks.size();
