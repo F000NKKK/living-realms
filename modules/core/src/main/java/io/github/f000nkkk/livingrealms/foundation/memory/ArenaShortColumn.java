@@ -1,7 +1,7 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
 /** Borrowed typed view of an arena-owned region. */
-final class ArenaShortColumn implements ShortColumn {
+final class ArenaShortColumn implements ShortColumn, ArenaRowColumn {
 
     private final LinearAllocator allocator;
     private final int offset;
@@ -31,5 +31,14 @@ final class ArenaShortColumn implements ShortColumn {
     @Override
     public void set(int index, short value) {
         allocator.writeShort(offset + java.util.Objects.checkIndex(index, length) * Short.BYTES, value);
+    }
+    @Override
+    public void clearRow(int row) {
+        set(row, (short) 0);
+    }
+
+    @Override
+    public void moveRow(int source, int destination) {
+        set(destination, get(source));
     }
 }

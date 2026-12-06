@@ -21,12 +21,17 @@ public final class GenerationalComponentStorage {
     private final PrimitiveSparseSet members;
     private final ArenaColumns columns;
     private final List<ArenaColumnType> types;
+    private final ArenaRowColumn[] rowFields;
 
     private GenerationalComponentStorage(ArenaColumns columns, List<ArenaColumnType> types) {
         this.columns = columns;
         this.types = types;
         slots = new GenerationalSlots(columns, Integer.MAX_VALUE);
         members = new PrimitiveSparseSet(columns.ints(SPARSE_COLUMN), columns.ints(DENSE_COLUMN));
+        rowFields = new ArenaRowColumn[types.size()];
+        for (int field = 0; field < rowFields.length; field++) {
+            rowFields[field] = columns.rowColumn(FIRST_FIELD + field);
+        }
     }
 
     /** All metadata and component fields are admitted as one arena batch. */
@@ -84,7 +89,7 @@ public final class GenerationalComponentStorage {
         }
         int row = members.tryAdd((int) handle);
         for (int field = 0; field < fieldCount(); field++) {
-            clearField(field, row);
+            rowFields[field].clearRow(row);
         }
         return handle;
     }
@@ -108,7 +113,7 @@ public final class GenerationalComponentStorage {
         int row = members.indexOf((int) handle);
         int last = members.size() - 1;
         for (int field = 0; field < fieldCount(); field++) {
-            moveField(field, last, row);
+            rowFields[field].moveRow(last, row);
         }
         members.remove((int) handle);
         return slots.release(handle);
@@ -119,30 +124,6 @@ public final class GenerationalComponentStorage {
             throw new IllegalArgumentException("Component field type mismatch");
         }
         return FIRST_FIELD + field;
-    }
-
-    private void clearField(int field, int row) {
-        int column = FIRST_FIELD + field;
-        switch (types.get(field)) {
-            case BYTE -> columns.bytes(column).set(row, (byte) 0);
-            case SHORT -> columns.shorts(column).set(row, (short) 0);
-            case INT -> columns.ints(column).set(row, 0);
-            case LONG -> columns.longs(column).set(row, 0L);
-            case FLOAT -> columns.floats(column).set(row, 0.0f);
-            case DOUBLE -> columns.doubles(column).set(row, 0.0);
-        }
-    }
-
-    private void moveField(int field, int source, int destination) {
-        int column = FIRST_FIELD + field;
-        switch (types.get(field)) {
-            case BYTE -> columns.bytes(column).set(destination, columns.bytes(column).get(source));
-            case SHORT -> columns.shorts(column).set(destination, columns.shorts(column).get(source));
-            case INT -> columns.ints(column).set(destination, columns.ints(column).get(source));
-            case LONG -> columns.longs(column).set(destination, columns.longs(column).get(source));
-            case FLOAT -> columns.floats(column).set(destination, columns.floats(column).get(source));
-            case DOUBLE -> columns.doubles(column).set(destination, columns.doubles(column).get(source));
-        }
     }
 
     public byte getByte(long handle, int field) {

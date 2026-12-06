@@ -16,6 +16,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build :platform:minecraft-common:check --no-daemon
       - run: ./gradlew -Pplatforms=none :modules:core:pitest :platform:minecraft-common:pitest --no-daemon
+      - name: Report uncovered JaCoCo lines and branches
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          for report in Path('.').glob('**/build/reports/jacoco/**/*.xml'):
+              print(report)
+              for package in ET.parse(report).getroot().findall('package'):
+                  for source in package.findall('sourcefile'):
+                      for line in source.findall('line'):
+                          missed = int(line.get('mi', '0'))
+                          branches = int(line.get('mb', '0'))
+                          if missed or branches:
+                              print(package.get('name'), source.get('name'),
+                                    'line', line.get('nr'), 'missed instructions', missed,
+                                    'missed branches', branches)
+          PY
       - name: Report surviving PIT mutations
         if: always()
         run: |

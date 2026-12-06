@@ -11,6 +11,10 @@ public final class ArenaColumns {
         this.columns = List.copyOf(columns);
     }
 
+    ArenaRowColumn rowColumn(int index) {
+        return (ArenaRowColumn) columns.get(index);
+    }
+
     public int size() {
         return columns.size();
     }

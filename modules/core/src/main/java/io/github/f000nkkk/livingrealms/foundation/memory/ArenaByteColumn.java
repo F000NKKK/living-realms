@@ -1,7 +1,7 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
 /** Borrowed typed view of an arena-owned region. */
-final class ArenaByteColumn implements ByteColumn {
+final class ArenaByteColumn implements ByteColumn, ArenaRowColumn {
 
     private final LinearAllocator allocator;
     private final int offset;
@@ -80,5 +80,14 @@ final class ArenaByteColumn implements ByteColumn {
         int from = offset + java.util.Objects.checkFromIndexSize(source, bytes, length);
         int to = offset + java.util.Objects.checkFromIndexSize(destination, bytes, length);
         allocator.copy(from, to, bytes);
+    }
+    @Override
+    public void clearRow(int row) {
+        set(row, (byte) 0);
+    }
+
+    @Override
+    public void moveRow(int source, int destination) {
+        set(destination, get(source));
     }
 }

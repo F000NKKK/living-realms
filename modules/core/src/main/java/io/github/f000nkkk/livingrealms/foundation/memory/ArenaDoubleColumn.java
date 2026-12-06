@@ -1,7 +1,7 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
 /** Borrowed typed view of an arena-owned region. */
-final class ArenaDoubleColumn implements DoubleColumn {
+final class ArenaDoubleColumn implements DoubleColumn, ArenaRowColumn {
 
     private final LinearAllocator allocator;
     private final int offset;
@@ -31,5 +31,14 @@ final class ArenaDoubleColumn implements DoubleColumn {
     @Override
     public void set(int index, double value) {
         allocator.writeDouble(offset + java.util.Objects.checkIndex(index, length) * Double.BYTES, value);
+    }
+    @Override
+    public void clearRow(int row) {
+        set(row, 0.0);
+    }
+
+    @Override
+    public void moveRow(int source, int destination) {
+        set(destination, get(source));
     }
 }
