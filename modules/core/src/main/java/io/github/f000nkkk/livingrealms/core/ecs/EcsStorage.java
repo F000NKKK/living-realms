@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.function.Consumer;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -16,10 +17,13 @@ import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
 import io.github.f000nkkk.livingrealms.foundation.memory.InvalidScratchRequest;
 import io.github.f000nkkk.livingrealms.foundation.memory.ScratchCapacityExceeded;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Single-owner coordinator. Registry, locations and chunks never escape as mutable objects. */
 public final class EcsStorage implements AutoCloseable {
@@ -517,6 +521,20 @@ public final class EcsStorage implements AutoCloseable {
         } catch (RuntimeException | Error cleanupFailure) {
             failure.addSuppressed(cleanupFailure);
         }
+    }
+
+    UUID registryId() {
+        registry.size();
+        return registry.registryId();
+    }
+
+    /** Cold boundary: qualifies a currently live local handle for cross-store routing. */
+    public Option<EntityRef> referenceLocal(long handle) {
+        return registry.isLiveLocal(handle) ? some(new EntityRef(registry.registryId(), handle)) : none();
+    }
+
+    public boolean isLive(EntityRef ref) {
+        return registry.isLive(ref);
     }
 
     public boolean isLiveLocal(long handle) {

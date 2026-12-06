@@ -20,6 +20,8 @@ import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Bounded owner-local directory of partition identities and their attached ECS stores. */
 public final class PartitionRegistry {
@@ -28,6 +30,7 @@ public final class PartitionRegistry {
     private final GenerationalSlots slots;
     private final TreeMap<NamespacedId, PartitionRef> byName = new TreeMap<>();
     private final Map<PartitionRef, EcsStorage> stores = new HashMap<>();
+    private final Map<UUID, PartitionRef> routes = new HashMap<>();
 
     private PartitionRegistry(UUID registryId, GenerationalSlots slots) {
         this.registryId = registryId;
@@ -110,6 +113,7 @@ public final class PartitionRegistry {
         return EcsStorage.openReclaimable(parent, backend, registryBytes, entityCapacity, catalog, totalBytes)
                 .map(store -> {
                     stores.put(ref, store);
+                    routes.put(store.registryId(), ref);
                     return store;
                 });
     }
@@ -134,9 +138,25 @@ public final class PartitionRegistry {
         if (store.size() != 0) {
             throw new IllegalStateException("Partition storage is not empty");
         }
+        var registryId = store.registryId();
         store.close();
         stores.remove(ref);
+        routes.remove(registryId);
         return true;
+    }
+
+    /**
+     * Resolves a live registry-qualified entity reference to its current partition.
+     * Routing metadata is per attached store, not per entity. A destroyed entity
+     * or a closed/replaced store cannot resolve even when packed slots are reused.
+     */
+    public Option<PartitionRef> route(EntityRef entity) {
+        slots.liveCount();
+        var partition = routes.get(requireNonNull(entity).registryId());
+        if (partition == null) {
+            return none();
+        }
+        return stores.get(partition).isLive(entity) ? some(partition) : none();
     }
 
     /** Immutable point-in-time directory in namespaced ID order. */
