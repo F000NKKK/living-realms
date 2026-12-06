@@ -10,10 +10,13 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.memory.InvalidMemorySize;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
+import io.github.f000nkkk.livingrealms.foundation.memory.InvalidScratchRequest;
+import io.github.f000nkkk.livingrealms.foundation.memory.ScratchCapacityExceeded;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 
 /** Single-owner coordinator. Registry, locations and chunks never escape as mutable objects. */
 public final class EcsStorage implements AutoCloseable {
@@ -25,6 +28,9 @@ public final class EcsStorage implements AutoCloseable {
     private final ComponentTypeRegistry catalog;
     private final ArrayList<ArchetypeChunk> chunks = new ArrayList<>();
     private final FreeChunkIndex freeChunks = new FreeChunkIndex();
+    private final ArrayList<MemoryScope> chunkScopes = new ArrayList<>();
+    private MemoryBudget chunkBudget;
+    private int liveChunks;
 
     private EcsStorage(MemoryScope scope, ArenaStorage arena, EntityRegistry registry,
             EntityLocationIndex locations, ComponentTypeRegistry catalog) {
@@ -68,16 +74,33 @@ public final class EcsStorage implements AutoCloseable {
         }
     }
 
+    /**
+     * Independent chunk arenas share a bounded child budget with the registry.
+     * The total limit includes registryBytes and every live chunk allocation.
+     */
+    public static Result<EcsStorage, MemoryError> openReclaimable(MemoryBudget budget, MemoryBackend backend,
+            int registryBytes, int entityCapacity, ComponentTypeRegistry catalog, long totalBytes) {
+        var bounded = budget.child(totalBytes);
+        return open(bounded, backend, registryBytes, entityCapacity, catalog).map(storage -> {
+            storage.chunkBudget = bounded;
+            return storage;
+        });
+    }
+
     public int size() {
         return registry.size();
     }
 
     public int chunkCount() {
         registry.size();
-        return chunks.size();
+        return liveChunks;
     }
 
     public Result<Integer, ScratchError> addChunk(ArchetypeLayout layout, int capacity) {
+        return addChunk(layout, capacity, () -> {});
+    }
+
+    Result<Integer, ScratchError> addChunk(ArchetypeLayout layout, int capacity, Runnable beforePublish) {
         registry.size();
         requireNonNull(layout);
         if (layout.signature().catalog() != catalog) {
@@ -85,11 +108,65 @@ public final class EcsStorage implements AutoCloseable {
         }
         int id = chunks.size();
         chunks.ensureCapacity(Math.incrementExact(id));
-        return ArchetypeChunk.allocate(arena, registry, layout, capacity).map(chunk -> {
-            freeChunks.register(layout.signature());
-            chunks.add(chunk);
-            return id;
-        });
+        chunkScopes.ensureCapacity(Math.incrementExact(id));
+        if (chunkBudget == null) {
+            return ArchetypeChunk.allocate(arena, registry, layout, capacity)
+                    .map(chunk -> registerChunk(id, chunk, null));
+        }
+        long bytes = layout.endOffset(0, capacity);
+        if (bytes > Integer.MAX_VALUE) {
+            return err(new InvalidScratchRequest(capacity, Long.BYTES));
+        }
+        var owned = new MemoryScope(chunkBudget, scope.backend());
+        try {
+            var result = owned.allocateArena((int) bytes)
+                    .mapErr(error -> (ScratchError) new ScratchCapacityExceeded(
+                            (int) bytes, Long.BYTES, (int) Math.min(Integer.MAX_VALUE, chunkBudget.availableBytes())))
+                    .andThen(region -> ArchetypeChunk.allocate(region, registry, layout, capacity))
+                    .map(chunk -> {
+                        beforePublish.run();
+                        return registerChunk(id, chunk, owned);
+                    });
+            if (result.isErr()) {
+                owned.close();
+            }
+            return result;
+        } catch (RuntimeException | Error failure) {
+            owned.close();
+            throw failure;
+        }
+    }
+
+    private int registerChunk(int id, ArchetypeChunk chunk, MemoryScope owned) {
+        freeChunks.register(chunk.layout().signature());
+        chunks.add(chunk);
+        chunkScopes.add(owned);
+        liveChunks++;
+        return id;
+    }
+
+    /** Explicit cold-path reclamation; nonempty, already removed and fixed-arena chunks are retained. */
+    public boolean reclaimEmptyChunk(int chunkId) {
+        registry.size();
+        var chunk = chunks.get(chunkId);
+        var owned = chunkScopes.get(chunkId);
+        if (owned == null || chunk.size() != 0) {
+            return false;
+        }
+        owned.close();
+        freeChunks.markFull(chunkId);
+        chunks.set(chunkId, null);
+        chunkScopes.set(chunkId, null);
+        liveChunks--;
+        return true;
+    }
+
+    private ArchetypeChunk requireChunk(int id) {
+        var chunk = chunks.get(id);
+        if (chunk == null) {
+            throw new IllegalArgumentException("Chunk has been reclaimed");
+        }
+        return chunk;
     }
 
     /**
@@ -119,7 +196,7 @@ public final class EcsStorage implements AutoCloseable {
 
     public long tryCreateLocal(int chunkId) {
         registry.size();
-        var chunk = chunks.get(chunkId);
+        var chunk = requireChunk(chunkId);
         if (chunk.size() == chunk.capacity()) {
             return GenerationalSlots.NO_HANDLE;
         }
@@ -244,6 +321,16 @@ public final class EcsStorage implements AutoCloseable {
 
     @Override
     public void close() {
+        // scope.state verifies owner before any child mutation.
+        scope.state();
+        for (int id = chunkScopes.size() - 1; id >= 0; id--) {
+            var owned = chunkScopes.get(id);
+            if (owned != null) {
+                owned.close();
+                chunkScopes.set(id, null);
+                chunks.set(id, null);
+            }
+        }
         scope.close();
     }
 }
