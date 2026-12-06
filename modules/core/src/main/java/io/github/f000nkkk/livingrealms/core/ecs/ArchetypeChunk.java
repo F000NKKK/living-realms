@@ -99,6 +99,29 @@ public final class ArchetypeChunk {
         return moved;
     }
 
+    /**
+     * Copies retained fields into an already admitted destination row.
+     * Both rows must represent the same live entity in the same registry.
+     * The coordinator is responsible for committing placement and removing the source.
+     */
+    void transferRetainedTo(int sourceRow, ArchetypeChunk target, int targetRow, ArchetypeTransition plan) {
+        requireNonNull(target);
+        requireNonNull(plan);
+        long handle = handleAt(sourceRow);
+        long destinationHandle = target.handleAt(targetRow);
+        if (registry != target.registry || handle != destinationHandle || !registry.isLiveLocal(handle)) {
+            throw new IllegalArgumentException("Transfer requires the same live entity");
+        }
+        if (!layout.signature().equals(plan.source().signature())
+                || !target.layout.signature().equals(plan.target().signature())) {
+            throw new IllegalArgumentException("Transfer plan does not match chunk layouts");
+        }
+        for (var transfer : plan.transfers()) {
+            columns.copyElementTo(transfer.sourceColumn(), sourceRow,
+                    target.columns, transfer.targetColumn(), targetRow);
+        }
+    }
+
     private int fieldColumn(int row, int component, int field, ArenaColumnType expected) {
         long handle = handleAt(row);
         if (!registry.isLiveLocal(handle)) {

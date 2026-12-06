@@ -25,6 +25,12 @@ public final class ArenaColumns {
         rowColumn(column).moveRow(source, destination);
     }
 
+    /** Copies one primitive element between same-typed arena columns, without boxing. */
+    public void copyElementTo(int sourceColumn, int sourceRow,
+            ArenaColumns target, int targetColumn, int targetRow) {
+        rowColumn(sourceColumn).copyTo(sourceRow, target.rowColumn(targetColumn), targetRow);
+    }
+
     public int size() {
         return columns.size();
     }

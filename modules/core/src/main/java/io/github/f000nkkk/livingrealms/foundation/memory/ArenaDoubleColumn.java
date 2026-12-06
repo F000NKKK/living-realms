@@ -41,4 +41,8 @@ final class ArenaDoubleColumn implements DoubleColumn, ArenaRowColumn {
     public void moveRow(int source, int destination) {
         set(destination, get(source));
     }
+    @Override
+    public void copyTo(int source, ArenaRowColumn target, int destination) {
+        ((ArenaDoubleColumn) target).set(destination, get(source));
+    }
 }

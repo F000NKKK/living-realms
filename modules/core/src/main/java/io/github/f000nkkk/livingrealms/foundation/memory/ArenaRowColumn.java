@@ -6,4 +6,6 @@ interface ArenaRowColumn {
     void clearRow(int row);
 
     void moveRow(int source, int destination);
+
+    void copyTo(int source, ArenaRowColumn target, int destination);
 }
