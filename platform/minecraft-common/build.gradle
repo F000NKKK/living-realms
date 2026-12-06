@@ -38,8 +38,8 @@ tasks.named('check') {
 pitest {
     pitestVersion = '1.20.3'
     junit5PluginVersion = '1.2.3'
-    targetClasses = ['io.github.f000nkkk.livingrealms.platform.logging.*']
-    targetTests = ['*Slf4jLoggerTest']
+    targetClasses = ['io.github.f000nkkk.livingrealms.platform.logging.*', 'io.github.f000nkkk.livingrealms.platform.runtime.*']
+    targetTests = ['*Slf4jLoggerTest', '*ServerSimulationLifecycleTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false

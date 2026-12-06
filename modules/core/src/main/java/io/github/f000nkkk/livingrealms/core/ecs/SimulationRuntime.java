@@ -26,6 +26,7 @@ public final class SimulationRuntime {
     private long nextTick;
     private boolean running;
     private boolean failed;
+    private boolean stopped;
 
     public SimulationRuntime(PartitionRegistry registry) {
         this.registry = requireNonNull(registry);
@@ -101,6 +102,17 @@ public final class SimulationRuntime {
         return jobs.hasPending(requireNonNull(ref));
     }
 
+    /** Stop future ticks/admission and discard proposals, even after a tick fault. */
+    void stop() {
+        registry.size();
+        if (running) {
+            throw new IllegalStateException("Simulation tick is running");
+        }
+        stopped = true;
+        jobs.cancelAll();
+        bindings.clear();
+    }
+
     public boolean isFailed() {
         registry.size();
         return failed;
@@ -164,8 +176,8 @@ public final class SimulationRuntime {
         if (running) {
             throw new IllegalStateException("Simulation tick is running");
         }
-        if (failed) {
-            throw new IllegalStateException("Simulation runtime has failed");
+        if (stopped || failed) {
+            throw new IllegalStateException("Simulation runtime is not accepting work");
         }
     }
 }
