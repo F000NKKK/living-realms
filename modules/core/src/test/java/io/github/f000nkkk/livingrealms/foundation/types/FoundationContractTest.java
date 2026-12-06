@@ -121,10 +121,11 @@ final class FoundationContractTest {
         assertNotEquals(some(7), some(8));
         assertEquals(Unit.INSTANCE, ok().unwrapOr(Unit.INSTANCE));
         Result<Integer, String> result = err("bad");
-        assertEquals(3, switch (result) {
+        int matched = switch (result) {
             case Ok<Integer, String>(var value) -> value;
             case Err<Integer, String>(var error) -> error.length();
-        });
+        };
+        assertEquals(3, matched);
     }
 
     @Test
