@@ -48,15 +48,45 @@ final class ServerSimulationLifecycleTest {
             assertThrows(IllegalStateException.class, lifecycle::stop);
             assertEquals(128, budget.reservedBytes());
             assertThrows(IllegalStateException.class, lifecycle::start);
+        } finally {
+            gate.countDown();
+            assertTrue(session.awaitWorkers(10, TimeUnit.SECONDS));
+        }
+        lifecycle.stop();
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void interruptedPositiveShutdownWaitPreservesCauseAndSession() throws Exception {
+        var budget = new MemoryBudget(1024);
+        var session = SimulationSession.open(budget, MemoryBackend.HEAP, 128, 2, 1, 1, 1);
+        var lifecycle = new ServerSimulationLifecycle(() -> session, 10);
+        lifecycle.start();
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        session.workers().execute(() -> {
+            entered.countDown();
+            try {
+                assertTrue(release.await(10, TimeUnit.SECONDS));
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(failure);
+            }
+        });
+        try {
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
             Thread.currentThread().interrupt();
             try {
-                assertThrows(IllegalStateException.class, lifecycle::stop);
+                var failure = assertThrows(IllegalStateException.class, lifecycle::stop);
+                assertTrue(failure.getCause() instanceof InterruptedException);
                 assertTrue(Thread.currentThread().isInterrupted());
             } finally {
                 Thread.interrupted();
             }
+            assertEquals(128, budget.reservedBytes());
+            assertThrows(IllegalStateException.class, lifecycle::start);
         } finally {
-            gate.countDown();
+            release.countDown();
             assertTrue(session.awaitWorkers(10, TimeUnit.SECONDS));
         }
         lifecycle.stop();
