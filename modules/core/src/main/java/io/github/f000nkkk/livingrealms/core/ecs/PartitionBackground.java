@@ -11,9 +11,9 @@ public final class PartitionBackground {
     private final ParallelJobTracker jobs;
 
     PartitionBackground(MemoryBudget budget, MemoryBackend backend, int retirementCapacity,
-            SystemWorkerPool workers, int jobCapacity) {
+            SystemWorkerPool workers, int jobCapacity, ParallelJobBudget jobBudget) {
         publisher = new IntSnapshotPublisher(budget, backend, retirementCapacity);
-        jobs = new ParallelJobTracker(new ParallelSnapshotExecutor(publisher, workers), jobCapacity);
+        jobs = new ParallelJobTracker(new ParallelSnapshotExecutor(publisher, workers), jobCapacity, jobBudget);
     }
 
     public IntSnapshotPublisher publisher() {

@@ -5,6 +5,7 @@ public enum ParallelJobRejection {
     CLOSED,
     DUPLICATE,
     FULL,
+    GLOBAL_FULL,
     PARTITION_UNAVAILABLE,
     WORKER_REJECTED
 }

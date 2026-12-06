@@ -32,16 +32,26 @@ public final class PartitionRegistry {
     private final Map<PartitionRef, EcsStorage> stores = new HashMap<>();
     private final Map<UUID, PartitionRef> routes = new HashMap<>();
     private final PartitionWorkDistributor distributor = new PartitionWorkDistributor();
+    private final ParallelJobBudget backgroundBudget;
 
-    private PartitionRegistry(UUID registryId, GenerationalSlots slots) {
+    private PartitionRegistry(UUID registryId, GenerationalSlots slots, ParallelJobBudget backgroundBudget) {
         this.registryId = registryId;
         this.slots = slots;
+        this.backgroundBudget = backgroundBudget;
     }
 
     /** Slot metadata is allocated through LRMS; the caller owns the arena lifetime. */
     public static Result<PartitionRegistry, ScratchError> allocate(ArenaStorage arena, int capacity) {
+        return allocate(arena, capacity, Integer.MAX_VALUE);
+    }
+
+    /** Explicit aggregate ceiling for all background trackers attached to this registry. */
+    public static Result<PartitionRegistry, ScratchError> allocate(
+            ArenaStorage arena, int capacity, int backgroundCapacity) {
+        var budget = new ParallelJobBudget(backgroundCapacity);
         var id = UUID.randomUUID();
-        return GenerationalSlots.allocate(arena, capacity).map(slots -> new PartitionRegistry(id, slots));
+        return GenerationalSlots.allocate(arena, capacity)
+                .map(slots -> new PartitionRegistry(id, slots, budget));
     }
 
     public int capacity() {
@@ -157,7 +167,28 @@ public final class PartitionRegistry {
         if (store == null) {
             throw new IllegalArgumentException("Partition has no attached store");
         }
-        return store.openBackground(budget, backend, retirementCapacity, workers, jobCapacity);
+        return store.openBackground(budget, backend, retirementCapacity, workers, jobCapacity, backgroundBudget);
+    }
+
+    /** Aggregate admitted jobs, including queued and cancelled but unreaped work. */
+    public int backgroundActiveCount() {
+        slots.liveCount();
+        return backgroundBudget.activeCount();
+    }
+
+    public int backgroundCapacity() {
+        slots.liveCount();
+        return backgroundBudget.capacity();
+    }
+
+    /** Reaps all attached trackers without waiting, including partitions not offering work. */
+    public int reapBackgroundJobs() {
+        slots.liveCount();
+        int reaped = 0;
+        for (var store : stores.values()) {
+            reaped += store.reapBackgroundJobs();
+        }
+        return reaped;
     }
 
     /** Nonblocking owner-side reclamation; true means a draining store has no background work. */

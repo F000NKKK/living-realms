@@ -17,15 +17,22 @@ public final class ParallelJobTracker {
     private final Thread owner = Thread.currentThread();
     private final ParallelSnapshotExecutor executor;
     private final int capacity;
+    private final ParallelJobBudget budget;
     private final Map<ParallelTaskKey, ParallelSnapshotJob> active = new HashMap<>();
     private boolean closed;
 
     public ParallelJobTracker(ParallelSnapshotExecutor executor, int capacity) {
+        this(executor, capacity, new ParallelJobBudget(capacity));
+    }
+
+    ParallelJobTracker(ParallelSnapshotExecutor executor, int capacity, ParallelJobBudget budget) {
         this.executor = requireNonNull(executor);
         if (capacity <= 0) {
             throw new IllegalArgumentException("Job capacity must be positive");
         }
         this.capacity = capacity;
+        this.budget = requireNonNull(budget);
+        budget.activeCount();
     }
 
     public Result<ParallelSnapshotJob, ParallelJobRejection> trySubmit(ParallelIntTask task) {
@@ -40,13 +47,18 @@ public final class ParallelJobTracker {
         if (active.size() == capacity) {
             return err(ParallelJobRejection.FULL);
         }
+        if (!budget.tryAcquire()) {
+            return err(ParallelJobRejection.GLOBAL_FULL);
+        }
+        ParallelSnapshotJob job;
         try {
-            var job = executor.submitTracked(task);
-            active.put(job.key(), job);
-            return ok(job);
+            job = executor.submitTracked(task);
         } catch (RejectedExecutionException rejected) {
+            budget.release(1);
             return err(ParallelJobRejection.WORKER_REJECTED);
         }
+        active.put(job.key(), job);
+        return ok(job);
     }
 
     /** Cancels obsolete jobs without releasing their slots before actual exit. */
@@ -76,7 +88,9 @@ public final class ParallelJobTracker {
         checkOwner();
         int before = active.size();
         active.values().removeIf(ParallelSnapshotJob::isQuiescent);
-        return before - active.size();
+        int reaped = before - active.size();
+        budget.release(reaped);
+        return reaped;
     }
 
     public int activeCount() {

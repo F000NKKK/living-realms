@@ -42,6 +42,7 @@ public final class PartitionWorkDistributor {
                 throw new IllegalArgumentException("Multiple offers for one partition name");
             }
         }
+        registry.reapBackgroundJobs();
         int count = Math.min(attemptBudget, ordered.size());
         var dispatched = new ArrayList<Dispatch>(count);
         for (int index = 0; index < count; index++) {

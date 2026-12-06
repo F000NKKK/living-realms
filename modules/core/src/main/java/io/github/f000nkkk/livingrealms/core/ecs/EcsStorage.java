@@ -133,13 +133,13 @@ public final class EcsStorage implements AutoCloseable {
     }
 
     PartitionBackground openBackground(MemoryBudget budget, MemoryBackend backend,
-            int retirementCapacity, SystemWorkerPool workers, int jobCapacity) {
+            int retirementCapacity, SystemWorkerPool workers, int jobCapacity, ParallelJobBudget jobBudget) {
         checkCommandFlush();
         checkAdmission();
         if (background != null) {
             throw new IllegalStateException("Partition already owns background work");
         }
-        background = new PartitionBackground(budget, backend, retirementCapacity, workers, jobCapacity);
+        background = new PartitionBackground(budget, backend, retirementCapacity, workers, jobCapacity, jobBudget);
         return background;
     }
 
@@ -148,9 +148,12 @@ public final class EcsStorage implements AutoCloseable {
         if (background == null) {
             return err(ParallelJobRejection.PARTITION_UNAVAILABLE);
         }
-        var jobs = background.jobs();
-        jobs.reapQuiescent();
-        return jobs.trySubmit(task);
+        return background.jobs().trySubmit(task);
+    }
+
+    int reapBackgroundJobs() {
+        registry.size();
+        return background == null ? 0 : background.jobs().reapQuiescent();
     }
 
     boolean pollDrain() {
