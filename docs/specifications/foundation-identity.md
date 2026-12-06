@@ -1,6 +1,6 @@
 # Foundation identity and revisions
 
-Status: implementation added; verification pending CI.
+Status: verified in CI run 47627802933 (145/145 PIT mutants killed, coverage gates and JMH smoke passed).
 
 NamespacedId uses lowercase ASCII namespace and path, explicit colon, no implicit namespace or normalization. Parsing external input returns Result with InvalidNamespacedId. Direct record constructors are trusted invariant boundaries. Ordering is namespace then path. IDs are logical identifiers, not filesystem paths; never concatenate untrusted IDs into filesystem locations. No arbitrary path traversal semantics.
 

@@ -16,7 +16,9 @@ def foundationTypes = [
     '**/foundation/errors/**',
     '**/foundation/validation/**',
     '**/foundation/async/**',
-    '**/foundation/identity/**'
+    '**/foundation/identity/**',
+    '**/foundation/diagnostics/**',
+    '**/foundation/logging/**'
 ]
 tasks.named('jacocoTestReport') {
     dependsOn test
@@ -49,8 +51,10 @@ pitest {
                      'io.github.f000nkkk.livingrealms.foundation.errors.*',
                      'io.github.f000nkkk.livingrealms.foundation.validation.*',
                      'io.github.f000nkkk.livingrealms.foundation.async.*',
-                     'io.github.f000nkkk.livingrealms.foundation.identity.*']
-    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest']
+                     'io.github.f000nkkk.livingrealms.foundation.identity.*',
+                     'io.github.f000nkkk.livingrealms.foundation.diagnostics.*',
+                     'io.github.f000nkkk.livingrealms.foundation.logging.*']
+    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false

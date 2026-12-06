@@ -1,6 +1,6 @@
 # Foundation Types and structured errors
 
-Status: synchronous Result/Option/Unit/Prelude verified in CI run 47625895410 (JaCoCo gates passed, 78/78 PIT mutants killed, JMH smoke passed). Structured errors, registry and validation verified in CI run 47627317465 (98/98 PIT mutants killed, coverage gates and JMH smoke passed). Async helpers added; their verification is pending. Rust and Rustly inspire semantics only; all Java code follows the project's Java Style Guide. No external Rustly runtime dependency.
+Status: synchronous Result/Option/Unit/Prelude verified in CI run 47625895410 (JaCoCo gates passed, 78/78 PIT mutants killed, JMH smoke passed). Structured errors, registry and validation verified in CI run 47627317465 (98/98 PIT mutants killed, coverage gates and JMH smoke passed). Async helpers verified in CI run 47627618202. Rust and Rustly inspire semantics only; all Java code follows the project's Java Style Guide. No external Rustly runtime dependency.
 
 ## Algebraic types
 
@@ -37,7 +37,7 @@ Test all variants, generic inference of Prelude factories, short-circuit/lazy ca
 
 ## Structured error implementation notes
 
-ErrorCode.parse accepts untrusted input and returns InvalidErrorCode with Option<String>; direct construction is for trusted constants and rejects invalid invariants. ErrorDescriptor holds category and localization key. StructuredError exposes the descriptor; feature records retain typed payloads. ErrorRegistry is an immutable copy-on-registration snapshot, intended for startup/reload, not hot-path registration. Duplicate codes return typed errors. ValidationPath preserves literal segments; ValidationResult accumulates immutable ordered violations and converts to Result<Unit,List<ValidationError<E>>>. The general registry builder and identity system are separate later work. Diagnostic context and wire-safe argument projection remain pending; raw error payloads must not be sent over the network automatically.
+ErrorCode.parse accepts untrusted input and returns InvalidErrorCode with Option<String>; direct construction is for trusted constants and rejects invalid invariants. ErrorDescriptor holds category and localization key. StructuredError exposes the descriptor; feature records retain typed payloads. ErrorRegistry is an immutable copy-on-registration snapshot, intended for startup/reload, not hot-path registration. Duplicate codes return typed errors. ValidationPath preserves literal segments; ValidationResult accumulates immutable ordered violations and converts to Result<Unit,List<ValidationError<E>>>. The general registry builder and identity system are separate later work. Diagnostic context is implemented separately; wire-safe argument projection remains pending; raw error payloads must not be sent over the network automatically.
 
 ## Async implementation contract
 
