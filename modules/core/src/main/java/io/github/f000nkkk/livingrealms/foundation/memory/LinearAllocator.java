@@ -105,6 +105,15 @@ public final class LinearAllocator {
         return (int) aligned;
     }
 
+    /** Internal publication of a validated, confined arena layout. */
+    void commitPlannedPrefix(int end) {
+        checkOpen();
+        if (end < used || end > capacity) {
+            throw new IllegalArgumentException("Invalid planned prefix");
+        }
+        used = end;
+    }
+
     public long generation() {
         checkOpen();
         return generation;

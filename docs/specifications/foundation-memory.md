@@ -70,3 +70,7 @@ Arena and scratch now inherit HEAP/NATIVE policy from MemoryScope. Heap uses a b
 ## Mutation quality recovery
 
 The mixed arena introduction failed PIT (440/467 killed, 94%, run 47634002397). Do not lower the threshold. Additional assertions cover nonzero offsets, distinct adjacent values across every primitive width, alignment edges, maximum element count and scratch admission/reset. CI emits surviving mutation details even on failure. Previous artifact listing returned 404, so individual historical survivors could not be inspected; new assertions target likely semantic gaps rather than claiming exact survivor resolution. Recheck CI before marking M3.2/M3.4 complete.
+
+## Atomic arena layout batches
+
+ArenaStorage.allocateBatch accepts an immutable snapshot of ordered typed column requests. Plans and constructs all borrowed views before committing the cursor; invalid lengths, overflow, capacity exhaustion or wrapper construction failure leave the original prefix unchanged. Empty batch is a valid no-op. No additional reservation: arena capacity was already charged. ArenaColumns provides typed indexed access; incorrect type/index is a trusted caller defect. Layout planning is cold-path and intentionally allocates descriptors; element access remains primitive. Unit/property tests exercise mixed types, existing prefix, failure atomicity and both backends. CI pending. Worker scratch lifecycle and measured performance remain outstanding.
