@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.foundation.benchmark;
 import java.util.concurrent.TimeUnit;
 import io.github.f000nkkk.livingrealms.foundation.memory.LinearAllocator;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import org.openjdk.jmh.annotations.Param;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
@@ -20,12 +22,15 @@ public class LinearAllocatorBenchmark {
 
     private static final int CAPACITY = 4096;
     private static final int BLOCK_BYTES = 64;
+    @Param({"HEAP", "NATIVE"})
+    public MemoryBackend backend;
+
     private MemoryScope scope;
     private LinearAllocator allocator;
 
     @Setup
     public void setup() {
-        scope = new MemoryScope(new MemoryBudget(CAPACITY));
+        scope = new MemoryScope(new MemoryBudget(CAPACITY), backend);
         allocator = scope.allocateScratch(CAPACITY).unwrapOrElse(error -> { throw new AssertionError(error); });
     }
 

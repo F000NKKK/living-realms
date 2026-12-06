@@ -21,7 +21,7 @@ public final class LinearAllocator {
 
     private final Thread owner = Thread.currentThread();
     private final Arena arena;
-    private final MemorySegment segment;
+    private MemorySegment segment;
     private final int capacity;
     private int used;
     private long generation;
@@ -31,14 +31,28 @@ public final class LinearAllocator {
         this(capacity, (owner, bytes) -> owner.allocate(bytes, MAX_ALIGNMENT));
     }
 
+    LinearAllocator(int capacity, MemoryBackend backend) {
+        this(capacity, backend, (owner, bytes) -> owner.allocate(bytes, MAX_ALIGNMENT));
+    }
+
     LinearAllocator(int capacity, java.util.function.BiFunction<Arena, Integer, MemorySegment> allocation) {
+        this(capacity, MemoryBackend.NATIVE, allocation);
+    }
+
+    private LinearAllocator(int capacity, MemoryBackend backend,
+                            java.util.function.BiFunction<Arena, Integer, MemorySegment> allocation) {
         this.capacity = capacity;
-        arena = Arena.ofConfined();
-        try {
-            segment = requireNonNull(allocation.apply(arena, capacity));
-        } catch (RuntimeException | Error failure) {
-            arena.close();
-            throw failure;
+        if (backend == MemoryBackend.HEAP) {
+            arena = null;
+            segment = MemorySegment.ofArray(new byte[capacity]);
+        } else {
+            arena = Arena.ofConfined();
+            try {
+                segment = requireNonNull(allocation.apply(arena, capacity));
+            } catch (RuntimeException | Error failure) {
+                arena.close();
+                throw failure;
+            }
         }
     }
 
@@ -129,47 +143,70 @@ public final class LinearAllocator {
 
     int readInt(int offset) {
         checkOpen();
-        return segment.get(ValueLayout.JAVA_INT, offset);
+        return segment.get(ValueLayout.JAVA_INT_UNALIGNED, offset);
     }
 
     void writeInt(int offset, int value) {
         checkOpen();
-        segment.set(ValueLayout.JAVA_INT, offset, value);
+        segment.set(ValueLayout.JAVA_INT_UNALIGNED, offset, value);
     }
 
     long readLong(int offset) {
         checkOpen();
-        return segment.get(ValueLayout.JAVA_LONG, offset);
+        return segment.get(ValueLayout.JAVA_LONG_UNALIGNED, offset);
     }
 
     void writeLong(int offset, long value) {
         checkOpen();
-        segment.set(ValueLayout.JAVA_LONG, offset, value);
+        segment.set(ValueLayout.JAVA_LONG_UNALIGNED, offset, value);
     }
 
     float readFloat(int offset) {
         checkOpen();
-        return segment.get(ValueLayout.JAVA_FLOAT, offset);
+        return segment.get(ValueLayout.JAVA_FLOAT_UNALIGNED, offset);
     }
 
     void writeFloat(int offset, float value) {
         checkOpen();
-        segment.set(ValueLayout.JAVA_FLOAT, offset, value);
+        segment.set(ValueLayout.JAVA_FLOAT_UNALIGNED, offset, value);
     }
 
     double readDouble(int offset) {
         checkOpen();
-        return segment.get(ValueLayout.JAVA_DOUBLE, offset);
+        return segment.get(ValueLayout.JAVA_DOUBLE_UNALIGNED, offset);
     }
 
     void writeDouble(int offset, double value) {
         checkOpen();
-        segment.set(ValueLayout.JAVA_DOUBLE, offset, value);
+        segment.set(ValueLayout.JAVA_DOUBLE_UNALIGNED, offset, value);
+    }
+
+    byte readByte(int offset) {
+        checkOpen();
+        return segment.get(ValueLayout.JAVA_BYTE, offset);
+    }
+
+    void writeByte(int offset, byte value) {
+        checkOpen();
+        segment.set(ValueLayout.JAVA_BYTE, offset, value);
+    }
+
+    short readShort(int offset) {
+        checkOpen();
+        return segment.get(ValueLayout.JAVA_SHORT_UNALIGNED, offset);
+    }
+
+    void writeShort(int offset, short value) {
+        checkOpen();
+        segment.set(ValueLayout.JAVA_SHORT_UNALIGNED, offset, value);
     }
 
     void closeOwned() {
         checkOpen();
-        arena.close();
+        if (arena != null) {
+            arena.close();
+        }
+        segment = null;
         closed = true;
     }
 

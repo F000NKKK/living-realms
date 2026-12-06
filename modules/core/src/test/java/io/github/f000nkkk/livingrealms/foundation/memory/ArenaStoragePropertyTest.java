@@ -12,7 +12,8 @@ final class ArenaStoragePropertyTest {
     @Property(tries = 1000, seed = "20261229")
     void mixedColumnsPreservePrimitiveBits(@ForAll int integer, @ForAll long wide,
                                           @ForAll int floatBits, @ForAll long doubleBits) {
-        try (var scope = new MemoryScope(new MemoryBudget(CAPACITY))) {
+        for (var backend : MemoryBackend.values()) {
+        try (var scope = new MemoryScope(new MemoryBudget(CAPACITY), backend)) {
             var arena = scope.allocateArena(CAPACITY).unwrapOrElse(error -> { throw new AssertionError(error); });
             var ints = arena.allocateIntColumn(1).unwrapOrElse(error -> { throw new AssertionError(error); });
             var longs = arena.allocateLongColumn(1).unwrapOrElse(error -> { throw new AssertionError(error); });
@@ -27,6 +28,7 @@ final class ArenaStoragePropertyTest {
             assertEquals(Float.floatToIntBits(Float.intBitsToFloat(floatBits)), Float.floatToIntBits(floats.get(0)));
             assertEquals(Double.doubleToLongBits(Double.longBitsToDouble(doubleBits)),
                     Double.doubleToLongBits(doubles.get(0)));
+        }
         }
     }
 }

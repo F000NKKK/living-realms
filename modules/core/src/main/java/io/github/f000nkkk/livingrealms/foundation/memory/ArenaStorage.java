@@ -5,7 +5,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
-/** Fixed native region containing multiple aligned columns. No reset or independent column close. */
+/** Fixed heap or native region containing multiple aligned columns. No reset or independent column close. */
 public final class ArenaStorage {
 
     private final LinearAllocator allocator;
@@ -36,6 +36,14 @@ public final class ArenaStorage {
 
     public Result<DoubleColumn, ScratchError> allocateDoubleColumn(int length) {
         return allocate(length, Double.BYTES).map(offset -> new ArenaDoubleColumn(allocator, offset, length));
+    }
+
+    public Result<ByteColumn, ScratchError> allocateByteColumn(int length) {
+        return allocate(length, Byte.BYTES).map(offset -> new ArenaByteColumn(allocator, offset, length));
+    }
+
+    public Result<ShortColumn, ScratchError> allocateShortColumn(int length) {
+        return allocate(length, Short.BYTES).map(offset -> new ArenaShortColumn(allocator, offset, length));
     }
 
     private Result<Integer, ScratchError> allocate(int length, int elementBytes) {

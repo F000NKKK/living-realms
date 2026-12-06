@@ -103,9 +103,9 @@ public final class MemoryScope implements AutoCloseable {
         });
     }
 
-    /** Native scratch storage is explicitly selected regardless of the primitive column backend. */
+    /** Scratch storage follows the scope backend. */
     public Result<LinearAllocator, MemoryError> allocateScratch(int capacityBytes) {
-        return allocateScratch(capacityBytes, LinearAllocator::new);
+        return allocateScratch(capacityBytes, count -> new LinearAllocator(count, backend));
     }
 
     Result<LinearAllocator, MemoryError> allocateScratch(
@@ -139,7 +139,7 @@ public final class MemoryScope implements AutoCloseable {
         });
     }
 
-    /** Persistent native columns share one budgeted allocation and scope lifetime. */
+    /** Persistent primitive columns share one budgeted allocation and scope lifetime. */
     public Result<ArenaStorage, MemoryError> allocateArena(int capacityBytes) {
         return allocateScratch(capacityBytes).map(ArenaStorage::new);
     }
