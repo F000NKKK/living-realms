@@ -1,0 +1,29 @@
+# Simulation and execution runtime
+
+Status: accepted direction; detailed scheduling policy and budgets are proposed.
+
+## Logical identity
+
+Each citizen has a permanent identity, location, health, needs, skills, profession/employment, household, relationships, property, inventory, knowledge and activity as applicable. A Minecraft entity is a temporary projection, not the authority for identity. Materialization and dematerialization must preserve inventory, task, location and identity, with one active representation at a time. Use compact component stores (ECS/SoA/AoSoA) for mass updates; object APIs may expose immutable views.
+
+## LOD
+
+| Level | Model | Indicative update cadence |
+| --- | --- | --- |
+| 0 | Nearby physical entity | Up to 20 Hz |
+| 1 | Lower-detail visible actor | 2–5 Hz where safe |
+| 2 | Virtual individual | 1–10 seconds |
+| 3 | Abstract activity | 10–60 seconds |
+| 4 | Aggregated regional activity | Minutes |
+
+Cadences are starting hypotheses, not API guarantees. Use simulation time, due-event queues, adaptive distance/activity policy and hysteresis. Keep persistent individuals identifiable even when activities are aggregated; reconcile aggregate changes deterministically. Avoid force-loading all citizens. Pause simulation when the server/world is stopped unless an explicit future policy specifies otherwise.
+
+## Parallel runtime
+
+See [ADR 0003](../adr/0003-performance-first.md). Use a shared job system: job IDs, dependency DAG, read/write ownership, partition, priority, cancellation, deadline/budget and revision token. Dedicated bounded CPU pools separate interactive simulation and bulk training/generation; coordinate total CPU usage. Virtual threads serve bounded blocking I/O. Work stealing distributes independent batches. No blocking on futures, unbounded queues, implicit common pool or thread per citizen. Workers use snapshots or exclusive data, then submit revision-tagged proposals. Server applies validated commands under quotas. Render thread owns GPU objects. Shutdown and world unload cancel/drain jobs according to durability guarantees.
+
+## SIMD and performance
+
+Use primitive arrays, compact masks, bit operations, JIT autovectorization and optional Vector API kernels. Isolate incubator-dependent classes and preserve an ordinary Java fallback without special JVM flags. Candidates: broad-phase overlap, voxel masks/features, distance and visibility, population needs, economy aggregation and matrix operations. Choose vector widths at runtime; handle tails, overflow and floating-point tolerances. SIMD does not replace indexing or reduce Minecraft entity count. Native code and GPU compute are optional future experiments, not dependencies.
+
+Target 20 TPS with an indicative 2–5 ms Living Realms server-thread budget, 100,000 logical citizens and an exploratory million-person aggregated case. These are unverified targets. Benchmark loaded entity counts separately. Use JMH, JFR, tick percentiles, allocation/GC, resident memory, queue latency, throughput, reconciliation cost and scalar/SIMD parity on stated hardware, including x86-64 and ARM64 where supported.

@@ -1,0 +1,23 @@
+# Platform, persistence, multiplayer and rendering
+
+Status: accepted baseline and design constraints; runtime features remain planned.
+
+## Platform matrix
+
+Minecraft 26.3 on Fabric, NeoForge and Forge, Java 25, Gradle wrapper. Pinned dependency versions live in gradle.properties. Build separate artifacts with shared pure Java sources; do not fork gameplay logic. The loader-specific adapters own lifecycle, registries, networking, permissions and transfer APIs. Extract shared Minecraft-facing code when APIs allow; core and public domain contracts remain independent. Upgrade all platforms together once upstream availability and CI allow it. Client classes must not load on dedicated servers.
+
+## Persistence
+
+Use world-local versioned data under livingrealms/ with manifest, spatial data, population, settlements, realms, knowledge, economy, infrastructure, projects, extension payloads, snapshots and journals as needed. Vanilla owns physical blocks and standard world data; do not duplicate the whole world. Compact segment formats for large arrays are proposed; small metadata may use NBT through platform ports. Define schema versions independently from mod version, migration, validation, checksums where useful, atomic file replacement and bounded recovery. Unknown extension payloads must survive missing addons. Journal operations and reconcile with actual world state after crashes; never assume separate files and Minecraft chunks share an atomic commit. Asynchronous persistence captures immutable state under ownership rules and has a controlled shutdown policy.
+
+## Multiplayer
+
+Server is authoritative for all mutations, learning, inventory and construction. Client sends validated commands and subscribes to scoped views, not arbitrary world-write requests. Use stable IDs, expected revisions, permission checks, request limits, bounded packet sizes, pagination/chunking, delta updates and resync on gaps. Clients receive only relevant visible zones or aggregate statistics. Roles may include ruler, planner, engineer, administrator, entrepreneur and citizen; permissions are independent of labels. Do not expose private player/realm data to unauthorized clients. Single-player uses the same server logic.
+
+## Rendering
+
+Use Minecraft's rendering abstractions; no direct OpenGL or Vulkan calls in shared gameplay code. Native Vulkan compatibility is a design constraint, not tested support. CPU workers may prepare immutable meshes and visibility data, but render-thread ownership governs GPU upload/destruction. Batch overlays, cull by distance/frustum, cache revisions, avoid entities for every marked block. Future citizen rendering may use instancing and animation LOD if compatible. Profile client FPS/frame times separately from server TPS.
+
+## Distribution
+
+CI matrix checks core independently and builds each loader separately; sources and runtime artifacts are distinguished. A successful build alone does not prove runtime loading or compatibility. Before a public gameplay release, verify client and dedicated server for every supported loader and document optional integration versions.

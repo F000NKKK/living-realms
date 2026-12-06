@@ -1,0 +1,27 @@
+# Knowledge, architecture, infrastructure and construction
+
+Status: accepted goals; algorithms and tuning are proposed.
+
+## Shared knowledge
+
+Store world/vanilla and mod knowledge, realm/city/guild knowledge and individual skills separately. Knowledge records have stable ID, provenance, scope, revision, dependencies and schema version. Versioned samples may be explicitly shared, exported or corrected. Migration transfers relevant skills and local traditions; do not store a separate neural network per person. Learning is local/offline by default.
+
+## Hybrid intelligence
+
+Use utility AI, finite-state/behavior-tree execution and bounded GOAP/HTN planning where appropriate. Model city, economy, engineering, logistics and governance decisions above individual behavior. Architecture uses learned component extraction, shape grammars, constraint solving and optional WFC or compact ML scorers. ML proposes/ranks candidates; explicit rules validate functionality and safety. No LLM dependency. An experimental scorer of roughly 100,000–2,000,000 parameters was discussed, not fixed; justify model size and training cost by benchmarks and sample quality. Training runs in the bounded bulk-compute pool, with deterministic seeds and versioned model artifacts. CPU fallback is required; GPU acceleration is optional.
+
+## Architecture pipeline
+
+Capture annotated blocks -> semantic analysis -> extract materials, proportions, openings, stairs, foundations, roofs, room graphs, repeated motifs and component interfaces -> learn style -> generate candidate layouts for a plot -> terrain-aware geometry and decoration -> validate -> preview/approve -> immutable blueprint. Respect style, required rooms, connectivity, accessibility, clearance, material budget, world limits, protected areas and existing structures. Generate variations rather than simply copying whole buildings. Player edits and accepted designs may become additional explicit learning examples. Retain style history so cities can develop distinct districts and architectural epochs.
+
+## Road intelligence
+
+Learn separately marked roadway, curbs, sidewalks, street lights, foundations and related components. Extract cross-section, material palette, width, intervals and connectivity. Model roads as graph edges and intersections/entrances/stations as nodes; include direction, cost, capacity and geometry. Route planning uses terrain, existing construction, slope and access constraints; generate straights, turns, slopes, junctions, bridges and tunnels only where validated rules exist. First learning experiment: teach a short road, request a route between endpoints, preview and generate a compatible new segment. Add complex structures incrementally.
+
+## Construction
+
+Blueprints contain immutable geometry, block states, required materials and validation context. Compile a dependency graph of work orders: site preparation, foundation, structure, access, roof, finishes and commissioning as appropriate. Multiple crews may perform independent orders. Reserve materials exactly once, support cancellation, reassignment, progress and repair. Loaded areas show actual NPC movement and placement. Unloaded work may be represented as virtual progress and deferred block commands, never blind world edits; reconcile permissions, revisions and resources on load. A conflict pauses or replans. Do not spawn completed buildings for free.
+
+## Engineering intelligence
+
+An engineering sample records components, relative geometry, connections, input/output ports, configuration, energy and measured throughput. Reusable modules can be composed into factories. The engineering solver validates power, direction, clearance, inputs, outputs, throughput and configuration, while the architecture generator handles exterior and layout. Commissioning verifies actual machine behavior. Unsupported mod operations or unknown configurations require manual intervention or an adapter; never invent their semantics.

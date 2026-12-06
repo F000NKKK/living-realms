@@ -10,7 +10,9 @@ A Minecraft civilization simulation mod focused on player-taught architecture, a
 
 Minecraft 26.3 · Fabric / NeoForge / Forge · Java 25. Upgrade all loaders together after compatibility verification. Create integration is optional and planned.
 
-See [architecture](docs/architecture.md), [engineering guidelines](docs/engineering-guidelines.md) and [roadmap](docs/roadmap.md).
+## Documentation
+
+Start with the [documentation index](docs/README.md), [product vision](docs/vision.md), [architecture](docs/architecture.md), [engineering guidelines](docs/engineering-guidelines.md), [Java Style Guide](docs/engineering/java-style.md) and [roadmap](docs/roadmap.md). See [contribution workflow](CONTRIBUTING.md) for development rules. Specifications describe planned behavior, not a claim of implemented gameplay.
 
 ## Development
 

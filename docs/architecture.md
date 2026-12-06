@@ -43,3 +43,9 @@ Versioned API and data/knowledge packs register zone types, operations, generato
 ## Rendering
 
 Use Minecraft rendering abstractions compatible with native Vulkan, never direct OpenGL calls. Batch zone geometry and limit client visibility. Rendering performance and server simulation performance are separately measured.
+
+## Module and dependency direction
+
+Proposed bounded contexts: Spatial, Knowledge, Architecture, Infrastructure, Construction, Population, Simulation, Intelligence, Economy, Production, Logistics, Governance, Diplomacy and Persistence. Application commands/queries orchestrate domain services; platform and storage adapters implement inward-facing ports. The API exposes deliberately stable contracts, not all internals. Core must not depend on adapters, client, Create or JEI. Domain events and immutable queries connect contexts; avoid dependency cycles and shared mutable global state. Extract Gradle modules only when boundaries are concrete, keeping the initial modular monolith deployable as one mod per loader.
+
+Read the detailed [specifications](README.md) for product requirements, proposed contracts and validation rules. ADRs are authoritative for accepted cross-cutting decisions.

@@ -1,0 +1,11 @@
+# Architecture decision records
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [0001](0001-platform.md) | Minecraft 26.3, Java 25, three loaders | Accepted |
+| [0002](0002-simulation.md) | Persistent citizens and data-oriented simulation | Accepted direction |
+| [0003](0003-performance-first.md) | Parallel, async and optional SIMD execution | Accepted direction |
+| [0004](0004-spatial-knowledge.md) | Semantic zones and explicit learning | Accepted direction |
+| [0005](0005-extension-production.md) | Extensible production and optional Create | Accepted direction |
+
+ADRs record context, decision and consequences. Do not silently rewrite history when superseding a decision. A design decision is not verification of implementation.

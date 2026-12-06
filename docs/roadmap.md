@@ -1,14 +1,29 @@
 # Roadmap
 
-0.1: repository bootstrap, core spatial primitives, zone registry and persistence; Realm Wand create/view/edit/update with colored overlays. Establish bounded job execution, scalar spatial kernels and benchmark fixtures; evaluate optional SIMD in the first measured hot paths.
+Status: scope ordering, not release dates or completed milestones.
 
-0.2: event scheduler, persistent citizens, entity materialization and simulation LOD.
-0.3: blueprint construction, work orders and material reservations.
-0.4: semantic learning, road profiles, architectural grammars and constrained generation.
-0.5: server recipe discovery, production planning, logistics and economy.
-0.6: autonomous settlement planning, territory and permissions.
-0.7: extension SDK stabilization and optional Create integration.
-0.8: realms, diplomacy, trade and intercity infrastructure.
-0.9: profiling, recovery, multiplayer and large-scale performance tests.
+## Foundation (current)
 
-Milestones are scope targets, not release dates. Measure 100, 1,000, 10,000 and 100,000 logical citizens before claiming support. Start with a playable vertical slice, not empty modules for every future subsystem.
+Repository bootstrap, independent core and three Minecraft 26.3 loader adapters, pinned toolchains and CI. Core spatial primitives exist. Confirm each build and actual client/server startup. Finalize engineering standards and performance baseline. Design Spatial Engine in detail before expanding code.
+
+## First playable vertical slice
+
+1. Spatial: registry, dimension-scoped cuboids, layered semantics, revisions, indexing, permissions and persistence.
+2. Realm Wand: create/view/edit/update/inspect/erase with colored overlays, multiplayer synchronization.
+3. Knowledge: explicit sample capture and local style storage; async runtime primitives, scalar kernels and benchmark fixtures.
+4. Road intelligence: learn roadway/curb/sidewalk example, generate a new segment and preview/approve it.
+5. Simulation/construction: event scheduler, persistent citizens, small physical crew, material reservation and visible road construction; benchmark logical citizens headlessly.
+
+The slice must let a player establish a settlement, mark a sample, request a road, see colonists build it and reload the saved world. Neural training is not required for this first slice.
+
+## Expansion
+
+- 0.2–0.4: virtual citizen LOD, general construction, road network and architectural generation from multiple examples.
+- 0.5: server recipe discovery, production planning, economy and logistics; extension contracts develop alongside use cases.
+- 0.6: autonomous settlement planning, territory, permissions and Studio tools.
+- 0.7: SDK stabilization and optional Create engineering, industry and rail integration.
+- 0.8: states, diplomacy, trade and intercity infrastructure.
+- 0.9: profiling, migrations, crash recovery, multiplayer and large-scale performance stabilization.
+- 1.0: release after gameplay, compatibility, licensing and performance gates are satisfied.
+
+Performance, cross-loader compatibility, safety and tests accompany every phase. Measure 100, 1,000, 10,000 and 100,000 logical citizens before claiming support; one million aggregate citizens is exploratory. Avoid creating empty modules for every future subsystem.

@@ -20,3 +20,11 @@
 - Add repeatable benchmarks and profiling metrics with each performance-sensitive subsystem. Record workload, hardware and loaded entities when publishing results.
 
 See [ADR 0003](adr/0003-performance-first.md).
+
+## Additional standards
+
+- Follow [Java Style Guide](engineering/java-style.md), [Testing and Delivery](engineering/testing.md) and [Contribution Workflow](../CONTRIBUTING.md).
+- Maintain behavior parity across Fabric, NeoForge and Forge. No loader-specific domain forks.
+- Prefer asynchronous and SIMD-friendly designs in computation-heavy modules; retain scalar reference paths and explicit ownership. Performance targets require evidence.
+- Keep player intent, permissions, resource conservation and learning provenance explicit. Do not introduce mandatory preset buildings or hard dependencies on integrations.
+- Document accepted requirements separately from proposed design and measured results. Update the relevant specification and ADR when behavior or contracts change.
