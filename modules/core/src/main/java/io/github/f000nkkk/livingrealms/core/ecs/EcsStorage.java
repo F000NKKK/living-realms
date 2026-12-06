@@ -1,10 +1,12 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
@@ -141,6 +143,20 @@ public final class EcsStorage implements AutoCloseable {
         }
         background = new PartitionBackground(budget, backend, retirementCapacity, workers, jobCapacity, jobBudget);
         return background;
+    }
+
+    /**
+     * Binds expected detached tasks to live entities in this store and its
+     * attached publisher. The caller captures the matching snapshot and keys.
+     */
+    public EntityResultBatch prepareEntityResultBatch(Revision revision, long tick,
+            Map<ParallelTaskKey, EntityRef> targets) {
+        checkCommandFlush();
+        checkAdmission();
+        if (background == null) {
+            throw new IllegalStateException("Partition has no background work");
+        }
+        return new EntityResultBatch(this, background.publisher(), revision, tick, targets);
     }
 
     Result<ParallelSnapshotJob, ParallelJobRejection> trySubmitBackground(ParallelIntTask task) {

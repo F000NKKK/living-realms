@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.concurrent.Future;
 
@@ -114,6 +115,10 @@ public final class ParallelResultBatch {
      * back and the caller must not replay it.
      */
     public ParallelMergeStatus merge(Consumer<List<ParallelIntResult>> apply) {
+        return mergeChecked(() -> true, apply);
+    }
+
+    ParallelMergeStatus mergeChecked(BooleanSupplier targetsCurrent, Consumer<List<ParallelIntResult>> apply) {
         checkOwner();
         requireNonNull(apply);
         if (merged) {
@@ -124,6 +129,9 @@ public final class ParallelResultBatch {
         }
         if (!isComplete()) {
             return ParallelMergeStatus.INCOMPLETE;
+        }
+        if (!targetsCurrent.getAsBoolean()) {
+            return ParallelMergeStatus.TARGET_UNAVAILABLE;
         }
         var ordered = expected.stream().sorted().map(accepted::get).toList();
         merged = true;

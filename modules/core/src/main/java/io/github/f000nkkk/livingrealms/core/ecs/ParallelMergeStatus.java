@@ -5,5 +5,6 @@ public enum ParallelMergeStatus {
     MERGED,
     INCOMPLETE,
     STALE_REVISION,
-    ALREADY_MERGED
+    ALREADY_MERGED,
+    TARGET_UNAVAILABLE
 }
