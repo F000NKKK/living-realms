@@ -249,6 +249,11 @@ public final class EcsStorage implements AutoCloseable {
      * Expected capacity and stale-handle rejections leave both chunks unchanged.
      */
     public RelocationStatus relocateLocal(long handle, int targetChunkId) {
+        return relocateLocal(handle, targetChunkId, () -> {});
+    }
+
+    /** Test seam runs after copying and before publication; must not reenter storage. */
+    RelocationStatus relocateLocal(long handle, int targetChunkId, Runnable beforeCommit) {
         long address = locations.findLocal(handle);
         if (address == EntityLocationIndex.ABSENT) {
             return RelocationStatus.ENTITY_NOT_FOUND;
@@ -265,7 +270,15 @@ public final class EcsStorage implements AutoCloseable {
         int sourceRow = EntityLocationIndex.row(address);
         var plan = ArchetypeTransition.plan(source.layout(), target.layout());
         int targetRow = target.tryAppend(handle);
-        source.transferRetainedTo(sourceRow, target, targetRow, plan);
+        try {
+            source.transferRetainedTo(sourceRow, target, targetRow, plan);
+            beforeCommit.run();
+        } catch (RuntimeException | Error failure) {
+            // The reservation is the last row, and occupancy indices have not been published.
+            rollbackCleanup(failure, () -> target.removeAt(targetRow));
+            throw failure;
+        }
+        // Commit boundary: owner-confined mutation, with no callbacks beyond this point.
         locations.tryMove(handle, address, EntityLocationIndex.pack(targetChunkId, targetRow));
         removePlacedRow(sourceChunkId, source, sourceRow, address);
         onAppend(targetChunkId, target, targetRow);
@@ -281,15 +294,15 @@ public final class EcsStorage implements AutoCloseable {
     }
 
     public Result<RelocationStatus, ScratchError> addComponent(long handle, int component, int chunkCapacity) {
-        return changeComponent(handle, component, chunkCapacity, true);
+        return changeComponent(handle, component, chunkCapacity, true, () -> {});
     }
 
     public Result<RelocationStatus, ScratchError> removeComponent(long handle, int component, int chunkCapacity) {
-        return changeComponent(handle, component, chunkCapacity, false);
+        return changeComponent(handle, component, chunkCapacity, false, () -> {});
     }
 
-    private Result<RelocationStatus, ScratchError> changeComponent(
-            long handle, int component, int chunkCapacity, boolean add) {
+    Result<RelocationStatus, ScratchError> changeComponent(
+            long handle, int component, int chunkCapacity, boolean add, Runnable beforeCommit) {
         registry.size();
         var type = catalog.at(component);
         if (chunkCapacity <= 0) {
@@ -316,11 +329,30 @@ public final class EcsStorage implements AutoCloseable {
         var target = ArchetypeSignature.of(catalog, ids);
         int targetId = freeChunks.firstAvailable(target);
         if (targetId != FreeChunkIndex.ABSENT) {
-            return ok(relocateLocal(handle, targetId));
+            return ok(relocateLocal(handle, targetId, beforeCommit));
         }
         // Migration does not consume a registry slot, even when the registry is full.
         return addChunk(new ArchetypeLayout(target), Math.min(chunkCapacity, registry.capacity()))
-                .map(id -> relocateLocal(handle, id));
+                .map(id -> relocateNewChunk(handle, id, beforeCommit));
+    }
+
+    private RelocationStatus relocateNewChunk(long handle, int id, Runnable beforeCommit) {
+        try {
+            return relocateLocal(handle, id, beforeCommit);
+        } catch (RuntimeException | Error failure) {
+            // Independently owned empty chunks release their reservation; fixed arenas retain
+            // the empty chunk for reuse. Never reclaim a destination with committed entities.
+            rollbackCleanup(failure, () -> reclaimEmptyChunk(id));
+            throw failure;
+        }
+    }
+
+    static void rollbackCleanup(Throwable failure, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (RuntimeException | Error cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+        }
     }
 
     public boolean isLiveLocal(long handle) {
