@@ -5,9 +5,11 @@ public final class QueryChunk {
 
     private final Thread owner = Thread.currentThread();
     private ArchetypeChunk chunk;
+    private final SystemAccess access;
 
-    QueryChunk(ArchetypeChunk chunk) {
+    QueryChunk(ArchetypeChunk chunk, SystemAccess access) {
         this.chunk = chunk;
+        this.access = access;
     }
 
     void invalidate() {
@@ -37,50 +39,74 @@ public final class QueryChunk {
     }
 
     public byte getByte(int row, int component, int field) {
-        return active().getByte(row, component, field);
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.getByte(row, component, field);
     }
 
     public void setByte(int row, int component, int field, byte value) {
-        active().setByte(row, component, field, value);
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.setByte(row, component, field, value);
     }
 
     public short getShort(int row, int component, int field) {
-        return active().getShort(row, component, field);
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.getShort(row, component, field);
     }
 
     public void setShort(int row, int component, int field, short value) {
-        active().setShort(row, component, field, value);
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.setShort(row, component, field, value);
     }
 
     public int getInt(int row, int component, int field) {
-        return active().getInt(row, component, field);
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.getInt(row, component, field);
     }
 
     public void setInt(int row, int component, int field, int value) {
-        active().setInt(row, component, field, value);
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.setInt(row, component, field, value);
     }
 
     public long getLong(int row, int component, int field) {
-        return active().getLong(row, component, field);
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.getLong(row, component, field);
     }
 
     public void setLong(int row, int component, int field, long value) {
-        active().setLong(row, component, field, value);
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.setLong(row, component, field, value);
     }
 
     public float getFloat(int row, int component, int field) {
-        return active().getFloat(row, component, field);
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.getFloat(row, component, field);
     }
 
     public void setFloat(int row, int component, int field, float value) {
-        active().setFloat(row, component, field, value);
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.setFloat(row, component, field, value);
     }
 
     public double getDouble(int row, int component, int field) {
-        return active().getDouble(row, component, field);
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.getDouble(row, component, field);
     }
 
     public void setDouble(int row, int component, int field, double value) {
-        active().setDouble(row, component, field, value);
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.setDouble(row, component, field, value);
     }
 }

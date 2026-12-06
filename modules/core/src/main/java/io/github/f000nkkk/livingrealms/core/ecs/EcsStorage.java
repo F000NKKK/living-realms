@@ -36,6 +36,7 @@ public final class EcsStorage implements AutoCloseable {
     private long maintenanceTick;
     private boolean traversing;
     private boolean executingSystems;
+    private SystemAccess activeAccess;
     private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
 
 
@@ -154,7 +155,12 @@ public final class EcsStorage implements AutoCloseable {
         executingSystems = true;
     }
 
+    void selectSystemAccess(SystemAccess access) {
+        activeAccess = access;
+    }
+
     void endSystemExecution() {
+        activeAccess = null;
         executingSystems = false;
     }
 
@@ -178,7 +184,7 @@ public final class EcsStorage implements AutoCloseable {
                 if (chunk.size() == 0) {
                     continue;
                 }
-                var view = new QueryChunk(chunk);
+                var view = new QueryChunk(chunk, activeAccess);
                 try {
                     visitor.accept(view);
                 } finally {
@@ -558,72 +564,84 @@ public final class EcsStorage implements AutoCloseable {
 
     public byte getByte(long handle, int component, int field) {
         long address = requireLocation(handle);
+        SystemAccess.requireRead(activeAccess, component);
         return requireChunk(EntityLocationIndex.chunkId(address))
                 .getByte(EntityLocationIndex.row(address), component, field);
     }
 
     public void setByte(long handle, int component, int field, byte value) {
         long address = requireLocation(handle);
+        SystemAccess.requireWrite(activeAccess, component);
         requireChunk(EntityLocationIndex.chunkId(address))
                 .setByte(EntityLocationIndex.row(address), component, field, value);
     }
 
     public short getShort(long handle, int component, int field) {
         long address = requireLocation(handle);
+        SystemAccess.requireRead(activeAccess, component);
         return requireChunk(EntityLocationIndex.chunkId(address))
                 .getShort(EntityLocationIndex.row(address), component, field);
     }
 
     public void setShort(long handle, int component, int field, short value) {
         long address = requireLocation(handle);
+        SystemAccess.requireWrite(activeAccess, component);
         requireChunk(EntityLocationIndex.chunkId(address))
                 .setShort(EntityLocationIndex.row(address), component, field, value);
     }
 
     public int getInt(long handle, int component, int field) {
         long address = requireLocation(handle);
+        SystemAccess.requireRead(activeAccess, component);
         return requireChunk(EntityLocationIndex.chunkId(address))
                 .getInt(EntityLocationIndex.row(address), component, field);
     }
 
     public void setInt(long handle, int component, int field, int value) {
         long address = requireLocation(handle);
+        SystemAccess.requireWrite(activeAccess, component);
         requireChunk(EntityLocationIndex.chunkId(address))
                 .setInt(EntityLocationIndex.row(address), component, field, value);
     }
 
     public long getLong(long handle, int component, int field) {
         long address = requireLocation(handle);
+        SystemAccess.requireRead(activeAccess, component);
         return requireChunk(EntityLocationIndex.chunkId(address))
                 .getLong(EntityLocationIndex.row(address), component, field);
     }
 
     public void setLong(long handle, int component, int field, long value) {
         long address = requireLocation(handle);
+        SystemAccess.requireWrite(activeAccess, component);
         requireChunk(EntityLocationIndex.chunkId(address))
                 .setLong(EntityLocationIndex.row(address), component, field, value);
     }
 
     public float getFloat(long handle, int component, int field) {
         long address = requireLocation(handle);
+        SystemAccess.requireRead(activeAccess, component);
         return requireChunk(EntityLocationIndex.chunkId(address))
                 .getFloat(EntityLocationIndex.row(address), component, field);
     }
 
     public void setFloat(long handle, int component, int field, float value) {
         long address = requireLocation(handle);
+        SystemAccess.requireWrite(activeAccess, component);
         requireChunk(EntityLocationIndex.chunkId(address))
                 .setFloat(EntityLocationIndex.row(address), component, field, value);
     }
 
     public double getDouble(long handle, int component, int field) {
         long address = requireLocation(handle);
+        SystemAccess.requireRead(activeAccess, component);
         return requireChunk(EntityLocationIndex.chunkId(address))
                 .getDouble(EntityLocationIndex.row(address), component, field);
     }
 
     public void setDouble(long handle, int component, int field, double value) {
         long address = requireLocation(handle);
+        SystemAccess.requireWrite(activeAccess, component);
         requireChunk(EntityLocationIndex.chunkId(address))
                 .setDouble(EntityLocationIndex.row(address), component, field, value);
     }

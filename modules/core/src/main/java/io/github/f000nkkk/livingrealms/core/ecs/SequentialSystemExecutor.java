@@ -13,21 +13,23 @@ import static java.util.Objects.requireNonNull;
 public final class SequentialSystemExecutor {
 
     private final EcsStorage storage;
-    private final List<EcsSystem> systems;
+    private final List<BoundSystem> systems;
+
+    private record BoundSystem(SystemAccess access, EcsSystem body) {}
 
     public SequentialSystemExecutor(EcsStorage storage, SystemExecutionPlan plan,
             Map<NamespacedId, EcsSystem> bindings) {
         this.storage = requireNonNull(storage);
         storage.validateSystemCatalog(requireNonNull(plan).catalog());
         var remaining = new HashMap<>(Map.copyOf(bindings));
-        var ordered = new ArrayList<EcsSystem>();
+        var ordered = new ArrayList<BoundSystem>();
         for (var wave : plan.waves()) {
             for (var descriptor : wave) {
                 var system = remaining.remove(descriptor.id());
                 if (system == null) {
                     throw new IllegalArgumentException("Missing system binding: " + descriptor.id());
                 }
-                ordered.add(system);
+                ordered.add(new BoundSystem(descriptor.access(), system));
             }
         }
         if (!remaining.isEmpty()) {
@@ -48,7 +50,8 @@ public final class SequentialSystemExecutor {
         storage.beginSystemExecution();
         try {
             for (var system : systems) {
-                system.run(tick, storage);
+                storage.selectSystemAccess(system.access());
+                system.body().run(tick, storage);
             }
             return systems.size();
         } finally {

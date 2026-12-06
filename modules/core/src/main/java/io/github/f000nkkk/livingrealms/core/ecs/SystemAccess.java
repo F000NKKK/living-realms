@@ -44,6 +44,19 @@ public record SystemAccess(ArchetypeSignature reads, ArchetypeSignature writes) 
                 || intersects(reads, other.writes);
     }
 
+    /** Null denotes ordinary owner operations outside a scheduled callback. */
+    static void requireRead(SystemAccess access, int component) {
+        if (access != null && !access.canRead(component)) {
+            throw new IllegalStateException("Undeclared component read: " + component);
+        }
+    }
+
+    static void requireWrite(SystemAccess access, int component) {
+        if (access != null && !access.canWrite(component)) {
+            throw new IllegalStateException("Undeclared component write: " + component);
+        }
+    }
+
     private static boolean intersects(ArchetypeSignature left, ArchetypeSignature right) {
         for (int i = 0; i < left.size(); i++) {
             if (right.contains(left.ordinalAt(i))) {
