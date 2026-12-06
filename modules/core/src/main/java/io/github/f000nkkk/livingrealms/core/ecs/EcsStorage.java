@@ -35,6 +35,7 @@ public final class EcsStorage implements AutoCloseable {
     private final EmptyChunkTracker emptyChunks = new EmptyChunkTracker();
     private long maintenanceTick;
     private boolean traversing;
+    private boolean executingSystems;
     private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
 
 
@@ -140,10 +141,27 @@ public final class EcsStorage implements AutoCloseable {
         return chunks.matchingIds(entry -> query.matches(entry.chunk().layout().signature()));
     }
 
+    void validateSystemCatalog(ComponentTypeRegistry expected) {
+        registry.size();
+        if (catalog != expected) {
+            throw new IllegalArgumentException("Foreign system component catalog");
+        }
+    }
+
+    void beginSystemExecution() {
+        checkStructuralMutation();
+        registry.size();
+        executingSystems = true;
+    }
+
+    void endSystemExecution() {
+        executingSystems = false;
+    }
+
     private void checkStructuralMutation() {
         scope.state();
-        if (traversing) {
-            throw new IllegalStateException("Structural mutation during query traversal");
+        if (traversing || executingSystems) {
+            throw new IllegalStateException("Structural mutation or execution during an active ECS phase");
         }
     }
 
