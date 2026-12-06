@@ -113,4 +113,14 @@ final class PrimitiveLongQueueTest {
             assertEquals(17, queue.remove());
         }
     }
+    @Test
+    void fullCollectionCannotBypassLifetimeCheck() {
+        var scope = new MemoryScope(new MemoryBudget(Long.BYTES), MemoryBackend.HEAP);
+        var arena = scope.allocateArena(Long.BYTES).unwrapOrElse(error -> { throw new AssertionError(error); });
+        var collection = PrimitiveLongQueue.allocate(arena, 1).unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertTrue(collection.tryOffer(1));
+        scope.close();
+        assertThrows(IllegalStateException.class, () -> collection.tryOffer(2));
+    }
+
 }

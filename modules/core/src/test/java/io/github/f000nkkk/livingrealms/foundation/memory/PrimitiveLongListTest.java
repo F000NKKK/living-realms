@@ -94,4 +94,15 @@ final class PrimitiveLongListTest {
             assertTrue(list.isEmpty());
         }
     }
+    @Test
+    void fullCollectionCannotBypassLifetimeCheck() {
+        var scope = new MemoryScope(new MemoryBudget(Long.BYTES), MemoryBackend.HEAP);
+        var arena = scope.allocateArena(Long.BYTES).unwrapOrElse(error -> { throw new AssertionError(error); });
+        var collection = PrimitiveLongList.allocate(arena, 1).unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertTrue(collection.tryAdd(1));
+        scope.close();
+        assertThrows(IllegalStateException.class, () -> collection.tryAdd(2));
+        assertThrows(IllegalStateException.class, () -> collection.tryInsert(0, 2));
+    }
+
 }

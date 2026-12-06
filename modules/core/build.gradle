@@ -64,7 +64,7 @@ pitest {
                      'io.github.f000nkkk.livingrealms.foundation.messaging.query.*',
                      'io.github.f000nkkk.livingrealms.foundation.persistence.repository.*',
                      'io.github.f000nkkk.livingrealms.foundation.memory.*']
-    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest', '*RegistryTest', '*CommandTest', '*QueryTest', '*RepositoryTest', '*NativeIntArrayTest', '*MemoryBudgetTest', '*MemoryScopeTest', '*MemoryAllocatorTest', '*LinearAllocatorTest', '*HierarchicalBudgetTest', '*ArenaStorageTest', '*PrimitiveScratchTest', '*ArenaBackendTest', '*MemoryMutationTest', '*ArenaBatchTest', '*WorkerScratchTest', '*MemoryOwnershipMutationTest', '*PrimitiveBitSetTest', '*PrimitiveIntListTest', '*PrimitiveLongListTest', '*PrimitiveIntQueueTest', '*PrimitiveLongQueueTest']
+    targetTests = ['*ResultTest', '*OptionTest', '*FoundationContractTest', '*StructuredErrorsTest', '*ValidationTest', '*AsyncTypesTest', '*IdentityTest', '*DiagnosticContextTest', '*LoggingTest', '*RegistryTest', '*CommandTest', '*QueryTest', '*RepositoryTest', '*NativeIntArrayTest', '*MemoryBudgetTest', '*MemoryScopeTest', '*MemoryAllocatorTest', '*LinearAllocatorTest', '*HierarchicalBudgetTest', '*ArenaStorageTest', '*PrimitiveScratchTest', '*ArenaBackendTest', '*MemoryMutationTest', '*ArenaBatchTest', '*WorkerScratchTest', '*MemoryOwnershipMutationTest', '*PrimitiveBitSetTest', '*PrimitiveIntListTest', '*PrimitiveLongListTest', '*PrimitiveIntQueueTest', '*PrimitiveLongQueueTest', '*PrimitiveLongIntHashMapTest']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false
