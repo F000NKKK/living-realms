@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -97,9 +98,26 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
-                .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.word())
+                .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> create(context.getSource(),
                                 StringArgumentType.getString(context, TYPE_ARGUMENT))))));
+    }
+
+    /** Called only by server-authoritative item interactions. */
+    public void selectBlock(ServerPlayer player, BlockPoint point, boolean first) {
+        if (selection == null) {
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.unavailable"));
+            return;
+        }
+        var dimension = dimension(player.level());
+        boolean accepted = first ? selection.first(player.getUUID(), dimension, point)
+                : selection.second(player.getUUID(), dimension, point);
+        if (!accepted) {
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.selection_rejected"));
+            return;
+        }
+        player.sendSystemMessage(Component.translatable("message.livingrealms.realm.corner",
+                first ? 1 : 2, point.x(), point.y(), point.z()));
     }
 
     private int select(CommandSourceStack source, boolean first) throws CommandSyntaxException {

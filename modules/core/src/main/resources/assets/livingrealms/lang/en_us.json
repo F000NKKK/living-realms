@@ -1,0 +1,6 @@
+{
+  "item.livingrealms.realm_wand": "Realm Wand",
+  "message.livingrealms.realm.unavailable": "Realm zone session is unavailable.",
+  "message.livingrealms.realm.selection_rejected": "Selection rejected. Choose the first corner again.",
+  "message.livingrealms.realm.corner": "Realm corner %s: %s, %s, %s"
+}

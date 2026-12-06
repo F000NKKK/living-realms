@@ -61,7 +61,13 @@ final class WorldZoneSessionTest {
         assertTrue(selection.first(PLAYER, OTHER, LAST));
         assertTrue(selection.second(PLAYER, OTHER, FIRST));
         assertTrue(selection.bounds(PLAYER, OTHER).isSomeAnd(BOUNDS::equals));
-        var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, () -> selection.clear(PLAYER)));
+        var task = new FutureTask<>(() -> {
+            assertThrows(IllegalStateException.class, () -> selection.first(PLAYER, OTHER, FIRST));
+            assertThrows(IllegalStateException.class, () -> selection.second(PLAYER, OTHER, LAST));
+            assertThrows(IllegalStateException.class, () -> selection.bounds(PLAYER, OTHER));
+            assertThrows(IllegalStateException.class, () -> selection.retain(player -> false));
+            return assertThrows(IllegalStateException.class, () -> selection.clear(PLAYER));
+        });
         new Thread(task).start();
         task.get(5, TimeUnit.SECONDS);
         selection.clear(PLAYER);

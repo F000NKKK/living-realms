@@ -1,0 +1,6 @@
+{
+  "item.livingrealms.realm_wand": "Посох владений",
+  "message.livingrealms.realm.unavailable": "Пространственная сессия недоступна.",
+  "message.livingrealms.realm.selection_rejected": "Выделение отклонено. Укажите первый угол заново.",
+  "message.livingrealms.realm.corner": "Угол %s: %s, %s, %s"
+}
