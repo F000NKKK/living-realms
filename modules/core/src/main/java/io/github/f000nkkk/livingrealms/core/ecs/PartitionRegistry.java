@@ -1,12 +1,17 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -16,12 +21,13 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
-/** Bounded owner-local directory of partition identities; no storage or worker is owned here. */
+/** Bounded owner-local directory of partition identities and their attached ECS stores. */
 public final class PartitionRegistry {
 
     private final UUID registryId;
     private final GenerationalSlots slots;
     private final TreeMap<NamespacedId, PartitionRef> byName = new TreeMap<>();
+    private final Map<PartitionRef, EcsStorage> stores = new HashMap<>();
 
     private PartitionRegistry(UUID registryId, GenerationalSlots slots) {
         this.registryId = registryId;
@@ -69,15 +75,67 @@ public final class PartitionRegistry {
     }
 
     /**
-     * Removes metadata only. The caller must ensure that no storage, route or
-     * outstanding work still depends on this identity before unregistering it.
+     * Removes metadata only after the attached store has been closed. The caller
+     * must ensure that no route or outstanding work still depends on this identity.
      */
     public boolean unregister(PartitionRef ref) {
         if (!isLive(ref)) {
             return false;
         }
+        if (stores.containsKey(ref)) {
+            throw new IllegalStateException("Partition still owns an ECS store");
+        }
         slots.release(ref.handle());
         byName.remove(ref.name());
+        return true;
+    }
+
+    /**
+     * Opens exactly one reclaimable ECS store for a live identity, on the registry
+     * owner thread. The total child ceiling includes the registry and chunk arenas.
+     * Failed memory admission does not attach a store.
+     *
+     * The returned store is borrowed by trusted owner-local callers; it must
+     * be closed through closeStorage, never directly or on another thread.
+     */
+    public Result<EcsStorage, MemoryError> openStorage(PartitionRef ref, MemoryBudget parent,
+            MemoryBackend backend, int registryBytes, int entityCapacity,
+            ComponentTypeRegistry catalog, long totalBytes) {
+        if (!isLive(ref)) {
+            throw new IllegalArgumentException("Partition identity is not live");
+        }
+        if (stores.containsKey(ref)) {
+            throw new IllegalStateException("Partition already owns an ECS store");
+        }
+        return EcsStorage.openReclaimable(parent, backend, registryBytes, entityCapacity, catalog, totalBytes)
+                .map(store -> {
+                    stores.put(ref, store);
+                    return store;
+                });
+    }
+
+    /** Owner-local lookup. A stale or foreign identity cannot resolve a store. */
+    public Option<EcsStorage> storage(PartitionRef ref) {
+        slots.liveCount();
+        return fromNullable(stores.get(requireNonNull(ref)));
+    }
+
+    /**
+     * Closes an empty attached store and releases its complete reservation before
+     * detaching it. Nonempty stores must be drained explicitly; active ECS phases
+     * are rejected by the storage itself. Returns false for an absent attachment.
+     */
+    public boolean closeStorage(PartitionRef ref) {
+        slots.liveCount();
+        var store = stores.get(requireNonNull(ref));
+        if (store == null) {
+            return false;
+        }
+        if (store.size() != 0) {
+            throw new IllegalStateException("Partition storage is not empty");
+        }
+        store.close();
+        stores.remove(ref);
         return true;
     }
 
