@@ -103,6 +103,14 @@ public final class GenerationalSlots {
                 && states.get(index) == LIVE && generations.get(index) == generation;
     }
 
+    /** Resolves a live index to its current packed handle, or NO_HANDLE for an inactive slot. */
+    public long handleAt(int index) {
+        if (states.get(index) != LIVE) {
+            return NO_HANDLE;
+        }
+        return ((long) generations.get(index) << Integer.SIZE) | Integer.toUnsignedLong(index);
+    }
+
     public boolean isLive(EntityHandle handle) {
         return isLive(requireNonNull(handle).packed());
     }

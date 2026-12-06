@@ -1,0 +1,5 @@
+# ECS storage specification
+
+## M7.1 Entity registry
+
+The owner-confined EntityRegistry reuses a zero-field GenerationalComponentStorage. All per-entity metadata lives in LRMS arena columns, with 17 payload bytes per slot excluding padding. Packed long handles are local to one registry. Cross-boundary EntityRef includes a newly generated registry UUID; it is not a persistent citizen identity or a security credential. No per-entity object is retained. Dense iteration returns current generation handles, not bare indices. Create, destroy, validate and lookup are O(1); dense order is unstable after removal. Cold reference creation rolls back a live slot on publication failure. Component attachment, transactional detach, durable identity mapping and partition migration are not yet implemented. Until integrated, callers must not destroy attached entities. Registry IDs are probabilistically unique and must not be persisted as runtime identity. CI coverage and PIT gates now include core/ecs. M6 stress tests verified in run 47640918930. M7.1 CI pending.

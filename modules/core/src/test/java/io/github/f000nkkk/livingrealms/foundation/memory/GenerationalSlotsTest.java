@@ -135,4 +135,20 @@ final class GenerationalSlotsTest {
             assertTrue(slots.isLive(handle));
         }
     }
+    @Test
+    void resolvesOnlyCurrentlyLiveSlotGeneration() {
+        try (var scope = new MemoryScope(new MemoryBudget(9))) {
+            var arena = scope.allocateArena(9).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var slots = GenerationalSlots.allocate(arena, 1)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(GenerationalSlots.NO_HANDLE, slots.handleAt(0));
+            long first = slots.tryAcquire();
+            assertEquals(first, slots.handleAt(0));
+            assertTrue(slots.release(first));
+            assertEquals(GenerationalSlots.NO_HANDLE, slots.handleAt(0));
+            long next = slots.tryAcquire();
+            assertEquals(next, slots.handleAt(0));
+            assertFalse(first == next);
+        }
+    }
 }

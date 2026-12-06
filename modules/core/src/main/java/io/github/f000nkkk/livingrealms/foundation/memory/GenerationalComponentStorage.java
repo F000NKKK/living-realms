@@ -106,6 +106,11 @@ public final class GenerationalComponentStorage {
         return members.entityAt(row);
     }
 
+    /** Returns the current packed handle of a live dense row. */
+    public long handleAt(int row) {
+        return slots.handleAt(members.entityAt(row));
+    }
+
     public boolean release(long handle) {
         if (!slots.isLive(handle)) {
             return false;
