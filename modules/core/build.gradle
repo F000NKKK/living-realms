@@ -101,3 +101,14 @@ tasks.register('jmhSmoke', JavaExec) {
          '-rff', layout.buildDirectory.file('jmh/smoke.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
+
+tasks.register('jmhPartition', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '.*Partition(Distribution|Backpressure)Benchmark.*',
+         '-f', '2', '-wi', '3', '-w', '1s', '-i', '5', '-r', '1s',
+         '-prof', 'gc', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/partition-results.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+}
