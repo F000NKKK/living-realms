@@ -9,6 +9,7 @@ import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
@@ -68,8 +69,8 @@ public final class SpatialZoneRegistry {
                 return err(ZoneMutationError.INVALID_REVISION);
             }
             var validation = staged.validate(zone.id(), zone.definition());
-            if (validation.isErr()) {
-                return validation.map(ignored -> staged);
+            if (validation instanceof Err<ZoneDefinition, ZoneMutationError>(var failure)) {
+                return err(failure);
             }
             staged.index.add(zone);
             staged.zones.put(zone.id(), zone);
