@@ -128,7 +128,7 @@ final class RandomizedPartitionStressTest {
                 case UNREGISTER -> unregister(slot);
                 case CREATE -> create(slot);
                 case DESTROY -> destroy(slot);
-                case MIGRATE -> migrate(slot, slots[random.nextInt(slots.length)]);
+                case MIGRATE -> migrationAttempt(slot);
                 case WRITE -> write(slot);
             };
         }
@@ -249,6 +249,33 @@ final class RandomizedPartitionStressTest {
             assertFalse(slot.store.destroyLocal(citizen.ref().handle()));
             staleEntities.add(citizen.ref());
             return true;
+        }
+
+        private boolean migrationAttempt(Slot source) {
+            // Keep unconstrained attempts for rejection coverage, but sometimes
+            // select from eligible pairs so sparse active stores exercise migration.
+            if (random.nextBoolean()) {
+                return migrate(source, slots[random.nextInt(slots.length)]);
+            }
+            var candidates = new ArrayList<Slot>();
+            for (var candidate : slots) {
+                if (!candidate.citizens.isEmpty()) {
+                    candidates.add(candidate);
+                }
+            }
+            if (candidates.isEmpty()) {
+                return false;
+            }
+            var from = candidates.get(random.nextInt(candidates.size()));
+            var destinations = new ArrayList<Slot>();
+            for (var candidate : slots) {
+                if (candidate != from && candidate.state == PartitionState.ACTIVE
+                        && candidate.citizens.size() < ENTITY_CAPACITY) {
+                    destinations.add(candidate);
+                }
+            }
+            return !destinations.isEmpty()
+                    && migrate(from, destinations.get(random.nextInt(destinations.size())));
         }
 
         private boolean migrate(Slot source, Slot target) {
