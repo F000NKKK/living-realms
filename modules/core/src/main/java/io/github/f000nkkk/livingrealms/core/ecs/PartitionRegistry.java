@@ -118,6 +118,33 @@ public final class PartitionRegistry {
                 });
     }
 
+    /** Absent identities have no lifecycle state. */
+    public Option<PartitionState> state(PartitionRef ref) {
+        if (!isLive(ref)) {
+            return none();
+        }
+        var store = stores.get(ref);
+        if (store == null) {
+            return some(PartitionState.REGISTERED);
+        }
+        return some(store.isDraining() ? PartitionState.DRAINING : PartitionState.ACTIVE);
+    }
+
+    /**
+     * Stops entity admission and system ticks, while leaving routing and
+     * outgoing migration available. Idempotent for a draining attachment.
+     * Background work remains caller-managed until coordinated shutdown.
+     */
+    public boolean beginDrain(PartitionRef ref) {
+        slots.liveCount();
+        var store = stores.get(requireNonNull(ref));
+        if (store == null) {
+            return false;
+        }
+        store.beginDrain();
+        return true;
+    }
+
     /** Owner-local lookup. A stale or foreign identity cannot resolve a store. */
     public Option<EcsStorage> storage(PartitionRef ref) {
         slots.liveCount();
@@ -181,6 +208,9 @@ public final class PartitionRegistry {
         }
         if (source.equals(destination)) {
             return err(PartitionMigrationError.SAME_PARTITION);
+        }
+        if (target.isDraining()) {
+            return err(PartitionMigrationError.DESTINATION_DRAINING);
         }
         return stores.get(source).migrateTo(entity.handle(), target, chunkCapacity, () -> {});
     }

@@ -40,6 +40,7 @@ public final class EcsStorage implements AutoCloseable {
     private long maintenanceTick;
     private boolean traversing;
     private boolean executingSystems;
+    private boolean draining;
     private SystemAccess activeAccess;
     private record OwnedChunk(ArchetypeChunk chunk, MemoryScope scope) {}
 
@@ -122,6 +123,22 @@ public final class EcsStorage implements AutoCloseable {
         registry.size();
     }
 
+    void beginDrain() {
+        checkCommandFlush();
+        draining = true;
+    }
+
+    boolean isDraining() {
+        registry.size();
+        return draining;
+    }
+
+    private void checkAdmission() {
+        if (draining) {
+            throw new IllegalStateException("Partition storage is draining");
+        }
+    }
+
     /** Caller-owned reusable plan; the storage does not retain registered queries. */
     public PreparedQuery prepareQuery(QuerySpecification query) {
         checkQuery(query);
@@ -156,6 +173,7 @@ public final class EcsStorage implements AutoCloseable {
     void beginSystemExecution() {
         checkStructuralMutation();
         registry.size();
+        checkAdmission();
         executingSystems = true;
     }
 
@@ -366,6 +384,7 @@ public final class EcsStorage implements AutoCloseable {
     public Result<Long, ScratchError> tryCreateLocal(ArchetypeLayout layout, int chunkCapacity) {
         checkStructuralMutation();
         registry.size();
+        checkAdmission();
         requireNonNull(layout);
         if (layout.signature().catalog() != catalog) {
             throw new IllegalArgumentException("Foreign component catalog");
@@ -387,6 +406,7 @@ public final class EcsStorage implements AutoCloseable {
     public long tryCreateLocal(int chunkId) {
         checkStructuralMutation();
         registry.size();
+        checkAdmission();
         var chunk = requireChunk(chunkId);
         if (chunk.size() == chunk.capacity()) {
             return GenerationalSlots.NO_HANDLE;
