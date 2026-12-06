@@ -1,0 +1,185 @@
+package io.github.f000nkkk.livingrealms.core.spatial;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class ChunkZoneIndexTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("test", "world");
+    private static final NamespacedId OTHER = new NamespacedId("test", "other");
+    private static final NamespacedId TYPE = new NamespacedId("test", "type");
+    private static final UUID OWNER = new UUID(0, 100);
+    private static final UUID FIRST = new UUID(0, 1);
+    private static final UUID SECOND = new UUID(0, 2);
+    private static final int LIMIT = 80;
+    private static final int ROUNDS = 2_000;
+    private static final long SEED = 20261207L;
+
+    private static Cuboid box(int x, int y, int z, int endX, int endY, int endZ) {
+        return new Cuboid(new BlockPoint(x, y, z), new BlockPoint(endX, endY, endZ));
+    }
+
+    private static ZoneDefinition def(NamespacedId dimension, Cuboid bounds) {
+        return new ZoneDefinition(dimension, TYPE, bounds);
+    }
+
+    private static SpatialZone zone(UUID id, NamespacedId dimension, Cuboid bounds) {
+        return new SpatialZone(id, OWNER, def(dimension, bounds), Revision.INITIAL,
+                Revision.INITIAL, Revision.INITIAL);
+    }
+
+    private static List<UUID> candidates(ChunkZoneIndex index, NamespacedId dimension, Cuboid bounds) {
+        return index.candidates(dimension, bounds).unwrapOrElse(() -> { throw new AssertionError(); });
+    }
+
+    @Test
+    void negativeCoordinatesAndExtremeSpanHaveExactChunkMath() {
+        var span = ChunkSpan.of(box(-17, 0, -16, 0, 0, 0));
+        assertEquals(new ChunkSpan(-2, 0, -1, 0), span);
+        assertEquals(6, span.cells());
+        var keys = new ArrayList<Long>();
+        span.forEach(keys::add);
+        assertEquals(List.of(0xfffffffeffffffffL, 0xfffffffe00000000L,
+                0xffffffffffffffffL, 0xffffffff00000000L, 0x00000000ffffffffL, 0L), keys);
+        var extreme = ChunkSpan.of(box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
+                Integer.MAX_VALUE, 0, Integer.MAX_VALUE));
+        assertEquals(1L << 56, extreme.cells());
+        assertTrue(new ChunkZoneIndex().candidates(WORLD, box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
+                Integer.MAX_VALUE, 0, Integer.MAX_VALUE)).isNone());
+    }
+
+    @Test
+    void bucketsDeduplicateAndRetireEmptyMembershipAtBothLimits() {
+        var index = new ChunkZoneIndex();
+        var exact = box(0, 0, 0, ChunkZoneIndex.MAX_ZONE_CELLS * 16 - 1, 0, 0);
+        var wide = box(0, 0, 0, ChunkZoneIndex.MAX_ZONE_CELLS * 16, 0, 0);
+        var a = zone(FIRST, WORLD, exact);
+        var b = zone(SECOND, WORLD, exact);
+        var c = zone(FIRST, OTHER, wide);
+        var d = zone(SECOND, OTHER, wide);
+        index.add(b);
+        index.add(a);
+        index.add(c);
+        index.add(d);
+        assertEquals(ChunkZoneIndex.MAX_ZONE_CELLS, index.bucketCount());
+        assertEquals(1, index.largeDimensionCount());
+        assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, exact));
+        assertEquals(List.of(FIRST, SECOND), candidates(index, OTHER, box(-1, 0, -1, -1, 0, -1)));
+        assertEquals(List.of(), candidates(index, WORLD, box(-1, 0, -1, -1, 0, -1)));
+        var queryLimit = box(0, 0, 0, ChunkZoneIndex.MAX_QUERY_CELLS * 16 - 1, 0, 0);
+        assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, queryLimit));
+        assertTrue(index.candidates(WORLD, box(0, 0, 0, ChunkZoneIndex.MAX_QUERY_CELLS * 16, 0, 0)).isNone());
+        index.remove(a);
+        index.remove(c);
+        assertEquals(ChunkZoneIndex.MAX_ZONE_CELLS, index.bucketCount());
+        assertEquals(1, index.largeDimensionCount());
+        assertEquals(List.of(SECOND), candidates(index, WORLD, exact));
+        assertEquals(List.of(SECOND), candidates(index, OTHER, exact));
+        index.remove(b);
+        index.remove(d);
+        assertEquals(0, index.bucketCount());
+        assertEquals(0, index.largeDimensionCount());
+        assertEquals(List.of(), candidates(index, WORLD, exact));
+        assertEquals(List.of(), candidates(index, OTHER, exact));
+    }
+
+    @Test
+    void registryFiltersYAndMovesBetweenNormalLargeAndDimensionMembership() {
+        var world = box(-4096, -64, -4096, 4096, 319, 4096);
+        var registry = new SpatialZoneRegistry(Map.of(WORLD, world, OTHER, world),
+                Map.of(TYPE, new ZoneType(TYPE, false)), 4, Long.MAX_VALUE);
+        var original = registry.create(OWNER, FIRST, def(WORLD, box(-1, 0, -1, -1, 0, -1)))
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(List.of(original), registry.intersecting(WORLD, original.definition().bounds()));
+        assertEquals(List.of(), registry.intersecting(WORLD, box(-1, 1, -1, -1, 1, -1)));
+        assertEquals(List.of(), registry.intersecting(WORLD, box(-2, 0, -2, -2, 0, -2)));
+        var wide = box(-1000, 0, -1000, 1000, 0, 1000);
+        var large = registry.edit(OWNER, FIRST, original.revision(), def(OTHER, wide))
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(List.of(), registry.intersecting(WORLD, world));
+        assertEquals(List.of(large), registry.intersecting(OTHER, world));
+        assertEquals(List.of(large), registry.intersecting(OTHER, original.definition().bounds()));
+        assertEquals(List.of(), registry.intersecting(OTHER, box(1001, 0, 0, 1001, 0, 0)));
+        var refreshed = registry.refresh(OWNER, FIRST, large.revision())
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(List.of(refreshed), registry.intersecting(OTHER, wide));
+        var small = registry.edit(OWNER, FIRST, refreshed.revision(), original.definition())
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(List.of(), registry.intersecting(OTHER, wide));
+        assertEquals(List.of(small), registry.intersecting(WORLD, world));
+        assertEquals(List.of(small), registry.intersecting(WORLD, original.definition().bounds()));
+        assertTrue(registry.remove(OWNER, FIRST, small.revision()).isOk());
+        assertEquals(List.of(), registry.intersecting(WORLD, world));
+        assertEquals(List.of(), registry.intersecting(WORLD, original.definition().bounds()));
+    }
+
+    private static ZoneDefinition randomDefinition(Random random) {
+        int x = random.nextInt(-2048, 2048);
+        int z = random.nextInt(-2048, 2048);
+        int y = random.nextInt(-32, 32);
+        int width = random.nextBoolean() ? random.nextInt(1, 64) : random.nextInt(128, 512);
+        return def(random.nextBoolean() ? WORLD : OTHER, box(x, y, z, x + width, y + 3, z + width));
+    }
+
+    private static boolean intersects(Cuboid a, Cuboid b) {
+        // Independent interval oracle: no use of Cuboid.intersects or chunk conversion.
+        return Math.max(a.min().x(), b.min().x()) <= Math.min(a.max().x(), b.max().x())
+                && Math.max(a.min().y(), b.min().y()) <= Math.min(a.max().y(), b.max().y())
+                && Math.max(a.min().z(), b.min().z()) <= Math.min(a.max().z(), b.max().z());
+    }
+
+    @Test
+    void randomizedChurnMatchesIndependentBruteForceAfterEveryMutation() {
+        var world = box(-4096, -64, -4096, 4096, 319, 4096);
+        var registry = new SpatialZoneRegistry(Map.of(WORLD, world, OTHER, world),
+                Map.of(TYPE, new ZoneType(TYPE, false)), LIMIT, Long.MAX_VALUE);
+        var expected = new TreeMap<UUID, SpatialZone>();
+        var random = new Random(SEED);
+        for (int round = 0; round < ROUNDS; round++) {
+            var id = new UUID(0, random.nextInt(LIMIT));
+            var previous = expected.get(id);
+            if (previous == null) {
+                expected.put(id, registry.create(OWNER, id, randomDefinition(random))
+                        .unwrapOrElse(error -> { throw new AssertionError(error); }));
+            } else {
+                switch (random.nextInt(4)) {
+                    case 0 -> {
+                        assertEquals(previous, registry.remove(OWNER, id, previous.revision())
+                                .unwrapOrElse(error -> { throw new AssertionError(error); }));
+                        expected.remove(id);
+                    }
+                    case 1 -> expected.put(id, registry.refresh(OWNER, id, previous.revision())
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+                    case 2 -> expected.put(id, registry.edit(OWNER, id, previous.revision(), randomDefinition(random))
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+                    default -> assertFalse(registry.edit(OWNER, id, Revision.INITIAL, randomDefinition(random)).isOk());
+                }
+            }
+            assertEquals(List.copyOf(expected.values()), registry.snapshot());
+            var query = randomDefinition(random);
+            assertEquals(expected.values().stream().filter(zone -> zone.definition().dimension().equals(query.dimension()))
+                    .filter(zone -> intersects(zone.definition().bounds(), query.bounds())).toList(),
+                    registry.intersecting(query.dimension(), query.bounds()));
+            // Query the actual changed zone, not only random empty areas.
+            var changed = expected.get(id);
+            if (changed != null) {
+                var definition = changed.definition();
+                assertEquals(expected.values().stream().filter(zone -> zone.definition().dimension().equals(definition.dimension()))
+                        .filter(zone -> intersects(zone.definition().bounds(), definition.bounds())).toList(),
+                        registry.intersecting(definition.dimension(), definition.bounds()));
+            }
+        }
+    }
+}

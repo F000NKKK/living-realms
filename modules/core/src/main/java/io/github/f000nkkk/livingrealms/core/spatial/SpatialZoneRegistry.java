@@ -30,6 +30,7 @@ public final class SpatialZoneRegistry {
     private final int capacity;
     private final long maxVolume;
     private final TreeMap<UUID, SpatialZone> zones = new TreeMap<>();
+    private final ChunkZoneIndex index = new ChunkZoneIndex();
     private Revision revision;
 
     public SpatialZoneRegistry(Map<NamespacedId, Cuboid> dimensions,
@@ -64,7 +65,8 @@ public final class SpatialZoneRegistry {
         checkOwner();
         requireNonNull(dimension);
         requireNonNull(bounds);
-        return zones.values().stream()
+        return index.candidates(dimension, bounds)
+                .match(ids -> ids.stream().map(zones::get), () -> zones.values().stream())
                 .filter(zone -> zone.definition().dimension().equals(dimension))
                 .filter(zone -> zone.definition().bounds().intersects(bounds))
                 .toList();
@@ -110,6 +112,7 @@ public final class SpatialZoneRegistry {
     public Result<SpatialZone, ZoneMutationError> remove(UUID actor, UUID id, Revision expected) {
         checkOwner();
         return authorized(actor, id, expected).andThen(old -> nextRevision().map(next -> {
+            index.remove(old);
             zones.remove(id);
             revision = next;
             return old;
@@ -171,6 +174,13 @@ public final class SpatialZoneRegistry {
     private Result<SpatialZone, ZoneMutationError> publish(Function<Revision, SpatialZone> build) {
         return nextRevision().map(next -> {
             var zone = build.apply(next);
+            var previous = zones.get(zone.id());
+            if (previous == null) {
+                index.add(zone);
+            } else if (!previous.definition().equals(zone.definition())) {
+                index.remove(previous);
+                index.add(zone);
+            }
             zones.put(zone.id(), zone);
             revision = next;
             return zone;
