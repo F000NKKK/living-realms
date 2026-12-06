@@ -227,13 +227,45 @@ public final class EcsStorage implements AutoCloseable {
         }
         int row = chunk.tryAppend(handle);
         locations.tryBind(handle, EntityLocationIndex.pack(chunkId, row));
+        onAppend(chunkId, chunk, row);
+        return handle;
+    }
+
+    private void onAppend(int chunkId, ArchetypeChunk chunk, int row) {
         if (row == 0) {
             emptyChunks.remove(chunkId);
         }
         if (chunk.size() == chunk.capacity()) {
             freeChunks.markFull(chunkId);
         }
-        return handle;
+    }
+
+    /**
+     * Relocates an existing entity into an existing chunk. The registry slot is retained.
+     * Expected capacity and stale-handle rejections leave both chunks unchanged.
+     */
+    public RelocationStatus relocateLocal(long handle, int targetChunkId) {
+        long address = locations.findLocal(handle);
+        if (address == EntityLocationIndex.ABSENT) {
+            return RelocationStatus.ENTITY_NOT_FOUND;
+        }
+        int sourceChunkId = EntityLocationIndex.chunkId(address);
+        if (sourceChunkId == targetChunkId) {
+            return RelocationStatus.UNCHANGED;
+        }
+        var target = requireChunk(targetChunkId);
+        if (target.size() == target.capacity()) {
+            return RelocationStatus.TARGET_FULL;
+        }
+        var source = requireChunk(sourceChunkId);
+        int sourceRow = EntityLocationIndex.row(address);
+        var plan = ArchetypeTransition.plan(source.layout(), target.layout());
+        int targetRow = target.tryAppend(handle);
+        source.transferRetainedTo(sourceRow, target, targetRow, plan);
+        locations.tryMove(handle, address, EntityLocationIndex.pack(targetChunkId, targetRow));
+        removePlacedRow(sourceChunkId, source, sourceRow, address);
+        onAppend(targetChunkId, target, targetRow);
+        return RelocationStatus.MOVED;
     }
 
     public boolean isLiveLocal(long handle) {
@@ -252,18 +284,22 @@ public final class EcsStorage implements AutoCloseable {
         int chunkId = EntityLocationIndex.chunkId(address);
         int row = EntityLocationIndex.row(address);
         var chunk = requireChunk(chunkId);
+        removePlacedRow(chunkId, chunk, row, address);
+        locations.tryUnbind(handle, address);
+        registry.destroyLocal(handle);
+        return true;
+    }
+
+    private void removePlacedRow(int chunkId, ArchetypeChunk chunk, int row, long address) {
         int last = chunk.size() - 1;
         long moved = chunk.removeAt(row);
         if (moved != GenerationalSlots.NO_HANDLE) {
             locations.tryMove(moved, EntityLocationIndex.pack(chunkId, last), address);
         }
-        locations.tryUnbind(handle, address);
-        registry.destroyLocal(handle);
         freeChunks.markAvailable(chunkId);
         if (chunkBudget != null && chunk.size() == 0) {
             emptyChunks.add(chunkId, chunk.layout().signature(), maintenanceTick);
         }
-        return true;
     }
 
     private long requireLocation(long handle) {
