@@ -1,0 +1,150 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.UUID;
+
+import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+
+/** Explicit command operations until the client tool modes and selection UI are available. */
+final class RealmZoneCommands {
+
+    private static final String ZONE = "zone";
+    private static final String REVISION = "revision";
+    private static final String TYPE = "type";
+    private static final int VIEW_LIMIT = 20;
+    private static final String MESSAGE = "message.livingrealms.realm.";
+
+    private RealmZoneCommands() {}
+
+    static LiteralArgumentBuilder<CommandSourceStack> attach(
+            LiteralArgumentBuilder<CommandSourceStack> root, MinecraftRealmZones zones) {
+        return root.then(Commands.literal("view").executes(context -> view(context, zones)))
+                .then(Commands.literal("inspect").then(Commands.argument(ZONE, StringArgumentType.word())
+                        .executes(context -> inspect(context, zones))))
+                .then(Commands.literal("edit").then(Commands.argument(ZONE, StringArgumentType.word())
+                        .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
+                                .then(Commands.argument(TYPE, StringArgumentType.greedyString())
+                                        .executes(context -> edit(context, zones))))))
+                .then(Commands.literal("update").then(Commands.argument(ZONE, StringArgumentType.word())
+                        .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
+                                .executes(context -> mutate(context, zones, false)))))
+                .then(Commands.literal("erase").then(Commands.argument(ZONE, StringArgumentType.word())
+                        .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
+                                .executes(context -> mutate(context, zones, true)))));
+    }
+
+    private static int view(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        if (!zones.isAvailable()) {
+            return reject(source, "unavailable");
+        }
+        var pos = player.blockPosition();
+        var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        var bounds = zones.selectionBounds(player).unwrapOr(new Cuboid(point, point));
+        var found = zones.access(player).intersecting(bounds);
+        source.sendSuccess(() -> Component.translatable(MESSAGE + "view_count", found.size(), VIEW_LIMIT), false);
+        found.stream().limit(VIEW_LIMIT).forEach(zone -> describe(source, zone));
+        return 1;
+    }
+
+    private static int inspect(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        if (!zones.isAvailable()) {
+            return reject(source, "unavailable");
+        }
+        return withId(context, zones.access(player), (access, id) ->
+                access.inspect(id).match(zone -> {
+                    describe(source, zone);
+                    return 1;
+                }, () -> reject(source, "zone_missing")));
+    }
+
+    private static int edit(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        if (!zones.isAvailable()) {
+            return reject(source, "unavailable");
+        }
+        var revision = new Revision(LongArgumentType.getLong(context, REVISION));
+        return withId(context, zones.access(player), (access, id) ->
+                NamespacedId.parse(StringArgumentType.getString(context, TYPE)).match(type ->
+                        zones.selectionBounds(player).match(bounds ->
+                                access.edit(id, revision, type, bounds).match(zone -> {
+                                    zones.clearSelection(player);
+                                    describe(source, zone);
+                                    return 1;
+                                }, error -> rejected(source, error)),
+                                () -> reject(source, "selection_rejected")),
+                        error -> reject(source, "invalid_type")));
+    }
+
+    private static int mutate(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones, boolean erase)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        if (!zones.isAvailable()) {
+            return reject(source, "unavailable");
+        }
+        var revision = new Revision(LongArgumentType.getLong(context, REVISION));
+        return withId(context, zones.access(player), (access, id) -> {
+            Result<SpatialZone, ZoneMutationError> result = erase
+                    ? access.remove(id, revision) : access.refresh(id, revision);
+            return result.match(zone -> {
+                if (erase) {
+                    source.sendSuccess(() -> Component.translatable(MESSAGE + "erased", zone.id().toString()), false);
+                } else {
+                    describe(source, zone);
+                }
+                return 1;
+            }, error -> rejected(source, error));
+        });
+    }
+
+    private static int withId(CommandContext<CommandSourceStack> context, PlayerZoneAccess access,
+            java.util.function.ToIntBiFunction<PlayerZoneAccess, UUID> operation) {
+        UUID id;
+        try {
+            id = UUID.fromString(StringArgumentType.getString(context, ZONE));
+        } catch (IllegalArgumentException invalid) {
+            return reject(context.getSource(), "invalid_id");
+        }
+        return operation.applyAsInt(access, id);
+    }
+
+    private static void describe(CommandSourceStack source, SpatialZone zone) {
+        var definition = zone.definition();
+        source.sendSuccess(() -> Component.translatable(MESSAGE + "zone_info", zone.id().toString(),
+                definition.type().toString(), zone.revision().value(), zone.geometryRevision().value(),
+                zone.contentRevision().value(), definition.bounds().min().toString(),
+                definition.bounds().max().toString()), false);
+    }
+
+    private static int reject(CommandSourceStack source, String suffix) {
+        source.sendFailure(Component.translatable(MESSAGE + suffix));
+        return 0;
+    }
+
+    private static int rejected(CommandSourceStack source, ZoneMutationError error) {
+        source.sendFailure(Component.translatable(MESSAGE + "mutation_rejected", error.name()));
+        return 0;
+    }
+}

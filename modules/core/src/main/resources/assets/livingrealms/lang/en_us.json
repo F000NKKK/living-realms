@@ -2,5 +2,12 @@
   "item.livingrealms.realm_wand": "Realm Wand",
   "message.livingrealms.realm.unavailable": "Realm zone session is unavailable.",
   "message.livingrealms.realm.selection_rejected": "Selection rejected. Choose the first corner again.",
-  "message.livingrealms.realm.corner": "Realm corner %s: %s, %s, %s"
+  "message.livingrealms.realm.corner": "Realm corner %s: %s, %s, %s",
+  "message.livingrealms.realm.view_count": "Matching owned zones: %s (showing at most %s).",
+  "message.livingrealms.realm.zone_info": "Zone %s | %s | revision %s | geometry %s | content %s | %s — %s",
+  "message.livingrealms.realm.zone_missing": "Zone not found in your current dimension.",
+  "message.livingrealms.realm.invalid_id": "Invalid zone UUID.",
+  "message.livingrealms.realm.invalid_type": "Use a namespaced zone type.",
+  "message.livingrealms.realm.mutation_rejected": "Zone operation rejected: %s",
+  "message.livingrealms.realm.erased": "Removed zone metadata: %s"
 }

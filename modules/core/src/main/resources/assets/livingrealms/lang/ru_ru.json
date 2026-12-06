@@ -2,5 +2,12 @@
   "item.livingrealms.realm_wand": "Посох владений",
   "message.livingrealms.realm.unavailable": "Пространственная сессия недоступна.",
   "message.livingrealms.realm.selection_rejected": "Выделение отклонено. Укажите первый угол заново.",
-  "message.livingrealms.realm.corner": "Угол %s: %s, %s, %s"
+  "message.livingrealms.realm.corner": "Угол %s: %s, %s, %s",
+  "message.livingrealms.realm.view_count": "Найдено ваших зон: %s (показано не более %s).",
+  "message.livingrealms.realm.zone_info": "Зона %s | %s | ревизия %s | геометрия %s | содержимое %s | %s — %s",
+  "message.livingrealms.realm.zone_missing": "Зона не найдена в текущем измерении.",
+  "message.livingrealms.realm.invalid_id": "Некорректный UUID зоны.",
+  "message.livingrealms.realm.invalid_type": "Укажите тип зоны с пространством имён.",
+  "message.livingrealms.realm.mutation_rejected": "Операция отклонена: %s",
+  "message.livingrealms.realm.erased": "Метаданные зоны удалены: %s"
 }

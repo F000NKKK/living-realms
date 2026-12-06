@@ -15,6 +15,8 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
+import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -94,13 +96,29 @@ public final class MinecraftRealmZones {
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(Commands.literal(COMMAND)
+        dispatcher.register(RealmZoneCommands.attach(Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
                 .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> create(context.getSource(),
-                                StringArgumentType.getString(context, TYPE_ARGUMENT))))));
+                                StringArgumentType.getString(context, TYPE_ARGUMENT)))), this));
+    }
+
+    boolean isAvailable() {
+        return session != null && selection != null;
+    }
+
+    PlayerZoneAccess access(ServerPlayer player) {
+        return session.access(player.getUUID(), dimension(player.level()));
+    }
+
+    Option<Cuboid> selectionBounds(ServerPlayer player) {
+        return selection.bounds(player.getUUID(), dimension(player.level()));
+    }
+
+    void clearSelection(ServerPlayer player) {
+        selection.clear(player.getUUID());
     }
 
     /** Called only by server-authoritative item interactions. */
