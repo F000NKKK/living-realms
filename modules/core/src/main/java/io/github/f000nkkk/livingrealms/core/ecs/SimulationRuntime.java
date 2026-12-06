@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -19,6 +20,7 @@ public final class SimulationRuntime {
             SequentialSystemExecutor executor, StructuralCommandBuffer commands) {}
 
     private final PartitionRegistry registry;
+    private final SimulationJobRuntime jobs;
     private final TreeMap<NamespacedId, Binding> bindings = new TreeMap<>();
     private NamespacedId cursor;
     private long nextTick;
@@ -28,6 +30,7 @@ public final class SimulationRuntime {
     public SimulationRuntime(PartitionRegistry registry) {
         this.registry = requireNonNull(registry);
         registry.size();
+        jobs = new SimulationJobRuntime(registry);
     }
 
     /**
@@ -60,12 +63,42 @@ public final class SimulationRuntime {
             return false;
         }
         bindings.remove(ref.name());
+        jobs.cancel(ref.name());
         return true;
     }
 
     private void prune() {
-        bindings.values().removeIf(binding ->
-                !registry.storage(binding.ref()).isSomeAnd(binding.store()::equals));
+        bindings.values().removeIf(binding -> {
+            if (registry.storage(binding.ref()).isSomeAnd(binding.store()::equals)) {
+                return false;
+            }
+            jobs.cancel(binding.ref().name());
+            return true;
+        });
+    }
+
+    /**
+     * Submit revision-bound, entity-qualified offers between ticks. Unattempted
+     * offers remain caller-owned; the runtime never creates a retry backlog.
+     * Each offer must refer to a currently bound attachment without pending work.
+     */
+    public List<PartitionWorkDistributor.Dispatch> schedule(List<SimulationJobOffer> offers, int attemptBudget) {
+        checkIdle();
+        prune();
+        var copy = List.copyOf(offers);
+        for (var offer : copy) {
+            var binding = bindings.get(offer.partition().name());
+            if (binding == null || !binding.ref().equals(offer.partition())) {
+                throw new IllegalArgumentException("Partition is not bound");
+            }
+        }
+        return jobs.schedule(copy, attemptBudget, ref -> bindings.get(ref.name()).store());
+    }
+
+    /** Pending result ownership, not the global tracker slot count. */
+    public boolean hasPending(PartitionRef ref) {
+        registry.size();
+        return jobs.hasPending(requireNonNull(ref));
     }
 
     public boolean isFailed() {
@@ -82,15 +115,21 @@ public final class SimulationRuntime {
      * Trusted callbacks must not mutate the registry/attachments during a tick.
      */
     public SimulationTickReport tick(int partitionBudget) {
+        return tick(partitionBudget, partitionBudget);
+    }
+
+    /** Result quota bounds terminal dispositions independently of partition execution. */
+    public SimulationTickReport tick(int partitionBudget, int resultBudget) {
         checkIdle();
-        if (partitionBudget < 0) {
-            throw new IllegalArgumentException("Negative partition budget");
+        if (partitionBudget < 0 || resultBudget < 0) {
+            throw new IllegalArgumentException("Negative tick budget");
         }
         running = true;
         try {
             long tick = nextTick;
             nextTick = Math.incrementExact(nextTick);
             prune();
+            var results = jobs.poll(resultBudget);
             int reaped = registry.reapBackgroundJobs();
             var eligible = new ArrayList<Binding>(bindings.size());
             int start = 0;
@@ -110,9 +149,10 @@ public final class SimulationRuntime {
                 completed.add(new SimulationTickReport.PartitionTick(binding.ref(), report));
                 cursor = binding.ref().name();
             }
-            return new SimulationTickReport(tick, eligible.size(), reaped, completed);
+            return new SimulationTickReport(tick, eligible.size(), reaped, completed, results);
         } catch (RuntimeException | Error failure) {
             failed = true;
+            jobs.cancelAll();
             throw failure;
         } finally {
             running = false;

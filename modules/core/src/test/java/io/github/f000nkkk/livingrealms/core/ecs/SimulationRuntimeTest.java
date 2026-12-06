@@ -212,6 +212,136 @@ final class SimulationRuntimeTest {
     }
 
     @Test
+    void jobRuntimeAppliesOnlyCurrentEntityResultsWithinIndependentQuota() throws Exception {
+        for (var backend : MemoryBackend.values()) {
+            try (var f = new Fixture(backend)) {
+                var runtime = new SimulationRuntime(f.registry);
+                var a = f.open("a");
+                var b = f.open("b");
+                var c = f.open("c");
+                var pool = new SystemWorkerPool(1, PARTITIONS);
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var started = new java.util.concurrent.CountDownLatch(1);
+                var source = f.scope.allocateIntArray(1)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var applied = new ArrayList<EntityRef>();
+                var handles = new ArrayList<Long>();
+                var backgrounds = new ArrayList<PartitionBackground>();
+                var targets = new ArrayList<EntityRef>();
+                var parts = List.of(a, b, c);
+                try {
+                    for (var part : parts) {
+                        f.bind(runtime, part, (tick, store) -> {});
+                        long handle = part.store().tryCreateLocal(f.empty, 2)
+                                .unwrapOrElse(error -> { throw new AssertionError(error); });
+                        handles.add(handle);
+                        targets.add(part.store().referenceLocal(handle)
+                                .unwrapOrElse(() -> { throw new AssertionError(); }));
+                        var background = f.registry.openBackground(part.ref(), f.memory, backend, 1, pool, 1);
+                        backgrounds.add(background);
+                        source.set(0, 7);
+                        publish(background, Revision.INITIAL, source);
+                    }
+                    var first = proposal(a, targets.get(0), 0, Revision.INITIAL, applied);
+                    var second = proposal(b, targets.get(1), 1, Revision.INITIAL, applied);
+                    var third = proposal(c, targets.get(2), 2, Revision.INITIAL, applied);
+                    assertFalse(runtime.hasPending(a.ref()));
+                    assertThrows(IllegalArgumentException.class, () -> runtime.tick(0, -1));
+                    assertThrows(IllegalArgumentException.class, () -> runtime.schedule(List.of(first), -1));
+                    assertThrows(IllegalArgumentException.class, () -> runtime.schedule(List.of(first, first), 2));
+                    assertEquals(List.of(), runtime.schedule(List.of(first), 0));
+                    pool.execute(() -> {
+                        started.countDown();
+                        try {
+                            if (!gate.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                                throw new AssertionError("Gate timeout");
+                            }
+                        } catch (InterruptedException failure) {
+                            Thread.currentThread().interrupt();
+                            throw new AssertionError(failure);
+                        }
+                    });
+                    assertTrue(started.await(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                    var dispatched = runtime.schedule(List.of(third, second, first), PARTITIONS);
+                    assertEquals(PARTITIONS, dispatched.size());
+                    assertTrue(dispatched.stream().allMatch(value -> value.outcome().isOk()));
+                    assertTrue(runtime.hasPending(a.ref()));
+                    assertFalse(runtime.hasPending(new PartitionRef(java.util.UUID.randomUUID(),
+                            a.ref().handle(), a.ref().name())));
+                    assertThrows(IllegalStateException.class, () -> runtime.schedule(List.of(first), 1));
+                    assertEquals(new SimulationJobReport(0, 0, 0, 3), runtime.tick(0, 3).jobs());
+                    publish(backgrounds.get(1), new Revision(1), source);
+                    assertEquals(new SimulationJobReport(0, 1, 0, 2), runtime.tick(0, 1).jobs());
+                    assertEquals(3, f.registry.backgroundActiveCount());
+                    gate.countDown();
+                    for (var dispatch : dispatched) {
+                        var job = dispatch.outcome().unwrapOrElse(error -> { throw new AssertionError(error); });
+                        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+                        while (!job.isQuiescent() && System.nanoTime() - deadline < 0) {
+                            java.util.concurrent.locks.LockSupport.parkNanos(1);
+                        }
+                        assertTrue(job.isQuiescent());
+                    }
+                    assertTrue(c.store().destroyLocal(handles.get(2)));
+                    assertEquals(new SimulationJobReport(0, 0, 0, 2), runtime.tick(0, 0).jobs());
+                    assertEquals(new SimulationJobReport(1, 0, 0, 1), runtime.tick(0, 1).jobs());
+                    assertEquals(List.of(targets.getFirst()), applied);
+                    assertEquals(new SimulationJobReport(0, 1, 0, 0), runtime.tick(0, 1).jobs());
+                    assertEquals(0, f.registry.backgroundActiveCount());
+
+                    var broken = new SimulationJobOffer(a.ref(),
+                            new ParallelIntTask(new ParallelTaskKey(2, SYSTEM, 0), Revision.INITIAL,
+                                    (length, read) -> { throw new IllegalStateException("Kernel failed"); }),
+                            targets.getFirst(), result -> { throw new AssertionError("Failed job applied"); });
+                    runtime.schedule(List.of(broken), 1);
+                    var marker = new FutureTask<>(() -> 0);
+                    pool.execute(marker);
+                    marker.get(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                    assertEquals(new SimulationJobReport(0, 0, 1, 0), runtime.tick(0, 1).jobs());
+                    runtime.schedule(List.of(first), 1);
+                    assertTrue(runtime.unbind(a.ref()));
+                    assertFalse(runtime.hasPending(a.ref()));
+                    assertThrows(IllegalArgumentException.class, () -> runtime.schedule(List.of(first), 1));
+                    f.bind(runtime, a, (tick, store) -> {});
+                    var old = new PartitionRef(java.util.UUID.randomUUID(), a.ref().handle(), a.ref().name());
+                    assertFalse(runtime.hasPending(old));
+                    var foreign = new SimulationJobOffer(old, first.task(), first.target(), first.apply());
+                    assertThrows(IllegalArgumentException.class, () -> runtime.schedule(List.of(foreign), 1));
+                    assertEquals(List.of(targets.getFirst()), applied);
+                } finally {
+                    gate.countDown();
+                    pool.shutdown();
+                    assertTrue(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                    for (int i = 0; i < handles.size(); i++) {
+                        var part = parts.get(i);
+                        if (part.store().isLiveLocal(handles.get(i))) {
+                            assertTrue(part.store().destroyLocal(handles.get(i)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void publish(PartitionBackground background, Revision revision,
+            io.github.f000nkkk.livingrealms.foundation.memory.IntColumn source) {
+        assertEquals(io.github.f000nkkk.livingrealms.foundation.memory.SnapshotPublishStatus.PUBLISHED,
+                background.publisher().publish(revision, source)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); }));
+        background.publisher().reclaimReady();
+    }
+
+    private static SimulationJobOffer proposal(Attached partition, EntityRef target, int index,
+            Revision revision, List<EntityRef> applied) {
+        var key = new ParallelTaskKey(1, SYSTEM, index);
+        return new SimulationJobOffer(partition.ref(), new ParallelIntTask(key, revision,
+                (length, read) -> read.applyAsInt(0)), target, result -> {
+                    assertEquals(7L, result.result().value());
+                    applied.add(result.entity());
+                });
+    }
+
+    @Test
     void failureStopsSuffixDiscardsSystemCommandsAndRequiresNewCoordinator() throws Exception {
         try (var f = new Fixture(MemoryBackend.NATIVE)) {
             var runtime = new SimulationRuntime(f.registry);

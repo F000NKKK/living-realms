@@ -33,6 +33,10 @@ public final class EntityResultBatch {
         }
     }
 
+    boolean isCurrent() {
+        return batch.isCurrent();
+    }
+
     /** Only publisher-qualified jobs can enter an entity-bound batch. */
     public ParallelResultAdmission admitJob(ParallelSnapshotJob job) {
         return batch.admitJob(job);
