@@ -123,3 +123,69 @@ tasks.register('jmhEcs', JavaExec) {
          '-rff', layout.buildDirectory.file('jmh/ecs-results.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
+
+// Incubator Vector API remains isolated from main and every normal loader artifact.
+sourceSets {
+    vector {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+    vectorTest {
+        compileClasspath += sourceSets.main.output + sourceSets.vector.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.vector.output
+    }
+    vectorJmh {
+        compileClasspath += sourceSets.main.output + sourceSets.vector.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.vector.output
+    }
+}
+configurations {
+    vectorTestImplementation.extendsFrom testImplementation
+    vectorTestRuntimeOnly.extendsFrom testRuntimeOnly
+    vectorJmhImplementation.extendsFrom jmhImplementation
+    vectorJmhAnnotationProcessor.extendsFrom jmhAnnotationProcessor
+}
+['compileVectorJava', 'compileVectorTestJava', 'compileVectorJmhJava'].each { name ->
+    tasks.named(name, JavaCompile) {
+        options.compilerArgs += ['--add-modules', 'jdk.incubator.vector']
+    }
+}
+tasks.register('vectorTest', Test) {
+    dependsOn vectorTestClasses
+    testClassesDirs = sourceSets.vectorTest.output.classesDirs
+    classpath = sourceSets.vectorTest.runtimeClasspath
+    jvmArgs '--add-modules', 'jdk.incubator.vector'
+}
+tasks.register('vectorCoverage', org.gradle.testing.jacoco.tasks.JacocoCoverageVerification) {
+    dependsOn vectorTest
+    executionData tasks.named('vectorTest').get()
+    classDirectories.setFrom(sourceSets.vector.output.classesDirs)
+    sourceDirectories.setFrom(sourceSets.vector.allSource.srcDirs)
+    violationRules {
+        rule {
+            element = 'CLASS'
+            limit { counter = 'LINE'; minimum = 1.0 }
+            limit { counter = 'BRANCH'; minimum = 1.0 }
+        }
+    }
+}
+tasks.register('vectorJar', Jar) {
+    dependsOn vectorClasses
+    archiveClassifier = 'vector'
+    from sourceSets.vector.output
+}
+['jmhVectorSmoke', 'jmhVector'].each { taskName ->
+    tasks.register(taskName, JavaExec) {
+        dependsOn vectorJmhClasses
+        classpath = sourceSets.vectorJmh.runtimeClasspath
+        mainClass = 'org.openjdk.jmh.Main'
+        jvmArgs '--add-modules', 'jdk.incubator.vector'
+        def smoke = taskName == 'jmhVectorSmoke'
+        args '.*VectorFloatBenchmark.*',
+             '-f', smoke ? '1' : '2', '-wi', smoke ? '1' : '3', '-w', smoke ? '100ms' : '1s',
+             '-i', smoke ? '1' : '5', '-r', smoke ? '100ms' : '1s',
+             '-jvmArgsAppend', '--add-modules=jdk.incubator.vector', '-prof', 'gc', '-rf', 'json',
+             '-rff', layout.buildDirectory.file(smoke ? 'jmh/vector-smoke.json' : 'jmh/vector-results.json').get().asFile.absolutePath
+        doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+    }
+}

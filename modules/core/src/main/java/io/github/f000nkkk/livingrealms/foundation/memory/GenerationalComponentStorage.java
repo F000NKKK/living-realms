@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
+import java.lang.foreign.MemorySegment;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -131,31 +132,26 @@ public final class GenerationalComponentStorage {
     /** Adds a constant to every live row in one float field; no handle lookup per row. */
     public void addFloat(int field, float delta) {
         int count = size();
-        var column = columns.floats(fieldIndex(field, ArenaColumnType.FLOAT));
-        for (int row = 0; row < count; row++) {
-            column.set(row, column.get(row) + delta);
-        }
+        DenseFloatOperations.add(floatPrefix(field, count), 0, count, delta);
     }
 
     /** Updates target from source over the current dense prefix; aliasing is supported. */
     public void addScaledFloat(int targetField, int sourceField, float scale) {
         int count = size();
-        var target = columns.floats(fieldIndex(targetField, ArenaColumnType.FLOAT));
-        var source = columns.floats(fieldIndex(sourceField, ArenaColumnType.FLOAT));
-        for (int row = 0; row < count; row++) {
-            target.set(row, target.get(row) + source.get(row) * scale);
-        }
+        var target = floatPrefix(targetField, count);
+        var source = floatPrefix(sourceField, count);
+        DenseFloatOperations.addScaled(target, source, 0, count, scale);
     }
 
     /** Sums the live prefix in dense order using double accumulation. */
     public double sumFloat(int field) {
         int count = size();
-        var column = columns.floats(fieldIndex(field, ArenaColumnType.FLOAT));
-        double sum = 0;
-        for (int row = 0; row < count; row++) {
-            sum += column.get(row);
-        }
-        return sum;
+        return DenseFloatOperations.sum(floatPrefix(field, count), count);
+    }
+
+    // Package-local trusted kernels only: no writable segment escapes the public API.
+    MemorySegment floatPrefix(int field, int count) {
+        return ((ArenaFloatColumn) columns.floats(fieldIndex(field, ArenaColumnType.FLOAT))).prefix(count);
     }
 
     private int fieldIndex(int field, ArenaColumnType expected) {

@@ -13,6 +13,11 @@ final class ArenaFloatColumn implements FloatColumn, ArenaRowColumn {
         this.length = length;
     }
 
+    java.lang.foreign.MemorySegment prefix(int count) {
+        java.util.Objects.checkFromIndexSize(0, count, length);
+        return allocator.floatRegion(offset, count);
+    }
+
     @Override
     public int length() {
         return length;

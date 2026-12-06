@@ -170,6 +170,12 @@ public final class LinearAllocator {
         segment.set(ValueLayout.JAVA_LONG_UNALIGNED, offset, value);
     }
 
+    /** Internal confined view of an already allocated arena column. */
+    MemorySegment floatRegion(int offset, int count) {
+        checkOpen();
+        return segment.asSlice(offset, (long) count * Float.BYTES);
+    }
+
     float readFloat(int offset) {
         checkOpen();
         return segment.get(ValueLayout.JAVA_FLOAT_UNALIGNED, offset);

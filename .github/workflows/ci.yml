@@ -15,6 +15,7 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build :platform:minecraft-common:check --no-daemon
+      - run: ./gradlew -Pplatforms=none :modules:core:vectorCoverage :modules:core:vectorJar :modules:core:jmhVectorSmoke --no-daemon
       - run: ./gradlew -Pplatforms=none :modules:core:pitest :platform:minecraft-common:pitest --no-daemon
       - name: Report uncovered JaCoCo lines and branches
         if: always()
