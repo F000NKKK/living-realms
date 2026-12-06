@@ -3,6 +3,8 @@
 **/run/
 .idea/
 *.iml
+# ForgeGradle generates machine-local Eclipse run descriptors on IDE import.
+/platform/forge/run*.launch
 /.vscode/*
 !/.vscode/tasks.json
 !/.vscode/launch.json

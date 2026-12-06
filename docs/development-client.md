@@ -22,6 +22,7 @@ Choose one command, not all three. Replace runClient with runServer for a dedica
 - All debug configurations intentionally share local port 5005: run only one debug JVM at a time. Normal non-debug clients do not use that port.
 - Each loader has separate Client, Server and Build tasks. Core Checks is independent. Read and accept the Minecraft EULA locally before running a dedicated development server. Never commit personal run directories, world saves or logs.
 - ModDevGradle automatic IDE run generation is disabled for these two runs: repository-owned configurations use Gradle preparation rather than machine-specific absolute arg-file paths.
+- ForgeGradle may generate Eclipse `run*.launch` descriptors in `platform/forge/` during IDE import (including test runs). They contain local cache and workspace paths and are ignored by Git. Leave them local; VS Code uses only the tracked `.vscode/launch.json` and `.vscode/tasks.json`. Do not force-add generated descriptors.
 
 Terminal debug equivalents (choose one):
 
