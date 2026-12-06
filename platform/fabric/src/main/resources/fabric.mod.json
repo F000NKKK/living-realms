@@ -6,8 +6,12 @@
   "description": "Build. Teach. Evolve. A civilization simulation for Minecraft.",
   "environment": "*",
   "entrypoints": {
-    "main": ["io.github.f000nkkk.livingrealms.fabric.LivingRealmsMod"],
-    "client": ["io.github.f000nkkk.livingrealms.fabric.client.LivingRealmsClient"]
+    "main": [
+      "io.github.f000nkkk.livingrealms.fabric.LivingRealmsMod"
+    ],
+    "client": [
+      "io.github.f000nkkk.livingrealms.fabric.client.LivingRealmsClient"
+    ]
   },
   "depends": {
     "fabricloader": ">=${loader}",
@@ -18,5 +22,9 @@
   "contact": {
     "sources": "https://github.com/F000NKKK/living-realms",
     "issues": "https://github.com/F000NKKK/living-realms/issues"
-  }
+  },
+  "authors": [
+    "Stimul",
+    "F000NK"
+  ]
 }
