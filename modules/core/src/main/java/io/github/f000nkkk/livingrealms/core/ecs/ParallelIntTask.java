@@ -24,7 +24,7 @@ public record ParallelIntTask(ParallelTaskKey key, Revision expectedRevision, In
      */
     public Option<ParallelIntResult> evaluate(VersionedIntLease snapshot) {
         requireNonNull(snapshot);
-        try (snapshot) {
+        try {
             if (!expectedRevision.equals(snapshot.revision())) {
                 return none();
             }
@@ -34,6 +34,8 @@ public record ParallelIntTask(ParallelTaskKey key, Revision expectedRevision, In
             }
             long value = kernel.compute(lease.length(), lease::get);
             return some(new ParallelIntResult(key, snapshot.revision(), value));
+        } finally {
+            snapshot.close();
         }
     }
 }
