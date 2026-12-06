@@ -24,3 +24,5 @@ JDK 25 Vector API (JEP 508) is incubating. Provide scalar reference kernels and 
 Benchmark with JMH and scenario runners; use JFR and in-game profiling. Measure p50/p95/p99 tick time, worker CPU, allocation rate, GC pauses, resident memory, queue latency, throughput and world-commit cost. Test 100, 1,000, 10,000 and 100,000 logical citizens under specified hardware, loaded entity counts and workload. Maintain scalar/SIMD parity, race/cancellation tests and repeatable fixtures. Target 20 TPS, not an unconditional performance guarantee. Do not equate 100,000 logical citizens with 100,000 active Minecraft entities.
 
 References: https://openjdk.org/jeps/508 and https://docs.oracle.com/en/java/javase/25/core/virtual-threads.html
+
+Memory ownership and storage infrastructure are further specified by [ADR 0007](0007-memory-system.md), which makes the shared Memory System mandatory for ECS and simulation-owned resources.

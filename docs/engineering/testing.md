@@ -36,3 +36,7 @@ Run:
 - ./gradlew -Pplatforms=none :modules:core:jmh
 
 CI publishes reports even on failures. A stage is verified only after the actual gates pass; do not describe configured tools as successful runs. Review equivalent mutations, generated-code filters and coverage exclusions explicitly; never lower a gate merely to make CI green.
+
+## Memory System and ECS acceptance gates
+
+Before production ECS integration, verify budgets/reservations, fault rollback, deterministic scope cleanup, heap/native parity, primitive bounds, generational handles, shared leases and concurrent retirement. Test repeated world load/unload, cancelled/failed jobs, stale commits and partial startup with no leaked owned resources or accounting. Never induce actual OOM to test rollback; inject allocation failure. No premature free under active leases. Measure allocation bytes/op, native reserved bytes, logical heap accounting, RSS, GC and tick percentiles on equivalent workloads. Full controlled scenarios, not JMH smoke alone, establish performance claims.

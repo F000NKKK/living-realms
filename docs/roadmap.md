@@ -6,13 +6,17 @@ Status: scope ordering, not release dates or completed milestones.
 
 Repository bootstrap, independent core and three Minecraft 26.3 loader adapters, pinned toolchains and CI. Core spatial primitives exist. Confirm each build and actual client/server startup. Finalize engineering standards and performance baseline. Design and implement the minimal Foundation contracts (Result/Option, identity, registries, logging, commands/queries, repositories, lifecycle and bounded jobs) alongside the first Spatial Engine consumer. See [Foundation](specifications/foundation.md).
 
+## Mandatory Memory System and ECS foundation
+
+Living Realms Memory System is a first-class Foundation milestone, not an optional optimization. Complete M0–M6 in the [Memory System specification](specifications/foundation-memory.md) before production ECS storage; integrate M7–M9 alongside ECS, job runtime and simulation. The ordered track is budgets/reservations → ownership scopes → allocators and scratch → primitive columns/bitsets → generational slots → shared leases → ECS storage → runtime/simulation integration → diagnostics and measured optimization. Foundation messaging, repositories, transactions and events can progress independently where they do not depend on native memory. Every ECS and simulation-owned resource must use the memory ownership contract; no direct unmanaged storage. Release readiness requires lifecycle, cancellation, leak, concurrency and scale verification.
+
 ## First playable vertical slice
 
 1. Spatial: registry, dimension-scoped cuboids, layered semantics, revisions, indexing, permissions and persistence.
 2. Realm Wand: create/view/edit/update/inspect/erase with colored overlays, multiplayer synchronization.
 3. Knowledge: explicit sample capture and local style storage; async runtime primitives, scalar kernels and benchmark fixtures.
 4. Road intelligence: learn roadway/curb/sidewalk example, generate a new segment and preview/approve it.
-5. Simulation/construction: event scheduler, persistent citizens, small physical crew, material reservation and visible road construction; benchmark logical citizens headlessly.
+5. Simulation/construction: integrate verified Memory System, ECS stores and bounded jobs; event scheduler, persistent citizens, small physical crew, material reservation and visible road construction; benchmark logical citizens headlessly.
 
 The slice must let a player establish a settlement, mark a sample, request a road, see colonists build it and reload the saved world. Neural training is not required for this first slice.
 

@@ -6,6 +6,10 @@ Status: accepted direction; detailed scheduling policy and budgets are proposed.
 
 Each citizen has a permanent identity, location, health, needs, skills, profession/employment, household, relationships, property, inventory, knowledge and activity as applicable. A Minecraft entity is a temporary projection, not the authority for identity. Materialization and dematerialization must preserve inventory, task, location and identity, with one active representation at a time. Use compact component stores (ECS/SoA/AoSoA) for mass updates; object APIs may expose immutable views.
 
+## Mandatory storage and lifetime
+
+All ECS component stores and simulation-owned resources use the [Living Realms Memory System](foundation-memory.md). Allocate at world/partition/job scope, account capacity, use generational handles, retain leases for read snapshots and release only after workers quiesce. Every LOD representation uses the same ownership contract. Heap/native backend choice is benchmark-driven. Cancellation and unload retire work and release resources without freeing live segments; Minecraft entities and GPU resources retain platform ownership. Production ECS depends on verified memory budgets, scopes, allocators, columns and shared leases.
+
 ## LOD
 
 | Level | Model | Indicative update cadence |

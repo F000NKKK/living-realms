@@ -24,6 +24,10 @@ Persistent citizen identity is separate from a Minecraft entity. Use compact com
 
 Use bounded dedicated CPU executors, asynchronous I/O via virtual threads, dependency-aware partitioned jobs and revision-checked server commits. Keep hot data in primitive SoA/AoSoA stores; use word-level bit operations and optional SIMD kernels with scalar fallback. Avoid mandatory incubator JVM flags. Spatial queries, geometry analysis, population batches and learning are initial candidates. See [ADR 0003](adr/0003-performance-first.md) for scheduling, ownership, budgets and benchmarks.
 
+## Memory System and resource ownership
+
+Living Realms Memory System is the mandatory shared storage and lifetime infrastructure for all ECS and simulation-owned resources. ECS columns, slots, partitions, snapshots, queues, working sets and job buffers use its budgeted allocators, ownership scopes and leases. Primitive heap and native FFM backends share contracts; ordinary Java objects remain GC-managed. Lifecycle coordinates cancellation, reader quiescence, owner-affine release and world unload. No arbitrary free of foreign resources. See [ADR 0007](adr/0007-memory-system.md) and [Memory System](specifications/foundation-memory.md). Production ECS integration depends on verified memory primitives and leases.
+
 ## Production and logistics
 
 Discover server recipes, registries and tags. Use an operation hypergraph with inputs, outputs, equipment, durations, conditions and executors. Inventory capabilities alone do not describe arbitrary machine operation; explicit adapters handle unsupported mod interactions. JEI is optional presentation/discovery assistance, never a server dependency. Reserve resources, plan supply chains and assign work orders; reconcile physical and virtual inventory with idempotent transfers. Unsupported machines pause while unloaded. No duplication or speculative creation of items.

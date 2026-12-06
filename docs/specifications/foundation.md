@@ -38,6 +38,10 @@ Small Logger/LoggerFactory port with level, stable event ID, message template, s
 
 Composition root validates dependency DAG, detects cycles/missing dependencies. Scope services to process, server/world, dimension or client. NEW/STARTING/RUNNING/STOPPING/STOPPED/FAILED; start/stop Result, deterministic dependency order, reverse cleanup on partial startup. Register callbacks only while active. Cancel jobs on unload, drain durable writes under bounded shutdown, release buffers/listeners/executors. No static world references. Explicit ownership/close semantics. Distinguish monotonic elapsed clock, simulation ticks and wall time. Typed immutable versioned configuration; classify live reload versus restart.
 
+## Memory System
+
+Mandatory Living Realms Memory System owns simulation/ECS storage, budgets, deterministic resource scopes, native/heap allocators, primitive columns, generational handles, scratch buffers and shared leases. See [Memory specification](foundation-memory.md) and [ADR 0007](../adr/0007-memory-system.md). Complete verified storage foundation before production ECS; job runtime integrates ownership, cancellation and quiescent release.
+
 ## Concurrency and numerics
 
 Follow ADR 0003. Bounded shared CPU pools for latency-sensitive and bulk work, bounded virtual-thread I/O, explicit execution lanes, dependency-aware jobs and cancellation. CompletionStage<Result<T,E>> expected failures complete normally as Err; unexpected exceptional completion contained at boundary. No implicit common pool or blocking join/get on tick/render threads. Incremental snapshots and revision-checked owner-thread commits with quotas. Jobs carry scope, priority, deadline and revision; bound queue bytes/count, prevent starvation and discard obsolete work. Primitive SoA/AoSoA and bitsets for hot data. Optional isolated Vector API plus scalar reference, runtime selection and parity tests. Index and batch before vectorization.

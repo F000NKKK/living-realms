@@ -46,3 +46,5 @@ Use static requireNonNull(value) guards without redundant parameter-name string 
 ## Memory ownership and allocation
 
 Prefer primitive columns, reusable buffers and allocation-free steady-state kernels. Native memory uses scoped FFM arenas and explicit ownership, bounded budgets and deterministic release; ordinary Java objects remain GC-managed. No Unsafe or per-entity native allocation. Benchmark heap and off-heap alternatives before selection. See [Foundation memory](specifications/foundation-memory.md).
+
+All production ECS and simulation-owned storage/resources must use Living Realms Memory System ownership, allocation and accounting contracts. No unmanaged bypass. Resource release must be owner-affine and wait for lease quiescence; cancellation alone is not proof of safe release. Cold Java DTOs and foreign borrowed objects are exceptions to native-storage requirements, not to explicit ownership boundaries. See ADR 0007.
