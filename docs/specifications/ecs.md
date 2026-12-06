@@ -95,3 +95,7 @@ Run 47648851688 passed command unit tests but failed per-class JaCoCo coverage. 
 ## M7.8.1 system access and immutable descriptors
 
 SystemAccess declares canonical read and write component signatures in one frozen catalog. Write grants read access, overlapping declarations are legal, invalid ordinals and foreign catalogs reject. Conflict detection is symmetric and conservative: shared reads are compatible, but write/read, read/write and write/write intersections conflict regardless of query predicates. SystemDescriptor binds a namespaced system ID, access declaration and immutable explicit predecessor IDs; self-dependencies reject. Graph-wide validation, deterministic scheduling, enforcement of declared access and structural playback integration are subsequent increments. Metadata is cold GC-managed, not per-entity storage. Exhaustive three-component tests compare all 4,096 pairs of access declarations with an independent bit-mask oracle and cover descriptor immutability and invalid inputs. Query Engine CI is still pending at implementation start; this contract is independent of traversal. CI pending.
+
+### Query Engine coverage follow-up
+
+Run 47649304865 completed the tests but still rejected StructuralCommandBuffer branch coverage. Replace the enum switch statement with an explicit status classification, retaining the same four outcomes and avoiding an implicit default branch in the statement. This addresses the suspected compiler-generated uncovered branch; the next CI must confirm it. No quality gate is relaxed.

@@ -130,11 +130,15 @@ public final class StructuralCommandBuffer {
                     ? storage.addComponent(handle, component, chunkCapacity)
                     : storage.removeComponent(handle, component, chunkCapacity);
             // Both typed admission errors and a full destination are playback rejections.
-            switch (result.unwrapOr(RelocationStatus.TARGET_FULL)) {
-                case MOVED -> changed++;
-                case UNCHANGED -> unchanged++;
-                case ENTITY_NOT_FOUND -> stale++;
-                case TARGET_FULL -> rejected++;
+            var status = result.unwrapOr(RelocationStatus.TARGET_FULL);
+            if (status == RelocationStatus.MOVED) {
+                changed++;
+            } else if (status == RelocationStatus.UNCHANGED) {
+                unchanged++;
+            } else if (status == RelocationStatus.ENTITY_NOT_FOUND) {
+                stale++;
+            } else {
+                rejected++;
             }
         }
         return new StructuralCommandReport(changed, unchanged, stale, rejected);
