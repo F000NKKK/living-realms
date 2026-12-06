@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.IntSnapshotPublisher;
@@ -21,6 +22,7 @@ public final class ParallelResultBatch {
     private final Revision revision;
     private final Set<ParallelTaskKey> expected;
     private final Map<ParallelTaskKey, ParallelIntResult> accepted = new HashMap<>();
+    private boolean merged;
 
     public ParallelResultBatch(IntSnapshotPublisher publisher, Revision revision,
             long tick, List<ParallelTaskKey> keys) {
@@ -82,6 +84,31 @@ public final class ParallelResultBatch {
     public Option<ParallelIntResult> result(ParallelTaskKey key) {
         checkOwner();
         return fromNullable(accepted.get(requireNonNull(key)));
+    }
+
+    /**
+     * Transfers a complete, current batch exactly once to an owner-local merge
+     * callback, in ascending task-key order. The callback receives an immutable
+     * list and must apply synchronously, without republishing the input midway.
+     * A throwing callback consumes the batch: its side effects are not rolled
+     * back and the caller must not replay it.
+     */
+    public ParallelMergeStatus merge(Consumer<List<ParallelIntResult>> apply) {
+        checkOwner();
+        requireNonNull(apply);
+        if (merged) {
+            return ParallelMergeStatus.ALREADY_MERGED;
+        }
+        if (!isCurrent()) {
+            return ParallelMergeStatus.STALE_REVISION;
+        }
+        if (!isComplete()) {
+            return ParallelMergeStatus.INCOMPLETE;
+        }
+        var ordered = expected.stream().sorted().map(accepted::get).toList();
+        merged = true;
+        apply.accept(ordered);
+        return ParallelMergeStatus.MERGED;
     }
 
     private void checkOwner() {
