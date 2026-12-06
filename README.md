@@ -4,6 +4,8 @@
 
 A Minecraft civilization simulation mod focused on player-taught architecture, autonomous settlements, production, infrastructure and evolving nations.
 
+**Authors:** Stimul and F000NK.
+
 ## Development baseline
 
 Minecraft 26.4-rc-1 · Fabric · Java 25. Migrate to 26.4 stable after release. Create integration is optional and planned.
