@@ -14,6 +14,11 @@ public final class MemoryErrors {
     public static final ErrorDescriptor INVALID_SIZE = descriptor("invalid_size", ErrorCategory.VALIDATION);
     public static final ErrorDescriptor BUDGET_EXCEEDED = descriptor("budget_exceeded", ErrorCategory.CAPACITY);
 
+    public static final ErrorDescriptor INVALID_SCRATCH_REQUEST =
+            descriptor("invalid_scratch_request", ErrorCategory.VALIDATION);
+    public static final ErrorDescriptor SCRATCH_CAPACITY_EXCEEDED =
+            descriptor("scratch_capacity_exceeded", ErrorCategory.CAPACITY);
+
     private MemoryErrors() {
     }
 

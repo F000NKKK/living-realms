@@ -97,6 +97,42 @@ public final class MemoryScope implements AutoCloseable {
         });
     }
 
+    /** Native scratch storage is explicitly selected regardless of the primitive column backend. */
+    public Result<LinearAllocator, MemoryError> allocateScratch(int capacityBytes) {
+        return allocateScratch(capacityBytes, LinearAllocator::new);
+    }
+
+    Result<LinearAllocator, MemoryError> allocateScratch(
+            int capacityBytes, java.util.function.IntFunction<LinearAllocator> allocator) {
+        checkOpen();
+        requireNonNull(allocator);
+        return budget.reserve(capacityBytes).andThen(reservation -> {
+            LinearAllocator scratch;
+            try {
+                scratch = requireNonNull(allocator.apply(capacityBytes));
+            } catch (RuntimeException | Error failure) {
+                reservation.close();
+                throw failure;
+            }
+            try {
+                Result<LinearAllocator, MemoryError> outcome = ok(scratch);
+                own(() -> {
+                    scratch.closeOwned();
+                    reservation.close();
+                });
+                return outcome;
+            } catch (RuntimeException | Error failure) {
+                try {
+                    scratch.closeOwned();
+                    reservation.close();
+                } catch (RuntimeException | Error cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+                throw failure;
+            }
+        });
+    }
+
     private void checkOwner() {
         if (Thread.currentThread() != owner) {
             throw new WrongThreadException();
