@@ -1,10 +1,10 @@
 # Foundation Types and structured errors
 
-Status: design specification, not implementation. Rust and Rustly inspire semantics only; all Java code follows the project's Java Style Guide. No external Rustly runtime dependency.
+Status: synchronous Result/Option/Unit/Prelude implementation added; verification pending CI. Structured error descriptors and asynchronous helpers remain planned. Rust and Rustly inspire semantics only; all Java code follows the project's Java Style Guide. No external Rustly runtime dependency.
 
 ## Algebraic types
 
-Java sealed interface Result<T,E> permits Ok<T,E>, Err<T,E> (records implementing the interface); Option<T> permits Some<T>, None<T> (immutable variants). Unit is a singleton value, e.g. enum INSTANCE. No null payloads; nullable external values explicitly converted to Option. Java records are not unboxed Rust structs or C# value types; no zero-allocation promise. Use primitive specialized batch kernels for hot loops. None may use a shared singleton with a localized safe generic cast if warranted.
+Java sealed interface Result<T,E> permits Ok<T,E>, Err<T,E> (records implementing the interface); Option<T> permits Some<T>, None<T> (immutable variants). Unit is a singleton value, e.g. enum INSTANCE. No null payloads; nullable external values explicitly converted to Option. Java records are not unboxed Rust structs or C# value types; no zero-allocation promise. Use primitive specialized batch kernels for hot loops. Prelude.none() reuses a stateless None singleton with a localized safe generic cast.
 
 Prelude is a non-instantiable utility class with generic static factories:
 - <T,E> Result<T,E> ok(T value)
@@ -21,7 +21,7 @@ isOk/isErr, isOkAnd/isErrAnd, map, mapErr, andThen, orElse, match, inspect, insp
 
 ## Option contract
 
-isSome/isNone, isSomeAnd, map, andThen, filter, orElse, match, inspect, unwrapOr, unwrapOrElse, okOr, okOrElse. None short-circuits; fallback suppliers lazy. okOr converts absence into supplied typed error; Result<Option<T>,E> distinguishes valid absence from failure. Adapt Java Optional only at foreign API boundaries as useful. No nested nulls.
+isSome/isNone, isSomeAnd, map, andThen, filter, orElse, match, inspect, unwrapOr, unwrapOrElse, okOr, okOrElse. None short-circuits; fallback suppliers lazy. okOr converts absence into supplied typed error; Result<Option<T>,E> distinguishes valid absence from failure. Adapt Java Optional only at foreign API boundaries using Prelude.fromOptional, Prelude.fromNullable and Option.toOptional. No nested nulls.
 
 ## Structured errors
 
