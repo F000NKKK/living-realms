@@ -1,0 +1,36 @@
+package io.github.f000nkkk.livingrealms.neoforge.client;
+
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
+
+/** Physically client-only event registration; payload callbacks run on the client main thread. */
+@EventBusSubscriber(modid = LivingRealmsCore.MOD_ID, value = Dist.CLIENT)
+public final class LivingRealmsClient {
+
+    private static final RealmClientOverlay OVERLAY = new RealmClientOverlay();
+
+    private LivingRealmsClient() {}
+
+    @SubscribeEvent
+    public static void registerPayloads(RegisterClientPayloadHandlersEvent event) {
+        event.register(RealmOverlayPayload.TYPE, (payload, context) -> OVERLAY.accept(payload.frame()));
+    }
+
+    @SubscribeEvent
+    public static void tick(ClientTickEvent.Post event) {
+        OVERLAY.tick(Minecraft.getInstance());
+    }
+
+    @SubscribeEvent
+    public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
+        OVERLAY.clear();
+    }
+}

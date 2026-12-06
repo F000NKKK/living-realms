@@ -1,4 +1,4 @@
-package io.github.f000nkkk.livingrealms.fabric.client;
+package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;

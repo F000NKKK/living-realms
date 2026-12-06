@@ -13,6 +13,8 @@ loom {
     }
 }
 
+sourceSets.client.java.srcDir rootProject.file('platform/minecraft-shared/src/client/java')
+
 dependencies {
     minecraft "com.mojang:minecraft:${minecraft_version}"
     implementation "net.fabricmc:fabric-loader:${loader_version}"

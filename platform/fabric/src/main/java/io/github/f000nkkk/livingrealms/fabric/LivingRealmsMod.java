@@ -5,7 +5,7 @@ import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycl
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import net.fabricmc.api.ModInitializer;
-import io.github.f000nkkk.livingrealms.fabric.network.RealmOverlayPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.Registry;

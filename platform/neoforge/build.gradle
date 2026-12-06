@@ -4,6 +4,8 @@ plugins {
 }
 apply from: rootProject.file('gradle/shared-platform.gradle')
 
+sourceSets.main.java.srcDir rootProject.file('platform/minecraft-shared/src/client/java')
+
 neoForge {
     version = neo_version
     runs {

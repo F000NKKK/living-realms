@@ -4,7 +4,10 @@ import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.minecraft.core.registries.Registries;
@@ -17,9 +20,20 @@ import org.slf4j.LoggerFactory;
 
 @Mod(LivingRealmsCore.MOD_ID)
 public final class LivingRealmsMod {
+    private static final String OVERLAY_PROTOCOL_VERSION = "1";
+
     public LivingRealmsMod(IEventBus modBus) {
         var lifecycle = new ServerSimulationLifecycle();
-        var zones = new MinecraftRealmZones();
+        modBus.addListener((RegisterPayloadHandlersEvent event) ->
+                event.registrar(OVERLAY_PROTOCOL_VERSION).optional()
+                        .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC));
+        var zones = new MinecraftRealmZones((player, frame) -> {
+            if (!player.connection.hasChannel(RealmOverlayPayload.TYPE)) {
+                return false;
+            }
+            PacketDistributor.sendToPlayer(player, new RealmOverlayPayload(frame));
+            return true;
+        });
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(modBus);
