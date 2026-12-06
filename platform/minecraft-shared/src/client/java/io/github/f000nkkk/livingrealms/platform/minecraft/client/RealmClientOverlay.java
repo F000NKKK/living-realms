@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 public final class RealmClientOverlay {
 
     private final ClientZoneOverlay overlay = new ClientZoneOverlay();
+    private final RealmClientRenderer renderer = new RealmClientRenderer();
 
     public void accept(ZoneOverlayFrame frame) {
         overlay.accept(frame);
@@ -17,6 +18,7 @@ public final class RealmClientOverlay {
 
     public void clear() {
         overlay.clear();
+        renderer.clear();
     }
 
     public void tick(Minecraft client) {
@@ -28,7 +30,7 @@ public final class RealmClientOverlay {
         dimension.match(id -> {
             overlay.tick(id, client.player.getMainHandItem().getItem() instanceof RealmWandItem
                     || client.player.getOffhandItem().getItem() instanceof RealmWandItem);
-            RealmClientRenderer.submit(client, overlay.geometry());
+            renderer.submit(client, overlay.geometry());
             return true;
         }, error -> {
             clear();
