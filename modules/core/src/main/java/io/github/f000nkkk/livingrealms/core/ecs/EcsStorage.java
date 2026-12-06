@@ -1,5 +1,9 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
+import java.util.ArrayList;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -266,6 +270,57 @@ public final class EcsStorage implements AutoCloseable {
         removePlacedRow(sourceChunkId, source, sourceRow, address);
         onAppend(targetChunkId, target, targetRow);
         return RelocationStatus.MOVED;
+    }
+
+    /** Component ordinals are local to the immutable catalog of this storage. */
+    public boolean hasComponent(long handle, int component) {
+        catalog.at(component);
+        long address = locations.findLocal(handle);
+        return address != EntityLocationIndex.ABSENT
+                && requireChunk(EntityLocationIndex.chunkId(address)).layout().signature().contains(component);
+    }
+
+    public Result<RelocationStatus, ScratchError> addComponent(long handle, int component, int chunkCapacity) {
+        return changeComponent(handle, component, chunkCapacity, true);
+    }
+
+    public Result<RelocationStatus, ScratchError> removeComponent(long handle, int component, int chunkCapacity) {
+        return changeComponent(handle, component, chunkCapacity, false);
+    }
+
+    private Result<RelocationStatus, ScratchError> changeComponent(
+            long handle, int component, int chunkCapacity, boolean add) {
+        registry.size();
+        var type = catalog.at(component);
+        if (chunkCapacity <= 0) {
+            throw new IllegalArgumentException("Chunk capacity must be positive");
+        }
+        long address = locations.findLocal(handle);
+        if (address == EntityLocationIndex.ABSENT) {
+            return ok(RelocationStatus.ENTITY_NOT_FOUND);
+        }
+        var signature = requireChunk(EntityLocationIndex.chunkId(address)).layout().signature();
+        if (signature.contains(component) == add) {
+            return ok(RelocationStatus.UNCHANGED);
+        }
+        var ids = new ArrayList<NamespacedId>();
+        for (int i = 0; i < signature.size(); i++) {
+            int ordinal = signature.ordinalAt(i);
+            if (ordinal != component) {
+                ids.add(catalog.at(ordinal).schema().id());
+            }
+        }
+        if (add) {
+            ids.add(type.schema().id());
+        }
+        var target = ArchetypeSignature.of(catalog, ids);
+        int targetId = freeChunks.firstAvailable(target);
+        if (targetId != FreeChunkIndex.ABSENT) {
+            return ok(relocateLocal(handle, targetId));
+        }
+        // Migration does not consume a registry slot, even when the registry is full.
+        return addChunk(new ArchetypeLayout(target), Math.min(chunkCapacity, registry.capacity()))
+                .map(id -> relocateLocal(handle, id));
     }
 
     public boolean isLiveLocal(long handle) {
