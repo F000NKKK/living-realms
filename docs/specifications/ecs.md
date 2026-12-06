@@ -99,3 +99,7 @@ SystemAccess declares canonical read and write component signatures in one froze
 ### Query Engine coverage follow-up
 
 Run 47649304865 completed the tests but still rejected StructuralCommandBuffer branch coverage. Replace the enum switch statement with an explicit status classification, retaining the same four outcomes and avoiding an implicit default branch in the statement. This addresses the suspected compiler-generated uncovered branch; the next CI must confirm it. No quality gate is relaxed.
+
+## M7.8.2 explicit dependency graph
+
+Run 47649531939 verified Query Engine and system descriptors: all JaCoCo gates, core PIT 1703/1759 (97% rounded), common PIT, loader builds and JMH smoke passed. SystemDependencyGraph validates trusted cold configuration and snapshots immutable descriptors. Every registration belongs to the supplied frozen catalog; duplicate IDs, missing predecessors and cycles reject. Kahn topological sorting with a namespaced-ID priority queue gives the lexicographically smallest valid ordering, independent of registration and dependency iteration order. Empty graphs are legal. Explicit dependencies are retained in descriptors; resource conflict batching, runtime execution and access enforcement are separate subsequent increments. Exhaustive tests compare all 64 directed three-system graphs without self edges against an independent permutation oracle (25 DAGs and 39 cyclic graphs). CI pending.
