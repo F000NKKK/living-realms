@@ -68,6 +68,30 @@ final class AutomaticReclamationTest {
     }
 
     @Test
+    void partiallyOccupiedChunkNeverBecomesReclamationCandidate() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(TOTAL);
+            var catalog = catalog();
+            var layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(TAG)));
+            try (var store = EcsStorage.openReclaimable(budget, backend, REGISTRY_BYTES, 8, catalog, TOTAL)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                int id = add(store, layout);
+                long first = store.tryCreateLocal(id);
+                long second = store.tryCreateLocal(id);
+                var policy = new ChunkReclamationPolicy(0, 0, 8);
+                assertTrue(store.destroyLocal(first));
+                assertEquals(0, store.maintainEmptyChunks(1, policy));
+                assertTrue(store.isLiveLocal(second));
+                assertEquals(REGISTRY_BYTES + 16, budget.reservedBytes());
+                assertTrue(store.destroyLocal(second));
+                assertEquals(1, store.maintainEmptyChunks(2, policy));
+                assertEquals(REGISTRY_BYTES, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void trackerRotationAndCountsStayConsistent() {
         var catalog = catalog();
         var signature = ArchetypeSignature.of(catalog, List.of());
