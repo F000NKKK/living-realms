@@ -45,14 +45,24 @@ public final class PartitionWorkDistributor {
         registry.reapBackgroundJobs();
         int count = Math.min(attemptBudget, ordered.size());
         var dispatched = new ArrayList<Dispatch>(count);
+        var visited = cursor;
+        boolean globalFull = false;
         for (int index = 0; index < count; index++) {
-            var next = cursor == null ? ordered.firstKey() : ordered.higherKey(cursor);
+            var next = visited == null ? ordered.firstKey() : ordered.higherKey(visited);
             if (next == null) {
                 next = ordered.firstKey();
             }
             var offer = ordered.get(next);
             var outcome = registry.submitBackground(offer.partition(), offer.task());
-            cursor = next;
+            visited = next;
+            // Keep the first globally deferred offer next in line for the next
+            // call, even if this call reports rejection for the entire suffix.
+            if (outcome.isErrAnd(error -> error == ParallelJobRejection.GLOBAL_FULL)) {
+                globalFull = true;
+            }
+            if (!globalFull) {
+                cursor = next;
+            }
             dispatched.add(new Dispatch(offer, outcome));
         }
         return List.copyOf(dispatched);
