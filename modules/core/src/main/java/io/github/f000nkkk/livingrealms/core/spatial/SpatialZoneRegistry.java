@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.spatial;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -48,6 +49,45 @@ public final class SpatialZoneRegistry {
         this.capacity = capacity;
         this.maxVolume = maxVolume;
         this.revision = requireNonNull(revision);
+    }
+
+    /** Stage and validate a complete replacement before handing it to the caller. */
+    public static Result<SpatialZoneRegistry, ZoneMutationError> restore(ZoneArchive archive,
+            Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
+            int capacity, long maxVolume) {
+        var staged = new SpatialZoneRegistry(dimensions, types, capacity, maxVolume, archive.revision());
+        if (archive.zones().size() > capacity) {
+            return err(ZoneMutationError.CAPACITY_EXCEEDED);
+        }
+        var revisions = new HashSet<Revision>();
+        for (var zone : archive.zones()) {
+            if (staged.zones.containsKey(zone.id())) {
+                return err(ZoneMutationError.DUPLICATE_ID);
+            }
+            if (!validRevisions(zone, archive.revision()) || !revisions.add(zone.revision())) {
+                return err(ZoneMutationError.INVALID_REVISION);
+            }
+            var validation = staged.validate(zone.id(), zone.definition());
+            if (validation.isErr()) {
+                return validation.map(ignored -> staged);
+            }
+            staged.index.add(zone);
+            staged.zones.put(zone.id(), zone);
+        }
+        return ok(staged);
+    }
+
+    private static boolean validRevisions(SpatialZone zone, Revision ceiling) {
+        long current = zone.revision().value();
+        long geometry = zone.geometryRevision().value();
+        long content = zone.contentRevision().value();
+        return geometry > 0 && current <= ceiling.value()
+                && geometry != content && current == Math.max(geometry, content);
+    }
+
+    /** Capture on the owner; encode or write the immutable value elsewhere if desired. */
+    public ZoneArchive archive() {
+        return new ZoneArchive(revision(), snapshot());
     }
 
     public Revision revision() {

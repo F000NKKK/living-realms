@@ -12,5 +12,6 @@ public enum ZoneMutationError {
     OUT_OF_BOUNDS,
     VOLUME_EXCEEDED,
     OVERLAP,
+    INVALID_REVISION,
     REVISION_EXHAUSTED
 }
