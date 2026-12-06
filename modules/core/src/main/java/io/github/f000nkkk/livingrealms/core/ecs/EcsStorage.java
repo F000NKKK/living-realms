@@ -1,0 +1,217 @@
+package io.github.f000nkkk.livingrealms.core.ecs;
+
+import java.util.ArrayList;
+
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
+import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.memory.InvalidMemorySize;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
+import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static java.util.Objects.requireNonNull;
+
+/** Single-owner coordinator. Registry, locations and chunks never escape as mutable objects. */
+public final class EcsStorage implements AutoCloseable {
+
+    private final MemoryScope scope;
+    private final ArenaStorage arena;
+    private final EntityRegistry registry;
+    private final EntityLocationIndex locations;
+    private final ComponentTypeRegistry catalog;
+    private final ArrayList<ArchetypeChunk> chunks = new ArrayList<>();
+
+    private EcsStorage(MemoryScope scope, ArenaStorage arena, EntityRegistry registry,
+            EntityLocationIndex locations, ComponentTypeRegistry catalog) {
+        this.scope = scope;
+        this.arena = arena;
+        this.registry = registry;
+        this.locations = locations;
+        this.catalog = catalog;
+    }
+
+    /** The dedicated scope rolls back the full reservation on failed initialization. */
+    public static Result<EcsStorage, MemoryError> open(MemoryBudget budget, MemoryBackend backend,
+            int arenaBytes, int entityCapacity, ComponentTypeRegistry catalog) {
+        requireNonNull(catalog);
+        if (entityCapacity <= 0) {
+            throw new IllegalArgumentException("Entity capacity must be positive");
+        }
+        return open(budget, backend, arenaBytes, entityCapacity, catalog, () -> {});
+    }
+
+    static Result<EcsStorage, MemoryError> open(MemoryBudget budget, MemoryBackend backend,
+            int arenaBytes, int entityCapacity, ComponentTypeRegistry catalog, Runnable beforePublish) {
+        var scope = new MemoryScope(budget, backend);
+        try {
+            var result = scope.allocateArena(arenaBytes).andThen(arena ->
+                    EntityRegistry.allocate(arena, entityCapacity)
+                            .mapErr(error -> (MemoryError) new InvalidMemorySize(arenaBytes))
+                            .andThen(registry -> EntityLocationIndex.allocate(arena, registry)
+                                    .mapErr(error -> (MemoryError) new InvalidMemorySize(arenaBytes))
+                                    .map(locations -> {
+                                        beforePublish.run();
+                                        return new EcsStorage(scope, arena, registry, locations, catalog);
+                                    })));
+            if (result.isErr()) {
+                scope.close();
+            }
+            return result;
+        } catch (RuntimeException | Error failure) {
+            scope.close();
+            throw failure;
+        }
+    }
+
+    public int size() {
+        return registry.size();
+    }
+
+    public int chunkCount() {
+        registry.size();
+        return chunks.size();
+    }
+
+    public Result<Integer, ScratchError> addChunk(ArchetypeLayout layout, int capacity) {
+        registry.size();
+        requireNonNull(layout);
+        if (layout.signature().catalog() != catalog) {
+            throw new IllegalArgumentException("Foreign component catalog");
+        }
+        int id = chunks.size();
+        chunks.ensureCapacity(Math.incrementExact(id));
+        return ArchetypeChunk.allocate(arena, registry, layout, capacity).map(chunk -> {
+            chunks.add(chunk);
+            return id;
+        });
+    }
+
+    public long tryCreateLocal(int chunkId) {
+        registry.size();
+        var chunk = chunks.get(chunkId);
+        if (chunk.size() == chunk.capacity()) {
+            return GenerationalSlots.NO_HANDLE;
+        }
+        long handle = registry.tryCreateLocal();
+        if (handle == GenerationalSlots.NO_HANDLE) {
+            return handle;
+        }
+        int row = chunk.tryAppend(handle);
+        locations.tryBind(handle, EntityLocationIndex.pack(chunkId, row));
+        return handle;
+    }
+
+    public boolean isLiveLocal(long handle) {
+        return registry.isLiveLocal(handle);
+    }
+
+    public long locationOf(long handle) {
+        return locations.findLocal(handle);
+    }
+
+    public boolean destroyLocal(long handle) {
+        long address = locations.findLocal(handle);
+        if (address == EntityLocationIndex.ABSENT) {
+            return false;
+        }
+        int chunkId = EntityLocationIndex.chunkId(address);
+        int row = EntityLocationIndex.row(address);
+        var chunk = chunks.get(chunkId);
+        int last = chunk.size() - 1;
+        long moved = chunk.removeAt(row);
+        if (moved != GenerationalSlots.NO_HANDLE) {
+            locations.tryMove(moved, EntityLocationIndex.pack(chunkId, last), address);
+        }
+        locations.tryUnbind(handle, address);
+        registry.destroyLocal(handle);
+        return true;
+    }
+
+    private long requireLocation(long handle) {
+        long address = locations.findLocal(handle);
+        if (address == EntityLocationIndex.ABSENT) {
+            throw new IllegalArgumentException("Entity is not placed");
+        }
+        return address;
+    }
+
+    public byte getByte(long handle, int component, int field) {
+        long address = requireLocation(handle);
+        return chunks.get(EntityLocationIndex.chunkId(address))
+                .getByte(EntityLocationIndex.row(address), component, field);
+    }
+
+    public void setByte(long handle, int component, int field, byte value) {
+        long address = requireLocation(handle);
+        chunks.get(EntityLocationIndex.chunkId(address))
+                .setByte(EntityLocationIndex.row(address), component, field, value);
+    }
+
+    public short getShort(long handle, int component, int field) {
+        long address = requireLocation(handle);
+        return chunks.get(EntityLocationIndex.chunkId(address))
+                .getShort(EntityLocationIndex.row(address), component, field);
+    }
+
+    public void setShort(long handle, int component, int field, short value) {
+        long address = requireLocation(handle);
+        chunks.get(EntityLocationIndex.chunkId(address))
+                .setShort(EntityLocationIndex.row(address), component, field, value);
+    }
+
+    public int getInt(long handle, int component, int field) {
+        long address = requireLocation(handle);
+        return chunks.get(EntityLocationIndex.chunkId(address))
+                .getInt(EntityLocationIndex.row(address), component, field);
+    }
+
+    public void setInt(long handle, int component, int field, int value) {
+        long address = requireLocation(handle);
+        chunks.get(EntityLocationIndex.chunkId(address))
+                .setInt(EntityLocationIndex.row(address), component, field, value);
+    }
+
+    public long getLong(long handle, int component, int field) {
+        long address = requireLocation(handle);
+        return chunks.get(EntityLocationIndex.chunkId(address))
+                .getLong(EntityLocationIndex.row(address), component, field);
+    }
+
+    public void setLong(long handle, int component, int field, long value) {
+        long address = requireLocation(handle);
+        chunks.get(EntityLocationIndex.chunkId(address))
+                .setLong(EntityLocationIndex.row(address), component, field, value);
+    }
+
+    public float getFloat(long handle, int component, int field) {
+        long address = requireLocation(handle);
+        return chunks.get(EntityLocationIndex.chunkId(address))
+                .getFloat(EntityLocationIndex.row(address), component, field);
+    }
+
+    public void setFloat(long handle, int component, int field, float value) {
+        long address = requireLocation(handle);
+        chunks.get(EntityLocationIndex.chunkId(address))
+                .setFloat(EntityLocationIndex.row(address), component, field, value);
+    }
+
+    public double getDouble(long handle, int component, int field) {
+        long address = requireLocation(handle);
+        return chunks.get(EntityLocationIndex.chunkId(address))
+                .getDouble(EntityLocationIndex.row(address), component, field);
+    }
+
+    public void setDouble(long handle, int component, int field, double value) {
+        long address = requireLocation(handle);
+        chunks.get(EntityLocationIndex.chunkId(address))
+                .setDouble(EntityLocationIndex.row(address), component, field, value);
+    }
+
+    @Override
+    public void close() {
+        scope.close();
+    }
+}
