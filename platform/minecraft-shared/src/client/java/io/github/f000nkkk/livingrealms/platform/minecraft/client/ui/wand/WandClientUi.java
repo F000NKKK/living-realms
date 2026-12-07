@@ -9,6 +9,8 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
+import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
+import io.github.f000nkkk.livingrealms.platform.ui.UiFeedbackTracker;
 import io.github.f000nkkk.livingrealms.platform.ui.UiReadinessRetry;
 import io.github.f000nkkk.livingrealms.platform.ui.UiSnapshotRecovery;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
@@ -38,6 +40,7 @@ public final class WandClientUi {
     private final UiScreenSession<WandUiAction, NamespacedId, WandUiState> screen =
             new UiScreenSession<>();
 
+    private final UiFeedbackTracker feedback = new UiFeedbackTracker();
     private Option<UUID> subscription = none();
     private Option<NamespacedId> subscriptionDimension = none();
     private final UiSnapshotRecovery recovery = new UiSnapshotRecovery(SNAPSHOT_RENEWAL_TICKS, SNAPSHOT_RETRY_TICKS);
@@ -61,6 +64,10 @@ public final class WandClientUi {
 
     public Option<WandUiState> state() {
         return session.state();
+    }
+
+    public Option<UiActionFeedback> feedback() {
+        return feedback.feedback();
     }
 
     public void openScreen() {
@@ -107,7 +114,18 @@ public final class WandClientUi {
             return false;
         }
         try {
-            return session.submit(action, sender);
+            return session.submit(action, request -> {
+                feedback.begin(request.ticket());
+                boolean sent = false;
+                try {
+                    sent = sender.test(request);
+                    return sent;
+                } finally {
+                    if (!sent) {
+                        feedback.clear();
+                    }
+                }
+            });
         } finally {
             if (session.awaitingState() || state().isNone()) {
                 screen.suspendInput();
@@ -133,6 +151,7 @@ public final class WandClientUi {
             if (delivery.open()) {
                 if (!subscription.isSomeAnd(delivery.session()::equals)) {
                     session.clear();
+                    feedback.clear();
                     recovery.reset();
                 }
                 subscription = some(delivery.session());
@@ -140,6 +159,7 @@ public final class WandClientUi {
             }
             var previous = session.state();
             session.accept(delivery.state(), dimension, true);
+            delivery.feedback().inspect(feedback::accept);
             if (!previous.equals(session.state())) {
                 recovery.reset();
                 screen.suspendInput();
@@ -209,6 +229,7 @@ public final class WandClientUi {
     public void clear() {
         screen.close();
         session.clear();
+        feedback.clear();
         subscription = none();
         subscriptionDimension = none();
         recovery.reset();

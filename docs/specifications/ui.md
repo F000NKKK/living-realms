@@ -46,3 +46,7 @@ WandScreen is the first concrete client-only Screen consumer; WandUiText owns fe
 The shared action grid now handles independent scrollbar capture and track clicks using the same thumb geometry as the renderer. Screens route scrollbar release before content release, and cancel capture when projection state is disabled or replaced. The scrollbar does not execute domain actions. The owner’s Yog scroll controller is a behavioral reference, not a dependency.
 
 `UiLineScroll` and `MinecraftTextReader` provide a reusable read-only wrapped line viewport. The wand details mode is a local presentation choice, not a feature action or new network session. Mode switches cancel grid capture; physical input is consumed by the details reader rather than dispatching domain actions. Runtime accessibility verification remains in TODO.
+
+### Action feedback
+
+`UiActionFeedback` and `UiFeedbackTracker` separate a bounded request result from a state snapshot. The feature validates the live subscription and correlates the result by original ticket; a refresh alone is not action confirmation. Wand delivery v6 carries optional typed feedback with stable tags. Server and client lifecycle cleanup, detailed reason codes and actual game verification are tracked in TODO.

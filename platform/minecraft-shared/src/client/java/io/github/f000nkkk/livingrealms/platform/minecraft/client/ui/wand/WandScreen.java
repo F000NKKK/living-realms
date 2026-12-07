@@ -159,7 +159,7 @@ public final class WandScreen extends Screen {
         int statusY = panel.contentY() + panel.innerHeight() - panel.lineHeight();
         var status = WandUiText.status(ui);
         painter.textLine(graphics, status, panel.contentX(), statusY, panel.contentWidth(),
-                ui.timedOut() ? theme.warning() : theme.mutedText());
+                WandUiText.warning(ui) ? theme.warning() : theme.mutedText());
         if (panel.containsLine(mouseX, mouseY, statusY)) {
             painter.tooltip(graphics, List.of(status), mouseX, mouseY);
         }
@@ -168,7 +168,10 @@ public final class WandScreen extends Screen {
     private void updateReader(MinecraftTextReader text, Panel panel) {
         updateSummary();
         int rows = Math.max(0, panel.innerHeight() / panel.lineHeight() - 2);
-        text.update(details.isEmpty() ? List.of(WandUiText.status(ui)) : details, panel.contentWidth(), rows);
+        var lines = new java.util.ArrayList<Component>(details.size() + 1);
+        lines.add(WandUiText.status(ui));
+        lines.addAll(details);
+        text.update(lines, panel.contentWidth(), rows);
     }
 
     private void paintDetails(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel) {

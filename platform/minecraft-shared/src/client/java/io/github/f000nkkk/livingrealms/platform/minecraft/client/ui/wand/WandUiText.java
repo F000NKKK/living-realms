@@ -7,6 +7,7 @@ import java.util.Locale;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import net.minecraft.network.chat.Component;
@@ -51,7 +52,20 @@ final class WandUiText {
         if (ui.awaitingState()) {
             return message("screen_pending");
         }
-        return ui.state().isSome() ? message("screen_ready") : message("screen_unavailable");
+        if (ui.state().isNone()) {
+            return message("screen_unavailable");
+        }
+        return ui.feedback().match(result -> message(switch (result.outcome()) {
+            case ACCEPTED -> "screen_action_accepted";
+            case REJECTED -> "screen_action_rejected";
+            case STALE -> "screen_action_stale";
+            case FAILED -> "screen_action_failed";
+        }), () -> message("screen_ready"));
+    }
+
+    static boolean warning(WandClientUi ui) {
+        return ui.timedOut() || (!ui.awaitingState() && ui.feedback().isSomeAnd(
+                result -> result.outcome() != UiActionFeedback.Outcome.ACCEPTED));
     }
 
     static Component action(WandUiAction action) {

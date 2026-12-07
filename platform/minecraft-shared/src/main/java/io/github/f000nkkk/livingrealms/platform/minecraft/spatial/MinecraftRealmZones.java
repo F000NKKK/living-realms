@@ -26,6 +26,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
+import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
 import io.github.f000nkkk.livingrealms.platform.ui.UiPeerReadiness;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRefreshQueue;
@@ -69,6 +70,8 @@ public final class MinecraftRealmZones {
 
     private record WandRefreshContext(ServerPlayer player, NamespacedId dimension, UUID sessionId) {}
 
+    private record PendingFeedback(WandRefreshContext scope, UiActionFeedback feedback) {}
+
     private record UiContext(RealmWandMode mode, NamespacedId type, Option<Cuboid> selectionPreview,
             Option<Cuboid> selectionBounds, Option<SpatialZone> target, Option<Cuboid> draftBounds,
             Option<NamespacedId> draftType, Set<NamespacedId> visibleLayers) {}
@@ -94,6 +97,8 @@ public final class MinecraftRealmZones {
     private UiIngress uiIngress;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
+    // At most one undelivered result per live ticket scope; owner thread only.
+    private final Map<UUID, PendingFeedback> uiFeedback = new HashMap<>();
     private long uiTick;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -142,6 +147,7 @@ public final class MinecraftRealmZones {
             uiIngress = new UiIngress(MAX_SELECTIONS);
             uiPeers = new UiPeerReadiness<>(MAX_SELECTIONS);
             uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
+            uiFeedback.clear();
             uiTick = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -162,6 +168,8 @@ public final class MinecraftRealmZones {
                 return player != null && player.connection == connection;
             });
             uiRequests.retain((id, scope) -> liveUiScope(server, id, scope));
+            uiFeedback.entrySet().removeIf(entry -> !uiRequests.scope(entry.getKey())
+                    .isSomeAnd(entry.getValue().scope()::equals));
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             editDraft.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -171,7 +179,7 @@ public final class MinecraftRealmZones {
             uiRefresh.drain(uiTick, (id, context) -> {
                 if (liveUiScope(server, id, context) && uiRequests.scope(id).isSomeAnd(context::equals)) {
                     wandUiTransport.publish(context.player(), () -> captureUiState(context)
-                            .map(state -> new WandUiDelivery(false, context.sessionId(), state)));
+                            .map(state -> new WandUiDelivery(false, context.sessionId(), state, takeFeedback(id, context))));
                 }
             });
             uiRequests.visitRefreshCandidates(uiTick, (id, published) -> {
@@ -213,6 +221,7 @@ public final class MinecraftRealmZones {
         uiIngress = null;
         uiPeers = null;
         uiRefresh = null;
+        uiFeedback.clear();
         selectedTypes = null;
         overlay = null;
         autosave = null;
@@ -352,6 +361,7 @@ public final class MinecraftRealmZones {
         if (wandUiTransport.publish(player, () -> captureUiState(scope)
                 .map(state -> new WandUiDelivery(true, scope.sessionId(), state)))) {
             uiRefresh.cancel(player.getUUID());
+            uiFeedback.remove(player.getUUID());
             return;
         }
         RealmWandMenu.open(player, this);
@@ -400,6 +410,7 @@ public final class MinecraftRealmZones {
             // CLOSE carries the stable subscription ID, not a single-use action ticket.
             if (uiRequests.close(id, new WandRefreshContext(player, world, request.ticket()))) {
                 uiRefresh.cancel(id);
+                uiFeedback.remove(id);
             }
             return 0;
         }
@@ -423,15 +434,28 @@ public final class MinecraftRealmZones {
             }
             return 0;
         }
+        var outcome = UiActionFeedback.Outcome.FAILED;
         try {
             if (!uiRequests.consume(id, scope, request.ticket(), uiContext(player), uiTick)) {
+                outcome = UiActionFeedback.Outcome.STALE;
                 return uiReject(source, "ui_stale");
             }
-            return handleUiAction(player, request.action());
+            int result = handleUiAction(player, request.action());
+            outcome = result > 0 ? UiActionFeedback.Outcome.ACCEPTED : UiActionFeedback.Outcome.REJECTED;
+            return result;
         } finally {
+            // Preserve the first result until publication; replay must not overwrite it.
+            uiFeedback.putIfAbsent(id, new PendingFeedback(scope, new UiActionFeedback(request.ticket(), outcome)));
             // Closed or obsolete subscriptions cannot be resurrected by a request.
             uiRefresh.schedule(id, scope, uiTick);
         }
+    }
+
+    private Option<UiActionFeedback> takeFeedback(UUID player, WandRefreshContext scope) {
+        var pending = uiFeedback.remove(player);
+        return pending != null && pending.scope().equals(scope)
+                ? io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(pending.feedback())
+                : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
     }
 
     private UiContext uiContext(ServerPlayer player) {

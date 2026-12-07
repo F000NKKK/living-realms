@@ -7,9 +7,11 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -28,14 +30,37 @@ final class WandUiDeliveryCodecTest {
         for (boolean open : new boolean[]{true, false}) {
             var delivery = new WandUiDelivery(open, SESSION, STATE);
             var bytes = WandUiDeliveryCodec.encode(delivery);
-            assertEquals(state.length + 17, bytes.length);
+            assertEquals(state.length + 18, bytes.length);
             assertEquals(open ? 1 : 0, bytes[0]);
             assertArrayEquals(ByteBuffer.allocate(16).putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).array(),
                     Arrays.copyOfRange(bytes, 1, 17));
-            assertArrayEquals(state, Arrays.copyOfRange(bytes, 17, bytes.length));
+            assertEquals(0, bytes[17]);
+            assertArrayEquals(state, Arrays.copyOfRange(bytes, 18, bytes.length));
             assertEquals(delivery, WandUiDeliveryCodec.decode(bytes));
         }
-        assertEquals(WandUiStateCodec.MAX_BYTES + 17, WandUiDeliveryCodec.MAX_BYTES);
+        assertEquals(WandUiStateCodec.MAX_BYTES + 34, WandUiDeliveryCodec.MAX_BYTES);
+    }
+
+    @Test
+    void preservesFeedbackTagsAndOriginalTicket() {
+        var request = new UUID(33, 44);
+        var state = WandUiStateCodec.encode(STATE);
+        var outcomes = new UiActionFeedback.Outcome[]{UiActionFeedback.Outcome.ACCEPTED,
+                UiActionFeedback.Outcome.REJECTED, UiActionFeedback.Outcome.STALE, UiActionFeedback.Outcome.FAILED};
+        for (int i = 0; i < outcomes.length; i++) {
+            var result = some(new UiActionFeedback(request, outcomes[i]));
+            var delivery = new WandUiDelivery(false, SESSION, STATE, result);
+            var bytes = WandUiDeliveryCodec.encode(delivery);
+            assertEquals(state.length + 34, bytes.length);
+            assertEquals(i + 1, bytes[17]);
+            assertArrayEquals(ByteBuffer.allocate(16).putLong(33).putLong(44).array(),
+                    Arrays.copyOfRange(bytes, 18, 34));
+            assertArrayEquals(state, Arrays.copyOfRange(bytes, 34, bytes.length));
+            assertEquals(delivery, WandUiDeliveryCodec.decode(bytes));
+            assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(true, SESSION, STATE, result));
+            bytes[0] = 1;
+            assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(bytes));
+        }
     }
 
     @Test
@@ -52,7 +77,13 @@ final class WandUiDeliveryCodecTest {
         encoded[0] = 2;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
         encoded[0] = 1;
-        encoded[17] = 2;
+        encoded[17] = 99;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
+        encoded[17] = 1;
+        assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(Arrays.copyOf(encoded, 34)));
+        encoded[17] = 0;
+        encoded[18] = 2;
+        assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
+        assertThrows(NullPointerException.class, () -> new WandUiDelivery(false, SESSION, STATE, null));
     }
 }
