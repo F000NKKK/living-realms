@@ -57,3 +57,7 @@ KnowledgeCaptureBenchmark covers 64/512/4096 blocks, 1/16 preconverted palette e
 ### Capture request codec regression
 
 CI #261 failed `WandUiRequestCodecTest.typedDecodePreservesNestedErrorsAndTicket` because its old fixture expected tag 24 to be unknown. Tag 24 is now a valid capture target action, so the short envelope must report PACKET_LENGTH instead. Tag 25 remains unassigned. The corrected test and a full nested ticket/capture round trip cover truncation and invalid revision without changing the protocol or relaxing quality gates. Confirmation in a new CI run remains pending.
+
+## K1.3.1 — validated sample restoration
+
+BlockSample.restore takes decoded provenance, a bounded palette and linear cell indices. It validates source volume, exact cell count, palette bounds, metadata limits, unique states and every index before reserving any LRMS bytes. Caller-supplied mutable arrays/list are not retained, and restored samples retain immutable palette and a private scoped column. Capture and restore now share one generic allocation/rollback helper using Foundation Result and MemoryScope. Package-private read-only palette/index access supports a future archive writer without exposing a mutable LRMS column. Input decoding must separately bound encoded size, validate provenance and authenticate the archive scope; this is not yet a binary archive or save/load integration. Tests cover ownership, exact indexing, semantic refusal and memory admission; CI pending.

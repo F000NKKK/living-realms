@@ -36,6 +36,77 @@ final class BlockSampleTest {
     }
 
     @Test
+    void restoresOwnedCellsAndStablePaletteWithoutWorldAccess() {
+        var source = zone(new BlockPoint(0, 0, 0), new BlockPoint(2, 0, 0));
+        var palette = new ArrayList<>(List.of(FIRST, SECOND));
+        var indices = new int[]{1, 0, 1};
+        var budget = new MemoryBudget(12);
+        var sample = BlockSample.restore(source, palette, indices, 3, 2, budget)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        try (sample) {
+            palette.clear();
+            indices[0] = 0;
+            assertSame(source, sample.source());
+            assertEquals(List.of(FIRST, SECOND), sample.palette());
+            assertThrows(UnsupportedOperationException.class, () -> sample.palette().clear());
+            assertEquals(3, sample.blockCount());
+            assertEquals(1, sample.paletteIndexAt(0));
+            assertEquals(0, sample.paletteIndexAt(1));
+            assertEquals(1, sample.paletteIndexAt(2));
+            assertSame(SECOND, sample.stateAt(0));
+            assertSame(FIRST, sample.stateAt(1));
+            assertSame(SECOND, sample.stateAt(2));
+            assertEquals(12L, budget.reservedBytes());
+            assertEquals(1L, budget.snapshot().activeReservations());
+            assertThrows(IndexOutOfBoundsException.class, () -> sample.paletteIndexAt(3));
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, budget.snapshot().activeReservations());
+        assertThrows(IllegalStateException.class, sample::palette);
+        assertThrows(IllegalStateException.class, () -> sample.paletteIndexAt(0));
+    }
+
+    @Test
+    void rejectsMalformedRestoreBeforeReservingAndPreservesBudgetOnRefusal() {
+        var source = zone(new BlockPoint(0, 0, 0), new BlockPoint(1, 0, 0));
+        var budget = new MemoryBudget(8);
+        var valid = List.of(FIRST, SECOND);
+        var cells = new int[]{0, 1};
+        var tooLong = new SampleBlockState(BLOCK, Map.of("k", "x".repeat(SampleBlockState.MAX_PROPERTY_LENGTH + 1)));
+        assertTrue(BlockSample.restore(source, valid, cells, 1, 2, budget)
+                .isErrAnd(BlockSample.RestoreError.VOLUME_EXCEEDED::equals));
+        assertTrue(BlockSample.restore(source, valid, new int[]{0}, 2, 2, budget)
+                .isErrAnd(BlockSample.RestoreError.CELL_COUNT::equals));
+        assertTrue(BlockSample.restore(source, List.of(), cells, 2, 2, budget)
+                .isErrAnd(BlockSample.RestoreError.PALETTE_CAPACITY::equals));
+        assertTrue(BlockSample.restore(source, valid, cells, 2, 1, budget)
+                .isErrAnd(BlockSample.RestoreError.PALETTE_CAPACITY::equals));
+        assertTrue(BlockSample.restore(source, List.of(FIRST, tooLong), cells, 2, 2, budget)
+                .isErrAnd(BlockSample.RestoreError.METADATA_CAPACITY::equals));
+        assertTrue(BlockSample.restore(source, List.of(FIRST, FIRST), cells, 2, 2, budget)
+                .isErrAnd(BlockSample.RestoreError.DUPLICATE_STATE::equals));
+        for (int invalid : new int[]{-1, 2}) {
+            assertTrue(BlockSample.restore(source, valid, new int[]{0, invalid}, 2, 2, budget)
+                    .isErrAnd(BlockSample.RestoreError.INVALID_INDEX::equals));
+        }
+        var insufficient = new MemoryBudget(7);
+        assertTrue(BlockSample.restore(source, valid, cells, 2, 2, insufficient)
+                .isErrAnd(BlockSample.RestoreError.MEMORY_CAPACITY::equals));
+        assertEquals(0L, insufficient.reservedBytes());
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, budget.snapshot().activeReservations());
+        assertEquals(0L, budget.snapshot().peakBytes());
+        assertThrows(NullPointerException.class, () -> BlockSample.restore(null, valid, cells, 2, 2, budget));
+        assertThrows(NullPointerException.class, () -> BlockSample.restore(source, null, cells, 2, 2, budget));
+        assertThrows(NullPointerException.class, () -> BlockSample.restore(source, valid, null, 2, 2, budget));
+        assertThrows(NullPointerException.class, () -> BlockSample.restore(source, valid, cells, 2, 2, null));
+        assertThrows(NullPointerException.class, () -> BlockSample.restore(source,
+                java.util.Arrays.asList(FIRST, null), cells, 2, 2, budget));
+        assertThrows(IllegalArgumentException.class, () -> BlockSample.restore(source, valid, cells, 0, 2, budget));
+        assertThrows(IllegalArgumentException.class, () -> BlockSample.restore(source, valid, cells, 2, 0, budget));
+    }
+
+    @Test
     void capturesStableStateAndProvenanceInDeterministicOrder() {
         var min = new BlockPoint(-1, 0, -2);
         var max = new BlockPoint(0, 1, -1);

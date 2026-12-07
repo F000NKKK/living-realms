@@ -158,6 +158,9 @@ For each development increment, update this file in the same commit, split the a
   - [x] K1.2.2.2.2.3.1a Repair CI #261 request-codec fixture for assigned capture tag 24; assert malformed capture length, unknown tag 25, nested capture round trip and invalid revision. CI confirmation pending.
   - [ ] K1.2.2.2.2.3.2 Review knowledge JMH results and runtime capture acceptance across loaders: actual loaded/unloaded chunks, token replay, refresh/recapture, owner isolation, shutdown budget and profiling.
   - [ ] K1.3 Bounded local sample repository, schema/versioned persistence, lifecycle and restore; style extraction and explicit correction.
+    - [x] K1.3.1 Validated palette/index restoration into an owned LRMS column, shared capture/restore allocation rollback, immutable palette access and regression tests; CI pending.
+    - [ ] K1.3.2 Versioned bounded archive codec, shared spatial provenance serialization, checksum and corruption tests.
+    - [ ] K1.3.3 Atomic file persistence, transactional repository restoration and world lifecycle.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.

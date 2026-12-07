@@ -3,11 +3,15 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.HashSet;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.memory.IntColumn;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScopeState;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -23,6 +27,11 @@ public final class BlockSample implements AutoCloseable {
 
     public enum CaptureError {
         VOLUME_EXCEEDED, MEMORY_CAPACITY, BLOCK_UNAVAILABLE, PALETTE_CAPACITY, METADATA_CAPACITY
+    }
+
+    public enum RestoreError {
+        VOLUME_EXCEEDED, CELL_COUNT, PALETTE_CAPACITY, METADATA_CAPACITY, DUPLICATE_STATE,
+        INVALID_INDEX, MEMORY_CAPACITY
     }
 
     /** Trusted reader: authorized, already-loaded world only. None means unavailable, not air. */
@@ -53,20 +62,76 @@ public final class BlockSample implements AutoCloseable {
         requireNonNull(source);
         requireNonNull(reader);
         requireNonNull(budget);
-        if (maxBlocks <= 0 || maxPalette <= 0) {
-            throw new IllegalArgumentException("Invalid trusted sample limits");
-        }
+        checkLimits(maxBlocks, maxPalette);
         var bounds = source.definition().bounds();
         if (!bounds.fitsVolume(maxBlocks)) {
             return err(CaptureError.VOLUME_EXCEEDED);
         }
         int count = (int) bounds.volume();
+        return allocate(count, budget, error -> CaptureError.MEMORY_CAPACITY,
+                (scope, cells) -> fill(source, reader, maxPalette, scope, cells));
+    }
+
+    /**
+     * Restore already decoded evidence without accessing a live world.
+     * Caller owns the input arrays/list; no mutable input or column is exposed.
+     * All semantic checks precede reservation. Archive callers must bound encoded bytes
+     * before materializing input and separately authenticate provenance.
+     */
+    public static Result<BlockSample, RestoreError> restore(SpatialZone source, List<SampleBlockState> palette,
+            int[] indices, int maxBlocks, int maxPalette, MemoryBudget budget) {
+        requireNonNull(source);
+        requireNonNull(palette);
+        requireNonNull(indices);
+        requireNonNull(budget);
+        checkLimits(maxBlocks, maxPalette);
+        var bounds = source.definition().bounds();
+        if (!bounds.fitsVolume(maxBlocks)) {
+            return err(RestoreError.VOLUME_EXCEEDED);
+        }
+        if (indices.length != bounds.volume()) {
+            return err(RestoreError.CELL_COUNT);
+        }
+        if (palette.isEmpty() || palette.size() > maxPalette) {
+            return err(RestoreError.PALETTE_CAPACITY);
+        }
+        var unique = new HashSet<SampleBlockState>();
+        for (var state : palette) {
+            if (!requireNonNull(state).fitsMetadata()) {
+                return err(RestoreError.METADATA_CAPACITY);
+            }
+            if (!unique.add(state)) {
+                return err(RestoreError.DUPLICATE_STATE);
+            }
+        }
+        for (int index : indices) {
+            if (index < 0 || index >= palette.size()) {
+                return err(RestoreError.INVALID_INDEX);
+            }
+        }
+        var immutablePalette = List.copyOf(palette);
+        return allocate(indices.length, budget, error -> RestoreError.MEMORY_CAPACITY, (scope, cells) -> {
+            for (int i = 0; i < indices.length; i++) {
+                cells.set(i, indices[i]);
+            }
+            return ok(new BlockSample(source, scope, cells, immutablePalette));
+        });
+    }
+
+    private static void checkLimits(int maxBlocks, int maxPalette) {
+        if (maxBlocks <= 0 || maxPalette <= 0) {
+            throw new IllegalArgumentException("Invalid trusted sample limits");
+        }
+    }
+
+    private static <E> Result<BlockSample, E> allocate(int count, MemoryBudget budget,
+            Function<MemoryError, E> memoryError, BiFunction<MemoryScope, IntColumn, Result<BlockSample, E>> fill) {
         var scope = new MemoryScope(budget, MemoryBackend.HEAP);
         boolean retained = false;
         try {
             var result = scope.allocateIntArray(count)
-                    .mapErr(error -> CaptureError.MEMORY_CAPACITY)
-                    .andThen(cells -> fill(source, reader, maxPalette, scope, cells));
+                    .mapErr(memoryError)
+                    .andThen(cells -> fill.apply(scope, cells));
             retained = result.isOk();
             return result;
         } finally {
@@ -120,6 +185,16 @@ public final class BlockSample implements AutoCloseable {
 
     public SampleBlockState stateAt(int index) {
         return palette.get(cells.get(index));
+    }
+
+    /** Immutable palette, accessible only while this sample is open on its owner. */
+    List<SampleBlockState> palette() {
+        checkOpen();
+        return palette;
+    }
+
+    int paletteIndexAt(int index) {
+        return cells.get(index);
     }
 
     void checkOpen() {
