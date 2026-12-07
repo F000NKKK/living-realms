@@ -103,6 +103,31 @@ public final class RealmZoneTargets {
                         new Target(zone.id(), zone.definition().dimension(), zone.revision()), zone.definition().type())));
     }
 
+    /** Apply a target action only to the exact identity and revision shown in the UI. */
+    public Result<SpatialZone, ZoneMutationError> mutate(UUID player, NamespacedId dimension,
+            PlayerZoneAccess access, Target expected, Predicate<SpatialZone> visible, boolean erase) {
+        checkOwner();
+        requireNonNull(access);
+        requireNonNull(expected);
+        requireNonNull(visible);
+        return current(player, dimension).filter(entry -> entry.target().equals(expected))
+                .okOr(ZoneMutationError.NOT_FOUND)
+                .andThen(entry -> access.inspect(entry.target().id()).filter(visible)
+                        .okOr(ZoneMutationError.NOT_FOUND)
+                        .andThen(zone -> erase
+                                ? access.remove(zone.id(), expected.revision())
+                                : access.refresh(zone.id(), expected.revision())))
+                .inspect(zone -> {
+                    if (erase) {
+                        targets.remove(player);
+                    } else {
+                        targets.put(player, new Entry(
+                                new Target(zone.id(), zone.definition().dimension(), zone.revision()),
+                                zone.definition().type()));
+                    }
+                });
+    }
+
     private Option<Entry> current(UUID player, NamespacedId dimension) {
         checkOwner();
         requireNonNull(dimension);

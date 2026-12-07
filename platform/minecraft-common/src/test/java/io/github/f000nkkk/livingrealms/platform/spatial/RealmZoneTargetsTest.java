@@ -155,6 +155,47 @@ final class RealmZoneTargetsTest {
     }
 
     @Test
+    void targetActionsRequireExactSelectionAndRevision() {
+        var registry = registry();
+        var own = access(registry, OWNER, WORLD);
+        var foreign = access(registry, OTHER, WORLD);
+        var first = create(own, 1, SMALL);
+        var second = create(own, 2, LARGE);
+        var state = new RealmZoneTargets(1);
+        var expected = new RealmZoneTargets.Target(first.id(), WORLD, first.revision());
+        assertTrue(state.mutate(OWNER, WORLD, own, expected, z -> true, true)
+                .isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(state.set(OWNER, second));
+        assertTrue(state.mutate(OWNER, WORLD, own, expected, z -> true, true)
+                .isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(state.set(OWNER, first));
+        assertTrue(state.mutate(OWNER, WORLD, foreign, expected, z -> true, true)
+                .isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(state.mutate(OWNER, WORLD, own, expected, z -> false, false)
+                .isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(own.inspect(first.id()).isSomeAnd(first::equals));
+        var refreshed = state.mutate(OWNER, WORLD, own, expected, z -> true, false)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(first.definition(), refreshed.definition());
+        assertEquals(first.geometryRevision(), refreshed.geometryRevision());
+        assertEquals(refreshed.revision(), refreshed.contentRevision());
+        var updated = new RealmZoneTargets.Target(first.id(), WORLD, refreshed.revision());
+        assertTrue(state.get(OWNER, WORLD).isSomeAnd(updated::equals));
+        assertTrue(state.mutate(OWNER, WORLD, own, expected, z -> true, true)
+                .isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(own.refresh(first.id(), refreshed.revision()).isOk());
+        assertTrue(state.mutate(OWNER, WORLD, own, updated, z -> true, true)
+                .isErrAnd(ZoneMutationError.STALE_REVISION::equals));
+        var current = own.inspect(first.id()).unwrapOrElse(() -> { throw new AssertionError(); });
+        assertTrue(state.set(OWNER, current));
+        var latest = new RealmZoneTargets.Target(current.id(), WORLD, current.revision());
+        assertTrue(state.mutate(OWNER, WORLD, own, latest, z -> true, true).isOkAnd(current::equals));
+        assertTrue(state.get(OWNER, WORLD).isNone());
+        assertTrue(own.inspect(first.id()).isNone());
+        assertTrue(own.inspect(second.id()).isSomeAnd(second::equals));
+    }
+
+    @Test
     void prunesDisconnectedPlayers() {
         var registry = registry();
         var first = create(access(registry, OWNER, WORLD), 1, SMALL);
@@ -189,6 +230,11 @@ final class RealmZoneTargetsTest {
         assertThrows(NullPointerException.class, () -> state.confirm(OWNER, WORLD, own, null, z -> true));
         assertThrows(NullPointerException.class, () -> state.confirm(OWNER, WORLD, own, SMALL, null));
         assertWrongThread(() -> state.confirm(OWNER, WORLD, own, SMALL, z -> true));
+        var expected = new RealmZoneTargets.Target(zone.id(), WORLD, zone.revision());
+        assertThrows(NullPointerException.class, () -> state.mutate(OWNER, WORLD, null, expected, z -> true, false));
+        assertThrows(NullPointerException.class, () -> state.mutate(OWNER, WORLD, own, null, z -> true, false));
+        assertThrows(NullPointerException.class, () -> state.mutate(OWNER, WORLD, own, expected, null, false));
+        assertWrongThread(() -> state.mutate(OWNER, WORLD, own, expected, z -> true, false));
         assertWrongThread(() -> state.draftType(OWNER, WORLD));
         assertWrongThread(() -> state.setDraftType(OWNER, WORLD, TYPE, Set.of(TYPE)));
         assertWrongThread(() -> state.set(OWNER, zone));

@@ -53,5 +53,13 @@
   "gui.livingrealms.realm.begin": "Begin editing",
   "gui.livingrealms.realm.hide_layer": "Hide %s",
   "gui.livingrealms.realm.show_layer": "Show %s",
-  "gui.livingrealms.realm.reset_layers": "Show all layers"
+  "gui.livingrealms.realm.reset_layers": "Show all layers",
+  "gui.livingrealms.realm.refresh": "Update zone contents",
+  "gui.livingrealms.realm.refresh_hint": "Updating marks the zone contents for future capture. It does not change the blocks.",
+  "gui.livingrealms.realm.delete": "Delete zone…",
+  "gui.livingrealms.realm.delete_title": "Delete selected zone?",
+  "gui.livingrealms.realm.delete_warning": "Delete zone %s from %s to %s? Blocks remain in the world. Zone metadata will be removed.",
+  "gui.livingrealms.realm.delete_confirm": "Delete zone",
+  "message.livingrealms.realm.view_wand_required": "Hold the Realm Wand in View mode to perform this action.",
+  "message.livingrealms.realm.content_refreshed": "Zone content update registered at revision %s."
 }

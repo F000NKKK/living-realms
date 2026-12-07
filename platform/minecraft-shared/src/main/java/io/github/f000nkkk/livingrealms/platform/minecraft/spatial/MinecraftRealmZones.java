@@ -8,6 +8,9 @@ import java.util.UUID;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
@@ -16,6 +19,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
@@ -41,6 +45,9 @@ public final class MinecraftRealmZones {
     private static final Logger LOGGER = LoggerFactory.getLogger(MinecraftRealmZones.class);
     private static final String COMMAND = "realm";
     private static final String TYPE_ARGUMENT = "type";
+    private static final String TARGET_ID = "zone";
+    private static final String TARGET_REVISION = "revision";
+    private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final int WORLD_LIMIT = 29_999_984;
     private static final int MAX_ZONES = 10_000;
@@ -159,6 +166,9 @@ public final class MinecraftRealmZones {
                         .then(Commands.literal("begin").executes(context -> beginEdit(context.getSource())))
                         .then(Commands.literal("cancel").executes(context -> cancelEdit(context.getSource())))
                         .then(Commands.literal("confirm").executes(context -> confirmEdit(context.getSource())))
+                        .then(targetAction("refresh", TargetAction.REFRESH))
+                        .then(targetAction("request_delete", TargetAction.REQUEST_DELETE))
+                        .then(targetAction("delete", TargetAction.DELETE))
                         .then(Commands.literal("type")
                                 .executes(context -> draftType(context.getSource()))
                                 .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
@@ -331,6 +341,57 @@ public final class MinecraftRealmZones {
             return 1;
         }, error -> {
             source.sendFailure(Component.translatable("message.livingrealms.realm.invalid_type"));
+            return 0;
+        });
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> targetAction(String name, TargetAction action) {
+        return Commands.literal(name).then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
+                        .executes(context -> applyTargetAction(context, action))));
+    }
+
+    private int applyTargetAction(CommandContext<CommandSourceStack> context, TargetAction action)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        if (!isAvailable() || mode(player) != RealmWandMode.VIEW || !RealmWandMenu.holdingWand(player)) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.view_wand_required"));
+            return 0;
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(StringArgumentType.getString(context, TARGET_ID));
+        } catch (IllegalArgumentException invalid) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.invalid_id"));
+            return 0;
+        }
+        var world = dimension(player.level());
+        var revision = new Revision(LongArgumentType.getLong(context, TARGET_REVISION));
+        var expected = new RealmZoneTargets.Target(id, world, revision);
+        if (action == TargetAction.REQUEST_DELETE) {
+            return currentEditTarget(player).filter(zone -> zone.id().equals(id)
+                    && zone.revision().equals(revision)).match(zone -> {
+                RealmWandMenu.openDelete(player, zone);
+                return 1;
+            }, () -> {
+                source.sendFailure(Component.translatable("message.livingrealms.realm.target_invalid"));
+                return 0;
+            });
+        }
+        return targets.mutate(player.getUUID(), world, access(player), expected,
+                zone -> isLayerVisible(player, zone), action == TargetAction.DELETE).match(zone -> {
+            editDraft.clear(player.getUUID());
+            if (action == TargetAction.DELETE) {
+                source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.erased",
+                        zone.id().toString()), false);
+            } else {
+                source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.content_refreshed",
+                        zone.revision().value()), false);
+            }
+            return 1;
+        }, error -> {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.mutation_rejected", error.name()));
             return 0;
         });
     }

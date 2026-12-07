@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import net.minecraft.core.Holder;
@@ -30,6 +31,9 @@ final class RealmWandMenu {
     private static final String TYPE = "type ";
     private static final String DRAFT_TYPE = "target type ";
     private static final String LAYER_TOGGLE = "layers toggle ";
+    private static final String TARGET_REFRESH = "target refresh ";
+    private static final String TARGET_REQUEST_DELETE = "target request_delete ";
+    private static final String TARGET_DELETE = "target delete ";
     private static final int COLUMNS = 2;
     private static final int BUTTON_WIDTH = 150;
     private static final int BODY_WIDTH = 300;
@@ -67,6 +71,27 @@ final class RealmWandMenu {
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions), Optional.of(close), COLUMNS)));
     }
 
+    static boolean holdingWand(ServerPlayer player) {
+        return player.getMainHandItem().getItem() instanceof RealmWandItem
+                || player.getOffhandItem().getItem() instanceof RealmWandItem;
+    }
+
+    static void openDelete(ServerPlayer player, SpatialZone zone) {
+        var definition = zone.definition();
+        var warning = message(Component.translatable(KEY + "delete_warning", definition.type().toString(),
+                definition.bounds().min().toString(), definition.bounds().max().toString()));
+        var common = new CommonDialogData(Component.translatable(KEY + "delete_title"), Optional.empty(), true,
+                false, DialogAction.CLOSE, List.of(warning), List.of());
+        var cancel = new ActionButton(new CommonButtonData(Component.translatable("gui.cancel"), BUTTON_WIDTH),
+                Optional.empty());
+        var confirm = button(Component.translatable(KEY + "delete_confirm"), TARGET_DELETE + targetArguments(zone));
+        player.openDialog(Holder.direct(new MultiActionDialog(common, List.of(confirm), Optional.of(cancel), 1)));
+    }
+
+    private static String targetArguments(SpatialZone zone) {
+        return zone.id() + " " + zone.revision().value();
+    }
+
     private static void creation(ServerPlayer player, MinecraftRealmZones zones,
             List<DialogBody> body, List<ActionButton> actions) {
         var type = zones.selectedType(player);
@@ -83,6 +108,11 @@ final class RealmWandMenu {
             List<DialogBody> body, List<ActionButton> actions) {
         body.add(message(Component.translatable(KEY + "view_hint")));
         addTarget(player, zones, body, actions);
+        zones.currentEditTarget(player).inspect(zone -> {
+            body.add(message(Component.translatable(KEY + "refresh_hint")));
+            actions.add(button(Component.translatable(KEY + "refresh"), TARGET_REFRESH + targetArguments(zone)));
+            actions.add(button(Component.translatable(KEY + "delete"), TARGET_REQUEST_DELETE + targetArguments(zone)));
+        });
     }
 
     private static void editing(ServerPlayer player, MinecraftRealmZones zones,

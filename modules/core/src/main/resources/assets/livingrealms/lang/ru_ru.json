@@ -53,5 +53,13 @@
   "gui.livingrealms.realm.begin": "Начать редактирование",
   "gui.livingrealms.realm.hide_layer": "Скрыть %s",
   "gui.livingrealms.realm.show_layer": "Показать %s",
-  "gui.livingrealms.realm.reset_layers": "Показать все слои"
+  "gui.livingrealms.realm.reset_layers": "Показать все слои",
+  "gui.livingrealms.realm.refresh": "Обновить содержимое зоны",
+  "gui.livingrealms.realm.refresh_hint": "Обновление регистрирует запрос на будущий захват содержимого. Блоки не изменяются.",
+  "gui.livingrealms.realm.delete": "Удалить зону…",
+  "gui.livingrealms.realm.delete_title": "Удалить выбранную зону?",
+  "gui.livingrealms.realm.delete_warning": "Удалить зону %s от %s до %s? Блоки останутся в мире. Метаданные зоны будут удалены.",
+  "gui.livingrealms.realm.delete_confirm": "Удалить зону",
+  "message.livingrealms.realm.view_wand_required": "Возьмите посох владений и переключитесь в режим просмотра.",
+  "message.livingrealms.realm.content_refreshed": "Обновление содержимого зоны зарегистрировано: ревизия %s."
 }
