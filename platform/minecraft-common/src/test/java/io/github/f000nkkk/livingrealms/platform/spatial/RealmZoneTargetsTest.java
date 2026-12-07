@@ -63,6 +63,36 @@ final class RealmZoneTargetsTest {
     }
 
     @Test
+    void streamingPickIsOrderIndependentAndNeverVisitsUnauthorizedOrNonIntersectingZones() {
+        try (var registry = registry()) {
+            var own = access(registry, OWNER, WORLD);
+            var low = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
+            var high = new UUID(Long.MAX_VALUE, Long.MIN_VALUE);
+            var first = own.create(low, TYPE, SMALL).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var last = own.create(high, TYPE, SMALL).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var large = create(own, 5, LARGE);
+            create(access(registry, OTHER, WORLD), 6, SMALL);
+            create(access(registry, OWNER, ELSEWHERE), 7, SMALL);
+            create(own, 8, new Cuboid(new BlockPoint(0, 1, 0), new BlockPoint(0, 1, 0)));
+            var seen = new java.util.HashSet<SpatialZone>();
+            assertTrue(RealmZoneTargets.pick(own, POINT, candidate -> {
+                assertTrue(seen.add(candidate));
+                return true;
+            }).isSomeAnd(first::equals));
+            assertEquals(Set.of(first, last, large), seen);
+            assertTrue(own.remove(low, first.revision()).isOk());
+            var reinserted = own.create(low, TYPE, SMALL).unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertTrue(RealmZoneTargets.pick(own, POINT, candidate -> true).isSomeAnd(reinserted::equals));
+            assertThrows(NullPointerException.class, () -> RealmZoneTargets.pick(own, POINT, null));
+            assertThrows(IllegalStateException.class, () -> RealmZoneTargets.pick(own, POINT, candidate -> {
+                registry.snapshot();
+                return true;
+            }));
+            assertTrue(RealmZoneTargets.pick(own, POINT, candidate -> true).isSomeAnd(reinserted::equals));
+        }
+    }
+
+    @Test
     void boundsStateAndCapturesOriginalRevision() {
         var registry = registry();
         var own = access(registry, OWNER, WORLD);

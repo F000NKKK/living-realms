@@ -5,6 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -17,6 +18,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
@@ -42,12 +44,32 @@ public final class RealmZoneTargets {
         this.capacity = capacity;
     }
 
-    /** Query an authenticated scope; prefer the smallest visible zone, then UUID. */
+    /**
+     * Query an authenticated scope; prefer the smallest visible zone, then UUID.
+     * The visibility callback must not reenter the registry during traversal.
+     */
     public static Option<SpatialZone> pick(PlayerZoneAccess access, BlockPoint point,
             Predicate<SpatialZone> visible) {
-        var candidate = access.intersecting(new Cuboid(point, point)).stream()
-                .filter(visible).min(ORDER);
-        return candidate.isPresent() ? some(candidate.get()) : none();
+        var best = new BestTarget(requireNonNull(visible));
+        access.visitIntersecting(new Cuboid(point, point), best);
+        return fromNullable(best.zone);
+    }
+
+    /** Request-local reference accumulator; no candidate list or per-match wrapper. */
+    private static final class BestTarget implements Consumer<SpatialZone> {
+        private final Predicate<SpatialZone> visible;
+        private SpatialZone zone;
+
+        private BestTarget(Predicate<SpatialZone> visible) {
+            this.visible = visible;
+        }
+
+        @Override
+        public void accept(SpatialZone candidate) {
+            if (visible.test(candidate) && (zone == null || ORDER.compare(candidate, zone) < 0)) {
+                zone = candidate;
+            }
+        }
     }
 
     public boolean set(UUID player, SpatialZone zone) {

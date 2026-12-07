@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
+import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
 /** Bounded, immutable, permission-filtered render projection; never contains owner IDs. */
@@ -47,6 +48,7 @@ public record ZoneOverlay(List<Outline> outlines) {
     /** A current, authorized target gets priority within the same committed-zone budget. */
     public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
             Predicate<SpatialZone> visible, Option<RealmZoneTargets.Target> target) {
+        requireNonNull(target);
         var result = new ArrayList<Outline>(MAX_ZONES + 1);
         if (selection instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
             result.add(new Outline(bounds, SELECTION_COLOR));
@@ -55,9 +57,10 @@ public record ZoneOverlay(List<Outline> outlines) {
         var nearest = new Nearest();
         access.visitIntersecting(interest, zone -> {
             if (visible.test(zone)) {
-                boolean selected = target.isSomeAnd(value -> value.id().equals(zone.id())
+                boolean selected = target instanceof Some<RealmZoneTargets.Target>(var value)
+                        && value.id().equals(zone.id())
                         && value.dimension().equals(zone.definition().dimension())
-                        && value.revision().equals(zone.revision()));
+                        && value.revision().equals(zone.revision());
                 long distance = selected ? TARGET_PRIORITY : OverlayDistance.toBounds(origin, zone.definition().bounds());
                 nearest.insert(zone, distance);
             }

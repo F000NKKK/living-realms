@@ -138,7 +138,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.4.1 Deduplicated unordered spatial visitor with exact filtering and owner reentry guard, shared LRMS traversal, authorization before overlay callback, fixed top-four ranking arrays with explicit UUID tie ordering. Regression tests added; CI pending.
 - [x] R5.4.2.1 CI #246 passed all jobs; record existing spatial/overlay JMH smoke baseline and add paired ordered/visitor checksum benchmarks, 1,024-candidate overlay fixture and explicit registry teardown. New CI pending.
 - [x] R5.4.2.2.1 Ordered exact queries reuse the LRMS-deduplicated visitor, collect only matching zones, sort natural UUIDs and publish an immutable list; remove the redundant broad-phase UUID list API. Signed ordering, fallback, snapshot and churn regression tests. New CI pending.
-- [ ] R5.4.2.2.2 Verify paired benchmark results (including R5.4.2.1, no push run visible yet), run longer controlled latency/allocation measurements; measure retained heap footprint and audit remaining projection allocations.
+- [x] R5.4.2.2.2 CI #248 passed all jobs; record paired smoke results, stream target picking through authorized traversal with one reference accumulator, remove per-candidate capturing target predicate from overlay and add targeted capture JMH. New CI pending.
+- [ ] R5.4.2.2.3 Run longer controlled latency/allocation measurements, measure retained heap footprint; audit remaining projection allocations and validate trusted target visibility callback contract in game.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

@@ -148,6 +148,8 @@ final class ZoneOverlayTest {
         var far = access.create(new UUID(0, 7), ROAD, FAR)
                 .unwrapOrElse(error -> { throw new AssertionError(error); });
         var target = new RealmZoneTargets.Target(selected.id(), WORLD, selected.revision());
+        assertThrows(NullPointerException.class, () -> ZoneOverlay.capture(access, Prelude.some(SELECTED),
+                INTEREST, zone -> true, null));
         var ordinary = ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST);
         var highlighted = ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST, zone -> true,
                 Prelude.some(target));

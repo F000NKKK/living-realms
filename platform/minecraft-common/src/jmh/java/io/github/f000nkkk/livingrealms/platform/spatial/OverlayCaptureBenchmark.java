@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Mode;
@@ -45,6 +46,7 @@ public class OverlayCaptureBenchmark {
 
     private PlayerZoneAccess access;
     private SpatialZoneRegistry registry;
+    private Option<RealmZoneTargets.Target> target;
 
     @Setup
     public void setup() {
@@ -60,6 +62,14 @@ public class OverlayCaptureBenchmark {
             access.create(new UUID(1, i), HIDDEN, bounds).unwrapOrElse(error -> { throw new AssertionError(error); });
             other.create(new UUID(2, i), ROAD, bounds).unwrapOrElse(error -> { throw new AssertionError(error); });
         }
+        var selected = access.inspect(new UUID(0, ownedCandidates - 1))
+                .unwrapOrElse(() -> { throw new AssertionError("Missing benchmark target"); });
+        target = some(new RealmZoneTargets.Target(selected.id(), WORLD, selected.revision()));
+        var highlighted = captureWithTarget();
+        if (highlighted.outlines().get(1).rgb() != ZoneOverlay.TARGET_COLOR
+                || !highlighted.outlines().get(1).bounds().equals(selected.definition().bounds())) {
+            throw new IllegalStateException("Invalid targeted overlay fixture");
+        }
         var result = capture();
         if (result.outlines().size() != ZoneOverlay.MAX_ZONES + 1
                 || result.outlines().getFirst().rgb() != ZoneOverlay.SELECTION_COLOR
@@ -71,6 +81,11 @@ public class OverlayCaptureBenchmark {
     @TearDown
     public void tearDown() {
         registry.close();
+    }
+
+    @Benchmark
+    public ZoneOverlay captureWithTarget() {
+        return ZoneOverlay.capture(access, some(SELECTION), INTEREST, VISIBLE, target);
     }
 
     @Benchmark
