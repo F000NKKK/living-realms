@@ -318,3 +318,8 @@ A shared physical-client renderer consumes HUD snapshots and separates settings 
 ## S4.7.6.14.5.4.1 — remappable mode/type input
 
 Shared WandKeyBindings connects native Controls mappings to the HUD action path. Fabric uses ClientHotbarScrollEvents.ALLOW, NeoForge uses accumulated vertical scrolling, and Forge uses a cancellable mouse-scroll listener. Both mode and type selectors use the server snapshot and existing one-use ticket. Default left Ctrl/Alt modifiers and K/J/U/Y alternatives are localized. Existing advanced menu and gameplay item interactions remain unchanged. CI and runtime verification pending, with remaining controls recorded in TODO.
+
+
+## S4.7.6.14.5.4.3.1 — contextual HUD actions
+
+Primary resolves CREATE only for a complete selection, INSPECT for a view target, BEGIN_EDIT or CONFIRM_EDIT for an edit target depending on the active draft. Cancel resolves clear selection/target or cancel draft. REFRESH_TARGET and RESET_LAYERS are explicit optional binds. Snapshot membership, scope policy and server-side domain checks remain distinct; HUD never admits REQUEST_DELETE or DELETE. Tests exercise mode/target/draft/selection affordances and the complete action vocabulary. CI and gameplay tests remain outstanding.

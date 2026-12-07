@@ -105,5 +105,9 @@
   "key.livingrealms.wand.next_mode": "Next wand mode",
   "key.livingrealms.wand.previous_mode": "Previous wand mode",
   "key.livingrealms.wand.next_type": "Next zone type",
-  "key.livingrealms.wand.previous_type": "Previous zone type"
+  "key.livingrealms.wand.previous_type": "Previous zone type",
+  "key.livingrealms.wand.primary": "Wand context action",
+  "key.livingrealms.wand.cancel": "Cancel or clear wand selection",
+  "key.livingrealms.wand.refresh_target": "Refresh selected zone content",
+  "key.livingrealms.wand.reset_layers": "Reset layer visibility"
 }

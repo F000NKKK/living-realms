@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiSnapshotRecovery;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
@@ -79,7 +80,7 @@ public final class WandClientUi {
 
     public boolean submitHud(WandUiAction action) {
         requireNonNull(action);
-        if (!(action instanceof WandUiAction.Mode || action instanceof WandUiAction.Type)) {
+        if (!WandHudControls.allows(action)) {
             return false;
         }
         return hudState().isSomeAnd(snapshot -> submit(snapshot.ticket(), action));

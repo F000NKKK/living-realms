@@ -19,7 +19,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] CI #209 passed. CI #210 passed core, NeoForge and Forge; Fabric compile failed on the obsolete FabricItemGroup API. Replaced with FabricCreativeModeTab from creativetab.v1.
 - [x] CI #211 (96e3421, run 47827624430) and #212 (e698249, run 47828255300) passed all checks, including Fabric creative-tab fix and HUD protocol.
 - [x] CI #213 (9dfc795, run 47841917437) passed all checks.
-- [ ] Verify the remappable key/scroll increment; correct failures without lowering thresholds.
+- [x] CI #214 (0729838, run 47857222852) passed all checks.
+- [ ] Verify contextual HUD input increment; correct failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
@@ -70,7 +71,8 @@ For each development increment, update this file in the same commit, split the a
   - [ ] S4.7.6.14.5.3.2 Verify HUD layer ordering, F1, screen changes, hidden HUD state and runtime appearance across loaders, languages and GUI scales. Avoid collisions with vanilla effects, boss bars, debug, scoreboard, chat and other mods; current fixed clearances are provisional. Add adaptive positioning/configuration, notification fade and readable text at narrow widths; use a session/tick-bound notification tracker and tests. Current visual treatment is alpha compositing with pixel-rounded corners, not true backdrop blur or antialiasing.
   - [x] S4.7.6.14.5.4.1 Register Living Realms key category and six functional bindings on Fabric/NeoForge/Forge; default left Ctrl/Alt + wheel and K/J/U/Y alternatives. Shared dispatcher drains queued clicks, ignores screens/spectators and submits only authoritative mode/type intents. Hook native cancellable hotbar/scroll events; no mixin. Implementation only.
   - [ ] S4.7.6.14.5.4.2 Verify CI and physical Controls menu, conflict/rebinding persistence, modifier key state (especially Ctrl/sprint and Alt/OS), queued/repeated keys, simultaneous inputs, fractional wheel differences, focus loss, pending/absent HUD and other mods. Show actual assigned bindings in HUD; current defaults are provisional. Add automated shared input tests, and ensure invalid/unavailable gestures never unexpectedly change held slot.
-  - [ ] S4.7.6.14.5.4.3 Add and wire remappable contextual action, cancel/reset, layer controls and details; register only functional bindings.
+  - [x] S4.7.6.14.5.4.3.1 Shared HUD gesture resolution and explicit client/server allowlist; primary (G: create, inspect, begin/confirm edit), cancel (H: clear selection/target or cancel edit), refresh target and reset layers (unassigned by default). Unit tests cover available/unavailable affordances and exclude destructive/lifecycle actions. Implementation only.
+  - [ ] S4.7.6.14.5.4.3.2 Add selected-layer controls and individual toggles, visible layer selection indicator, details/advanced-screen binding, real binding hints and explicit destructive confirmation. Verify all contextual actions including edit, selection, stale target and authorization on all loaders. No hidden action retry.
   - [ ] S4.7.6.14.5.5 Remove automatic full-screen wand menu from primary workflow; all ordinary operations possible in-world. Explicit optional details/advanced controls and destructive confirmation remain isolated, accessible via remappable controls.
   - [x] S4.7.6.14.5.6 Creative tab definition with wand icon/item and registration on all three loaders; localized title. Implementation only.
   - [ ] Verify creative tab visibility, search, icon, dedicated-server startup and registry compatibility on all loaders; extend tab when new items arrive.

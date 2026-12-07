@@ -105,5 +105,9 @@
   "key.livingrealms.wand.next_mode": "Следующий режим посоха",
   "key.livingrealms.wand.previous_mode": "Предыдущий режим посоха",
   "key.livingrealms.wand.next_type": "Следующий тип зоны",
-  "key.livingrealms.wand.previous_type": "Предыдущий тип зоны"
+  "key.livingrealms.wand.previous_type": "Предыдущий тип зоны",
+  "key.livingrealms.wand.primary": "Контекстное действие посоха",
+  "key.livingrealms.wand.cancel": "Отменить или сбросить выделение",
+  "key.livingrealms.wand.refresh_target": "Обновить содержимое выбранной зоны",
+  "key.livingrealms.wand.reset_layers": "Сбросить видимость слоёв"
 }

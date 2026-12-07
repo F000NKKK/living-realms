@@ -24,6 +24,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandDeleteConfirmation;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
@@ -515,7 +516,7 @@ public final class MinecraftRealmZones {
         if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
-        if (scope.hud() && !(action instanceof WandUiAction.Mode || action instanceof WandUiAction.Type)) {
+        if (scope.hud() && !WandHudControls.allows(action)) {
             return uiReject(source, "ui_action_unavailable");
         }
         if (!WandUiActionPolicy.allows(mode(player), action)) {

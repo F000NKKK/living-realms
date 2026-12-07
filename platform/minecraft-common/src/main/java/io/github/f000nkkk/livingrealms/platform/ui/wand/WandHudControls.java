@@ -16,7 +16,57 @@ public final class WandHudControls {
     private static final List<RealmWandMode> MODES = List.of(
             RealmWandMode.CREATE, RealmWandMode.VIEW, RealmWandMode.EDIT);
 
+    public enum Gesture { PRIMARY, CANCEL, REFRESH_TARGET, RESET_LAYERS }
+
     private WandHudControls() {}
+
+    /** Keep this scope restriction shared by client and server; domain authorization remains separate. */
+    public static boolean allows(WandUiAction action) {
+        return switch (requireNonNull(action)) {
+            case WandUiAction.Mode ignored -> true;
+            case WandUiAction.Type ignored -> true;
+            case WandUiAction.Layer ignored -> false;
+            case WandUiAction.Simple simple -> switch (simple) {
+                case CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS -> true;
+                case OPEN, CLOSE, HELLO, RECOVER, HUD_OPEN -> false;
+            };
+            case WandUiAction.Target target -> switch (target.operation()) {
+                case INSPECT, BEGIN_EDIT, CONFIRM_EDIT, CANCEL_EDIT, REFRESH -> true;
+                case REQUEST_DELETE, DELETE -> false;
+            };
+        };
+    }
+
+    /** Resolve only actions present in the authoritative snapshot. */
+    public static Option<WandUiAction> resolve(WandUiState state, Gesture gesture) {
+        requireNonNull(state);
+        requireNonNull(gesture);
+        if (state.deleteConfirmation()) {
+            return none();
+        }
+        Option<WandUiAction> candidate = switch (gesture) {
+            case PRIMARY -> switch (state.mode()) {
+                case CREATE -> some(WandUiAction.Simple.CREATE);
+                case VIEW -> targetAction(state, WandUiAction.Operation.INSPECT);
+                case EDIT -> targetAction(state, state.draft().isSome()
+                        ? WandUiAction.Operation.CONFIRM_EDIT : WandUiAction.Operation.BEGIN_EDIT);
+            };
+            case CANCEL -> switch (state.mode()) {
+                case CREATE -> some(WandUiAction.Simple.CLEAR_SELECTION);
+                case VIEW -> some(WandUiAction.Simple.CLEAR_TARGET);
+                case EDIT -> state.draft().isSome()
+                        ? targetAction(state, WandUiAction.Operation.CANCEL_EDIT)
+                        : some(WandUiAction.Simple.CLEAR_TARGET);
+            };
+            case REFRESH_TARGET -> targetAction(state, WandUiAction.Operation.REFRESH);
+            case RESET_LAYERS -> some(WandUiAction.Simple.RESET_LAYERS);
+        };
+        return candidate.filter(state.availableActions()::contains);
+    }
+
+    private static Option<WandUiAction> targetAction(WandUiState state, WandUiAction.Operation operation) {
+        return state.target().map(target -> target.action(operation));
+    }
 
     public static Option<NamespacedId> currentType(WandUiState state) {
         return switch (requireNonNull(state).mode()) {

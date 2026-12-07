@@ -15,6 +15,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 final class WandHudControlsTest {
     private static final NamespacedId WORLD = new NamespacedId("test", "world");
@@ -29,6 +30,60 @@ final class WandHudControlsTest {
     private static WandUiState state(RealmWandMode mode, Option<WandUiState.Draft> draft, boolean confirmation) {
         return new WandUiState(new UUID(0, 1), WORLD, mode, ROAD, TYPES, List.of(),
                 none(), false, some(TARGET), draft, confirmation);
+    }
+
+    @Test
+    void contextGesturesRequireTheSnapshotAffordance() {
+        var primary = WandHudControls.Gesture.PRIMARY;
+        var cancel = WandHudControls.Gesture.CANCEL;
+        var refresh = WandHudControls.Gesture.REFRESH_TARGET;
+        var reset = WandHudControls.Gesture.RESET_LAYERS;
+        var empty = new WandUiState(new UUID(0, 1), WORLD, RealmWandMode.CREATE, ROAD, TYPES,
+                List.of(), none(), false, none(), none());
+        assertEquals(none(), WandHudControls.resolve(empty, primary));
+        assertEquals(none(), WandHudControls.resolve(empty, cancel));
+        assertEquals(none(), WandHudControls.resolve(empty, refresh));
+        assertEquals(some(WandUiAction.Simple.RESET_LAYERS), WandHudControls.resolve(empty, reset));
+        var partial = new WandUiState(empty.ticket(), WORLD, RealmWandMode.CREATE, ROAD, TYPES,
+                List.of(), some(BOUNDS), false, none(), none());
+        assertEquals(none(), WandHudControls.resolve(partial, primary));
+        assertEquals(some(WandUiAction.Simple.CLEAR_SELECTION), WandHudControls.resolve(partial, cancel));
+        var complete = new WandUiState(empty.ticket(), WORLD, RealmWandMode.CREATE, ROAD, TYPES,
+                List.of(), some(BOUNDS), true, none(), none());
+        assertEquals(some(WandUiAction.Simple.CREATE), WandHudControls.resolve(complete, primary));
+        var view = state(RealmWandMode.VIEW, none(), false);
+        assertEquals(some(TARGET.action(WandUiAction.Operation.INSPECT)), WandHudControls.resolve(view, primary));
+        assertEquals(some(TARGET.action(WandUiAction.Operation.REFRESH)), WandHudControls.resolve(view, refresh));
+        assertEquals(some(WandUiAction.Simple.CLEAR_TARGET), WandHudControls.resolve(view, cancel));
+        var edit = state(RealmWandMode.EDIT, none(), false);
+        assertEquals(some(TARGET.action(WandUiAction.Operation.BEGIN_EDIT)), WandHudControls.resolve(edit, primary));
+        assertEquals(some(WandUiAction.Simple.CLEAR_TARGET), WandHudControls.resolve(edit, cancel));
+        assertEquals(none(), WandHudControls.resolve(edit, refresh));
+        var draft = state(RealmWandMode.EDIT, some(new WandUiState.Draft(HOUSE, BOUNDS)), false);
+        assertEquals(some(TARGET.action(WandUiAction.Operation.CONFIRM_EDIT)), WandHudControls.resolve(draft, primary));
+        assertEquals(some(TARGET.action(WandUiAction.Operation.CANCEL_EDIT)), WandHudControls.resolve(draft, cancel));
+        for (var gesture : WandHudControls.Gesture.values()) {
+            assertEquals(none(), WandHudControls.resolve(state(RealmWandMode.VIEW, none(), true), gesture));
+        }
+        assertThrows(NullPointerException.class, () -> WandHudControls.resolve(null, primary));
+        assertThrows(NullPointerException.class, () -> WandHudControls.resolve(empty, null));
+    }
+
+    @Test
+    void hudPolicyExplicitlyExcludesDeletionAndLifecycle() {
+        assertTrue(WandHudControls.allows(new WandUiAction.Mode(RealmWandMode.VIEW)));
+        assertTrue(WandHudControls.allows(new WandUiAction.Type(ROAD, false)));
+        assertFalse(WandHudControls.allows(new WandUiAction.Layer(ROAD, true)));
+        for (var action : WandUiAction.Simple.values()) {
+            boolean expected = List.of(WandUiAction.Simple.CREATE, WandUiAction.Simple.CLEAR_SELECTION,
+                    WandUiAction.Simple.CLEAR_TARGET, WandUiAction.Simple.RESET_LAYERS).contains(action);
+            assertEquals(expected, WandHudControls.allows(action));
+        }
+        for (var operation : WandUiAction.Operation.values()) {
+            assertEquals(operation != WandUiAction.Operation.DELETE && operation != WandUiAction.Operation.REQUEST_DELETE,
+                    WandHudControls.allows(TARGET.action(operation)));
+        }
+        assertThrows(NullPointerException.class, () -> WandHudControls.allows(null));
     }
 
     @Test

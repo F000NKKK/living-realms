@@ -24,6 +24,10 @@ public final class WandKeyBindings {
     private final KeyMapping previousMode;
     private final KeyMapping nextType;
     private final KeyMapping previousType;
+    private final KeyMapping primary;
+    private final KeyMapping cancel;
+    private final KeyMapping refreshTarget;
+    private final KeyMapping resetLayers;
 
     public WandKeyBindings(WandClientUi ui, KeyMapping.Category category) {
         this.ui = requireNonNull(ui);
@@ -34,6 +38,10 @@ public final class WandKeyBindings {
         previousMode = key("previous_mode", InputConstants.KEY_J, category);
         nextType = key("next_type", InputConstants.KEY_U, category);
         previousType = key("previous_type", InputConstants.KEY_Y, category);
+        primary = key("primary", InputConstants.KEY_G, category);
+        cancel = key("cancel", InputConstants.KEY_H, category);
+        refreshTarget = key("refresh_target", InputConstants.KEY_UNKNOWN.getValue(), category);
+        resetLayers = key("reset_layers", InputConstants.KEY_UNKNOWN.getValue(), category);
     }
 
     private static KeyMapping key(String name, int defaultKey, KeyMapping.Category category) {
@@ -42,7 +50,8 @@ public final class WandKeyBindings {
 
     public void register(Consumer<KeyMapping> registrar) {
         requireNonNull(registrar);
-        List.of(modeModifier, typeModifier, nextMode, previousMode, nextType, previousType)
+        List.of(modeModifier, typeModifier, nextMode, previousMode, nextType, previousType,
+                primary, cancel, refreshTarget, resetLayers)
                 .forEach(registrar);
     }
 
@@ -54,11 +63,23 @@ public final class WandKeyBindings {
         boolean modePrevious = drain(previousMode);
         boolean typeNext = drain(nextType);
         boolean typePrevious = drain(previousType);
+        boolean primaryClicked = drain(primary);
+        boolean cancelClicked = drain(cancel);
+        boolean refreshClicked = drain(refreshTarget);
+        boolean resetClicked = drain(resetLayers);
         if (!eligible(client) || ui.awaitingState()) {
             return;
         }
         // Opposite clicks cancel. If both families are requested in one tick, mode takes priority.
-        if (modeNext != modePrevious) {
+        if (cancelClicked) {
+            gesture(WandHudControls.Gesture.CANCEL);
+        } else if (primaryClicked) {
+            gesture(WandHudControls.Gesture.PRIMARY);
+        } else if (refreshClicked) {
+            gesture(WandHudControls.Gesture.REFRESH_TARGET);
+        } else if (resetClicked) {
+            gesture(WandHudControls.Gesture.RESET_LAYERS);
+        } else if (modeNext != modePrevious) {
             cycle(true, modeNext);
         } else if (typeNext != typePrevious) {
             cycle(false, typeNext);
@@ -88,6 +109,10 @@ public final class WandKeyBindings {
             // Keep the wand selected while its applicable modifier gesture is held.
             return true;
         });
+    }
+
+    private void gesture(WandHudControls.Gesture gesture) {
+        ui.hudState().inspect(state -> WandHudControls.resolve(state, gesture).inspect(ui::submitHud));
     }
 
     private void cycle(boolean mode, boolean forward) {
