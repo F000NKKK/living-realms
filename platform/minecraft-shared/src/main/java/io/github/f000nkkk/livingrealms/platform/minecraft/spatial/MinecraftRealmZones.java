@@ -154,6 +154,20 @@ public final class MinecraftRealmZones {
         return modes.set(player.getUUID(), mode);
     }
 
+    void cycleMode(ServerPlayer player) {
+        if (!isAvailable()) {
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.unavailable"));
+            return;
+        }
+        var next = mode(player).next();
+        if (!setMode(player, next)) {
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.mode_capacity"));
+            return;
+        }
+        player.sendSystemMessage(Component.translatable("message.livingrealms.realm.mode_current",
+                RealmModeCommands.label(next)));
+    }
+
     PlayerZoneAccess access(ServerPlayer player) {
         return session.access(player.getUUID(), dimension(player.level()));
     }

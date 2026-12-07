@@ -31,6 +31,21 @@ final class RealmWandModesTest {
     }
 
     @Test
+    void cyclesInStableOrderAndPreservesOtherPlayers() {
+        var modes = new RealmWandModes(1);
+        assertTrue(modes.set(FIRST, modes.get(FIRST).next()));
+        assertEquals(RealmWandMode.VIEW, modes.get(FIRST));
+        assertEquals(RealmWandMode.CREATE, modes.get(SECOND));
+        assertFalse(modes.set(SECOND, modes.get(SECOND).next()));
+        assertTrue(modes.set(FIRST, modes.get(FIRST).next()));
+        assertEquals(RealmWandMode.EDIT, modes.get(FIRST));
+        assertTrue(modes.set(FIRST, modes.get(FIRST).next()));
+        assertEquals(RealmWandMode.CREATE, modes.get(FIRST));
+        assertTrue(modes.set(SECOND, modes.get(SECOND).next()));
+        assertEquals(RealmWandMode.VIEW, modes.get(SECOND));
+    }
+
+    @Test
     void capacityAndDefaultRelease() {
         var modes = new RealmWandModes(1);
         assertTrue(modes.set(FIRST, RealmWandMode.VIEW));

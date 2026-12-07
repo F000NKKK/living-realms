@@ -6,7 +6,10 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.context.UseOnContext;
 
@@ -24,6 +27,18 @@ public final class RealmWandItem extends Item {
     public RealmWandItem(MinecraftRealmZones zones) {
         super(new Item.Properties().setId(KEY).stacksTo(1));
         this.zones = requireNonNull(zones);
+    }
+
+    /** Sneak-use in air cycles the mode; block use keeps its existing corner semantics. */
+    @Override
+    public InteractionResult use(Level level, Player player, InteractionHand hand) {
+        if (!player.isShiftKeyDown()) {
+            return InteractionResult.PASS;
+        }
+        if (player instanceof ServerPlayer serverPlayer) {
+            zones.cycleMode(serverPlayer);
+        }
+        return InteractionResult.SUCCESS;
     }
 
     /** Right click sets the first corner; sneak-right click sets the second. */
