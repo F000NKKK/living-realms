@@ -67,6 +67,13 @@ final class WandUiActionCodecTest {
                     .putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).putLong(Long.MAX_VALUE).array(), bytes);
             assertEquals(action, WandUiActionCodec.decode(bytes));
         }
+        var capture = new WandUiAction.Target(WandUiAction.Operation.CAPTURE_SAMPLE, ZONE, REVISION);
+        var captureBytes = WandUiActionCodec.encode(capture);
+        assertArrayEquals(ByteBuffer.allocate(26).put((byte) 1).put((byte) 24)
+                .putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).putLong(Long.MAX_VALUE).array(), captureBytes);
+        assertEquals(capture, WandUiActionCodec.decode(captureBytes));
+        assertTrue(WandUiActionCodec.decodeResult(Arrays.copyOf(captureBytes, 25))
+                .isErrAnd(e -> e == UiError.PACKET_LENGTH));
     }
 
     @Test
@@ -80,7 +87,7 @@ final class WandUiActionCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[1]));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[258]));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{2, 0}));
-        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 24}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 25}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 0, 0}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 8}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 9, -1}));
@@ -96,7 +103,7 @@ final class WandUiActionCodecTest {
         assertTrue(WandUiActionCodec.decodeResult(null).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{2, 0}).isErrAnd(e -> e == UiError.PACKET_VERSION));
-        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 24}).isErrAnd(e -> e == UiError.PACKET_TAG));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 25}).isErrAnd(e -> e == UiError.PACKET_TAG));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 0, 0}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 8}).isErrAnd(e -> e == UiError.PACKET_ID));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 10, -1}).isErrAnd(e -> e == UiError.PACKET_ID));

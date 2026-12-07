@@ -49,6 +49,7 @@ public final class WandUiActionCodec {
     private static final int RECOVER = 21;
     private static final int HUD_OPEN = 22;
     private static final int ADVANCED_OPEN = 23;
+    private static final int CAPTURE_SAMPLE = 24;
 
     private WandUiActionCodec() {}
 
@@ -116,6 +117,7 @@ public final class WandUiActionCodec {
                     case REFRESH -> REFRESH;
                     case REQUEST_DELETE -> REQUEST_DELETE;
                     case DELETE -> DELETE;
+                    case CAPTURE_SAMPLE -> CAPTURE_SAMPLE;
                 });
                 buffer.putLong(target.id().getMostSignificantBits());
                 buffer.putLong(target.id().getLeastSignificantBits());
@@ -177,6 +179,7 @@ public final class WandUiActionCodec {
             case REFRESH -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.REFRESH);
             case REQUEST_DELETE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.REQUEST_DELETE);
             case DELETE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.DELETE);
+            case CAPTURE_SAMPLE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.CAPTURE_SAMPLE);
             default -> err(UiError.PACKET_TAG);
         };
     }

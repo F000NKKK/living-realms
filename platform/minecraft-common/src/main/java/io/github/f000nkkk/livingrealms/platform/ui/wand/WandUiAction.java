@@ -42,7 +42,7 @@ public sealed interface WandUiAction extends UiAction permits WandUiAction.Simpl
     }
 
     enum Operation {
-        INSPECT, BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT, REFRESH, REQUEST_DELETE, DELETE
+        INSPECT, BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT, REFRESH, REQUEST_DELETE, DELETE, CAPTURE_SAMPLE
     }
 
     record Target(Operation operation, UUID id, Revision expectedRevision) implements WandUiAction {

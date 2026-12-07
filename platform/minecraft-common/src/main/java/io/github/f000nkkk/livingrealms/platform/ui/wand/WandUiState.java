@@ -126,6 +126,7 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
             actions.add(zone.action(WandUiAction.Operation.INSPECT));
             actions.add(zone.action(WandUiAction.Operation.REFRESH));
             if (draft.isNone()) {
+                actions.add(zone.action(WandUiAction.Operation.CAPTURE_SAMPLE));
                 actions.add(zone.action(WandUiAction.Operation.REQUEST_DELETE));
             }
             actions.add(WandUiAction.Simple.CLEAR_TARGET);

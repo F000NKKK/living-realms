@@ -65,15 +65,18 @@ final class WandUiStateTest {
         var view = state(RealmWandMode.VIEW, none(), false, some(TARGET), none());
         assertTrue(view.availableActions().contains(TARGET.action(WandUiAction.Operation.INSPECT)));
         assertTrue(view.availableActions().contains(TARGET.action(WandUiAction.Operation.REFRESH)));
+        assertTrue(view.availableActions().contains(TARGET.action(WandUiAction.Operation.CAPTURE_SAMPLE)));
         assertTrue(view.availableActions().contains(WandUiAction.Simple.CLEAR_TARGET));
         assertFalse(view.availableActions().contains(TARGET.action(WandUiAction.Operation.DELETE)));
         assertTrue(view.availableActions().contains(TARGET.action(WandUiAction.Operation.REQUEST_DELETE)));
         var viewWithDraft = state(RealmWandMode.VIEW, none(), false, some(TARGET),
                 some(new WandUiState.Draft(HOUSE, BOUNDS)));
         assertFalse(viewWithDraft.availableActions().contains(TARGET.action(WandUiAction.Operation.REQUEST_DELETE)));
+        assertFalse(viewWithDraft.availableActions().contains(TARGET.action(WandUiAction.Operation.CAPTURE_SAMPLE)));
         assertFalse(viewWithDraft.availableActions().contains(TARGET.action(WandUiAction.Operation.DELETE)));
         var edit = state(RealmWandMode.EDIT, none(), false, some(TARGET), none());
         assertTrue(edit.availableActions().contains(TARGET.action(WandUiAction.Operation.BEGIN_EDIT)));
+        assertFalse(edit.availableActions().contains(TARGET.action(WandUiAction.Operation.CAPTURE_SAMPLE)));
         assertFalse(edit.availableActions().contains(TARGET.action(WandUiAction.Operation.CONFIRM_EDIT)));
         var draft = state(RealmWandMode.EDIT, none(), false, some(TARGET),
                 some(new WandUiState.Draft(HOUSE, BOUNDS)));

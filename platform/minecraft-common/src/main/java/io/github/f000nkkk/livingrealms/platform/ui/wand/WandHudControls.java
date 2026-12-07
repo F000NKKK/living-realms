@@ -32,7 +32,7 @@ public final class WandHudControls {
             };
             case WandUiAction.Target target -> switch (target.operation()) {
                 case INSPECT, BEGIN_EDIT, CONFIRM_EDIT, CANCEL_EDIT, REFRESH -> true;
-                case REQUEST_DELETE, DELETE -> false;
+                case REQUEST_DELETE, DELETE, CAPTURE_SAMPLE -> false;
             };
         };
     }

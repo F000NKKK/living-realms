@@ -129,5 +129,14 @@
   "gui.livingrealms.realm.hud_key_left_alt": "Л Alt",
   "gui.livingrealms.realm.hud_key_right_alt": "П Alt",
   "gui.livingrealms.realm.hud_key_left_shift": "Л Shift",
-  "gui.livingrealms.realm.hud_key_right_shift": "П Shift"
+  "gui.livingrealms.realm.hud_key_right_shift": "П Shift",
+  "gui.livingrealms.realm.capture_sample": "Захватить образец",
+  "message.livingrealms.realm.sample_captured": "Захвачено блоков: %s. Ревизия: %s.",
+  "message.livingrealms.realm.sample_repository_full": "Хранилище образцов заполнено.",
+  "message.livingrealms.realm.sample_refresh_required": "Образец этой ревизии уже существует. Обновите зону перед повторным захватом.",
+  "message.livingrealms.realm.sample_volume": "Объём образца превышает лимит захвата.",
+  "message.livingrealms.realm.sample_tick_capacity": "Квота захвата на этот тик исчерпана. Повторите попытку.",
+  "message.livingrealms.realm.sample_memory": "Бюджет памяти образцов исчерпан.",
+  "message.livingrealms.realm.sample_unavailable": "Некоторые блоки недоступны или не поддерживаются; образец не сохранён.",
+  "message.livingrealms.realm.sample_metadata": "Превышен лимит палитры или метаданных состояний блоков."
 }

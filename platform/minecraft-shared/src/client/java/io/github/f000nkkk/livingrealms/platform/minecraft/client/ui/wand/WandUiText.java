@@ -110,6 +110,7 @@ final class WandUiText {
                 case CANCEL_EDIT -> "cancel";
                 case CONFIRM_EDIT -> "confirm";
                 case REFRESH -> "refresh";
+                case CAPTURE_SAMPLE -> "capture_sample";
                 case REQUEST_DELETE -> "delete";
                 case DELETE -> "delete_confirm";
             });

@@ -80,7 +80,8 @@ final class WandHudControlsTest {
             assertEquals(expected, WandHudControls.allows(action));
         }
         for (var operation : WandUiAction.Operation.values()) {
-            assertEquals(operation != WandUiAction.Operation.DELETE && operation != WandUiAction.Operation.REQUEST_DELETE,
+            assertEquals(operation != WandUiAction.Operation.DELETE && operation != WandUiAction.Operation.REQUEST_DELETE
+                    && operation != WandUiAction.Operation.CAPTURE_SAMPLE,
                     WandHudControls.allows(TARGET.action(operation)));
         }
         assertThrows(NullPointerException.class, () -> WandHudControls.allows(null));

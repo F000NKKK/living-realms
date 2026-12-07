@@ -129,5 +129,14 @@
   "gui.livingrealms.realm.hud_key_left_alt": "L Alt",
   "gui.livingrealms.realm.hud_key_right_alt": "R Alt",
   "gui.livingrealms.realm.hud_key_left_shift": "L Shift",
-  "gui.livingrealms.realm.hud_key_right_shift": "R Shift"
+  "gui.livingrealms.realm.hud_key_right_shift": "R Shift",
+  "gui.livingrealms.realm.capture_sample": "Capture sample",
+  "message.livingrealms.realm.sample_captured": "Captured %s blocks at revision %s.",
+  "message.livingrealms.realm.sample_repository_full": "Sample storage is full.",
+  "message.livingrealms.realm.sample_refresh_required": "This revision already has a sample. Refresh the zone before recapturing.",
+  "message.livingrealms.realm.sample_volume": "The sample exceeds the capture volume limit.",
+  "message.livingrealms.realm.sample_tick_capacity": "Capture quota exhausted for this tick. Try again.",
+  "message.livingrealms.realm.sample_memory": "The sample memory budget is exhausted.",
+  "message.livingrealms.realm.sample_unavailable": "Some blocks are unavailable or unsupported; no sample was stored.",
+  "message.livingrealms.realm.sample_metadata": "The sample exceeds the supported block-state metadata or palette limits."
 }

@@ -25,7 +25,7 @@ public final class WandUiActionPolicy {
             case WandUiAction.Target target -> switch (target.operation()) {
                 case INSPECT -> mode != RealmWandMode.CREATE;
                 case BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT -> mode == RealmWandMode.EDIT;
-                case REFRESH, REQUEST_DELETE, DELETE -> mode == RealmWandMode.VIEW;
+                case REFRESH, REQUEST_DELETE, DELETE, CAPTURE_SAMPLE -> mode == RealmWandMode.VIEW;
             };
         };
     }

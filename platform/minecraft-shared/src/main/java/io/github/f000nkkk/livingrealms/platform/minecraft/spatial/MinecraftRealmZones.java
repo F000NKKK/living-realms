@@ -372,7 +372,7 @@ public final class MinecraftRealmZones {
     /**
      * Trusted server action boundary. The caller must consume a current UI ticket before entry.
      * The world service owns successful samples; only immutable provenance is returned.
-     * Not yet exposed as a network or command action.
+     * Called only after a live UI action ticket has been consumed.
      */
     Result<SpatialZone, SampleCaptureService.Failure> captureSample(ServerPlayer player,
             RealmZoneTargets.Target expected) {
@@ -694,6 +694,18 @@ public final class MinecraftRealmZones {
                                 error.name()));
                         return 0;
                     });
+            case CAPTURE_SAMPLE -> {
+                if (editDraft.bounds(player.getUUID(), world).isSome()) {
+                    yield uiReject(source, "ui_action_unavailable");
+                }
+                yield captureSample(player, new RealmZoneTargets.Target(action.id(), world, action.expectedRevision()))
+                        .match(zone -> {
+                            source.sendSuccess(() -> Component.translatable(
+                                    "message.livingrealms.realm.sample_captured", zone.definition().bounds().volume(),
+                                    zone.revision().value()), false);
+                            return 1;
+                        }, failure -> uiReject(source, sampleFailureKey(failure)));
+            }
             case REQUEST_DELETE -> {
                 if (editDraft.bounds(player.getUUID(), world).isSome()) {
                     yield uiReject(source, "ui_action_unavailable");
@@ -719,6 +731,28 @@ public final class MinecraftRealmZones {
                             return 0;
                         });
             }
+        };
+    }
+
+    private static String sampleFailureKey(SampleCaptureService.Failure failure) {
+        return switch (failure) {
+            case SampleCaptureService.StoreFailure(var cause) -> switch (cause) {
+                case CAPACITY -> "sample_repository_full";
+                case STALE_REVISION -> "sample_refresh_required";
+            };
+            case SampleCaptureService.CaptureFailure(var cause) -> switch (cause) {
+                case SampleCaptureGate.AdmissionError error -> switch (error) {
+                    case NOT_FOUND, STALE_REVISION, SOURCE_CHANGED -> "target_invalid";
+                    case VOLUME_EXCEEDED -> "sample_volume";
+                    case TICK_CAPACITY -> "sample_tick_capacity";
+                };
+                case SampleCaptureGate.CaptureFailure(var error) -> switch (error) {
+                    case VOLUME_EXCEEDED -> "sample_volume";
+                    case MEMORY_CAPACITY -> "sample_memory";
+                    case BLOCK_UNAVAILABLE -> "sample_unavailable";
+                    case PALETTE_CAPACITY, METADATA_CAPACITY -> "sample_metadata";
+                };
+            };
         };
     }
 
