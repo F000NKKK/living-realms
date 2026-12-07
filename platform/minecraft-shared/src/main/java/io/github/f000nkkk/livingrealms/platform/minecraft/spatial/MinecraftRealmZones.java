@@ -157,7 +157,20 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("target").executes(context -> describeTarget(context.getSource()))
                         .then(Commands.literal("clear").executes(context -> clearTarget(context.getSource())))
                         .then(Commands.literal("begin").executes(context -> beginEdit(context.getSource())))
-                        .then(Commands.literal("cancel").executes(context -> cancelEdit(context.getSource()))))
+                        .then(Commands.literal("cancel").executes(context -> cancelEdit(context.getSource())))
+                        .then(Commands.literal("type")
+                                .executes(context -> draftType(context.getSource()))
+                                .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
+                                        .suggests((context, builder) -> {
+                                            for (var type : zoneTypes()) {
+                                                if (type.toString().startsWith(builder.getRemaining())) {
+                                                    builder.suggest(type.toString());
+                                                }
+                                            }
+                                            return builder.buildFuture();
+                                        })
+                                        .executes(context -> changeDraftType(context.getSource(),
+                                                StringArgumentType.getString(context, TYPE_ARGUMENT))))))
                 .then(Commands.literal("create")
                         .executes(context -> createSelected(context.getSource()))
                         .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
@@ -251,7 +264,7 @@ public final class MinecraftRealmZones {
         };
     }
 
-    private Option<SpatialZone> currentEditTarget(ServerPlayer player) {
+    Option<SpatialZone> currentEditTarget(ServerPlayer player) {
         return targets.get(player.getUUID(), dimension(player.level())).andThen(target ->
                 access(player).inspect(target.id()).filter(zone -> zone.revision().equals(target.revision())
                         && isLayerVisible(player, zone)));
@@ -271,10 +284,48 @@ public final class MinecraftRealmZones {
                 source.sendFailure(Component.translatable("message.livingrealms.realm.edit_capacity"));
                 return 0;
             }
+            targets.setDraftType(player.getUUID(), dimension(player.level()), zone.definition().type(), zoneTypes());
             source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.edit_started"), false);
             return 1;
         }, () -> {
             source.sendFailure(Component.translatable("message.livingrealms.realm.target_invalid"));
+            return 0;
+        });
+    }
+
+    private boolean hasEditDraft(ServerPlayer player) {
+        return mode(player) == RealmWandMode.EDIT
+                && currentEditTarget(player).isSome()
+                && editDraft.bounds(player.getUUID(), dimension(player.level())).isSome();
+    }
+
+    private int draftType(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable() || !hasEditDraft(player)) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.edit_begin_required"));
+            return 0;
+        }
+        return targets.draftType(player.getUUID(), dimension(player.level())).match(type -> {
+            source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.draft_type", type.toString()), false);
+            return 1;
+        }, () -> 0);
+    }
+
+    private int changeDraftType(CommandSourceStack source, String value) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable() || !hasEditDraft(player)) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.edit_begin_required"));
+            return 0;
+        }
+        return NamespacedId.parse(value).match(type -> {
+            if (!targets.setDraftType(player.getUUID(), dimension(player.level()), type, zoneTypes())) {
+                source.sendFailure(Component.translatable("message.livingrealms.realm.invalid_type"));
+                return 0;
+            }
+            source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.draft_type", type.toString()), false);
+            return 1;
+        }, error -> {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.invalid_type"));
             return 0;
         });
     }

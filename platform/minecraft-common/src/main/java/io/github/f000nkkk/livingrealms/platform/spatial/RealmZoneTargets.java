@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -22,13 +23,15 @@ public final class RealmZoneTargets {
 
     public record Target(UUID id, NamespacedId dimension, Revision revision) {}
 
+    private record Entry(Target target, NamespacedId draftType) {}
+
     private static final Comparator<SpatialZone> ORDER = Comparator
             .comparingLong((SpatialZone zone) -> zone.definition().bounds().volume())
             .thenComparing(SpatialZone::id);
 
     private final Thread owner = Thread.currentThread();
     private final int capacity;
-    private final Map<UUID, Target> targets = new HashMap<>();
+    private final Map<UUID, Entry> targets = new HashMap<>();
 
     public RealmZoneTargets(int capacity) {
         if (capacity <= 0) {
@@ -55,18 +58,42 @@ public final class RealmZoneTargets {
         if (!targets.containsKey(player) && targets.size() >= capacity) {
             return false;
         }
-        targets.put(player, new Target(zone.id(), zone.definition().dimension(), zone.revision()));
+        targets.put(player, new Entry(new Target(zone.id(), zone.definition().dimension(), zone.revision()),
+                zone.definition().type()));
         return true;
     }
 
     public Option<Target> get(UUID player, NamespacedId dimension) {
+        return current(player, dimension).map(Entry::target);
+    }
+
+    public Option<NamespacedId> draftType(UUID player, NamespacedId dimension) {
+        return current(player, dimension).map(Entry::draftType);
+    }
+
+    /** Change only transient type state, without advancing the captured revision. */
+    public boolean setDraftType(UUID player, NamespacedId dimension, NamespacedId type,
+            Set<NamespacedId> catalog) {
+        checkOwner();
+        requireNonNull(type);
+        requireNonNull(catalog);
+        if (!catalog.contains(type)) {
+            return false;
+        }
+        return current(player, dimension).match(entry -> {
+            targets.put(player, new Entry(entry.target(), type));
+            return true;
+        }, () -> false);
+    }
+
+    private Option<Entry> current(UUID player, NamespacedId dimension) {
         checkOwner();
         requireNonNull(dimension);
         var target = targets.get(requireNonNull(player));
         if (target == null) {
             return none();
         }
-        if (!target.dimension().equals(dimension)) {
+        if (!target.target().dimension().equals(dimension)) {
             targets.remove(player);
             return none();
         }

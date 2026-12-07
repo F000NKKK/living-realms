@@ -33,5 +33,6 @@
   "message.livingrealms.realm.edit_started": "Geometry draft started. Click to move the first corner; sneak-click to move the second.",
   "message.livingrealms.realm.target_invalid": "Select a current owned visible zone again.",
   "message.livingrealms.realm.edit_cancelled": "Geometry draft discarded. Saved zone unchanged.",
-  "message.livingrealms.realm.edit_begin_required": "Select a current zone and run /realm target begin before moving corners."
+  "message.livingrealms.realm.edit_begin_required": "Select a current zone and run /realm target begin before moving corners.",
+  "message.livingrealms.realm.draft_type": "Draft zone type: %s"
 }

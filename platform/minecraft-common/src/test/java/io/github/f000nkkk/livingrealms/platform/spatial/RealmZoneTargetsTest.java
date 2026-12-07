@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -85,6 +86,36 @@ final class RealmZoneTargetsTest {
     }
 
     @Test
+    void draftTypeIsBoundToTargetAndDoesNotAdvanceRevision() {
+        var registry = registry();
+        var own = access(registry, OWNER, WORLD);
+        var zone = create(own, 1, SMALL);
+        var foreign = create(access(registry, OTHER, WORLD), 2, SMALL);
+        var state = new RealmZoneTargets(2);
+        var alternative = new NamespacedId("test", "alternative");
+        var catalog = Set.of(TYPE, alternative);
+        assertTrue(state.draftType(OWNER, WORLD).isNone());
+        assertFalse(state.setDraftType(OWNER, WORLD, alternative, catalog));
+        assertTrue(state.set(OWNER, zone));
+        assertTrue(state.set(OTHER, foreign));
+        assertTrue(state.draftType(OWNER, WORLD).isSomeAnd(TYPE::equals));
+        assertFalse(state.setDraftType(OWNER, WORLD, new NamespacedId("test", "unknown"), catalog));
+        assertTrue(state.draftType(OWNER, WORLD).isSomeAnd(TYPE::equals));
+        assertTrue(state.setDraftType(OWNER, WORLD, alternative, catalog));
+        assertTrue(state.draftType(OWNER, WORLD).isSomeAnd(alternative::equals));
+        assertTrue(state.draftType(OTHER, WORLD).isSomeAnd(TYPE::equals));
+        assertTrue(state.get(OWNER, WORLD).isSomeAnd(target -> target.revision().equals(zone.revision())));
+        assertTrue(own.inspect(zone.id()).isSomeAnd(zone::equals));
+        assertTrue(state.set(OWNER, zone));
+        assertTrue(state.draftType(OWNER, WORLD).isSomeAnd(TYPE::equals));
+        assertFalse(state.setDraftType(OWNER, ELSEWHERE, alternative, catalog));
+        assertTrue(state.draftType(OWNER, WORLD).isNone());
+        assertTrue(state.set(OWNER, zone));
+        state.clear(OWNER);
+        assertTrue(state.draftType(OWNER, WORLD).isNone());
+    }
+
+    @Test
     void prunesDisconnectedPlayers() {
         var registry = registry();
         var first = create(access(registry, OWNER, WORLD), 1, SMALL);
@@ -112,6 +143,10 @@ final class RealmZoneTargetsTest {
         assertThrows(NullPointerException.class, () -> state.get(OWNER, null));
         assertThrows(NullPointerException.class, () -> state.clear(null));
         assertThrows(NullPointerException.class, () -> state.retain(null));
+        assertThrows(NullPointerException.class, () -> state.setDraftType(OWNER, WORLD, null, Set.of(TYPE)));
+        assertThrows(NullPointerException.class, () -> state.setDraftType(OWNER, WORLD, TYPE, null));
+        assertWrongThread(() -> state.draftType(OWNER, WORLD));
+        assertWrongThread(() -> state.setDraftType(OWNER, WORLD, TYPE, Set.of(TYPE)));
         assertWrongThread(() -> state.set(OWNER, zone));
         assertWrongThread(() -> state.get(OWNER, WORLD));
         assertWrongThread(() -> state.clear(OWNER));

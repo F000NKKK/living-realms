@@ -33,5 +33,6 @@
   "message.livingrealms.realm.edit_started": "Черновик геометрии создан. ПКМ перемещает первый угол, Shift + ПКМ — второй.",
   "message.livingrealms.realm.target_invalid": "Заново выберите актуальную собственную видимую зону.",
   "message.livingrealms.realm.edit_cancelled": "Черновик отменён. Сохранённая зона не изменена.",
-  "message.livingrealms.realm.edit_begin_required": "Выберите актуальную зону и выполните /realm target begin перед перемещением углов."
+  "message.livingrealms.realm.edit_begin_required": "Выберите актуальную зону и выполните /realm target begin перед перемещением углов.",
+  "message.livingrealms.realm.draft_type": "Тип зоны в черновике: %s"
 }

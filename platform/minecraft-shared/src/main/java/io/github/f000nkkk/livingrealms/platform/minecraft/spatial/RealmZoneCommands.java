@@ -33,7 +33,8 @@ final class RealmZoneCommands {
     static LiteralArgumentBuilder<CommandSourceStack> attach(
             LiteralArgumentBuilder<CommandSourceStack> root, MinecraftRealmZones zones) {
         return root.then(Commands.literal("view").executes(context -> view(context, zones)))
-                .then(Commands.literal("inspect").then(Commands.argument(ZONE, StringArgumentType.word())
+                .then(Commands.literal("inspect").executes(context -> inspectTarget(context.getSource(), zones))
+                        .then(Commands.argument(ZONE, StringArgumentType.word())
                         .executes(context -> inspect(context, zones))))
                 .then(Commands.literal("edit").then(Commands.argument(ZONE, StringArgumentType.word())
                         .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
@@ -61,6 +62,18 @@ final class RealmZoneCommands {
         source.sendSuccess(() -> Component.translatable(MESSAGE + "view_count", found.size(), VIEW_LIMIT), false);
         found.stream().limit(VIEW_LIMIT).forEach(zone -> describe(source, zone));
         return 1;
+    }
+
+    private static int inspectTarget(CommandSourceStack source, MinecraftRealmZones zones)
+            throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!zones.isAvailable()) {
+            return reject(source, "unavailable");
+        }
+        return zones.currentEditTarget(player).match(zone -> {
+            describe(source, zone);
+            return 1;
+        }, () -> reject(source, "target_invalid"));
     }
 
     private static int inspect(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
