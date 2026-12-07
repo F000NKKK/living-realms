@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render;
 
 import java.util.function.Function;
 
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
@@ -10,7 +11,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
+import net.minecraft.util.FormattedCharSequence;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /** Shared client-only GUI extraction; the feature supplies localized labels and input state. */
@@ -78,6 +82,12 @@ public final class MinecraftUiRenderer {
         }
     }
 
+    /** Extract one left-aligned line with the same measured truncation as button labels. */
+    public void textLine(GuiGraphicsExtractor graphics, Component text, int x, int y, int width, int color) {
+        fittedText(requireNonNull(text), width).inspect(visual ->
+                graphics.text(font, visual, x, y, color, false));
+    }
+
     private void centeredLabel(GuiGraphicsExtractor graphics, Component label, int x, int y,
             int width, int height, int color) {
         long inset = (long) theme.metrics().borderWidth() + theme.metrics().textPadding();
@@ -85,19 +95,26 @@ public final class MinecraftUiRenderer {
         if (available <= 0 || height < font.lineHeight) {
             return;
         }
-        int maxWidth = (int) available;
+        fittedText(label, (int) available).inspect(visual -> {
+            int textX = x + (width - font.width(visual)) / 2;
+            int textY = y + (height - font.lineHeight) / 2;
+            graphics.text(font, visual, textX, textY, color, false);
+        });
+    }
+
+    private Option<FormattedCharSequence> fittedText(Component label, int maxWidth) {
+        if (maxWidth <= 0) {
+            return none();
+        }
         FormattedText fitted = label;
         if (font.width(label) > maxWidth) {
             int markerWidth = font.width(ELLIPSIS);
             if (markerWidth > maxWidth) {
-                return;
+                return none();
             }
             fitted = FormattedText.composite(font.substrByWidth(label, maxWidth - markerWidth),
                     FormattedText.of(ELLIPSIS));
         }
-        var visual = Language.getInstance().getVisualOrder(fitted);
-        int textX = x + (width - font.width(visual)) / 2;
-        int textY = y + (height - font.lineHeight) / 2;
-        graphics.text(font, visual, textX, textY, color, false);
+        return some(Language.getInstance().getVisualOrder(fitted));
     }
 }

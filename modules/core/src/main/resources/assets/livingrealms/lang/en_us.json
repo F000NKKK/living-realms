@@ -71,5 +71,17 @@
   "layer.livingrealms.functional": "Functional",
   "message.livingrealms.realm.ui_wand_required": "Hold the Realm Wand to use its controls.",
   "message.livingrealms.realm.ui_action_unavailable": "This action is unavailable in the current mode.",
-  "message.livingrealms.realm.ui_stale": "This menu is out of date. Reopen the wand menu."
+  "message.livingrealms.realm.ui_stale": "This menu is out of date. Reopen the wand menu.",
+  "gui.livingrealms.realm.screen_timeout": "No response. Reopen the wand menu to recover; the action may have succeeded.",
+  "gui.livingrealms.realm.screen_pending": "Waiting for server…",
+  "gui.livingrealms.realm.screen_ready": "Ready",
+  "gui.livingrealms.realm.screen_unavailable": "Wand state unavailable",
+  "gui.livingrealms.realm.screen_reload": "Reload state",
+  "gui.livingrealms.realm.screen_selection_complete": "Selection: %s — %s",
+  "gui.livingrealms.realm.screen_selection_partial": "First corner: %s — %s",
+  "gui.livingrealms.realm.screen_selection_empty": "Selection: none",
+  "gui.livingrealms.realm.screen_target_empty": "Target: none",
+  "gui.livingrealms.realm.screen_draft": "Draft: %s | %s — %s",
+  "gui.livingrealms.realm.screen_layers": "Visible layers: %s / %s",
+  "gui.livingrealms.realm.screen_point": "(%s, %s, %s)"
 }

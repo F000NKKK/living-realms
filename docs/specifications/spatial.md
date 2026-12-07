@@ -239,3 +239,7 @@ UiScreenSession caches one action grid by authoritative ticket and viewport dime
 ## S4.7.6.13.1 — shared Minecraft renderer
 
 The shared client-only renderer paints themed frames and action cells through GuiGraphicsExtractor. It resolves button style from the common input controller, clips rows to the viewport, and uses the Minecraft font and visual-order conversion for measured, ellipsized labels. The feature supplies Components; renderer knows no wand actions. No actual screen is attached yet. Compilation and in-game validation are pending; the canonical TODO tracks remaining integration, screen events and acceptance.
+
+## S4.7.6.13.2.1 — custom wand screen presentation
+
+WandScreen uses the shared MinecraftUiRenderer for a centered themed panel, a bounded summary, cached ticket-bound action grid and status. WandUiText maps typed actions and snapshot fields to existing and new English/Russian translations. Summary Components are rebuilt only when the ticket changes. The screen implements init, extractRenderState, removed and non-pausing behavior. The compact layout reserves a row for actions by hiding lower summary rows when height is limited; accessible overflow, explicit server error feedback, mouse/keyboard events and scroll indicators remain in TODO. No network opening or native dialog replacement yet. CI and runtime verification pending.

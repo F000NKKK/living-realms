@@ -1,0 +1,95 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import net.minecraft.network.chat.Component;
+
+/** Wand-specific localized presentation; the shared renderer never interprets actions. */
+final class WandUiText {
+
+    private static final String KEY = "gui.livingrealms.realm.";
+    private static final String MODE_KEY = "mode.livingrealms.realm.";
+    private static final String TYPE_KEY = "zone_type.";
+    private static final String LAYER_KEY = "layer.";
+
+    private WandUiText() {}
+
+    static Component title() {
+        return message("title");
+    }
+
+    static Component status(WandClientUi ui) {
+        if (ui.timedOut()) {
+            return message("screen_timeout");
+        }
+        if (ui.awaitingState()) {
+            return message("screen_pending");
+        }
+        return ui.state().isSome() ? message("screen_ready") : message("screen_unavailable");
+    }
+
+    static Component action(WandUiAction action) {
+        return switch (action) {
+            case WandUiAction.Mode change -> mode(change.mode());
+            case WandUiAction.Type type -> label(TYPE_KEY, type.id());
+            case WandUiAction.Layer layer -> message(layer.visible() ? "show_layer" : "hide_layer",
+                    label(LAYER_KEY, layer.id()));
+            case WandUiAction.Simple simple -> message(switch (simple) {
+                case OPEN -> "screen_reload";
+                case CREATE -> "create";
+                case CLEAR_SELECTION -> "clear_selection";
+                case CLEAR_TARGET -> "clear_target";
+                case RESET_LAYERS -> "reset_layers";
+            });
+            case WandUiAction.Target target -> message(switch (target.operation()) {
+                case INSPECT -> "inspect";
+                case BEGIN_EDIT -> "begin";
+                case CANCEL_EDIT -> "cancel";
+                case CONFIRM_EDIT -> "confirm";
+                case REFRESH -> "refresh";
+                case REQUEST_DELETE -> "delete";
+                case DELETE -> "delete_confirm";
+            });
+        };
+    }
+
+    static List<Component> summary(WandUiState state) {
+        var lines = new ArrayList<Component>();
+        lines.add(message("current_mode", mode(state.mode())));
+        lines.add(message("current_type", label(TYPE_KEY, state.selectedType())));
+        lines.add(state.selectionPreview().match(bounds -> message(
+                state.selectionComplete() ? "screen_selection_complete" : "screen_selection_partial",
+                point(bounds.min()), point(bounds.max())), () -> message("screen_selection_empty")));
+        lines.add(state.target().match(target -> message("target", label(TYPE_KEY, target.type()),
+                target.revision().value(), point(target.bounds().min()), point(target.bounds().max())),
+                () -> message("screen_target_empty")));
+        state.draft().inspect(draft -> lines.add(message("screen_draft", label(TYPE_KEY, draft.type()),
+                point(draft.bounds().min()), point(draft.bounds().max()))));
+        long visible = state.layers().stream().filter(WandUiState.Layer::visible).count();
+        lines.add(message("screen_layers", visible, state.layers().size()));
+        return List.copyOf(lines);
+    }
+
+    private static Component point(BlockPoint point) {
+        return message("screen_point", point.x(), point.y(), point.z());
+    }
+
+    private static Component mode(RealmWandMode mode) {
+        return Component.translatable(MODE_KEY + mode.name().toLowerCase(Locale.ROOT));
+    }
+
+    private static Component label(String category, NamespacedId id) {
+        return Component.translatableWithFallback(category + id.namespace() + "." + id.path(), id.path());
+    }
+
+    private static Component message(String key, Object... args) {
+        return Component.translatable(KEY + key, args);
+    }
+}

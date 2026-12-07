@@ -38,3 +38,5 @@ The ticket gate exposes cooldown-eligible, unspent published scope/context pairs
 ### Minecraft rendering
 
 `platform.minecraft.client.ui.render.MinecraftUiRenderer` extracts shared themed panels and action grids through Minecraft 26.3 GuiGraphicsExtractor. It accepts a typed action-to-Component label mapping supplied by the feature, clips the viewport with a balanced scissor, skips offscreen rows and measures formatted text before adding an ellipsis. It has no loader or wand dependency. Actual screen attachment, tooltip behavior and input events remain in the [TODO backlog](../../TODO.md).
+
+WandScreen is the first concrete client-only Screen consumer; WandUiText owns feature labels and snapshot summaries. The common renderer exposes measured left-aligned text in addition to action cells. Screen event and protocol integration remain incomplete; see TODO.

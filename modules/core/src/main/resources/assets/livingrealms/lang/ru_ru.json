@@ -71,5 +71,17 @@
   "layer.livingrealms.functional": "Функц. зоны",
   "message.livingrealms.realm.ui_wand_required": "Возьмите посох владений, чтобы пользоваться интерфейсом.",
   "message.livingrealms.realm.ui_action_unavailable": "Действие недоступно в текущем режиме.",
-  "message.livingrealms.realm.ui_stale": "Меню устарело. Откройте меню посоха заново."
+  "message.livingrealms.realm.ui_stale": "Меню устарело. Откройте меню посоха заново.",
+  "gui.livingrealms.realm.screen_timeout": "Нет ответа. Откройте меню снова; действие могло выполниться.",
+  "gui.livingrealms.realm.screen_pending": "Ожидание сервера…",
+  "gui.livingrealms.realm.screen_ready": "Готово",
+  "gui.livingrealms.realm.screen_unavailable": "Состояние посоха недоступно",
+  "gui.livingrealms.realm.screen_reload": "Обновить состояние",
+  "gui.livingrealms.realm.screen_selection_complete": "Выделение: %s — %s",
+  "gui.livingrealms.realm.screen_selection_partial": "Первый угол: %s — %s",
+  "gui.livingrealms.realm.screen_selection_empty": "Выделение: нет",
+  "gui.livingrealms.realm.screen_target_empty": "Цель: нет",
+  "gui.livingrealms.realm.screen_draft": "Черновик: %s | %s — %s",
+  "gui.livingrealms.realm.screen_layers": "Видимые слои: %s / %s",
+  "gui.livingrealms.realm.screen_point": "(%s, %s, %s)"
 }
