@@ -27,7 +27,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiAction;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequestGate;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiIngress;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequest;
+import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiState;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
@@ -331,7 +331,7 @@ public final class MinecraftRealmZones {
     }
 
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
-    public int handleUiRequest(ServerPlayer player, RealmUiRequest request)
+    public int handleUiRequest(ServerPlayer player, UiRequest<RealmUiAction> request)
             throws CommandSyntaxException {
         if (!isAvailable() || !uiIngress.admit(player.getUUID())) {
             return 0;

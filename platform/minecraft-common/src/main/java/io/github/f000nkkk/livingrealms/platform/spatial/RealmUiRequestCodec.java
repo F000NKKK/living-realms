@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
+import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
+
 import java.nio.ByteBuffer;
 import java.util.UUID;
 
@@ -14,7 +16,7 @@ public final class RealmUiRequestCodec {
 
     private RealmUiRequestCodec() {}
 
-    public static byte[] encode(RealmUiRequest request) {
+    public static byte[] encode(UiRequest<RealmUiAction> request) {
         requireNonNull(request);
         byte[] action = RealmUiActionCodec.encode(request.action());
         return ByteBuffer.allocate(TICKET_BYTES + action.length)
@@ -23,7 +25,7 @@ public final class RealmUiRequestCodec {
                 .put(action).array();
     }
 
-    public static RealmUiRequest decode(byte[] bytes) {
+    public static UiRequest<RealmUiAction> decode(byte[] bytes) {
         requireNonNull(bytes);
         if (bytes.length < TICKET_BYTES + MIN_ACTION_BYTES || bytes.length > MAX_BYTES) {
             throw new IllegalArgumentException("Invalid UI request length");
@@ -32,6 +34,6 @@ public final class RealmUiRequestCodec {
         var ticket = new UUID(buffer.getLong(), buffer.getLong());
         byte[] action = new byte[buffer.remaining()];
         buffer.get(action);
-        return new RealmUiRequest(ticket, RealmUiActionCodec.decode(action));
+        return new UiRequest<>(ticket, RealmUiActionCodec.decode(action));
     }
 }

@@ -1,23 +1,22 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui;
 
-import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
-/** One connection's UI snapshot and request state; access only on the client thread. */
-public final class ClientRealmUi {
+/** One feature session's snapshot and request state; access only on the client thread. */
+public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C>> {
 
-    private Option<RealmUiState> state = none();
+    private Option<S> state = none();
     private boolean awaitingState;
 
     /** Ordered play-channel delivery; duplicate tickets cannot re-enable submitted actions. */
-    public void accept(RealmUiState next, NamespacedId dimension, boolean holdingWand) {
+    public void accept(S next, C context, boolean eligible) {
         requireNonNull(next);
-        requireNonNull(dimension);
-        if (!holdingWand || !next.dimension().equals(dimension)) {
+        requireNonNull(context);
+        if (!eligible || !next.context().equals(context)) {
             clear();
             return;
         }
@@ -28,15 +27,15 @@ public final class ClientRealmUi {
         awaitingState = false;
     }
 
-    /** Called on world/held-item changes and before screen interaction. */
-    public void validateContext(NamespacedId dimension, boolean holdingWand) {
-        requireNonNull(dimension);
-        if (!holdingWand || state.filter(current -> !current.dimension().equals(dimension)).isSome()) {
+    /** Called on context changes and before screen interaction. */
+    public void validateContext(C context, boolean eligible) {
+        requireNonNull(context);
+        if (!eligible || state.filter(current -> !current.context().equals(context)).isSome()) {
             clear();
         }
     }
 
-    public Option<RealmUiState> state() {
+    public Option<S> state() {
         return state;
     }
 
@@ -45,13 +44,13 @@ public final class ClientRealmUi {
     }
 
     /** A locally allowed action spends the ticket before transport; server authorization remains mandatory. */
-    public Option<RealmUiRequest> takeRequest(RealmUiAction action) {
+    public Option<UiRequest<A>> takeRequest(A action) {
         requireNonNull(action);
         if (awaitingState) {
             return none();
         }
-        var request = state.filter(current -> current.availableActions().contains(action))
-                .map(current -> new RealmUiRequest(current.ticket(), action));
+        Option<UiRequest<A>> request = state.filter(current -> current.availableActions().contains(action))
+                .map(current -> new UiRequest<>(current.ticket(), action));
         awaitingState = request.isSome();
         return request;
     }

@@ -39,11 +39,13 @@ pitest {
     pitestVersion = '1.20.3'
     junit5PluginVersion = '1.2.3'
     targetClasses = ['io.github.f000nkkk.livingrealms.platform.logging.*', 'io.github.f000nkkk.livingrealms.platform.runtime.*',
-                     'io.github.f000nkkk.livingrealms.platform.spatial.*']
+                     'io.github.f000nkkk.livingrealms.platform.spatial.*',
+                     'io.github.f000nkkk.livingrealms.platform.ui.*']
     // Discover all tests in the same owned packages as the mutation targets.
     targetTests = ['io.github.f000nkkk.livingrealms.platform.logging.*Test',
                    'io.github.f000nkkk.livingrealms.platform.runtime.*Test',
-                   'io.github.f000nkkk.livingrealms.platform.spatial.*Test']
+                   'io.github.f000nkkk.livingrealms.platform.spatial.*Test',
+                   'io.github.f000nkkk.livingrealms.platform.ui.*Test']
     threads = 2
     outputFormats = ['HTML', 'XML']
     timestampedReports = false

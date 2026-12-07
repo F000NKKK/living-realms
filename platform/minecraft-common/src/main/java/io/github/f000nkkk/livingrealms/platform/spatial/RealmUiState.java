@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
+import io.github.f000nkkk.livingrealms.platform.ui.UiState;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -16,7 +18,7 @@ import static java.util.Objects.requireNonNull;
 public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
         NamespacedId selectedType, List<NamespacedId> types, List<Layer> layers,
         Option<Cuboid> selectionPreview, boolean selectionComplete,
-        Option<Target> target, Option<Draft> draft) {
+        Option<Target> target, Option<Draft> draft) implements UiState<RealmUiAction, NamespacedId> {
 
     public record Layer(NamespacedId id, boolean visible) {
         public Layer {
@@ -64,7 +66,13 @@ public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mo
         requireNonNull(draft);
     }
 
+    @Override
+    public NamespacedId context() {
+        return dimension;
+    }
+
     /** Presentation affordances only: the server revalidates every submitted action. */
+    @Override
     public List<RealmUiAction> availableActions() {
         var actions = new ArrayList<RealmUiAction>();
         for (var candidate : RealmWandMode.values()) {
