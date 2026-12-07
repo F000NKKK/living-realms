@@ -37,6 +37,8 @@ final class WandUiActionCodecTest {
         assertEquals(WandUiAction.Simple.HELLO, WandUiActionCodec.decode(new byte[]{1, 20}));
         assertArrayEquals(new byte[]{1, 21}, WandUiActionCodec.encode(WandUiAction.Simple.RECOVER));
         assertEquals(WandUiAction.Simple.RECOVER, WandUiActionCodec.decode(new byte[]{1, 21}));
+        assertArrayEquals(new byte[]{1, 22}, WandUiActionCodec.encode(WandUiAction.Simple.HUD_OPEN));
+        assertEquals(WandUiAction.Simple.HUD_OPEN, WandUiActionCodec.decode(new byte[]{1, 22}));
         var modes = List.of(RealmWandMode.CREATE, RealmWandMode.VIEW, RealmWandMode.EDIT);
         for (int index = 0; index < modes.size(); index++) {
             var action = new WandUiAction.Mode(modes.get(index));
@@ -74,7 +76,7 @@ final class WandUiActionCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[1]));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[258]));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{2, 0}));
-        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 22}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 23}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 0, 0}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 8}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 9, -1}));

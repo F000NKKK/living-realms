@@ -19,8 +19,8 @@ import net.minecraftforge.network.NetworkProtocol;
 /** Independent optional play channel for private wand screen state. */
 public final class ForgeWandUiNetwork {
 
-    private static final String CHANNEL_PATH = "wand_ui_v7";
-    private static final String REQUEST_CHANNEL_PATH = "wand_ui_requests_v6";
+    private static final String CHANNEL_PATH = "wand_ui_v8";
+    private static final String REQUEST_CHANNEL_PATH = "wand_ui_requests_v7";
     private static final int PROTOCOL_VERSION = 1;
 
     private final Channel<CustomPacketPayload> channel;

@@ -70,7 +70,7 @@ public final class MinecraftRealmZones {
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
 
-    private record WandRefreshContext(ServerPlayer player, NamespacedId dimension, UUID sessionId) {}
+    private record WandRefreshContext(ServerPlayer player, NamespacedId dimension, UUID sessionId, boolean hud) {}
 
     private record PendingFeedback(WandRefreshContext scope, UiActionFeedback feedback) {}
 
@@ -283,6 +283,7 @@ public final class MinecraftRealmZones {
     boolean setMode(ServerPlayer player, RealmWandMode mode) {
         deleteConfirmations.cancel(player.getUUID());
         uiRequests.invalidate(player.getUUID());
+        uiRequests.scope(player.getUUID()).inspect(scope -> uiRefresh.schedule(player.getUUID(), scope, uiTick));
         return modes.set(player.getUUID(), mode);
     }
 
@@ -369,7 +370,7 @@ public final class MinecraftRealmZones {
         if (isAvailable()) {
             deleteConfirmations.cancel(player.getUUID());
         }
-        var scope = new WandRefreshContext(player, dimension(player.level()), UUID.randomUUID());
+        var scope = new WandRefreshContext(player, dimension(player.level()), UUID.randomUUID(), false);
         if (wandUiTransport.publish(player, () -> captureUiState(scope)
                 .map(state -> new WandUiDelivery(true, scope.sessionId(), state)))) {
             uiRefresh.cancel(player.getUUID());
@@ -420,7 +421,9 @@ public final class MinecraftRealmZones {
         var world = dimension(player.level());
         if (request.action() == WandUiAction.Simple.CLOSE) {
             // CLOSE carries the stable subscription ID, not a single-use action ticket.
-            if (uiRequests.close(id, new WandRefreshContext(player, world, request.ticket()))) {
+            if (uiRequests.scope(id).isSomeAnd(scope -> scope.player() == player
+                    && scope.dimension().equals(world) && scope.sessionId().equals(request.ticket())
+                    && uiRequests.close(id, scope))) {
                 uiRefresh.cancel(id);
                 uiFeedback.remove(id);
                 deleteConfirmations.cancel(id);
@@ -436,6 +439,21 @@ public final class MinecraftRealmZones {
         }
         var current = uiRequests.scope(id).filter(scope ->
                 scope.player() == player && scope.dimension().equals(world));
+        if (request.action() == WandUiAction.Simple.HUD_OPEN) {
+            // The client nonce correlates an opening only; the action ticket remains server generated.
+            if (!request.ticket().equals(WandUiAction.HELLO_TICKET)
+                    && uiPeers.ready(id, player.connection)) {
+                var hud = new WandRefreshContext(player, world, request.ticket(), true);
+                if (wandUiTransport.publish(player, () -> captureUiState(hud).map(state ->
+                        new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN, hud.sessionId(), state,
+                                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none())))) {
+                    uiRefresh.cancel(id);
+                    uiFeedback.remove(id);
+                    deleteConfirmations.cancel(id);
+                }
+            }
+            return 0;
+        }
         if (current.isNone()) {
             return uiReject(source, "ui_stale");
         }
@@ -497,6 +515,9 @@ public final class MinecraftRealmZones {
         if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
+        if (scope.hud() && !(action instanceof WandUiAction.Mode || action instanceof WandUiAction.Type)) {
+            return uiReject(source, "ui_action_unavailable");
+        }
         if (!WandUiActionPolicy.allows(mode(player), action)) {
             return uiReject(source, "ui_action_unavailable");
         }
@@ -508,7 +529,7 @@ public final class MinecraftRealmZones {
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN -> 1; // Refresh the existing typed session; never open a native dialog.
-                case CLOSE, HELLO, RECOVER -> uiReject(source, "ui_action_unavailable");
+                case CLOSE, HELLO, RECOVER, HUD_OPEN -> uiReject(source, "ui_action_unavailable");
                 case CREATE -> createSelected(source);
                 case CLEAR_SELECTION -> clear(source);
                 case CLEAR_TARGET -> clearTarget(source);
@@ -766,6 +787,7 @@ public final class MinecraftRealmZones {
         }
         deleteConfirmations.cancel(player.getUUID());
         uiRequests.invalidate(player.getUUID());
+        uiRequests.scope(player.getUUID()).inspect(scope -> uiRefresh.schedule(player.getUUID(), scope, uiTick));
         if (!mode(player).selectsCorners()) {
             pickTarget(player, point);
             return;

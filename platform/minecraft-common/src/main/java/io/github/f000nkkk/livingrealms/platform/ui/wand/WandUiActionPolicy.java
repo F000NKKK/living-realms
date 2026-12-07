@@ -15,7 +15,7 @@ public final class WandUiActionPolicy {
         return switch (requireNonNull(action)) {
             case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN, RESET_LAYERS -> true;
-                case CLOSE, HELLO, RECOVER -> false; // Lifecycle messages bypass domain action dispatch.
+                case CLOSE, HELLO, RECOVER, HUD_OPEN -> false; // Lifecycle messages bypass domain action dispatch.
                 case CREATE, CLEAR_SELECTION -> mode == RealmWandMode.CREATE;
                 case CLEAR_TARGET -> mode != RealmWandMode.CREATE;
             };

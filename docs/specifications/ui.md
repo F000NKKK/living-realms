@@ -66,3 +66,6 @@ The confirmation projection exposes only OPEN (labeled Cancel) and the exact tar
 ### HUD-first interaction (owner revision)
 
 The primary wand interface is moving to a non-pausing in-world HUD without cursor capture. UiCycleSelector and WandHudControls derive bidirectional mode/type intents from authoritative snapshots, leaving networking, actual wheel capture, remappable bindings and HUD rendering to the next tracked increments. Optional detailed inspection and destructive confirmation remain explicit. Visual target: compact rounded translucent cards, subtle depth and restrained accent inspired by modern iOS, not a copied system UI. The former full-window grid is transitional. See TODO S4.7.6.14.5.
+
+
+HUD_OPEN is a read-only subscription request using a client correlation UUID, not an action ticket. The server issues a distinct authoritative HUD opening and a fresh action ticket. HUD refreshes share the existing recovery path and never invoke Screen creation. HUD scope currently allows only mode/type intents; explicit screen retains destructive confirmation. Client retries opening at a paced interval when holding the wand in gameplay. State v8/request v7 isolate older peers. Scope-loss recovery and runtime checks remain in TODO.

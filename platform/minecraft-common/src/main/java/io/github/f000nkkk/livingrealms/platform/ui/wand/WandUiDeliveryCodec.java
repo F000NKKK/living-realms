@@ -24,6 +24,7 @@ public final class WandUiDeliveryCodec {
     private static final int FAILED = 4;
     private static final int REFRESH = 0;
     private static final int OPEN = 1;
+    private static final int HUD_OPEN = 2;
     public static final int MAX_BYTES = PREFIX_BYTES + TICKET_BYTES + WandUiStateCodec.MAX_BYTES;
 
     private WandUiDeliveryCodec() {}
@@ -32,7 +33,11 @@ public final class WandUiDeliveryCodec {
         requireNonNull(delivery);
         var state = WandUiStateCodec.encode(delivery.state());
         var bytes = new byte[PREFIX_BYTES + (delivery.feedback().isSome() ? TICKET_BYTES : 0) + state.length];
-        var buffer = ByteBuffer.wrap(bytes).put((byte) (delivery.open() ? OPEN : REFRESH))
+        var buffer = ByteBuffer.wrap(bytes).put((byte) switch (delivery.kind()) {
+                    case REFRESH -> REFRESH;
+                    case OPEN -> OPEN;
+                    case HUD_OPEN -> HUD_OPEN;
+                })
                 .putLong(delivery.session().getMostSignificantBits())
                 .putLong(delivery.session().getLeastSignificantBits());
         delivery.feedback().match(result -> {
@@ -58,9 +63,10 @@ public final class WandUiDeliveryCodec {
         if (bytes.length <= PREFIX_BYTES || bytes.length > MAX_BYTES) {
             throw new IllegalArgumentException("Invalid wand delivery length");
         }
-        boolean open = switch (Byte.toUnsignedInt(bytes[0])) {
-            case OPEN -> true;
-            case REFRESH -> false;
+        var kind = switch (Byte.toUnsignedInt(bytes[0])) {
+            case OPEN -> WandUiDelivery.Kind.OPEN;
+            case REFRESH -> WandUiDelivery.Kind.REFRESH;
+            case HUD_OPEN -> WandUiDelivery.Kind.HUD_OPEN;
             default -> throw new IllegalArgumentException("Invalid wand delivery kind");
         };
         var buffer = ByteBuffer.wrap(bytes);
@@ -81,7 +87,7 @@ public final class WandUiDeliveryCodec {
             }
             feedback = some(new UiActionFeedback(new UUID(buffer.getLong(), buffer.getLong()), outcome));
         }
-        return new WandUiDelivery(open, session,
+        return new WandUiDelivery(kind, session,
                 WandUiStateCodec.decode(Arrays.copyOfRange(bytes, buffer.position(), bytes.length)), feedback);
     }
 }

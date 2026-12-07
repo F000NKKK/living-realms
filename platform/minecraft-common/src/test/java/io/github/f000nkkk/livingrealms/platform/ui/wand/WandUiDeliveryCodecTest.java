@@ -15,6 +15,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class WandUiDeliveryCodecTest {
 
@@ -37,7 +38,17 @@ final class WandUiDeliveryCodecTest {
             assertEquals(0, bytes[17]);
             assertArrayEquals(state, Arrays.copyOfRange(bytes, 18, bytes.length));
             assertEquals(delivery, WandUiDeliveryCodec.decode(bytes));
+            assertEquals(open, delivery.open());
         }
+        var hud = new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN, SESSION, STATE, none());
+        var hudBytes = WandUiDeliveryCodec.encode(hud);
+        assertEquals(2, hudBytes[0]);
+        assertEquals(state.length + 18, hudBytes.length);
+        assertEquals(hud, WandUiDeliveryCodec.decode(hudBytes));
+        assertTrue(hud.open());
+        assertThrows(NullPointerException.class, () -> new WandUiDelivery(null, SESSION, STATE, none()));
+        assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN,
+                SESSION, STATE, some(new UiActionFeedback(SESSION, UiActionFeedback.Outcome.ACCEPTED))));
         assertEquals(WandUiStateCodec.MAX_BYTES + 34, WandUiDeliveryCodec.MAX_BYTES);
     }
 
@@ -74,7 +85,7 @@ final class WandUiDeliveryCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(
                 new byte[WandUiDeliveryCodec.MAX_BYTES + 1]));
         var encoded = WandUiDeliveryCodec.encode(new WandUiDelivery(true, SESSION, STATE));
-        encoded[0] = 2;
+        encoded[0] = 3;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
         encoded[0] = 1;
         encoded[17] = 99;

@@ -33,6 +33,7 @@ public final class WandClientUi {
     private static final int READINESS_INTERVAL_TICKS = 100;
     private static final int SNAPSHOT_RENEWAL_TICKS = 1000;
     private static final int SNAPSHOT_RETRY_TICKS = 100;
+    private static final int HUD_OPEN_RETRY_TICKS = 41;
 
     private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session =
             new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
@@ -42,6 +43,9 @@ public final class WandClientUi {
 
     private final UiFeedbackTracker feedback = new UiFeedbackTracker();
     private Option<UUID> subscription = none();
+    private Option<UUID> pendingHud = none();
+    private boolean hud;
+    private final UiSnapshotRecovery hudOpenRetry = new UiSnapshotRecovery(HUD_OPEN_RETRY_TICKS, HUD_OPEN_RETRY_TICKS);
     private Option<NamespacedId> subscriptionDimension = none();
     private final UiSnapshotRecovery recovery = new UiSnapshotRecovery(SNAPSHOT_RENEWAL_TICKS, SNAPSHOT_RETRY_TICKS);
     private ClientPacketListener readinessConnection;
@@ -64,6 +68,21 @@ public final class WandClientUi {
 
     public Option<WandUiState> state() {
         return session.state();
+    }
+
+    /** HUD state is never exposed while a separate Minecraft screen owns input. */
+    public Option<WandUiState> hudState() {
+        var client = Minecraft.getInstance();
+        validateContext(client);
+        return hud && client.gui.screen() == null ? state() : none();
+    }
+
+    public boolean submitHud(WandUiAction action) {
+        requireNonNull(action);
+        if (!(action instanceof WandUiAction.Mode || action instanceof WandUiAction.Type)) {
+            return false;
+        }
+        return hudState().isSomeAnd(snapshot -> submit(snapshot.ticket(), action));
     }
 
     public Option<UiActionFeedback> feedback() {
@@ -116,7 +135,7 @@ public final class WandClientUi {
         requireNonNull(displayedTicket);
         requireNonNull(action);
         validateContext(Minecraft.getInstance());
-        if (!screen.isOpen() || !state().isSomeAnd(snapshot -> snapshot.ticket().equals(displayedTicket))) {
+        if ((!screen.isOpen() && !hud) || !state().isSomeAnd(snapshot -> snapshot.ticket().equals(displayedTicket))) {
             return false;
         }
         try {
@@ -146,10 +165,14 @@ public final class WandClientUi {
             return;
         }
         boolean alreadyOpen = client.gui.screen() instanceof WandScreen && screen.isOpen();
-        if (!delivery.open() && (!alreadyOpen || !subscription.isSomeAnd(delivery.session()::equals))) {
+        if (delivery.kind() == WandUiDelivery.Kind.HUD_OPEN
+                && (alreadyOpen || client.gui.screen() != null || !pendingHud.isSomeAnd(delivery.session()::equals))) {
             return;
         }
-        if (delivery.open() && !alreadyOpen && client.gui.screen() != null) {
+        if (!delivery.open() && ((!alreadyOpen && !hud) || !subscription.isSomeAnd(delivery.session()::equals))) {
+            return;
+        }
+        if (delivery.kind() == WandUiDelivery.Kind.OPEN && !alreadyOpen && client.gui.screen() != null) {
             notifyClose(delivery.session());
             return;
         }
@@ -160,6 +183,9 @@ public final class WandClientUi {
                     feedback.clear();
                     recovery.reset();
                 }
+                hud = delivery.kind() == WandUiDelivery.Kind.HUD_OPEN;
+                pendingHud = none();
+                hudOpenRetry.reset();
                 subscription = some(delivery.session());
                 subscriptionDimension = some(dimension);
             }
@@ -170,7 +196,7 @@ public final class WandClientUi {
                 recovery.reset();
                 screen.suspendInput();
             }
-            if (!alreadyOpen && session.state().isSome()) {
+            if (!hud && !alreadyOpen && session.state().isSome()) {
                 client.gui.setScreen(new WandScreen(this));
             }
         });
@@ -180,12 +206,31 @@ public final class WandClientUi {
         announceReadiness(client);
         validateContext(client);
         session.advanceTick();
-        if (screen.isOpen() && client.gui.screen() instanceof WandScreen) {
+        if (hud || (screen.isOpen() && client.gui.screen() instanceof WandScreen)) {
             subscription.inspect(id -> recovery.tick(session.awaitingState(), session.state().isNone(),
                     () -> requestRecovery(id)));
         }
+        if (subscription.isNone() && client.gui.screen() == null) {
+            context(client).inspect(dimension -> {
+                subscriptionDimension = some(dimension);
+                hudOpenRetry.tick(false, true, this::requestHudOpening);
+            });
+        }
         if (client.gui.screen() instanceof WandScreen && !screen.isOpen()) {
             client.gui.setScreen(null);
+        }
+    }
+
+    private void requestHudOpening() {
+        var nonce = UUID.randomUUID();
+        pendingHud = some(nonce);
+        try {
+            if (!sender.test(new UiRequest<>(nonce, WandUiAction.Simple.HUD_OPEN))) {
+                pendingHud = none();
+            }
+        } catch (RuntimeException failure) {
+            pendingHud = none();
+            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot open wand HUD subscription", failure);
         }
     }
 
@@ -237,6 +282,9 @@ public final class WandClientUi {
         session.clear();
         feedback.clear();
         subscription = none();
+        pendingHud = none();
+        hud = false;
+        hudOpenRetry.reset();
         subscriptionDimension = none();
         recovery.reset();
     }

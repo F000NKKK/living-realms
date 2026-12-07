@@ -303,3 +303,8 @@ The ordinary VIEW target offers REQUEST_DELETE when there is no draft. An author
 ## S4.7.6.14.5.1 / 14.5.6 — HUD selection and creative inventory
 
 UiCycleSelector provides reusable cyclic choice; WandHudControls translates the current server mode/type/draft into typed forward/backward actions without predicting state locally. VIEW and confirmation do not cycle type; confirmation does not cycle mode. Unit tests cover boundaries and invalid inputs. RealmCreativeTab centralizes the creative inventory definition with the wand as icon and content, registered through each loader. HUD subscription, physical inputs, remappable bindings, visual design and runtime/CI validation remain in TODO.
+
+
+## S4.7.6.14.5.2.1 — screen-independent HUD subscription
+
+A new HUD_OPEN request and delivery kind correlate an opening to the latest client nonce. A server-owned action ticket is issued only for a ready connection holding the wand. Client accepts HUD openings only in gameplay matching the pending nonce, maintains HUD snapshots without opening a screen and exposes a restricted mode/type submission path. Refresh/close reuse the scoped lifecycle; existing explicit screen behavior remains until HUD rendering/input are wired. World item interaction invalidation now also schedules authoritative refresh. CI and integration checks pending.
