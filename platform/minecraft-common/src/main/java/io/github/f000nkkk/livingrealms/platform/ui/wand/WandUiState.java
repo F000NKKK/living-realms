@@ -1,4 +1,6 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui.wand;
+
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import io.github.f000nkkk.livingrealms.platform.ui.UiState;
 
@@ -15,10 +17,10 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import static java.util.Objects.requireNonNull;
 
 /** Private immutable server projection for a wand screen; never carries the owner's identity. */
-public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
+public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
         NamespacedId selectedType, List<NamespacedId> types, List<Layer> layers,
         Option<Cuboid> selectionPreview, boolean selectionComplete,
-        Option<Target> target, Option<Draft> draft) implements UiState<RealmUiAction, NamespacedId> {
+        Option<Target> target, Option<Draft> draft) implements UiState<WandUiAction, NamespacedId> {
 
     public record Layer(NamespacedId id, boolean visible) {
         public Layer {
@@ -42,8 +44,8 @@ public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mo
                     zone.revision(), zone.geometryRevision(), zone.contentRevision());
         }
 
-        public RealmUiAction.Target action(RealmUiAction.Operation operation) {
-            return new RealmUiAction.Target(operation, id, revision);
+        public WandUiAction.Target action(WandUiAction.Operation operation) {
+            return new WandUiAction.Target(operation, id, revision);
         }
     }
 
@@ -54,7 +56,7 @@ public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mo
         }
     }
 
-    public RealmUiState {
+    public WandUiState {
         requireNonNull(ticket);
         requireNonNull(dimension);
         requireNonNull(mode);
@@ -73,57 +75,57 @@ public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mo
 
     /** Presentation affordances only: the server revalidates every submitted action. */
     @Override
-    public List<RealmUiAction> availableActions() {
-        var actions = new ArrayList<RealmUiAction>();
+    public List<WandUiAction> availableActions() {
+        var actions = new ArrayList<WandUiAction>();
         for (var candidate : RealmWandMode.values()) {
             if (candidate != mode) {
-                actions.add(new RealmUiAction.Mode(candidate));
+                actions.add(new WandUiAction.Mode(candidate));
             }
         }
         actions.addAll(switch (mode) {
             case CREATE -> creationActions();
-            case VIEW -> target.match(zone -> List.of(zone.action(RealmUiAction.Operation.INSPECT),
-                    zone.action(RealmUiAction.Operation.REFRESH), RealmUiAction.Simple.CLEAR_TARGET), List::of);
+            case VIEW -> target.match(zone -> List.of(zone.action(WandUiAction.Operation.INSPECT),
+                    zone.action(WandUiAction.Operation.REFRESH), WandUiAction.Simple.CLEAR_TARGET), List::of);
             case EDIT -> editingActions();
         });
         for (var layer : layers) {
-            actions.add(new RealmUiAction.Layer(layer.id(), !layer.visible()));
+            actions.add(new WandUiAction.Layer(layer.id(), !layer.visible()));
         }
-        actions.add(RealmUiAction.Simple.RESET_LAYERS);
+        actions.add(WandUiAction.Simple.RESET_LAYERS);
         return List.copyOf(actions);
     }
 
-    private List<RealmUiAction> creationActions() {
-        var actions = new ArrayList<RealmUiAction>();
+    private List<WandUiAction> creationActions() {
+        var actions = new ArrayList<WandUiAction>();
         addTypes(actions, selectedType, false);
         if (selectionComplete) {
-            actions.add(RealmUiAction.Simple.CREATE);
+            actions.add(WandUiAction.Simple.CREATE);
         }
         if (selectionPreview.isSome()) {
-            actions.add(RealmUiAction.Simple.CLEAR_SELECTION);
+            actions.add(WandUiAction.Simple.CLEAR_SELECTION);
         }
         return actions;
     }
 
-    private List<RealmUiAction> editingActions() {
-        var actions = new ArrayList<RealmUiAction>();
+    private List<WandUiAction> editingActions() {
+        var actions = new ArrayList<WandUiAction>();
         target.inspect(zone -> {
-            actions.add(zone.action(RealmUiAction.Operation.INSPECT));
+            actions.add(zone.action(WandUiAction.Operation.INSPECT));
             draft.match(value -> {
                 addTypes(actions, value.type(), true);
-                actions.add(zone.action(RealmUiAction.Operation.CONFIRM_EDIT));
-                actions.add(zone.action(RealmUiAction.Operation.CANCEL_EDIT));
+                actions.add(zone.action(WandUiAction.Operation.CONFIRM_EDIT));
+                actions.add(zone.action(WandUiAction.Operation.CANCEL_EDIT));
                 return true;
-            }, () -> actions.add(zone.action(RealmUiAction.Operation.BEGIN_EDIT)));
-            actions.add(RealmUiAction.Simple.CLEAR_TARGET);
+            }, () -> actions.add(zone.action(WandUiAction.Operation.BEGIN_EDIT)));
+            actions.add(WandUiAction.Simple.CLEAR_TARGET);
         });
         return actions;
     }
 
-    private void addTypes(List<RealmUiAction> actions, NamespacedId current, boolean editing) {
+    private void addTypes(List<WandUiAction> actions, NamespacedId current, boolean editing) {
         for (var type : types) {
             if (!type.equals(current)) {
-                actions.add(new RealmUiAction.Type(type, editing));
+                actions.add(new WandUiAction.Type(type, editing));
             }
         }
     }

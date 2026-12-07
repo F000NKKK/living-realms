@@ -1,0 +1,93 @@
+package io.github.f000nkkk.livingrealms.platform.ui.wand;
+
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+
+import java.nio.ByteBuffer;
+import java.util.Arrays;
+import java.util.List;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+final class WandUiActionCodecTest {
+
+    private static final NamespacedId ID = new NamespacedId("livingrealms", "roadway");
+    private static final UUID ZONE = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
+    private static final Revision REVISION = new Revision(Long.MAX_VALUE);
+
+    @Test
+    void stableActionTagsAndRoundTrips() {
+        var simple = List.of(WandUiAction.Simple.OPEN, WandUiAction.Simple.CREATE,
+                WandUiAction.Simple.CLEAR_SELECTION, WandUiAction.Simple.CLEAR_TARGET,
+                WandUiAction.Simple.RESET_LAYERS);
+        for (int tag = 0; tag < simple.size(); tag++) {
+            var action = simple.get(tag);
+            assertArrayEquals(new byte[]{1, (byte) tag}, WandUiActionCodec.encode(action));
+            assertEquals(action, WandUiActionCodec.decode(WandUiActionCodec.encode(action)));
+        }
+        var modes = List.of(RealmWandMode.CREATE, RealmWandMode.VIEW, RealmWandMode.EDIT);
+        for (int index = 0; index < modes.size(); index++) {
+            var action = new WandUiAction.Mode(modes.get(index));
+            assertArrayEquals(new byte[]{1, (byte) (5 + index)}, WandUiActionCodec.encode(action));
+            assertEquals(action, WandUiActionCodec.decode(WandUiActionCodec.encode(action)));
+        }
+        var actions = List.of(new WandUiAction.Type(ID, false), new WandUiAction.Type(ID, true),
+                new WandUiAction.Layer(ID, true), new WandUiAction.Layer(ID, false));
+        for (int index = 0; index < actions.size(); index++) {
+            var action = actions.get(index);
+            var bytes = WandUiActionCodec.encode(action);
+            assertEquals(8 + index, bytes[1]);
+            assertEquals(action, WandUiActionCodec.decode(bytes));
+        }
+        var operations = List.of(WandUiAction.Operation.INSPECT, WandUiAction.Operation.BEGIN_EDIT,
+                WandUiAction.Operation.CANCEL_EDIT, WandUiAction.Operation.CONFIRM_EDIT,
+                WandUiAction.Operation.REFRESH, WandUiAction.Operation.REQUEST_DELETE, WandUiAction.Operation.DELETE);
+        for (int index = 0; index < operations.size(); index++) {
+            var action = new WandUiAction.Target(operations.get(index), ZONE, REVISION);
+            var bytes = WandUiActionCodec.encode(action);
+            assertArrayEquals(ByteBuffer.allocate(26).put((byte) 1).put((byte) (12 + index))
+                    .putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).putLong(Long.MAX_VALUE).array(), bytes);
+            assertEquals(action, WandUiActionCodec.decode(bytes));
+        }
+    }
+
+    @Test
+    void validatesMaximumLengthAndRejectsMalformedRequests() {
+        var max = new WandUiAction.Type(new NamespacedId("x", "a".repeat(253)), false);
+        assertEquals(257, WandUiActionCodec.MAX_BYTES);
+        assertEquals(WandUiActionCodec.MAX_BYTES, WandUiActionCodec.encode(max).length);
+        assertEquals(max, WandUiActionCodec.decode(WandUiActionCodec.encode(max)));
+        var oversized = new WandUiAction.Type(new NamespacedId("x", "a".repeat(254)), true);
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.encode(oversized));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[1]));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[258]));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{2, 0}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 19}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 0, 0}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 8}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 9, -1}));
+        var target = WandUiActionCodec.encode(new WandUiAction.Target(WandUiAction.Operation.DELETE, ZONE, REVISION));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(Arrays.copyOf(target, 25)));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(Arrays.copyOf(target, 27)));
+        ByteBuffer.wrap(target).putLong(18, -1);
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(target));
+    }
+
+    @Test
+    void rejectsNullContracts() {
+        assertThrows(NullPointerException.class, () -> WandUiActionCodec.encode(null));
+        assertThrows(NullPointerException.class, () -> WandUiActionCodec.decode(null));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Mode(null));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Type(null, false));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Layer(null, true));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Target(null, ZONE, REVISION));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Target(WandUiAction.Operation.DELETE, null, REVISION));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Target(WandUiAction.Operation.DELETE, ZONE, null));
+    }
+}

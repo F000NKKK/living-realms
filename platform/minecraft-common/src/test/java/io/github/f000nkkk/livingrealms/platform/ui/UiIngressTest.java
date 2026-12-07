@@ -1,4 +1,4 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui;
 
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-final class RealmUiIngressTest {
+final class UiIngressTest {
 
     private static final UUID FIRST = new UUID(0, 1);
     private static final UUID SECOND = new UUID(0, 2);
@@ -19,7 +19,7 @@ final class RealmUiIngressTest {
 
     @Test
     void limitsAttemptsPerPlayerAndGloballyUntilNextTick() {
-        var ingress = new RealmUiIngress(2);
+        var ingress = new UiIngress(2);
         assertTrue(ingress.admit(FIRST));
         assertFalse(ingress.admit(FIRST));
         assertTrue(ingress.admit(SECOND));
@@ -35,9 +35,9 @@ final class RealmUiIngressTest {
 
     @Test
     void validatesLimitsArgumentsAndOwnerThread() throws InterruptedException {
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiIngress(0));
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiIngress(-1));
-        var ingress = new RealmUiIngress(1);
+        assertThrows(IllegalArgumentException.class, () -> new UiIngress(0));
+        assertThrows(IllegalArgumentException.class, () -> new UiIngress(-1));
+        var ingress = new UiIngress(1);
         assertThrows(NullPointerException.class, () -> ingress.admit(null));
         assertWrongThread(() -> ingress.admit(FIRST));
         assertWrongThread(ingress::nextTick);

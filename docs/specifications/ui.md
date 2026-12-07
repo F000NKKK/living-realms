@@ -1,11 +1,15 @@
 # UI architecture
 
-Status: common typed contracts and client session implemented; feature packaging and network integration follow.
+Status: common contracts and feature boundaries implemented; network registration and custom screens pending.
 
-`platform.ui` contains generic UI contracts and lifecycle infrastructure. Feature packages under it will own state projections, action vocabularies, codecs and validation policy. Minecraft-specific adapters must not leak into common contracts.
+Java package layout mirrors source directories. `platform.ui` contains loader-independent typed UI contracts and reusable lifecycle infrastructure. Feature packages such as `platform.ui.wand` own actions, state projections, codecs and validation policy. Minecraft-specific payload adapters live in `platform.minecraft.ui.wand`; physical client and loader adapters must not leak into common contracts.
 
 - `UiAction` is an extensible marker; each feature may define its own closed action vocabulary.
 - `UiState<A, C>` exposes a ticket, feature-defined context and typed available actions.
-- `UiRequest<A>` and `ClientUiSession<A, C, S>` bind intent to the displayed snapshot and block repeated clicks before fresh state.
+- `UiRequest<A>` and `ClientUiSession<A, C, S>` bind intent to the displayed snapshot and prevent repeated clicks before fresh state.
+- `UiRequestGate<S, C>` and `UiIngress` are owner-thread server primitives. Each feature chooses its scope, context, lifetime, capacity and admission policy; shared per-connection budgeting across features requires a separate integration decision.
+- `WandUiState` uses a dimension context, and `WandUiAction` owns the spatial vocabulary. The wand request/state codecs preserve the existing bounded v1 bytes and payload identifiers.
 
-The wand state implements these contracts using its dimension context. Future trade or colony screens can use their own context types without dependencies on wand or spatial concepts. No global widget toolkit or speculative trading implementation is introduced. Server authorization remains mandatory; client availability is only a presentation affordance. A non-spatial trade test fixture checks independent sessions. Existing wire compatibility and test thresholds are retained. The next refactor moves wand implementations to their feature package and moves the reusable server gate and ingress into common UI. CI pending.
+Future trade, colony and other screens supply their own context types, state records, actions and server authorization. They need no dependency on wand, zone or dimension concepts. Separate feature sessions do not share tickets or pending flags. The existing native wand dialog remains a transitional spatial adapter; move it only when replacing it with the custom screen, rather than widening internal spatial APIs solely for a package move.
+
+No global screen registry, universal widget toolkit, speculative trade implementation or cross-feature routing is introduced. Loader-neutral primitives are reused through composition and generics, not screen inheritance. Server authorization remains mandatory; client availability is only a presentation affordance. A non-spatial trade fixture exercises generic session isolation and scope validation. Existing wire compatibility fixtures and test thresholds are retained. CI and runtime verification pending.

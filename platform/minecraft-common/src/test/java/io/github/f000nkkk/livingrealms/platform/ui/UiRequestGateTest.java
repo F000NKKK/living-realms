@@ -1,4 +1,4 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui;
 
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-final class RealmUiRequestGateTest {
+final class UiRequestGateTest {
 
     private static final UUID PLAYER = new UUID(0, 1);
     private static final UUID OTHER = new UUID(0, 2);
@@ -21,8 +21,8 @@ final class RealmUiRequestGateTest {
     private static final NamespacedId WORLD = new NamespacedId("test", "world");
     private static final NamespacedId ELSEWHERE = new NamespacedId("test", "elsewhere");
 
-    private static RealmUiRequestGate<String> gate() {
-        return new RealmUiRequestGate<>(1, 10, 2);
+    private static UiRequestGate<NamespacedId, String> gate() {
+        return new UiRequestGate<>(1, 10, 2);
     }
 
     @Test
@@ -65,6 +65,15 @@ final class RealmUiRequestGateTest {
     }
 
     @Test
+    void supportsNonSpatialScope() {
+        var gate = new UiRequestGate<Integer, String>(1, 10, 2);
+        assertTrue(gate.issue(PLAYER, 42, TOKEN, "offer", 0));
+        assertFalse(gate.consume(PLAYER, 43, TOKEN, "offer", 0));
+        assertTrue(gate.issue(PLAYER, 42, NEXT, "offer", 2));
+        assertTrue(gate.consume(PLAYER, 42, NEXT, "offer", 2));
+    }
+
+    @Test
     void invalidateDoesNotReleaseCooldownOrCreateState() {
         var gate = gate();
         gate.invalidate(OTHER);
@@ -80,11 +89,11 @@ final class RealmUiRequestGateTest {
 
     @Test
     void rejectsInvalidLimitsArgumentsAndForeignThreads() throws InterruptedException {
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiRequestGate<>(0, 10, 2));
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiRequestGate<>(1, 0, 2));
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiRequestGate<>(1, 10, 0));
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiRequestGate<>(1, 10, 10));
-        assertThrows(IllegalArgumentException.class, () -> new RealmUiRequestGate<>(1, 10, 11));
+        assertThrows(IllegalArgumentException.class, () -> new UiRequestGate<>(0, 10, 2));
+        assertThrows(IllegalArgumentException.class, () -> new UiRequestGate<>(1, 0, 2));
+        assertThrows(IllegalArgumentException.class, () -> new UiRequestGate<>(1, 10, 0));
+        assertThrows(IllegalArgumentException.class, () -> new UiRequestGate<>(1, 10, 10));
+        assertThrows(IllegalArgumentException.class, () -> new UiRequestGate<>(1, 10, 11));
         var gate = gate();
         assertThrows(IllegalArgumentException.class, () -> gate.issue(PLAYER, WORLD, TOKEN, "draft", -1));
         assertThrows(IllegalArgumentException.class, () -> gate.consume(PLAYER, WORLD, TOKEN, "draft", -1));

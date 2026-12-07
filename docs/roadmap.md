@@ -17,7 +17,7 @@ See [M0–M9 acceptance](specifications/foundation-acceptance.md) for implemente
 ## First playable vertical slice
 
 1. Spatial: registry, dimension-scoped cuboids, layered semantics, revisions, indexing, permissions and persistence.
-2. Realm Wand: create/view/edit/update/inspect/erase with colored overlays, multiplayer synchronization.
+2. Realm Wand: create/view/edit/update/inspect/erase with colored overlays, multiplayer synchronization and [feature-scoped UI architecture](specifications/ui.md).
 3. Knowledge: explicit sample capture and local style storage; async runtime primitives, scalar kernels and benchmark fixtures.
 4. Road intelligence: learn roadway/curb/sidewalk example, generate a new segment and preview/approve it.
 5. Simulation/construction: integrate verified Memory System, ECS stores and bounded jobs; event scheduler, persistent citizens, small physical crew, material reservation and visible road construction; benchmark logical citizens headlessly.

@@ -1,4 +1,4 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui;
 
 import java.util.HashSet;
 import java.util.Set;
@@ -7,13 +7,13 @@ import java.util.UUID;
 import static java.util.Objects.requireNonNull;
 
 /** Owner-thread per-tick admission budget, including invalid or replayed requests. */
-public final class RealmUiIngress {
+public final class UiIngress {
 
     private final Thread owner = Thread.currentThread();
     private final int capacity;
     private final Set<UUID> admitted = new HashSet<>();
 
-    public RealmUiIngress(int capacity) {
+    public UiIngress(int capacity) {
         if (capacity <= 0) {
             throw new IllegalArgumentException("Invalid UI ingress capacity");
         }

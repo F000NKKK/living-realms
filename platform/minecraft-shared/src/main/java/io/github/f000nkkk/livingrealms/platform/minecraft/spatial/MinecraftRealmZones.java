@@ -23,12 +23,12 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiAction;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiActionPolicy;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequestGate;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiIngress;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
+import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
+import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
@@ -82,8 +82,8 @@ public final class MinecraftRealmZones {
     private RealmWandModes modes;
     private RealmZoneTypes selectedTypes;
     private RealmZoneTargets targets;
-    private RealmUiRequestGate<UiContext> uiRequests;
-    private RealmUiIngress uiIngress;
+    private UiRequestGate<NamespacedId, UiContext> uiRequests;
+    private UiIngress uiIngress;
     private long uiTick;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -123,8 +123,8 @@ public final class MinecraftRealmZones {
             editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
             targets = new RealmZoneTargets(MAX_SELECTIONS);
-            uiRequests = new RealmUiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
-            uiIngress = new RealmUiIngress(MAX_SELECTIONS);
+            uiRequests = new UiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
+            uiIngress = new UiIngress(MAX_SELECTIONS);
             uiTick = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -309,7 +309,7 @@ public final class MinecraftRealmZones {
     }
 
     /** Capture the displayed state and issue its ticket as one server-owner-thread operation. */
-    public Option<RealmUiState> captureUiState(ServerPlayer player) {
+    public Option<WandUiState> captureUiState(ServerPlayer player) {
         if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
@@ -321,17 +321,17 @@ public final class MinecraftRealmZones {
         }
         var types = zoneTypes().stream().sorted().toList();
         var layers = layerCatalog().stream().sorted()
-                .map(layer -> new RealmUiState.Layer(layer, context.visibleLayers().contains(layer))).toList();
-        var target = context.target().map(RealmUiState.Target::from);
+                .map(layer -> new WandUiState.Layer(layer, context.visibleLayers().contains(layer))).toList();
+        var target = context.target().map(WandUiState.Target::from);
         var draft = target.andThen(zone -> context.draftBounds().andThen(bounds ->
-                context.draftType().map(type -> new RealmUiState.Draft(type, bounds))));
-        return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new RealmUiState(token, world,
+                context.draftType().map(type -> new WandUiState.Draft(type, bounds))));
+        return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new WandUiState(token, world,
                 context.mode(), context.type(), types, layers, context.selectionPreview(),
                 context.selectionBounds().isSome(), target, draft));
     }
 
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
-    public int handleUiRequest(ServerPlayer player, UiRequest<RealmUiAction> request)
+    public int handleUiRequest(ServerPlayer player, UiRequest<WandUiAction> request)
             throws CommandSyntaxException {
         if (!isAvailable() || !uiIngress.admit(player.getUUID())) {
             return 0;
@@ -360,16 +360,16 @@ public final class MinecraftRealmZones {
      * Server-thread entry point for typed UI requests. The player must come from the connection.
      * CommandSourceStack is used only for localized feedback, not command parsing or execution.
      */
-    private int handleUiAction(ServerPlayer player, RealmUiAction action) throws CommandSyntaxException {
+    private int handleUiAction(ServerPlayer player, WandUiAction action) throws CommandSyntaxException {
         var source = player.createCommandSourceStack();
         if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
-        if (!RealmUiActionPolicy.allows(mode(player), action)) {
+        if (!WandUiActionPolicy.allows(mode(player), action)) {
             return uiReject(source, "ui_action_unavailable");
         }
         return switch (action) {
-            case RealmUiAction.Simple simple -> switch (simple) {
+            case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN -> {
                     RealmWandMenu.open(player, this);
                     yield 1;
@@ -382,21 +382,21 @@ public final class MinecraftRealmZones {
                     yield 1;
                 }
             };
-            case RealmUiAction.Mode change -> setMode(player, change.mode())
+            case WandUiAction.Mode change -> setMode(player, change.mode())
                     ? 1 : uiReject(source, "mode_capacity");
-            case RealmUiAction.Type type -> applyUiType(player, source, type);
-            case RealmUiAction.Layer layer -> {
+            case WandUiAction.Type type -> applyUiType(player, source, type);
+            case WandUiAction.Layer layer -> {
                 if (!layerCatalog().contains(layer.id())) {
                     yield uiReject(source, "invalid_layer");
                 }
                 yield setLayerVisible(player, layer.id(), layer.visible())
                         ? 1 : uiReject(source, "layer_capacity");
             }
-            case RealmUiAction.Target target -> applyUiTarget(player, source, target);
+            case WandUiAction.Target target -> applyUiTarget(player, source, target);
         };
     }
 
-    private int applyUiType(ServerPlayer player, CommandSourceStack source, RealmUiAction.Type type) {
+    private int applyUiType(ServerPlayer player, CommandSourceStack source, WandUiAction.Type type) {
         if (!zoneTypes().contains(type.id())) {
             return uiReject(source, "invalid_type");
         }
@@ -410,10 +410,10 @@ public final class MinecraftRealmZones {
                 ? 1 : uiReject(source, "target_invalid");
     }
 
-    private int applyUiTarget(ServerPlayer player, CommandSourceStack source, RealmUiAction.Target action)
+    private int applyUiTarget(ServerPlayer player, CommandSourceStack source, WandUiAction.Target action)
             throws CommandSyntaxException {
         var world = dimension(player.level());
-        if (!targets.get(player.getUUID(), world).isSomeAnd(target -> RealmUiActionPolicy.matches(target, action))
+        if (!targets.get(player.getUUID(), world).isSomeAnd(target -> WandUiActionPolicy.matches(target, action))
                 || currentEditTarget(player).isNone()) {
             return uiReject(source, "target_invalid");
         }

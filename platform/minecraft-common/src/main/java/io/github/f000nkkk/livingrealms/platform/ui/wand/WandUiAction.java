@@ -1,4 +1,6 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui.wand;
+
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
 
@@ -10,27 +12,27 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import static java.util.Objects.requireNonNull;
 
 /** Closed client intent vocabulary; player and dimension are resolved on the server. */
-public sealed interface RealmUiAction extends UiAction permits RealmUiAction.Simple, RealmUiAction.Mode,
-        RealmUiAction.Type, RealmUiAction.Layer, RealmUiAction.Target {
+public sealed interface WandUiAction extends UiAction permits WandUiAction.Simple, WandUiAction.Mode,
+        WandUiAction.Type, WandUiAction.Layer, WandUiAction.Target {
 
-    enum Simple implements RealmUiAction {
+    enum Simple implements WandUiAction {
         OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS
     }
 
-    record Mode(RealmWandMode mode) implements RealmUiAction {
+    record Mode(RealmWandMode mode) implements WandUiAction {
         public Mode {
             requireNonNull(mode);
         }
     }
 
-    record Type(NamespacedId id, boolean draft) implements RealmUiAction {
+    record Type(NamespacedId id, boolean draft) implements WandUiAction {
         public Type {
             requireNonNull(id);
         }
     }
 
     /** Explicit visibility rather than a replay-sensitive toggle. */
-    record Layer(NamespacedId id, boolean visible) implements RealmUiAction {
+    record Layer(NamespacedId id, boolean visible) implements WandUiAction {
         public Layer {
             requireNonNull(id);
         }
@@ -40,7 +42,7 @@ public sealed interface RealmUiAction extends UiAction permits RealmUiAction.Sim
         INSPECT, BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT, REFRESH, REQUEST_DELETE, DELETE
     }
 
-    record Target(Operation operation, UUID id, Revision expectedRevision) implements RealmUiAction {
+    record Target(Operation operation, UUID id, Revision expectedRevision) implements WandUiAction {
         public Target {
             requireNonNull(operation);
             requireNonNull(id);

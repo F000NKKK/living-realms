@@ -1,4 +1,6 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui.wand;
+
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -11,7 +13,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import static java.util.Objects.requireNonNull;
 
 /** Versioned, bounded C2S intent format. Decoding alone grants no authority. */
-public final class RealmUiActionCodec {
+public final class WandUiActionCodec {
 
     private static final int VERSION = 1;
     private static final int HEADER_BYTES = 2;
@@ -39,32 +41,32 @@ public final class RealmUiActionCodec {
     private static final int REQUEST_DELETE = 17;
     private static final int DELETE = 18;
 
-    private RealmUiActionCodec() {}
+    private WandUiActionCodec() {}
 
-    public static byte[] encode(RealmUiAction action) {
+    public static byte[] encode(WandUiAction action) {
         var buffer = ByteBuffer.allocate(MAX_BYTES).put((byte) VERSION);
         switch (requireNonNull(action)) {
-            case RealmUiAction.Simple simple -> buffer.put((byte) switch (simple) {
+            case WandUiAction.Simple simple -> buffer.put((byte) switch (simple) {
                 case OPEN -> OPEN;
                 case CREATE -> CREATE;
                 case CLEAR_SELECTION -> CLEAR_SELECTION;
                 case CLEAR_TARGET -> CLEAR_TARGET;
                 case RESET_LAYERS -> RESET_LAYERS;
             });
-            case RealmUiAction.Mode mode -> buffer.put((byte) switch (mode.mode()) {
+            case WandUiAction.Mode mode -> buffer.put((byte) switch (mode.mode()) {
                 case CREATE -> MODE_CREATE;
                 case VIEW -> MODE_VIEW;
                 case EDIT -> MODE_EDIT;
             });
-            case RealmUiAction.Type type -> {
+            case WandUiAction.Type type -> {
                 buffer.put((byte) (type.draft() ? DRAFT_TYPE : TYPE));
                 writeId(buffer, type.id());
             }
-            case RealmUiAction.Layer layer -> {
+            case WandUiAction.Layer layer -> {
                 buffer.put((byte) (layer.visible() ? SHOW_LAYER : HIDE_LAYER));
                 writeId(buffer, layer.id());
             }
-            case RealmUiAction.Target target -> {
+            case WandUiAction.Target target -> {
                 buffer.put((byte) switch (target.operation()) {
                     case INSPECT -> INSPECT;
                     case BEGIN_EDIT -> BEGIN_EDIT;
@@ -82,7 +84,7 @@ public final class RealmUiActionCodec {
         return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
-    public static RealmUiAction decode(byte[] bytes) {
+    public static WandUiAction decode(byte[] bytes) {
         requireNonNull(bytes);
         if (bytes.length < HEADER_BYTES || bytes.length > MAX_BYTES) {
             throw new IllegalArgumentException("Invalid UI action length");
@@ -92,25 +94,25 @@ public final class RealmUiActionCodec {
             throw new IllegalArgumentException("Unsupported UI action version");
         }
         var action = switch (Byte.toUnsignedInt(buffer.get())) {
-            case OPEN -> RealmUiAction.Simple.OPEN;
-            case CREATE -> RealmUiAction.Simple.CREATE;
-            case CLEAR_SELECTION -> RealmUiAction.Simple.CLEAR_SELECTION;
-            case CLEAR_TARGET -> RealmUiAction.Simple.CLEAR_TARGET;
-            case RESET_LAYERS -> RealmUiAction.Simple.RESET_LAYERS;
-            case MODE_CREATE -> new RealmUiAction.Mode(RealmWandMode.CREATE);
-            case MODE_VIEW -> new RealmUiAction.Mode(RealmWandMode.VIEW);
-            case MODE_EDIT -> new RealmUiAction.Mode(RealmWandMode.EDIT);
-            case TYPE -> new RealmUiAction.Type(readId(buffer), false);
-            case DRAFT_TYPE -> new RealmUiAction.Type(readId(buffer), true);
-            case SHOW_LAYER -> new RealmUiAction.Layer(readId(buffer), true);
-            case HIDE_LAYER -> new RealmUiAction.Layer(readId(buffer), false);
-            case INSPECT -> readTarget(buffer, RealmUiAction.Operation.INSPECT);
-            case BEGIN_EDIT -> readTarget(buffer, RealmUiAction.Operation.BEGIN_EDIT);
-            case CANCEL_EDIT -> readTarget(buffer, RealmUiAction.Operation.CANCEL_EDIT);
-            case CONFIRM_EDIT -> readTarget(buffer, RealmUiAction.Operation.CONFIRM_EDIT);
-            case REFRESH -> readTarget(buffer, RealmUiAction.Operation.REFRESH);
-            case REQUEST_DELETE -> readTarget(buffer, RealmUiAction.Operation.REQUEST_DELETE);
-            case DELETE -> readTarget(buffer, RealmUiAction.Operation.DELETE);
+            case OPEN -> WandUiAction.Simple.OPEN;
+            case CREATE -> WandUiAction.Simple.CREATE;
+            case CLEAR_SELECTION -> WandUiAction.Simple.CLEAR_SELECTION;
+            case CLEAR_TARGET -> WandUiAction.Simple.CLEAR_TARGET;
+            case RESET_LAYERS -> WandUiAction.Simple.RESET_LAYERS;
+            case MODE_CREATE -> new WandUiAction.Mode(RealmWandMode.CREATE);
+            case MODE_VIEW -> new WandUiAction.Mode(RealmWandMode.VIEW);
+            case MODE_EDIT -> new WandUiAction.Mode(RealmWandMode.EDIT);
+            case TYPE -> new WandUiAction.Type(readId(buffer), false);
+            case DRAFT_TYPE -> new WandUiAction.Type(readId(buffer), true);
+            case SHOW_LAYER -> new WandUiAction.Layer(readId(buffer), true);
+            case HIDE_LAYER -> new WandUiAction.Layer(readId(buffer), false);
+            case INSPECT -> readTarget(buffer, WandUiAction.Operation.INSPECT);
+            case BEGIN_EDIT -> readTarget(buffer, WandUiAction.Operation.BEGIN_EDIT);
+            case CANCEL_EDIT -> readTarget(buffer, WandUiAction.Operation.CANCEL_EDIT);
+            case CONFIRM_EDIT -> readTarget(buffer, WandUiAction.Operation.CONFIRM_EDIT);
+            case REFRESH -> readTarget(buffer, WandUiAction.Operation.REFRESH);
+            case REQUEST_DELETE -> readTarget(buffer, WandUiAction.Operation.REQUEST_DELETE);
+            case DELETE -> readTarget(buffer, WandUiAction.Operation.DELETE);
             default -> throw new IllegalArgumentException("Unknown UI action");
         };
         if (buffer.hasRemaining()) {
@@ -134,11 +136,11 @@ public final class RealmUiActionCodec {
                 .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid UI identifier"); });
     }
 
-    private static RealmUiAction.Target readTarget(ByteBuffer buffer, RealmUiAction.Operation operation) {
+    private static WandUiAction.Target readTarget(ByteBuffer buffer, WandUiAction.Operation operation) {
         if (buffer.remaining() != TARGET_BYTES) {
             throw new IllegalArgumentException("Invalid target action length");
         }
-        return new RealmUiAction.Target(operation, new UUID(buffer.getLong(), buffer.getLong()),
+        return new WandUiAction.Target(operation, new UUID(buffer.getLong(), buffer.getLong()),
                 new Revision(buffer.getLong()));
     }
 }

@@ -1,4 +1,6 @@
-package io.github.f000nkkk.livingrealms.platform.spatial;
+package io.github.f000nkkk.livingrealms.platform.ui.wand;
+
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
@@ -18,7 +20,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Bounded, versioned S2C state projection; no Java object serialization. */
-public final class RealmUiStateCodec {
+public final class WandUiStateCodec {
 
     private static final int VERSION = 1;
     private static final int CREATE = 0;
@@ -39,9 +41,9 @@ public final class RealmUiStateCodec {
             + 1 + BOUNDS_BYTES + UUID_BYTES + ID_BYTES + BOUNDS_BYTES + 3 * Long.BYTES
             + ID_BYTES + BOUNDS_BYTES;
 
-    private RealmUiStateCodec() {}
+    private WandUiStateCodec() {}
 
-    public static byte[] encode(RealmUiState state) {
+    public static byte[] encode(WandUiState state) {
         requireNonNull(state);
         checkCount(state.types().size());
         checkCount(state.layers().size());
@@ -82,7 +84,7 @@ public final class RealmUiStateCodec {
         return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
-    public static RealmUiState decode(byte[] bytes) {
+    public static WandUiState decode(byte[] bytes) {
         requireNonNull(bytes);
         if (bytes.length > MAX_BYTES) {
             throw new IllegalArgumentException("UI state too large");
@@ -94,7 +96,7 @@ public final class RealmUiStateCodec {
         }
     }
 
-    private static RealmUiState read(ByteBuffer buffer) {
+    private static WandUiState read(ByteBuffer buffer) {
         if (Byte.toUnsignedInt(buffer.get()) != VERSION) {
             throw new IllegalArgumentException("Unsupported UI state version");
         }
@@ -113,7 +115,7 @@ public final class RealmUiStateCodec {
             types.add(readId(buffer));
         }
         int layerCount = readCount(buffer);
-        var layers = new ArrayList<RealmUiState.Layer>(layerCount);
+        var layers = new ArrayList<WandUiState.Layer>(layerCount);
         for (int i = 0; i < layerCount; i++) {
             var id = readId(buffer);
             boolean visible = switch (Byte.toUnsignedInt(buffer.get())) {
@@ -121,25 +123,25 @@ public final class RealmUiStateCodec {
                 case 1 -> true;
                 default -> throw new IllegalArgumentException("Invalid layer visibility");
             };
-            layers.add(new RealmUiState.Layer(id, visible));
+            layers.add(new WandUiState.Layer(id, visible));
         }
         int flags = Byte.toUnsignedInt(buffer.get());
         checkFlags(flags);
         Option<Cuboid> preview = has(flags, PREVIEW) ? some(readBounds(buffer))
                 : none();
-        Option<RealmUiState.Target> target = has(flags, TARGET) ? some(readTarget(buffer))
+        Option<WandUiState.Target> target = has(flags, TARGET) ? some(readTarget(buffer))
                 : none();
-        Option<RealmUiState.Draft> draft = has(flags, DRAFT) ? some(new RealmUiState.Draft(readId(buffer), readBounds(buffer)))
+        Option<WandUiState.Draft> draft = has(flags, DRAFT) ? some(new WandUiState.Draft(readId(buffer), readBounds(buffer)))
                 : none();
         if (buffer.hasRemaining()) {
             throw new IllegalArgumentException("Trailing UI state bytes");
         }
-        return new RealmUiState(ticket, dimension, mode, selectedType, types, layers,
+        return new WandUiState(ticket, dimension, mode, selectedType, types, layers,
                 preview, has(flags, COMPLETE), target, draft);
     }
 
-    private static RealmUiState.Target readTarget(ByteBuffer buffer) {
-        return new RealmUiState.Target(readUuid(buffer), readId(buffer), readBounds(buffer),
+    private static WandUiState.Target readTarget(ByteBuffer buffer) {
+        return new WandUiState.Target(readUuid(buffer), readId(buffer), readBounds(buffer),
                 new Revision(buffer.getLong()), new Revision(buffer.getLong()), new Revision(buffer.getLong()));
     }
 

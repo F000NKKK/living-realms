@@ -1,7 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui;
 
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiState;
-import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import java.util.List;
@@ -24,17 +24,17 @@ final class ClientUiSessionTest {
     private static final NamespacedId ROAD = new NamespacedId("test", "road");
     private static final UUID FIRST = new UUID(0, 1);
     private static final UUID SECOND = new UUID(0, 2);
-    private static final RealmUiAction VIEW = new RealmUiAction.Mode(RealmWandMode.VIEW);
-    private static final RealmUiAction EDIT = new RealmUiAction.Mode(RealmWandMode.EDIT);
+    private static final WandUiAction VIEW = new WandUiAction.Mode(RealmWandMode.VIEW);
+    private static final WandUiAction EDIT = new WandUiAction.Mode(RealmWandMode.EDIT);
 
-    private static RealmUiState snapshot(UUID ticket, NamespacedId world, RealmWandMode mode) {
-        return new RealmUiState(ticket, world, mode, ROAD, List.of(ROAD), List.of(),
+    private static WandUiState snapshot(UUID ticket, NamespacedId world, RealmWandMode mode) {
+        return new WandUiState(ticket, world, mode, ROAD, List.of(ROAD), List.of(),
                 none(), false, none(), none());
     }
 
     @Test
     void spendsTicketOnlyForAnAvailableActionAndWaitsForFreshState() {
-        var client = new ClientUiSession<RealmUiAction, NamespacedId, RealmUiState>();
+        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
         assertEquals(none(), client.state());
         assertFalse(client.awaitingState());
         assertEquals(none(), client.takeRequest(VIEW));
@@ -42,7 +42,7 @@ final class ClientUiSessionTest {
         var first = snapshot(FIRST, WORLD, RealmWandMode.CREATE);
         client.accept(first, WORLD, true);
         assertEquals(some(first), client.state());
-        assertEquals(none(), client.takeRequest(RealmUiAction.Simple.CREATE));
+        assertEquals(none(), client.takeRequest(WandUiAction.Simple.CREATE));
         assertFalse(client.awaitingState());
         assertEquals(some(new UiRequest<>(FIRST, VIEW)), client.takeRequest(VIEW));
         assertTrue(client.awaitingState());
@@ -62,7 +62,7 @@ final class ClientUiSessionTest {
 
     @Test
     void rejectsWrongWorldOrMissingWandAndClearsOnContextChange() {
-        var client = new ClientUiSession<RealmUiAction, NamespacedId, RealmUiState>();
+        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
         var first = snapshot(FIRST, WORLD, RealmWandMode.CREATE);
         client.accept(first, OTHER_WORLD, true);
         assertEquals(none(), client.state());
@@ -97,7 +97,7 @@ final class ClientUiSessionTest {
     @Test
     void supportsIndependentNonSpatialUiContexts() {
         var trade = new ClientUiSession<TradeAction, Integer, TradeState>();
-        var wand = new ClientUiSession<RealmUiAction, NamespacedId, RealmUiState>();
+        var wand = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
         var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
         trade.accept(offer, 17, true);
         wand.accept(snapshot(FIRST, WORLD, RealmWandMode.CREATE), WORLD, true);
@@ -113,7 +113,7 @@ final class ClientUiSessionTest {
 
     @Test
     void clearResetsPendingRequestAndNullContracts() {
-        var client = new ClientUiSession<RealmUiAction, NamespacedId, RealmUiState>();
+        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
         var first = snapshot(FIRST, WORLD, RealmWandMode.CREATE);
         client.accept(first, WORLD, true);
         client.takeRequest(VIEW);

@@ -11,3 +11,4 @@
 | [0007](0007-memory-system.md) | Mandatory Memory System for ECS and simulation ownership | Accepted |
 
 ADRs record context, decision and consequences. Do not silently rewrite history when superseding a decision. A design decision is not verification of implementation.
+- [0008 — UI feature boundaries](0008-ui-feature-boundaries.md)
