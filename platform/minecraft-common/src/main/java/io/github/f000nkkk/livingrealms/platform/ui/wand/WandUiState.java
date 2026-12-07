@@ -20,7 +20,7 @@ import static java.util.Objects.requireNonNull;
 public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
         NamespacedId selectedType, List<NamespacedId> types, List<Layer> layers,
         Option<Cuboid> selectionPreview, boolean selectionComplete,
-        Option<Target> target, Option<Draft> draft) implements UiState<WandUiAction, NamespacedId> {
+        Option<Target> target, Option<Draft> draft, boolean deleteConfirmation) implements UiState<WandUiAction, NamespacedId> {
 
     public record Layer(NamespacedId id, boolean visible) {
         public Layer {
@@ -66,6 +66,16 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
         requireNonNull(selectionPreview);
         requireNonNull(target);
         requireNonNull(draft);
+        if (deleteConfirmation && (mode != RealmWandMode.VIEW || target.isNone() || draft.isSome())) {
+            throw new IllegalArgumentException("Delete confirmation requires a visible view target without draft");
+        }
+    }
+
+    public WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
+            NamespacedId selectedType, List<NamespacedId> types, List<Layer> layers,
+            Option<Cuboid> selectionPreview, boolean selectionComplete, Option<Target> target, Option<Draft> draft) {
+        this(ticket, dimension, mode, selectedType, types, layers, selectionPreview, selectionComplete,
+                target, draft, false);
     }
 
     @Override

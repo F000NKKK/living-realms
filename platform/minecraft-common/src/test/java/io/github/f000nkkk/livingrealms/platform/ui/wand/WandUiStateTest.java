@@ -108,6 +108,26 @@ final class WandUiStateTest {
     }
 
     @Test
+    void confirmationRequiresAViewTargetWithoutDraft() {
+        var confirmation = new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, TYPES, LAYERS,
+                none(), false, some(TARGET), none(), true);
+        assertTrue(confirmation.deleteConfirmation());
+        assertFalse(state(RealmWandMode.VIEW, none(), false, some(TARGET), none()).deleteConfirmation());
+        // Until server-side arming and the confirmation screen are wired, deletion stays unavailable.
+        assertFalse(confirmation.availableActions().contains(TARGET.action(WandUiAction.Operation.DELETE)));
+        assertFalse(confirmation.availableActions().contains(TARGET.action(WandUiAction.Operation.REQUEST_DELETE)));
+        assertThrows(IllegalArgumentException.class, () -> new WandUiState(TICKET, WORLD,
+                RealmWandMode.CREATE, ROAD, TYPES, LAYERS, none(), false, some(TARGET), none(), true));
+        assertThrows(IllegalArgumentException.class, () -> new WandUiState(TICKET, WORLD,
+                RealmWandMode.EDIT, ROAD, TYPES, LAYERS, none(), false, some(TARGET), none(), true));
+        assertThrows(IllegalArgumentException.class, () -> new WandUiState(TICKET, WORLD,
+                RealmWandMode.VIEW, ROAD, TYPES, LAYERS, none(), false, none(), none(), true));
+        assertThrows(IllegalArgumentException.class, () -> new WandUiState(TICKET, WORLD,
+                RealmWandMode.VIEW, ROAD, TYPES, LAYERS, none(), false, some(TARGET),
+                some(new WandUiState.Draft(HOUSE, BOUNDS)), true));
+    }
+
+    @Test
     void rejectsNullFields() {
         assertThrows(NullPointerException.class, () -> new WandUiState.Layer(null, true));
         assertThrows(NullPointerException.class, () -> new WandUiState.Draft(null, BOUNDS));

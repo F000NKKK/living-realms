@@ -50,3 +50,8 @@ The shared action grid now handles independent scrollbar capture and track click
 ### Action feedback
 
 `UiActionFeedback` and `UiFeedbackTracker` separate a bounded request result from a state snapshot. The feature validates the live subscription and correlates the result by original ticket; a refresh alone is not action confirmation. Wand delivery v6 carries optional typed feedback with stable tags. Server and client lifecycle cleanup, detailed reason codes and actual game verification are tracked in TODO.
+
+
+### Delete confirmation snapshot contract
+
+The nested wand state v2 adds a reserved confirmation bit, valid only for a VIEW target without a draft. The target already carries its ID and revision; no redundant target is serialized. Optional state v7 and request v6 channels isolate this protocol from older peers. The bit alone grants no permission: REQUEST_DELETE and DELETE remain prohibited until the server-owned single-use confirmation and explicit modal controls are wired. See TODO S4.7.6.14.

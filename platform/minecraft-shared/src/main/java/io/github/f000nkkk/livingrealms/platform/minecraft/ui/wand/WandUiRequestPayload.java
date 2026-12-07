@@ -12,7 +12,7 @@ import net.minecraft.resources.Identifier;
 /** Shared C2S play payload; registration must restrict delivery to the server. */
 public record WandUiRequestPayload(UiRequest<WandUiAction> request) implements CustomPacketPayload {
 
-    private static final String PATH = "realm_ui_request_v5";
+    private static final String PATH = "realm_ui_request_v6";
     public static final Type<WandUiRequestPayload> TYPE = new Type<>(
             Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, PATH));
 

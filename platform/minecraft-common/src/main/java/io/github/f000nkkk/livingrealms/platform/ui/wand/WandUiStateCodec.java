@@ -22,7 +22,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Bounded, versioned S2C state projection; no Java object serialization. */
 public final class WandUiStateCodec {
 
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int CREATE = 0;
     private static final int VIEW = 1;
     private static final int EDIT = 2;
@@ -30,7 +30,8 @@ public final class WandUiStateCodec {
     private static final int COMPLETE = 2;
     private static final int TARGET = 4;
     private static final int DRAFT = 8;
-    private static final int FLAGS = PREVIEW | COMPLETE | TARGET | DRAFT;
+    private static final int DELETE_CONFIRMATION = 16;
+    private static final int FLAGS = PREVIEW | COMPLETE | TARGET | DRAFT | DELETE_CONFIRMATION;
     private static final int MAX_ID_BYTES = 255;
     private static final int ID_BYTES = 1 + MAX_ID_BYTES;
     private static final int UUID_BYTES = 2 * Long.BYTES;
@@ -66,7 +67,8 @@ public final class WandUiStateCodec {
         int flags = (state.selectionPreview().isSome() ? PREVIEW : 0)
                 | (state.selectionComplete() ? COMPLETE : 0)
                 | (state.target().isSome() ? TARGET : 0)
-                | (state.draft().isSome() ? DRAFT : 0);
+                | (state.draft().isSome() ? DRAFT : 0)
+                | (state.deleteConfirmation() ? DELETE_CONFIRMATION : 0);
         checkFlags(flags);
         buffer.put((byte) flags);
         state.selectionPreview().inspect(bounds -> writeBounds(buffer, bounds));
@@ -137,7 +139,7 @@ public final class WandUiStateCodec {
             throw new IllegalArgumentException("Trailing UI state bytes");
         }
         return new WandUiState(ticket, dimension, mode, selectedType, types, layers,
-                preview, has(flags, COMPLETE), target, draft);
+                preview, has(flags, COMPLETE), target, draft, has(flags, DELETE_CONFIRMATION));
     }
 
     private static WandUiState.Target readTarget(ByteBuffer buffer) {

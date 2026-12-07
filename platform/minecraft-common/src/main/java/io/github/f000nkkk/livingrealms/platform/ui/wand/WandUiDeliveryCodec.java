@@ -12,7 +12,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 import static java.util.Objects.requireNonNull;
 
-/** A distinct delivery envelope; the nested state retains its v1 encoding. */
+/** A distinct delivery envelope; the nested state uses the explicitly versioned state codec. */
 public final class WandUiDeliveryCodec {
 
     private static final int PREFIX_BYTES = 2 + 2 * Long.BYTES;

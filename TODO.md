@@ -13,7 +13,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] S4.7.6.12.3 Pure action grid input (7c1bb09).
 - [x] S4.7.6.12.4 Pure screen projection lifecycle and wand client adapter (35542cc).
 - [x] Latest preceding master 2f947fc: CI run 47786475256 completed successfully (core, Fabric, NeoForge, Forge).
-- [ ] Verify CI #190–191 individually if needed for historical evidence; correct current failures without lowering thresholds.
+- [x] CI #190–193 individually completed successfully; CI #206 (e654af7, run 47808434581) completed successfully, including ticket-correlated feedback.
+- [ ] Verify the new delete-confirmation protocol increment and correct any failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
@@ -49,7 +50,11 @@ For each development increment, update this file in the same commit, split the a
   - [ ] Verify renewal timing and server/client tick skew, expired/closed scope refusal, response loss and recovery in-game; late explicit opening protection and stale response ordering remain outstanding. If scope is gone, close and reopen using the wand; automatic recovery cannot recreate a closed session.
   - [ ] Ensure shared connection-level admission budget before adding multiple UI features.
   - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
-- [ ] S4.7.6.14 Safe zone deletion confirmation bound to authoritative target and revision; cancellation, stale target, permissions.
+- [ ] S4.7.6.14 Safe zone deletion confirmation.
+  - [x] S4.7.6.14.1 Snapshot confirmation flag (VIEW, exact target, no draft), bounded nested state v2 encoding, malformed combinations and compatibility tests; paired optional channels bumped to state v7/request v6. Deletion remains disabled.
+  - [ ] S4.7.6.14.2 Server-owned single-use confirmation tied to live screen session, target ID/revision, dimension, mode, ownership, visibility and expiry; include in ticket context, clear on close/replacement/change/cancel, reject direct/replayed DELETE; tests.
+  - [ ] S4.7.6.14.3 Modal confirmation projection, explicit cancel/confirm, clear warning that blocks remain, English/Russian, safe default focus and keyboard/pointer isolation; dispatch only through authoritative confirmed ticket.
+  - [ ] S4.7.6.14.4 End-to-end tests on all loaders: stale targets/revisions, permission changes, cancellation, repeat, close/reopen, reconnect, mixed versions/native fallback, persistence; verify actual screen and no block mutation.
 - [ ] S4.7.6.15 In-game acceptance on all three loaders (client and dedicated server), multiplayer authorization, persistence, GUI scaling, localization, input, overlays, texture, latency, disconnect and lifecycle; record results in development smoke checklist.
 - [ ] Theme selection/resource-pack integration: define scope after first working screen; currently only injected default theme.
 - [ ] Review and fix known UI edge cases discovered during in-game validation; keep each defect in TODO.

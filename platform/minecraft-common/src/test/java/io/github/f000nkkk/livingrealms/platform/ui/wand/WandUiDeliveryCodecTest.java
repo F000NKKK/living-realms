@@ -82,7 +82,7 @@ final class WandUiDeliveryCodecTest {
         encoded[17] = 1;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(Arrays.copyOf(encoded, 34)));
         encoded[17] = 0;
-        encoded[18] = 2;
+        encoded[18] = 1;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
         assertThrows(NullPointerException.class, () -> new WandUiDelivery(false, SESSION, STATE, null));
     }

@@ -62,7 +62,7 @@ final class WandUiStateCodecTest {
 
     @Test
     void stableHeaderAndAllOptionalFields() {
-        assertArrayEquals(ByteBuffer.allocate(29).put((byte) 1)
+        assertArrayEquals(ByteBuffer.allocate(29).put((byte) 2)
                 .putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).put((byte) 0)
                 .put((byte) 3).put(new byte[]{'t', ':', 'w'})
                 .put((byte) 3).put(new byte[]{'t', ':', 'r'})
@@ -76,6 +76,23 @@ final class WandUiStateCodecTest {
         roundTrip(new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, TYPES, LAYERS,
                 none(), false, some(TARGET), none()));
         roundTrip(full());
+    }
+
+    @Test
+    void confirmationFlagRoundTripsAndRejectsForgedCombinations() {
+        var confirmation = new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, List.of(), List.of(),
+                none(), false, some(TARGET), none(), true);
+        var bytes = WandUiStateCodec.encode(confirmation);
+        assertEquals(20, Byte.toUnsignedInt(bytes[EMPTY_FLAGS_OFFSET]));
+        roundTrip(confirmation);
+        assertThrows(IllegalArgumentException.class,
+                () -> WandUiStateCodec.decode(change(bytes, 17, 0)));
+        assertThrows(IllegalArgumentException.class,
+                () -> WandUiStateCodec.decode(change(bytes, 17, 2)));
+        var fullBytes = WandUiStateCodec.encode(full());
+        int fullFlagsOffset = EMPTY_FLAGS_OFFSET + 2 * 4 + 2 * 5;
+        assertThrows(IllegalArgumentException.class,
+                () -> WandUiStateCodec.decode(change(change(fullBytes, 17, 1), fullFlagsOffset, 31)));
     }
 
     @Test
@@ -106,13 +123,13 @@ final class WandUiStateCodecTest {
     @Test
     void rejectsMalformedFieldsAndTruncation() {
         var bytes = WandUiStateCodec.encode(empty(RealmWandMode.CREATE));
-        assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, 0, 2)));
+        assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, 0, 1)));
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, 17, 3)));
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, 18, 0)));
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, 19, 255)));
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, TYPE_COUNT_OFFSET, 33)));
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(change(bytes, EMPTY_LAYER_COUNT_OFFSET, 33)));
-        for (int flags : new int[]{16, 2, 8}) {
+        for (int flags : new int[]{32, 16, 2, 8}) {
             assertThrows(IllegalArgumentException.class,
                     () -> WandUiStateCodec.decode(change(bytes, EMPTY_FLAGS_OFFSET, flags)));
         }
