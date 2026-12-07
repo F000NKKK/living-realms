@@ -94,7 +94,13 @@ public final class WandClientUi {
     public Option<UiScreenSession.View<WandUiAction>> screenProjection(int viewportWidth, int viewportHeight) {
         validateContext(Minecraft.getInstance());
         return screen.synchronize(state(), viewportWidth, viewportHeight, !awaitingState(),
-                snapshot -> new WandUiLayout(snapshot, viewportWidth, viewportHeight, theme.metrics()).interaction());
+                snapshot -> {
+                    var input = new WandUiLayout(snapshot, viewportWidth, viewportHeight, theme.metrics()).interaction();
+                    if (snapshot.deleteConfirmation()) {
+                        input.moveFocus(true); // The first action is cancellation, never deletion.
+                    }
+                    return input;
+                });
     }
 
     public boolean awaitingState() {

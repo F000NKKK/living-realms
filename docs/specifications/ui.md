@@ -58,3 +58,6 @@ The nested wand state v2 adds a reserved confirmation bit, valid only for a VIEW
 
 
 The server now owns a bounded WandDeleteConfirmation store keyed by player, live scope and exact zone revision. It requires a consumed authoritative action ticket to arm or confirm. A confirmation expires after 300 server ticks, and other accepted actions dismiss it; OPEN can cancel without changing domain state. The custom UI does not yet expose deletion controls. See TODO for modal and integration acceptance.
+
+
+The confirmation projection exposes only OPEN (labeled Cancel) and the exact target DELETE. The ordinary VIEW projection offers REQUEST_DELETE only without a draft. WandScreen displays a wrapped localized warning and zone identity/revision, defaults focus to cancellation, suppresses modal double-clicks, handles Esc as cancellation, and refuses destructive input unless the entire warning was drawn. Physical grid input is tied to the last painted projection instance, not only the current ticket. Runtime acceptance and finer disabled styling remain in TODO.

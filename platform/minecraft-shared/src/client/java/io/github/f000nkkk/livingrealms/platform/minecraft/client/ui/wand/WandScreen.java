@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.Minec
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -64,6 +65,8 @@ public final class WandScreen extends Screen {
     private List<Component> summary = List.of();
     private List<Component> details = List.of();
     private Option<MinecraftTextReader> reader = none();
+    private Option<UiScreenSession.View<WandUiAction>> paintedView = none();
+    private boolean confirmationReadable;
     private boolean detailsOpen;
     private boolean opened;
 
@@ -74,6 +77,8 @@ public final class WandScreen extends Screen {
 
     @Override
     protected void init() {
+        paintedView = none();
+        confirmationReadable = false;
         renderer = some(new MinecraftUiRenderer(font, ui.theme()));
         reader = some(new MinecraftTextReader(font));
         if (!opened) {
@@ -84,6 +89,8 @@ public final class WandScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        paintedView = none();
+        confirmationReadable = false;
         renderer.inspect(painter -> panel().inspect(layout -> paint(graphics, painter, layout, mouseX, mouseY)));
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
@@ -105,7 +112,7 @@ public final class WandScreen extends Screen {
         int contentX = panelX + padding;
         int contentY = padding + padding;
         int maxSummaryRows = Math.max(0, (innerHeight - 2 * lineHeight - metrics.actionHeight()) / lineHeight);
-        int reservedRows = Math.min(maxSummaryRows, MAX_SUMMARY_ROWS);
+        int reservedRows = confirming() ? maxSummaryRows : Math.min(maxSummaryRows, MAX_SUMMARY_ROWS);
         int actionY = contentY + (reservedRows + 1) * lineHeight;
         int actionHeight = Math.max(0, contentY + innerHeight - lineHeight - actionY);
         int indicatorWidth = (long) contentWidth > SCROLL_INDICATOR_WIDTH + (long) metrics.gap()
@@ -120,16 +127,38 @@ public final class WandScreen extends Screen {
         return ui.screenProjection(panel.actionWidth(), panel.actionHeight());
     }
 
+    private boolean confirming() {
+        return ui.state().isSomeAnd(WandUiState::deleteConfirmation);
+    }
+
+    /** Never accept a newly arrived ticket or resized projection before it is actually drawn. */
+    private Option<UiScreenSession.View<WandUiAction>> interactiveProjection(Panel panel) {
+        return projection(panel).filter(view -> paintedView.isSomeAnd(painted -> painted == view));
+    }
+
+    private boolean submit(UiScreenSession.View<WandUiAction> view, WandUiAction action) {
+        if (action instanceof WandUiAction.Target target
+                && target.operation() == WandUiAction.Operation.DELETE && !confirmationReadable) {
+            return false;
+        }
+        return ui.submit(view.ticket(), action);
+    }
+
     private void paint(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
             int mouseX, int mouseY) {
         var theme = ui.theme();
         updateSummary();
         painter.panel(graphics, panel.x(), panel.y(), panel.width(), panel.height());
+        var projection = projection(panel);
+        if (confirming()) {
+            detailsOpen = false;
+            paintConfirmation(graphics, painter, panel, projection, mouseX, mouseY);
+            return;
+        }
         if (detailsOpen) {
             paintDetails(graphics, painter, panel);
             return;
         }
-        var projection = projection(panel);
         painter.textLine(graphics, WandUiText.detailsTitle(), panel.contentX(), panel.contentY(),
                 panel.contentWidth(), theme.accent());
         if (panel.containsLine(mouseX, mouseY, panel.contentY())) {
@@ -144,6 +173,7 @@ public final class WandScreen extends Screen {
                 painter.tooltip(graphics, List.of(line), mouseX, mouseY);
             }
         }
+        paintedView = projection;
         projection.inspect(view -> {
             view.input().movePointer(panel.relativeX(mouseX), panel.relativeY(mouseY));
             painter.actionGrid(graphics, view.input(), panel.contentX(), panel.actionY(),
@@ -160,6 +190,38 @@ public final class WandScreen extends Screen {
         var status = WandUiText.status(ui);
         painter.textLine(graphics, status, panel.contentX(), statusY, panel.contentWidth(),
                 WandUiText.warning(ui) ? theme.warning() : theme.mutedText());
+        if (panel.containsLine(mouseX, mouseY, statusY)) {
+            painter.tooltip(graphics, List.of(status), mouseX, mouseY);
+        }
+    }
+
+    private void paintConfirmation(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
+            Option<UiScreenSession.View<WandUiAction>> projection, int mouseX, int mouseY) {
+        var theme = ui.theme();
+        painter.textLine(graphics, WandUiText.confirmationTitle(), panel.contentX(), panel.contentY(),
+                panel.contentWidth(), theme.warning());
+        ui.state().inspect(state -> reader.inspect(text -> {
+            var warning = WandUiText.confirmationSummary(state);
+            text.update(warning, panel.contentWidth(), panel.summaryRows());
+            text.scrollBy(Integer.MIN_VALUE);
+            text.paint(graphics, panel.contentX(), panel.contentY() + panel.lineHeight(),
+                    panel.lineHeight(), theme.text());
+            confirmationReadable = text.lineCount() > 0 && text.lineCount() <= panel.summaryRows();
+            if (panel.containsLine(mouseX, mouseY, panel.contentY())) {
+                painter.tooltip(graphics, warning, mouseX, mouseY);
+            }
+        }));
+        paintedView = projection;
+        projection.inspect(view -> {
+            view.input().movePointer(panel.relativeX(mouseX), panel.relativeY(mouseY));
+            painter.actionGrid(graphics, view.input(), panel.contentX(), panel.actionY(),
+                    panel.actionWidth(), panel.actionHeight(), WandUiText::confirmationAction);
+            painter.scrollIndicator(graphics, panel.contentX() + panel.contentWidth() - panel.indicatorWidth(),
+                    panel.actionY(), panel.indicatorWidth(), view.input());
+        });
+        int statusY = panel.contentY() + panel.innerHeight() - panel.lineHeight();
+        var status = confirmationReadable ? WandUiText.status(ui) : WandUiText.confirmationTooSmall();
+        painter.textLine(graphics, status, panel.contentX(), statusY, panel.contentWidth(), theme.warning());
         if (panel.containsLine(mouseX, mouseY, statusY)) {
             painter.tooltip(graphics, List.of(status), mouseX, mouseY);
         }
@@ -190,6 +252,10 @@ public final class WandScreen extends Screen {
     }
 
     private void toggleDetails() {
+        if (confirming()) {
+            return;
+        }
+        paintedView = none();
         panel().inspect(layout -> projection(layout).inspect(view -> view.input().setEnabled(false)));
         detailsOpen = !detailsOpen;
         reader.inspect(text -> text.scrollBy(Integer.MIN_VALUE));
@@ -204,10 +270,10 @@ public final class WandScreen extends Screen {
 
     @Override
     public void mouseMoved(double x, double y) {
-        if (detailsOpen) {
+        if (detailsOpen && !confirming()) {
             return;
         }
-        panel().inspect(layout -> projection(layout).inspect(view ->
+        panel().inspect(layout -> interactiveProjection(layout).inspect(view ->
                 view.input().movePointer(layout.relativeX(x), layout.relativeY(y))));
         super.mouseMoved(x, y);
     }
@@ -215,17 +281,21 @@ public final class WandScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            if (panel().isSomeAnd(layout -> layout.containsLine(
+            if (confirming() && doubleClick) {
+                panel().inspect(layout -> interactiveProjection(layout).inspect(view -> view.input().setEnabled(false)));
+                return true;
+            }
+            if (!confirming() && panel().isSomeAnd(layout -> layout.containsLine(
                     (int) Math.floor(event.x()), (int) Math.floor(event.y()), layout.contentY()))) {
                 if (!doubleClick) {
                     toggleDetails();
                 }
                 return true;
             }
-            if (detailsOpen) {
+            if (detailsOpen && !confirming()) {
                 return true;
             }
-            return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view -> {
+            return panel().isSomeAnd(layout -> interactiveProjection(layout).isSomeAnd(view -> {
                 if (layout.containsScrollbar(event.x(), event.y())) {
                     return view.input().pressScrollbar(layout.relativeY(event.y()));
                 }
@@ -237,25 +307,25 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (detailsOpen) {
+        if (detailsOpen && !confirming()) {
             return true;
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
+            return panel().isSomeAnd(layout -> interactiveProjection(layout).isSomeAnd(view ->
                     view.input().releaseScrollbar()
                             || view.input().release(layout.relativeX(event.x()), layout.relativeY(event.y()))
-                                    .isSomeAnd(action -> ui.submit(view.ticket(), action))));
+                                    .isSomeAnd(action -> submit(view, action))));
         }
         return super.mouseReleased(event);
     }
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (detailsOpen) {
+        if (detailsOpen && !confirming()) {
             return true;
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            if (!panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
+            if (!panel().isSomeAnd(layout -> interactiveProjection(layout).isSomeAnd(view ->
                     view.input().dragScrollbar(layout.relativeY(event.y()))))) {
                 mouseMoved(event.x(), event.y());
             }
@@ -266,7 +336,7 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
-        if (detailsOpen) {
+        if (detailsOpen && !confirming()) {
             scrollDetails((int) Math.copySign(Math.ceil(Math.abs(scrollY)), -scrollY));
             return true;
         }
@@ -274,7 +344,7 @@ public final class WandScreen extends Screen {
             return super.mouseScrolled(x, y, scrollX, scrollY);
         }
         return panel().filter(layout -> layout.containsAction(x, y) || layout.containsScrollbar(x, y)).isSomeAnd(layout ->
-                projection(layout).isSomeAnd(view -> {
+                interactiveProjection(layout).isSomeAnd(view -> {
                     var metrics = ui.theme().metrics();
                     int step = metrics.actionHeight() + metrics.gap();
                     int pixels = (int) Math.copySign(Math.ceil(Math.abs(scrollY) * step), -scrollY);
@@ -285,6 +355,16 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (confirming() && event.key() == InputConstants.KEY_I) {
+            heldKeys.add(event.key());
+            return true;
+        }
+        if (confirming() && event.key() == InputConstants.KEY_ESCAPE) {
+            if (heldKeys.add(event.key()) && !ui.awaitingState()) {
+                ui.state().inspect(state -> ui.submit(state.ticket(), WandUiAction.Simple.OPEN));
+            }
+            return true;
+        }
         if (event.key() == InputConstants.KEY_I
                 || (event.key() == InputConstants.KEY_ESCAPE && (detailsOpen || heldKeys.contains(event.key())))) {
             if (heldKeys.add(event.key())) {
@@ -292,7 +372,7 @@ public final class WandScreen extends Screen {
             }
             return true;
         }
-        if (detailsOpen) {
+        if (detailsOpen && !confirming()) {
             if (event.key() == InputConstants.KEY_UP) {
                 scrollDetails(-1);
             } else if (event.key() == InputConstants.KEY_DOWN) {
@@ -312,11 +392,11 @@ public final class WandScreen extends Screen {
         if (!heldKeys.add(event.key())) {
             return true;
         }
-        panel().inspect(layout -> projection(layout).inspect(view -> {
+        panel().inspect(layout -> interactiveProjection(layout).inspect(view -> {
             if (traversal) {
                 view.input().moveFocus(!event.hasShiftDown());
             } else {
-                view.input().activateFocus().inspect(action -> ui.submit(view.ticket(), action));
+                view.input().activateFocus().inspect(action -> submit(view, action));
             }
         }));
         return true;
@@ -352,6 +432,8 @@ public final class WandScreen extends Screen {
     public void removed() {
         ui.closeScreen();
         heldKeys.clear();
+        paintedView = none();
+        confirmationReadable = false;
         opened = false;
         renderer = none();
         summaryTicket = none();

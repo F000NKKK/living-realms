@@ -67,6 +67,11 @@ final class WandUiStateTest {
         assertTrue(view.availableActions().contains(TARGET.action(WandUiAction.Operation.REFRESH)));
         assertTrue(view.availableActions().contains(WandUiAction.Simple.CLEAR_TARGET));
         assertFalse(view.availableActions().contains(TARGET.action(WandUiAction.Operation.DELETE)));
+        assertTrue(view.availableActions().contains(TARGET.action(WandUiAction.Operation.REQUEST_DELETE)));
+        var viewWithDraft = state(RealmWandMode.VIEW, none(), false, some(TARGET),
+                some(new WandUiState.Draft(HOUSE, BOUNDS)));
+        assertFalse(viewWithDraft.availableActions().contains(TARGET.action(WandUiAction.Operation.REQUEST_DELETE)));
+        assertFalse(viewWithDraft.availableActions().contains(TARGET.action(WandUiAction.Operation.DELETE)));
         var edit = state(RealmWandMode.EDIT, none(), false, some(TARGET), none());
         assertTrue(edit.availableActions().contains(TARGET.action(WandUiAction.Operation.BEGIN_EDIT)));
         assertFalse(edit.availableActions().contains(TARGET.action(WandUiAction.Operation.CONFIRM_EDIT)));
@@ -113,9 +118,10 @@ final class WandUiStateTest {
                 none(), false, some(TARGET), none(), true);
         assertTrue(confirmation.deleteConfirmation());
         assertFalse(state(RealmWandMode.VIEW, none(), false, some(TARGET), none()).deleteConfirmation());
-        // Until server-side arming and the confirmation screen are wired, deletion stays unavailable.
-        assertFalse(confirmation.availableActions().contains(TARGET.action(WandUiAction.Operation.DELETE)));
-        assertFalse(confirmation.availableActions().contains(TARGET.action(WandUiAction.Operation.REQUEST_DELETE)));
+        assertEquals(List.of(WandUiAction.Simple.OPEN, TARGET.action(WandUiAction.Operation.DELETE)),
+                confirmation.availableActions());
+        assertTrue(confirmation.availableActions().stream()
+                .allMatch(action -> WandUiActionPolicy.allows(confirmation.mode(), action)));
         assertThrows(IllegalArgumentException.class, () -> new WandUiState(TICKET, WORLD,
                 RealmWandMode.CREATE, ROAD, TYPES, LAYERS, none(), false, some(TARGET), none(), true));
         assertThrows(IllegalArgumentException.class, () -> new WandUiState(TICKET, WORLD,

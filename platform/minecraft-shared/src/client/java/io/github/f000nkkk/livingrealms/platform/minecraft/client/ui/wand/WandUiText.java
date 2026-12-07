@@ -68,6 +68,26 @@ final class WandUiText {
                 result -> result.outcome() != UiActionFeedback.Outcome.ACCEPTED));
     }
 
+    static Component confirmationTitle() {
+        return message("delete_title");
+    }
+
+    static List<Component> confirmationSummary(WandUiState state) {
+        return state.target().match(target -> List.of(
+                message("delete_warning", label(TYPE_KEY, target.type()),
+                        point(target.bounds().min()), point(target.bounds().max())),
+                message("screen_delete_identity", target.id().toString(), target.revision().value())),
+                List::of);
+    }
+
+    static Component confirmationAction(WandUiAction action) {
+        return action == WandUiAction.Simple.OPEN ? Component.translatable("gui.cancel") : action(action);
+    }
+
+    static Component confirmationTooSmall() {
+        return message("screen_delete_enlarge");
+    }
+
     static Component action(WandUiAction action) {
         return switch (action) {
             case WandUiAction.Mode change -> mode(change.mode());

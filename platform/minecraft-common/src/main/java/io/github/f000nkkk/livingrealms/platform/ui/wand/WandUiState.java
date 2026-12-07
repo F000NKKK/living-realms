@@ -86,6 +86,10 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
     /** Presentation affordances only: the server revalidates every submitted action. */
     @Override
     public List<WandUiAction> availableActions() {
+        if (deleteConfirmation) {
+            var zone = target.toOptional().orElseThrow();
+            return List.of(WandUiAction.Simple.OPEN, zone.action(WandUiAction.Operation.DELETE));
+        }
         var actions = new ArrayList<WandUiAction>();
         for (var candidate : RealmWandMode.values()) {
             if (candidate != mode) {
@@ -94,8 +98,7 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
         }
         actions.addAll(switch (mode) {
             case CREATE -> creationActions();
-            case VIEW -> target.match(zone -> List.of(zone.action(WandUiAction.Operation.INSPECT),
-                    zone.action(WandUiAction.Operation.REFRESH), WandUiAction.Simple.CLEAR_TARGET), List::of);
+            case VIEW -> viewingActions();
             case EDIT -> editingActions();
         });
         for (var layer : layers) {
@@ -115,6 +118,19 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
             actions.add(WandUiAction.Simple.CLEAR_SELECTION);
         }
         return actions;
+    }
+
+    private List<WandUiAction> viewingActions() {
+        return target.match(zone -> {
+            var actions = new ArrayList<WandUiAction>();
+            actions.add(zone.action(WandUiAction.Operation.INSPECT));
+            actions.add(zone.action(WandUiAction.Operation.REFRESH));
+            if (draft.isNone()) {
+                actions.add(zone.action(WandUiAction.Operation.REQUEST_DELETE));
+            }
+            actions.add(WandUiAction.Simple.CLEAR_TARGET);
+            return List.copyOf(actions);
+        }, List::of);
     }
 
     private List<WandUiAction> editingActions() {

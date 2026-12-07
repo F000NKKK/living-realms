@@ -91,5 +91,7 @@
   "gui.livingrealms.realm.screen_target_empty": "Target: none",
   "gui.livingrealms.realm.screen_draft": "Draft: %s | %s — %s",
   "gui.livingrealms.realm.screen_layers": "Visible layers: %s / %s",
-  "gui.livingrealms.realm.screen_point": "(%s, %s, %s)"
+  "gui.livingrealms.realm.screen_point": "(%s, %s, %s)",
+  "gui.livingrealms.realm.screen_delete_identity": "Zone: %s | revision %s",
+  "gui.livingrealms.realm.screen_delete_enlarge": "Enlarge the window to read the entire warning, or cancel."
 }

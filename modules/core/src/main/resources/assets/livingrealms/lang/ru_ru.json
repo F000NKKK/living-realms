@@ -91,5 +91,7 @@
   "gui.livingrealms.realm.screen_target_empty": "Цель: нет",
   "gui.livingrealms.realm.screen_draft": "Черновик: %s | %s — %s",
   "gui.livingrealms.realm.screen_layers": "Видимые слои: %s / %s",
-  "gui.livingrealms.realm.screen_point": "(%s, %s, %s)"
+  "gui.livingrealms.realm.screen_point": "(%s, %s, %s)",
+  "gui.livingrealms.realm.screen_delete_identity": "Зона: %s | ревизия %s",
+  "gui.livingrealms.realm.screen_delete_enlarge": "Увеличьте окно, чтобы прочитать предупреждение, или отмените удаление."
 }

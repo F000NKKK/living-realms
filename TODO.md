@@ -14,7 +14,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] S4.7.6.12.4 Pure screen projection lifecycle and wand client adapter (35542cc).
 - [x] Latest preceding master 2f947fc: CI run 47786475256 completed successfully (core, Fabric, NeoForge, Forge).
 - [x] CI #190–193 individually completed successfully; CI #206 (e654af7, run 47808434581) completed successfully, including ticket-correlated feedback.
-- [ ] Verify the new delete-confirmation protocol increment and correct any failures without lowering thresholds.
+- [x] CI #207 (84013e2, run 47818001053) completed successfully.
+- [ ] Verify CI #208 and modal increment; correct any failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
@@ -54,8 +55,17 @@ For each development increment, update this file in the same commit, split the a
   - [x] S4.7.6.14.1 Snapshot confirmation flag (VIEW, exact target, no draft), bounded nested state v2 encoding, malformed combinations and compatibility tests; paired optional channels bumped to state v7/request v6. Deletion remains disabled.
   - [x] S4.7.6.14.2 Server-owned bounded single-use confirmation tied to live session, target ID/revision, dimension and 300-tick lifetime; included in ticket context, revoked on close/replacement/mode/selection/layer change and ordinary actions; pure Java gate tests. Server dispatcher rechecks authenticated target and consumes confirmation before mutation. UI affordances remain disabled until modal implementation.
   - [ ] Verify CI #207 and server confirmation increment; add server integration tests including cancellation via OPEN, expired state, scope mismatch, stale ticket, permission/visibility changes and legacy command interactions. Check same-tick external state transitions and close transport failure.
-  - [ ] S4.7.6.14.3 Modal confirmation projection, explicit cancel/confirm, clear warning that blocks remain, English/Russian, safe default focus and keyboard/pointer isolation; dispatch only through authoritative confirmed ticket.
+  - [x] S4.7.6.14.3 Modal confirmation projection with only Cancel (OPEN) and DELETE, exact target identity/revision and wrapped localized warning, default cancel focus, explicit Esc cancel, double-click suppression, current painted projection identity guard and unreadable-warning delete guard. Implemented; runtime unverified.
+  - [ ] Verify confirmation modal CI, physical input and visible-warning protection: tiny/zero viewports, keyboard focus, double clicks, fresh ticket/resize between paint and input, expiry while pressed, details mode, server cancellation, mixed versions. Improve visual disabled state for unreadable confirmation; current guard rejects destructive intent but may still draw its button as enabled. Add dedicated client integration tests.
   - [ ] S4.7.6.14.4 End-to-end tests on all loaders: stale targets/revisions, permission changes, cancellation, repeat, close/reopen, reconnect, mixed versions/native fallback, persistence; verify actual screen and no block mutation.
+- [ ] S4.7.6.14.5 Compact wand UI redesign from owner screenshots (priority before gameplay acceptance).
+  - [ ] Shared typed select/dropdown, cycle selector and toggle controls; keyboard navigation, popup focus, outside click/Esc, bounded scrolling, disabled state, theme and tests.
+  - [ ] Replace separate mode action buttons with one mode selector showing the selected mode and localized choices.
+  - [ ] Replace zone type action button list with one selected-type dropdown; reuse for editing draft type and extensible type catalog.
+  - [ ] Replace show/hide layer action buttons with labeled on/off switches reflecting authoritative visibility; keep reset as secondary action.
+  - [ ] Separate settings from contextual primary actions and destructive operations; reduce repeated text and excess empty space, group mode-specific actions, show selection/target status concisely.
+  - [ ] Preserve typed actions, ticket binding, pending/disabled behavior, modal deletion, full-label tooltips, details and accessibility; validate layout at narrow and wide GUI sizes in English/Russian.
+  - [ ] Verify owner-reported crowded button layout is replaced in actual Minecraft, all loaders; add component tests and screenshots from real runtime.
 - [ ] S4.7.6.15 In-game acceptance on all three loaders (client and dedicated server), multiplayer authorization, persistence, GUI scaling, localization, input, overlays, texture, latency, disconnect and lifecycle; record results in development smoke checklist.
 - [ ] Theme selection/resource-pack integration: define scope after first working screen; currently only injected default theme.
 - [ ] Review and fix known UI edge cases discovered during in-game validation; keep each defect in TODO.
