@@ -14,7 +14,17 @@ import static java.util.Objects.requireNonNull;
 /** Owner-thread, bounded, single-use deletion authorization for a live wand screen. */
 public final class WandDeleteConfirmation<S> {
 
-    private record Entry<S>(S scope, RealmZoneTargets.Target target, long issuedTick) {}
+    private static final class Entry<S> {
+        private S scope;
+        private RealmZoneTargets.Target target;
+        private long issuedTick;
+
+        private void assign(S scope, RealmZoneTargets.Target target, long tick) {
+            this.scope = scope;
+            this.target = target;
+            this.issuedTick = tick;
+        }
+    }
 
     private final Thread owner = Thread.currentThread();
     private final int capacity;
@@ -36,10 +46,15 @@ public final class WandDeleteConfirmation<S> {
         requireNonNull(scope);
         requireNonNull(target);
         checkTick(tick);
-        if (!entries.containsKey(player) && entries.size() >= capacity) {
-            return false;
+        var entry = entries.get(player);
+        if (entry == null) {
+            if (entries.size() >= capacity) {
+                return false;
+            }
+            entry = new Entry<>();
+            entries.put(player, entry);
         }
-        entries.put(player, new Entry<>(scope, target, tick));
+        entry.assign(scope, target, tick);
         return true;
     }
 
@@ -54,11 +69,10 @@ public final class WandDeleteConfirmation<S> {
         if (entry == null) {
             return false;
         }
-        if (!entry.scope().equals(scope)) {
+        if (!entry.scope.equals(scope)) {
             return false;
         }
-        if (tick < entry.issuedTick() || tick - entry.issuedTick() >= lifetimeTicks
-                || !current.isSomeAnd(entry.target()::equals)) {
+        if (expired(entry, tick) || !current.isSomeAnd(entry.target::equals)) {
             entries.remove(player);
             return false;
         }
@@ -80,11 +94,17 @@ public final class WandDeleteConfirmation<S> {
         entries.remove(requireNonNull(player));
     }
 
-    /** Called after subscription retention. Callback must not reenter this store. */
-    public void retain(BiPredicate<UUID, S> live) {
+    /** Remove expired authorizations even if their client never requests another snapshot. */
+    public void retain(long tick, BiPredicate<UUID, S> live) {
         checkOwner();
+        checkTick(tick);
         requireNonNull(live);
-        entries.entrySet().removeIf(entry -> !live.test(entry.getKey(), entry.getValue().scope()));
+        entries.entrySet().removeIf(entry -> expired(entry.getValue(), tick)
+                || !live.test(entry.getKey(), entry.getValue().scope));
+    }
+
+    private boolean expired(Entry<S> entry, long tick) {
+        return tick < entry.issuedTick || tick - entry.issuedTick >= lifetimeTicks;
     }
 
     private static void checkTick(long tick) {

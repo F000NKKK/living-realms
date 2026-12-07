@@ -25,7 +25,11 @@ public final class UiPeerReadiness<S> {
         checkOwner();
         requireNonNull(player);
         requireNonNull(scope);
-        if (!peers.containsKey(player) && peers.size() >= capacity) {
+        var previous = peers.get(player);
+        if (previous == scope) {
+            return true;
+        }
+        if (previous == null && peers.size() >= capacity) {
             return false;
         }
         peers.put(player, scope);

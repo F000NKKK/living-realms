@@ -67,9 +67,24 @@ final class WandDeleteConfirmationTest {
         assertTrue(gate.arm(PLAYER, NEW_SCOPE, CHANGED, 1));
         assertTrue(gate.arm(OTHER, SCOPE, TARGET, 1));
         assertFalse(gate.consume(PLAYER, SCOPE, TARGET, 1));
-        gate.retain((id, scope) -> id.equals(PLAYER) && scope == NEW_SCOPE);
+        gate.retain(1, (id, scope) -> id.equals(PLAYER) && scope == NEW_SCOPE);
         assertFalse(gate.active(OTHER, SCOPE, some(TARGET), 1));
         assertTrue(gate.consume(PLAYER, NEW_SCOPE, CHANGED, 1));
+    }
+
+    @Test
+    void proactivelyExpiresUnusedConfirmationsAndPreservesFreshOnes() {
+        var gate = new WandDeleteConfirmation<Integer>(2, 10);
+        assertTrue(gate.arm(PLAYER, SCOPE, TARGET, 0));
+        assertTrue(gate.arm(OTHER, SCOPE, TARGET, 1));
+        gate.retain(9, (id, scope) -> true);
+        gate.retain(10, (id, scope) -> true);
+        assertFalse(gate.active(PLAYER, SCOPE, some(TARGET), 10));
+        assertTrue(gate.active(OTHER, SCOPE, some(TARGET), 10));
+        assertTrue(gate.arm(PLAYER, NEW_SCOPE, CHANGED, 10));
+        gate.retain(9, (id, scope) -> true);
+        assertFalse(gate.active(PLAYER, NEW_SCOPE, some(CHANGED), 10));
+        assertTrue(gate.consume(OTHER, SCOPE, TARGET, 10));
     }
 
     @Test
@@ -87,7 +102,8 @@ final class WandDeleteConfirmationTest {
         assertThrows(NullPointerException.class, () -> gate.active(PLAYER, SCOPE, null, 0));
         assertThrows(NullPointerException.class, () -> gate.consume(PLAYER, SCOPE, null, 0));
         assertThrows(NullPointerException.class, () -> gate.cancel(null));
-        assertThrows(NullPointerException.class, () -> gate.retain(null));
+        assertThrows(NullPointerException.class, () -> gate.retain(0, null));
+        assertThrows(IllegalArgumentException.class, () -> gate.retain(-1, (id, scope) -> true));
         try (var executor = Executors.newSingleThreadExecutor()) {
             var failure = assertThrows(ExecutionException.class, () -> executor.submit(
                     () -> gate.arm(PLAYER, SCOPE, TARGET, 0)).get());

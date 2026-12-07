@@ -21,6 +21,7 @@ final class UiPeerReadinessTest {
         var peers = new UiPeerReadiness<String>(1);
         assertFalse(peers.ready(FIRST, "old"));
         assertTrue(peers.mark(FIRST, "old"));
+        assertTrue(peers.mark(FIRST, "old"));
         assertTrue(peers.ready(FIRST, "old"));
         assertFalse(peers.ready(FIRST, "new"));
         assertFalse(peers.mark(SECOND, "other"));
