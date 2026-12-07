@@ -38,8 +38,8 @@ public final class ForgeWandUiNetwork {
     }
 
     /** Separate optional serverbound channel avoids a construction cycle with the state publisher. */
-    public static void registerRequests(WandUiRequestHandler handler) {
-        ChannelBuilder.named(Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, REQUEST_CHANNEL_PATH))
+    public static Channel<CustomPacketPayload> registerRequests(WandUiRequestHandler handler) {
+        return ChannelBuilder.named(Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, REQUEST_CHANNEL_PATH))
                 .networkProtocolVersion(PROTOCOL_VERSION)
                 .optional()
                 .payloadChannel()

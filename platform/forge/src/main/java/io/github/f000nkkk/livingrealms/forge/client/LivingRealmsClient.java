@@ -1,5 +1,9 @@
 package io.github.f000nkkk.livingrealms.forge.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraftforge.network.Channel;
+
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 
@@ -17,16 +21,26 @@ public final class LivingRealmsClient {
 
     private LivingRealmsClient() {}
 
-    public static BiConsumer<WandUiState, Connection> registerWandUi() {
-        var wandUi = new WandClientUi();
+    private static WandClientUi wandUi;
+
+    public static void registerWandUi(Channel<CustomPacketPayload> requests) {
+        wandUi = new WandClientUi(request -> {
+            var listener = Minecraft.getInstance().getConnection();
+            if (listener == null || !requests.isRemotePresent(listener.getConnection())) {
+                return false;
+            }
+            requests.send(new WandUiRequestPayload(request), listener.getConnection());
+            return true;
+        });
         TickEvent.ClientTickEvent.Post.BUS.addListener(event -> wandUi.tick(Minecraft.getInstance()));
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> wandUi.clear());
-        return (state, connection) -> {
-            var listener = Minecraft.getInstance().getConnection();
-            if (listener != null && listener.getConnection() == connection) {
-                wandUi.accept(state);
-            }
-        };
+    }
+
+    public static void acceptWandUi(WandUiState state, Connection connection) {
+        var listener = Minecraft.getInstance().getConnection();
+        if (listener != null && listener.getConnection() == connection) {
+            wandUi.accept(state);
+        }
     }
 
     public static BiConsumer<ZoneOverlayFrame, Connection> register() {

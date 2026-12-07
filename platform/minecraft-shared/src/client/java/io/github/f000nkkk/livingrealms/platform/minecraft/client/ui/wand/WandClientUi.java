@@ -1,5 +1,9 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
+import java.util.function.Predicate;
+import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
+import static java.util.Objects.requireNonNull;
+
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
@@ -15,6 +19,26 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 public final class WandClientUi {
 
     private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session = new ClientUiSession<>();
+
+    private final Predicate<UiRequest<WandUiAction>> sender;
+
+    public WandClientUi(Predicate<UiRequest<WandUiAction>> sender) {
+        this.sender = requireNonNull(sender);
+    }
+
+    public Option<WandUiState> state() {
+        return session.state();
+    }
+
+    public boolean awaitingState() {
+        return session.awaitingState();
+    }
+
+    /** Recheck the live world and held item before spending the displayed ticket. */
+    public boolean submit(WandUiAction action) {
+        tick(Minecraft.getInstance());
+        return session.submit(action, sender);
+    }
 
     public void accept(WandUiState state) {
         context(Minecraft.getInstance()).match(dimension -> {

@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui;
 
+import java.util.function.Predicate;
+
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -53,6 +55,25 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
                 .map(current -> new UiRequest<>(current.ticket(), action));
         awaitingState = request.isSome();
         return request;
+    }
+
+    /**
+     * Submit once through an injected feature transport. False means no request was accepted
+     * by that transport. A refusal or exception invalidates the snapshot; never retry the ticket.
+     */
+    public boolean submit(A action, Predicate<UiRequest<A>> sender) {
+        requireNonNull(sender);
+        return takeRequest(action).match(request -> {
+            boolean sent = false;
+            try {
+                sent = sender.test(request);
+                return sent;
+            } finally {
+                if (!sent) {
+                    clear();
+                }
+            }
+        }, () -> false);
     }
 
     /** Also used on disconnect, screen close or transport failure; never retry a spent ticket. */

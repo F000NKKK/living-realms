@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.neoforge.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
+import net.neoforged.neoforge.client.network.ClientPacketDistributor;
+
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
@@ -19,7 +22,14 @@ import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlers
 public final class LivingRealmsClient {
 
     private static final RealmClientOverlay OVERLAY = new RealmClientOverlay();
-    private static final WandClientUi WAND_UI = new WandClientUi();
+    private static final WandClientUi WAND_UI = new WandClientUi(request -> {
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection == null || !connection.hasChannel(WandUiRequestPayload.TYPE)) {
+            return false;
+        }
+        ClientPacketDistributor.sendToServer(new WandUiRequestPayload(request));
+        return true;
+    });
 
     private LivingRealmsClient() {}
 

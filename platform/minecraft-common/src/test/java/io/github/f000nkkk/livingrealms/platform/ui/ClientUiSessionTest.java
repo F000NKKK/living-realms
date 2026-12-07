@@ -6,6 +6,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.ArrayList;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import org.junit.jupiter.api.Test;
@@ -109,6 +110,44 @@ final class ClientUiSessionTest {
         trade.validateContext(18, true);
         assertEquals(none(), trade.state());
         assertTrue(wand.awaitingState());
+    }
+
+    @Test
+    void submitsOnlyOneAllowedRequestThroughTransport() {
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>();
+        var requests = new ArrayList<UiRequest<TradeAction>>();
+        var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
+        assertFalse(client.submit(TradeAction.BUY, requests::add));
+        client.accept(offer, 17, true);
+        assertFalse(client.submit(TradeAction.SELL, requests::add));
+        assertTrue(client.submit(TradeAction.BUY, requests::add));
+        assertTrue(client.awaitingState());
+        assertFalse(client.submit(TradeAction.BUY, requests::add));
+        assertEquals(List.of(new UiRequest<>(FIRST, TradeAction.BUY)), requests);
+        assertEquals(some(offer), client.state());
+        client.accept(new TradeState(SECOND, 17, List.of(TradeAction.SELL)), 17, true);
+        assertTrue(client.submit(TradeAction.SELL, requests::add));
+        assertEquals(List.of(new UiRequest<>(FIRST, TradeAction.BUY),
+                new UiRequest<>(SECOND, TradeAction.SELL)), requests);
+    }
+
+    @Test
+    void transportRefusalOrExceptionDiscardsTicketWithoutRetry() {
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>();
+        client.accept(new TradeState(FIRST, 17, List.of(TradeAction.BUY)), 17, true);
+        assertFalse(client.submit(TradeAction.BUY, request -> false));
+        assertEquals(none(), client.state());
+        assertFalse(client.awaitingState());
+        assertFalse(client.submit(TradeAction.BUY, request -> { throw new AssertionError(); }));
+
+        client.accept(new TradeState(SECOND, 17, List.of(TradeAction.BUY)), 17, true);
+        assertThrows(IllegalStateException.class, () -> client.submit(TradeAction.BUY, request -> {
+            throw new IllegalStateException();
+        }));
+        assertEquals(none(), client.state());
+        assertFalse(client.awaitingState());
+        assertThrows(NullPointerException.class, () -> client.submit(TradeAction.BUY, null));
+        assertThrows(NullPointerException.class, () -> client.submit(null, request -> true));
     }
 
     @Test

@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.fabric.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
+
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
@@ -13,7 +15,13 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 public final class LivingRealmsClient implements ClientModInitializer {
 
     private final RealmClientOverlay overlay = new RealmClientOverlay();
-    private final WandClientUi wandUi = new WandClientUi();
+    private final WandClientUi wandUi = new WandClientUi(request -> {
+        if (!ClientPlayNetworking.canSend(WandUiRequestPayload.TYPE)) {
+            return false;
+        }
+        ClientPlayNetworking.send(new WandUiRequestPayload(request));
+        return true;
+    });
 
     @Override
     public void onInitializeClient() {

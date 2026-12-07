@@ -30,10 +30,13 @@ public final class LivingRealmsMod {
         var network = new ForgeOverlayNetwork(FMLEnvironment.dist == Dist.CLIENT
                 ? LivingRealmsClient.register() : (frame, connection) -> {});
         var wandNetwork = new ForgeWandUiNetwork(FMLEnvironment.dist == Dist.CLIENT
-                ? LivingRealmsClient.registerWandUi() : (state, connection) -> {});
+                ? LivingRealmsClient::acceptWandUi : (state, connection) -> {});
         var zones = new MinecraftRealmZones(network,
                 new UiStateTransport<>(wandNetwork::supports, wandNetwork::send));
-        ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler(zones));
+        var wandRequests = ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler(zones));
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            LivingRealmsClient.registerWandUi(wandRequests);
+        }
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(context.getModBusGroup());
