@@ -158,6 +158,7 @@ public final class MinecraftRealmZones {
                         .then(Commands.literal("clear").executes(context -> clearTarget(context.getSource())))
                         .then(Commands.literal("begin").executes(context -> beginEdit(context.getSource())))
                         .then(Commands.literal("cancel").executes(context -> cancelEdit(context.getSource())))
+                        .then(Commands.literal("confirm").executes(context -> confirmEdit(context.getSource())))
                         .then(Commands.literal("type")
                                 .executes(context -> draftType(context.getSource()))
                                 .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
@@ -328,6 +329,32 @@ public final class MinecraftRealmZones {
             source.sendFailure(Component.translatable("message.livingrealms.realm.invalid_type"));
             return 0;
         });
+    }
+
+    private int confirmEdit(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable()) {
+            return reject(source, "Zone session unavailable");
+        }
+        if (mode(player) != RealmWandMode.EDIT) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.edit_mode_required"));
+            return 0;
+        }
+        var world = dimension(player.level());
+        return editDraft.bounds(player.getUUID(), world).match(bounds ->
+                targets.confirm(player.getUUID(), world, access(player), bounds,
+                        zone -> isLayerVisible(player, zone)).match(zone -> {
+                    editDraft.clear(player.getUUID());
+                    source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.edit_confirmed",
+                            zone.id().toString(), zone.definition().type().toString(), zone.revision().value()), false);
+                    return 1;
+                }, error -> {
+                    source.sendFailure(Component.translatable("message.livingrealms.realm.mutation_rejected", error.name()));
+                    return 0;
+                }), () -> {
+                    source.sendFailure(Component.translatable("message.livingrealms.realm.edit_begin_required"));
+                    return 0;
+                });
     }
 
     private int cancelEdit(CommandSourceStack source) throws CommandSyntaxException {

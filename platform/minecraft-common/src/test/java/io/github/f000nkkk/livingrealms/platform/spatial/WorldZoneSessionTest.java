@@ -141,6 +141,31 @@ final class WorldZoneSessionTest {
     }
 
     @Test
+    void confirmedEditPersistsBothDraftValues() throws IOException {
+        var path = directory.resolve("confirmed-edit.bin");
+        var alternative = new NamespacedId("test", "residential");
+        var catalog = Map.of(ROAD, new ZoneType(ROAD, false), alternative, new ZoneType(alternative, true));
+        var session = WorldZoneSession.open(path, DIMENSIONS, catalog, 8, 10000);
+        var access = session.access(PLAYER, WORLD);
+        var original = access.create(ZONE, ROAD, BOUNDS)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        session.save();
+        var targets = new RealmZoneTargets(1);
+        assertTrue(targets.set(PLAYER, original));
+        assertTrue(targets.setDraftType(PLAYER, WORLD, alternative, catalog.keySet()));
+        var editedBounds = Cuboid.between(FIRST, FIRST);
+        var edited = targets.confirm(PLAYER, WORLD, access, editedBounds, zone -> true)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertTrue(session.isDirty());
+        session.save();
+        assertFalse(session.isDirty());
+        var loaded = WorldZoneSession.open(path, DIMENSIONS, catalog, 8, 10000);
+        assertTrue(loaded.access(PLAYER, WORLD).inspect(ZONE).isSomeAnd(edited::equals));
+        assertEquals(alternative, edited.definition().type());
+        assertEquals(editedBounds, edited.definition().bounds());
+    }
+
+    @Test
     void failedSaveRemainsDirtyUntilExplicitRetry() throws IOException {
         var folder = directory.resolve("missing");
         var path = folder.resolve("zones.bin");

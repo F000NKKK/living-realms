@@ -34,5 +34,6 @@
   "message.livingrealms.realm.target_invalid": "Select a current owned visible zone again.",
   "message.livingrealms.realm.edit_cancelled": "Geometry draft discarded. Saved zone unchanged.",
   "message.livingrealms.realm.edit_begin_required": "Select a current zone and run /realm target begin before moving corners.",
-  "message.livingrealms.realm.draft_type": "Draft zone type: %s"
+  "message.livingrealms.realm.draft_type": "Draft zone type: %s",
+  "message.livingrealms.realm.edit_confirmed": "Saved zone %s | type %s | revision %s"
 }

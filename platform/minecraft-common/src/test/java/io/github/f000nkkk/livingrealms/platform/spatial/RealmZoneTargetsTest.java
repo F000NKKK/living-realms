@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import org.junit.jupiter.api.Test;
 
@@ -116,6 +117,44 @@ final class RealmZoneTargetsTest {
     }
 
     @Test
+    void confirmsGeometryAndTypeTogetherWithoutPublishingRejectedDrafts() {
+        var alternative = new NamespacedId("test", "residential");
+        var registry = new SpatialZoneRegistry(Map.of(WORLD, LARGE, ELSEWHERE, LARGE),
+                Map.of(TYPE, new ZoneType(TYPE, false), alternative, new ZoneType(alternative, true)), 16, 1000);
+        var own = access(registry, OWNER, WORLD);
+        var foreign = access(registry, OTHER, WORLD);
+        var zone = create(own, 1, SMALL);
+        var blocked = new Cuboid(new BlockPoint(2, 2, 2), new BlockPoint(2, 2, 2));
+        assertTrue(foreign.create(new UUID(0, 2), alternative, blocked).isOk());
+        var state = new RealmZoneTargets(1);
+        assertTrue(state.confirm(OWNER, WORLD, own, LARGE, z -> true).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(state.set(OWNER, zone));
+        assertTrue(state.setDraftType(OWNER, WORLD, alternative, Set.of(TYPE, alternative)));
+        assertTrue(state.confirm(OWNER, WORLD, foreign, LARGE, z -> true).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertTrue(state.confirm(OWNER, WORLD, own, LARGE, z -> false).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        var previousRevision = registry.revision();
+        assertTrue(state.confirm(OWNER, WORLD, own, LARGE, z -> true).isErrAnd(ZoneMutationError.OVERLAP::equals));
+        assertEquals(previousRevision, registry.revision());
+        assertTrue(own.inspect(zone.id()).isSomeAnd(zone::equals));
+        assertTrue(state.get(OWNER, WORLD).isSomeAnd(t -> t.revision().equals(zone.revision())));
+        assertTrue(state.draftType(OWNER, WORLD).isSomeAnd(alternative::equals));
+        var editedBounds = Cuboid.between(POINT, new BlockPoint(1, 1, 1));
+        var edited = state.confirm(OWNER, WORLD, own, editedBounds, z -> true)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(zone.id(), edited.id());
+        assertEquals(OWNER, edited.owner());
+        assertEquals(alternative, edited.definition().type());
+        assertEquals(editedBounds, edited.definition().bounds());
+        assertEquals(edited.revision(), edited.geometryRevision());
+        assertEquals(zone.contentRevision(), edited.contentRevision());
+        assertTrue(state.get(OWNER, WORLD).isSomeAnd(t -> t.revision().equals(edited.revision())));
+        assertTrue(state.draftType(OWNER, WORLD).isSomeAnd(alternative::equals));
+        assertTrue(own.refresh(edited.id(), edited.revision()).isOk());
+        assertTrue(state.confirm(OWNER, WORLD, own, SMALL, z -> true).isErrAnd(ZoneMutationError.STALE_REVISION::equals));
+        assertTrue(state.get(OWNER, WORLD).isSomeAnd(t -> t.revision().equals(edited.revision())));
+    }
+
+    @Test
     void prunesDisconnectedPlayers() {
         var registry = registry();
         var first = create(access(registry, OWNER, WORLD), 1, SMALL);
@@ -145,6 +184,11 @@ final class RealmZoneTargetsTest {
         assertThrows(NullPointerException.class, () -> state.retain(null));
         assertThrows(NullPointerException.class, () -> state.setDraftType(OWNER, WORLD, null, Set.of(TYPE)));
         assertThrows(NullPointerException.class, () -> state.setDraftType(OWNER, WORLD, TYPE, null));
+        var own = access(registry(), OWNER, WORLD);
+        assertThrows(NullPointerException.class, () -> state.confirm(OWNER, WORLD, null, SMALL, z -> true));
+        assertThrows(NullPointerException.class, () -> state.confirm(OWNER, WORLD, own, null, z -> true));
+        assertThrows(NullPointerException.class, () -> state.confirm(OWNER, WORLD, own, SMALL, null));
+        assertWrongThread(() -> state.confirm(OWNER, WORLD, own, SMALL, z -> true));
         assertWrongThread(() -> state.draftType(OWNER, WORLD));
         assertWrongThread(() -> state.setDraftType(OWNER, WORLD, TYPE, Set.of(TYPE)));
         assertWrongThread(() -> state.set(OWNER, zone));

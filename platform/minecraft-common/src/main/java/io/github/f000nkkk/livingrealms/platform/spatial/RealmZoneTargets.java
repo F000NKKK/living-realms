@@ -10,9 +10,11 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -84,6 +86,21 @@ public final class RealmZoneTargets {
             targets.put(player, new Entry(entry.target(), type));
             return true;
         }, () -> false);
+    }
+
+    /** Commit both draft values through the authenticated scope using the captured revision. */
+    public Result<SpatialZone, ZoneMutationError> confirm(UUID player, NamespacedId dimension,
+            PlayerZoneAccess access, Cuboid bounds, Predicate<SpatialZone> visible) {
+        checkOwner();
+        requireNonNull(access);
+        requireNonNull(bounds);
+        requireNonNull(visible);
+        return current(player, dimension).okOr(ZoneMutationError.NOT_FOUND)
+                .andThen(entry -> access.inspect(entry.target().id()).filter(visible)
+                        .okOr(ZoneMutationError.NOT_FOUND)
+                        .andThen(zone -> access.edit(zone.id(), entry.target().revision(), entry.draftType(), bounds)))
+                .inspect(zone -> targets.put(player, new Entry(
+                        new Target(zone.id(), zone.definition().dimension(), zone.revision()), zone.definition().type())));
     }
 
     private Option<Entry> current(UUID player, NamespacedId dimension) {
