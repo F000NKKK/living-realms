@@ -14,7 +14,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] S4.7.6.12.4 Pure screen projection lifecycle and wand client adapter (35542cc).
 - [ ] Verify CI #190–191 including mutation and benchmark gates; correct any failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
-  - [ ] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text.
+  - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
+  - [ ] Verify renderer compilation on all loaders and exercise clipped text/buttons in a real screen; measure GUI scaling and add integration tests. Full-label tooltips and localization remain S4.7.6.13.3.
   - [ ] S4.7.6.13.2 Wand screen: actual rendering of mode, zone type, selection, target, draft, layers, pending/timeout and error state; resize/scroll; avoid recreating projections every frame.
   - [ ] S4.7.6.13.3 Localize labels, tooltips and status (English/Russian); measure localized text, truncate safely, expose full labels, verify GUI scales and narrow windows.
   - [ ] S4.7.6.13.4 Connect actual Minecraft screen events: initialization, resize, render, mouse move/press/release, scroll, Tab/Shift+Tab, Enter/Space without repeat, Esc, removal/replacement; preserve ticket binding and cancel capture when invalidated. Do not duplicate per loader.

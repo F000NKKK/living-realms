@@ -34,3 +34,7 @@ The ticket gate exposes cooldown-eligible, unspent published scope/context pairs
 ### Screen projection lifecycle
 
 `UiScreenSession<A,C,S>` owns the client-thread lifetime of a single cached grid projection, keyed by snapshot ticket and viewport. Screens explicitly open/close, synchronize before rendering and input, and carry the displayed ticket into feature submission. Old input is disabled on replacement and suspension. The wand adapter connects these operations to its authoritative client session. Actual Minecraft screen events and server subscription closure are separate feature integration work.
+
+### Minecraft rendering
+
+`platform.minecraft.client.ui.render.MinecraftUiRenderer` extracts shared themed panels and action grids through Minecraft 26.3 GuiGraphicsExtractor. It accepts a typed action-to-Component label mapping supplied by the feature, clips the viewport with a balanced scissor, skips offscreen rows and measures formatted text before adding an ellipsis. It has no loader or wand dependency. Actual screen attachment, tooltip behavior and input events remain in the [TODO backlog](../../TODO.md).

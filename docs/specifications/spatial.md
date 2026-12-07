@@ -235,3 +235,7 @@ The shared UiActionGrid<A> holds transient client input state over an immutable 
 ## S4.7.6.12.4 — screen projection lifecycle
 
 UiScreenSession caches one action grid by authoritative ticket and viewport dimensions. It creates a projection only while explicitly open, cancels captured input on suspension, replacement, missing state or close, and never reconstructs input on an unchanged frame. The wand client exposes explicit open/close and synchronized projection operations; submitted intent includes the displayed ticket and is rejected if the current session no longer matches. Input is disabled immediately after submission or a changed snapshot. Screen-owned close clears local state, not server subscriptions; the next integration stage must wire actual screen events and distinguish opening from refresh packets. No custom screen is rendered yet. Tests cover reuse, resize, snapshot replacement, close, missing state, and invalid projection contracts. CI pending.
+
+## S4.7.6.13.1 — shared Minecraft renderer
+
+The shared client-only renderer paints themed frames and action cells through GuiGraphicsExtractor. It resolves button style from the common input controller, clips rows to the viewport, and uses the Minecraft font and visual-order conversion for measured, ellipsized labels. The feature supplies Components; renderer knows no wand actions. No actual screen is attached yet. Compilation and in-game validation are pending; the canonical TODO tracks remaining integration, screen events and acceptance.
