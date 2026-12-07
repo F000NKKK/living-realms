@@ -40,6 +40,15 @@ final class WandUiRequestCodecTest {
     }
 
     @Test
+    void readinessAnnouncementHasReservedZeroTicketAndStableTag() {
+        assertEquals(new UUID(0, 0), WandUiAction.HELLO_TICKET);
+        var hello = new UiRequest<WandUiAction>(WandUiAction.HELLO_TICKET, WandUiAction.Simple.HELLO);
+        assertArrayEquals(ByteBuffer.allocate(18).putLong(0).putLong(0)
+                .put((byte) 1).put((byte) 20).array(), WandUiRequestCodec.encode(hello));
+        assertEquals(hello, WandUiRequestCodec.decode(WandUiRequestCodec.encode(hello)));
+    }
+
+    @Test
     void rejectsMalformedEnvelopeAndNestedAction() {
         var bytes = WandUiRequestCodec.encode(OPEN);
         assertThrows(IllegalArgumentException.class, () -> WandUiRequestCodec.decode(Arrays.copyOf(bytes, 17)));

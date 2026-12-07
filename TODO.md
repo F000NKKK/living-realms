@@ -30,7 +30,10 @@ For each development increment, update this file in the same commit, split the a
   - [ ] Verify core gates and readiness increment CI; do not lower coverage or mutation gates.
   - [x] S4.7.6.13.5.3.1 Explicit connection readiness HELLO over request v3 plus existing state v4 receiver negotiation; shared bounded peer store and unit tests. Native fallback until both directions are confirmed.
   - [ ] S4.7.6.13.5.3.2 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders; test HELLO timing/admission, capacity exhaustion and mixed versions. No runtime acceptance yet.
-  - [ ] Add bounded readiness recovery for a refused/dropped HELLO or later channel availability; do not retry mutations.
+  - [x] S4.7.6.13.5.3.3 Rate-bounded HELLO recovery every 100 eligible client ticks until first authoritative state; reset on connection replacement, no mutation retry. Tests added for refusal, lost acknowledgement, cooldown and exceptions.
+  - [ ] Verify readiness recovery in-game, including delayed admission and mixed versions. A dedicated capability acknowledgement before first wand use remains a possible optimization; current state delivery is the acknowledgement.
+  - [x] Add full HELLO request encoding regression test to cover reserved UUID initialization missed by JaCoCo in CI 47791687306; all three loaders compiled successfully in that run.
+  - [ ] Verify current common coverage and mutation gates after the fix.
   - [ ] Resolve expired idle ticket recovery and stale/late response behavior; no retry of mutation. Ensure shared connection-level admission budget before adding multiple UI features.
   - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
 - [ ] S4.7.6.14 Safe zone deletion confirmation bound to authoritative target and revision; cancellation, stale target, permissions.

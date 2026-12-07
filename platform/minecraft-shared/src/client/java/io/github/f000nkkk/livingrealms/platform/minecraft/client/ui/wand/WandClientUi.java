@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
+import io.github.f000nkkk.livingrealms.platform.ui.UiReadinessRetry;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -26,6 +27,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 public final class WandClientUi {
 
     private static final int RESPONSE_TIMEOUT_TICKS = 100;
+    private static final int READINESS_INTERVAL_TICKS = 100;
 
     private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session =
             new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
@@ -34,7 +36,8 @@ public final class WandClientUi {
             new UiScreenSession<>();
 
     private Option<UUID> subscription = none();
-    private ClientPacketListener announcedConnection;
+    private ClientPacketListener readinessConnection;
+    private final UiReadinessRetry readiness = new UiReadinessRetry(READINESS_INTERVAL_TICKS);
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
 
@@ -109,7 +112,8 @@ public final class WandClientUi {
 
     public void accept(WandUiDelivery delivery) {
         var client = Minecraft.getInstance();
-        if (announcedConnection == null || announcedConnection != client.getConnection()) {
+        if (readinessConnection == null || readinessConnection != client.getConnection()
+                || !readiness.confirm()) {
             return;
         }
         boolean alreadyOpen = client.gui.screen() instanceof WandScreen && screen.isOpen();
@@ -144,21 +148,22 @@ public final class WandClientUi {
         }
     }
 
-    /** Announce once per play connection, independently of item possession or UI state. */
+    /** Retry only the idempotent capability announcement, never a gameplay action. */
     private void announceReadiness(Minecraft client) {
         var connection = client.getConnection();
-        if (connection == null) {
-            announcedConnection = null;
+        if (readinessConnection != connection) {
+            clear();
+            readiness.reset();
+            readinessConnection = connection;
+        }
+        if (connection == null || client.player == null) {
             return;
         }
-        if (client.player != null && announcedConnection != connection) {
-            try {
-                if (sender.test(new UiRequest<>(WandUiAction.HELLO_TICKET, WandUiAction.Simple.HELLO))) {
-                    announcedConnection = connection;
-                }
-            } catch (RuntimeException failure) {
-                org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot announce wand UI readiness", failure);
-            }
+        try {
+            readiness.tick(() -> sender.test(new UiRequest<>(
+                    WandUiAction.HELLO_TICKET, WandUiAction.Simple.HELLO)));
+        } catch (RuntimeException failure) {
+            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot announce wand UI readiness", failure);
         }
     }
 
