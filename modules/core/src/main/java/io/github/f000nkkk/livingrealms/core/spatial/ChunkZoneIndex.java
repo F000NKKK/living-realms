@@ -72,7 +72,7 @@ final class ChunkZoneIndex implements AutoCloseable {
     private final Map<UUID, Integer> slots = new HashMap<>();
     private final SpatialQueryScratch scratch;
     private final SpatialMemberships memberships;
-    private final UUID[] ids;
+    private final SpatialZone[] records;
 
     private record Storage(SpatialQueryScratch scratch, SpatialMemberships memberships, int capacity) {}
 
@@ -84,7 +84,7 @@ final class ChunkZoneIndex implements AutoCloseable {
     private ChunkZoneIndex(Storage storage) {
         scratch = storage.scratch();
         memberships = storage.memberships();
-        ids = new UUID[storage.capacity()];
+        records = new SpatialZone[storage.capacity()];
     }
 
     static Result<ChunkZoneIndex, ZoneMutationError> create(int capacity, MemoryBudget budget) {
@@ -114,7 +114,7 @@ final class ChunkZoneIndex implements AutoCloseable {
         // The authoritative registry guarantees globally unique zone IDs.
         int slot = scratch.acquire();
         slots.put(zone.id(), slot);
-        ids[slot] = zone.id();
+        records[slot] = zone;
         addMemberships(zone.definition(), slot);
     }
 
@@ -132,7 +132,7 @@ final class ChunkZoneIndex implements AutoCloseable {
     void remove(SpatialZone zone) {
         int slot = slots.remove(zone.id());
         removeMemberships(zone.definition(), slot);
-        ids[slot] = null;
+        records[slot] = null;
         scratch.release(slot);
     }
 
@@ -149,10 +149,15 @@ final class ChunkZoneIndex implements AutoCloseable {
         }
     }
 
-    /** Membership depends only on dimension and horizontal chunk span, never on type or Y. */
+    /** Publish the current record even if its horizontal membership is unchanged. */
     void update(SpatialZone previous, SpatialZone next) {
+        int slot = slots.get(previous.id());
+        records[slot] = next;
         var before = previous.definition();
         var after = next.definition();
+        if (before.equals(after)) {
+            return;
+        }
         if (before.dimension().equals(after.dimension())) {
             var oldSpan = ChunkSpan.of(before.bounds());
             var newSpan = ChunkSpan.of(after.bounds());
@@ -161,7 +166,6 @@ final class ChunkZoneIndex implements AutoCloseable {
                 return;
             }
         }
-        int slot = slots.get(previous.id());
         removeMemberships(before, slot);
         addMemberships(after, slot);
     }
@@ -170,7 +174,7 @@ final class ChunkZoneIndex implements AutoCloseable {
      * Existence-only broad phase: no ordered candidate set or result list.
      * Each candidate is tested at most once. Callbacks must not reenter or mutate the index.
      */
-    boolean anyCandidate(NamespacedId dimension, Cuboid bounds, Predicate<UUID> predicate,
+    boolean anyCandidate(NamespacedId dimension, Cuboid bounds, Predicate<SpatialZone> predicate,
             BooleanSupplier scan) {
         var span = ChunkSpan.of(bounds);
         if (span.cells() > MAX_QUERY_CELLS) {
@@ -179,7 +183,7 @@ final class ChunkZoneIndex implements AutoCloseable {
         return anyCandidate(dimension, span, predicate);
     }
 
-    private boolean anyCandidate(NamespacedId dimension, ChunkSpan span, Predicate<UUID> predicate) {
+    private boolean anyCandidate(NamespacedId dimension, ChunkSpan span, Predicate<SpatialZone> predicate) {
         scratch.begin();
         if (anyMember(largeZones.get(dimension), predicate)) {
             return true;
@@ -187,11 +191,11 @@ final class ChunkZoneIndex implements AutoCloseable {
         return span.anyMatch(key -> anyMember(bucket(dimension, key), predicate));
     }
 
-    private boolean anyMember(Bucket bucket, Predicate<UUID> predicate) {
+    private boolean anyMember(Bucket bucket, Predicate<SpatialZone> predicate) {
         if (bucket != null) {
             for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
                 int slot = SpatialMemberships.slot(row);
-                if (scratch.firstVisit(slot) && predicate.test(ids[slot])) {
+                if (scratch.firstVisit(slot) && predicate.test(records[slot])) {
                     return true;
                 }
             }
@@ -206,7 +210,7 @@ final class ChunkZoneIndex implements AutoCloseable {
         } finally {
             scratch.close();
         }
-        java.util.Arrays.fill(ids, null);
+        java.util.Arrays.fill(records, null);
         slots.clear();
         buckets.clear();
         largeZones.clear();

@@ -191,8 +191,8 @@ public final class SpatialZoneRegistry implements AutoCloseable {
         requireNonNull(visitor);
         visiting = true;
         try {
-            index.anyCandidate(dimension, bounds, id -> {
-                visitMatch(dimension, bounds, visitor, zones.get(id));
+            index.anyCandidate(dimension, bounds, zone -> {
+                visitMatch(dimension, bounds, visitor, zone);
                 return false;
             }, () -> {
                 for (var zone : zones.values()) {
@@ -294,7 +294,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
         }
         Predicate<SpatialZone> conflicts = existing -> conflicts(id, definition, type, existing);
         if (index.anyCandidate(definition.dimension(), definition.bounds(),
-                candidate -> conflicts.test(zones.get(candidate)), () -> anyConflict(conflicts))) {
+                conflicts, () -> anyConflict(conflicts))) {
             return err(ZoneMutationError.OVERLAP);
         }
         return ok(definition);
@@ -329,7 +329,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
             var previous = zones.get(zone.id());
             if (previous == null) {
                 index.add(zone);
-            } else if (!previous.definition().equals(zone.definition())) {
+            } else {
                 index.update(previous, zone);
             }
             zones.put(zone.id(), zone);
@@ -349,7 +349,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
         index.close();
         zones.clear();
         // A closed registry may remain reachable through an old session/access scope.
-        // Release the index itself, including HashMap tables and the fixed UUID reference array.
+        // Release the index itself, including HashMap tables and the fixed zone reference array.
         index = null;
         closed = true;
     }

@@ -45,7 +45,7 @@ final class ChunkZoneIndexTest {
     private static List<UUID> candidates(ChunkZoneIndex index, NamespacedId dimension, Cuboid bounds) {
         var seen = new java.util.TreeSet<UUID>();
         assertFalse(index.anyCandidate(dimension, bounds, id -> {
-            assertTrue(seen.add(id), "Duplicate broad-phase candidate");
+            assertTrue(seen.add(id.id()), "Duplicate broad-phase candidate");
             return false;
         }, () -> { throw new AssertionError("Unexpected fallback"); }));
         return List.copyOf(seen);
@@ -263,13 +263,13 @@ final class ChunkZoneIndexTest {
         var calls = new java.util.concurrent.atomic.AtomicInteger();
         assertTrue(index.anyCandidate(WORLD, small, id -> {
             calls.incrementAndGet();
-            return id.equals(SECOND);
+            return id.id().equals(SECOND);
         }, () -> { throw new AssertionError(); }));
         assertEquals(1, calls.get());
-        assertTrue(index.anyCandidate(WORLD, small, FIRST::equals, () -> { throw new AssertionError(); }));
+        assertTrue(index.anyCandidate(WORLD, small, candidate -> FIRST.equals(candidate.id()), () -> { throw new AssertionError(); }));
         var seen = new java.util.HashSet<UUID>();
         assertFalse(index.anyCandidate(WORLD, small, id -> {
-            assertTrue(seen.add(id), "Repeated candidate");
+            assertTrue(seen.add(id.id()), "Repeated candidate");
             return false;
         }, () -> { throw new AssertionError(); }));
         assertEquals(java.util.Set.of(FIRST, SECOND), seen);
@@ -305,6 +305,49 @@ final class ChunkZoneIndexTest {
         assertEquals(List.of(FIRST), candidates(index, OTHER, first.definition().bounds()));
         index.remove(other);
         assertEquals(0, index.largeDimensionCount());
+    }
+
+    @Test
+    void directSlotsPublishLatestRecordWithoutReindexingAndDoNotRetainRemovedRecords() {
+        var local = box(0, 0, 0, 15, 0, 15);
+        var large = box(0, 0, 0, 2047, 0, 0);
+        try (var index = new ChunkZoneIndex(1)) {
+            var first = zone(FIRST, WORLD, local);
+            index.add(first);
+            var revised = new SpatialZone(FIRST, OWNER, first.definition(), new Revision(1),
+                    Revision.INITIAL, new Revision(1));
+            index.update(first, revised);
+            assertEquals(1, index.bucketCount());
+            assertTrue(index.anyCandidate(WORLD, local, candidate -> {
+                org.junit.jupiter.api.Assertions.assertSame(revised, candidate);
+                return true;
+            }, () -> false));
+            var changed = zone(FIRST, WORLD, box(2, 1, 2, 10, 5, 10));
+            index.update(revised, changed);
+            assertEquals(1, index.bucketCount());
+            assertTrue(index.anyCandidate(WORLD, local, candidate -> {
+                org.junit.jupiter.api.Assertions.assertSame(changed, candidate);
+                return true;
+            }, () -> false));
+            var expanded = zone(FIRST, WORLD, large);
+            index.update(changed, expanded);
+            assertEquals(0, index.bucketCount());
+            assertEquals(1, index.largeDimensionCount());
+            var larger = zone(FIRST, WORLD, box(0, 0, 0, 4095, 0, 0));
+            index.update(expanded, larger);
+            assertTrue(index.anyCandidate(WORLD, local, candidate -> {
+                org.junit.jupiter.api.Assertions.assertSame(larger, candidate);
+                return true;
+            }, () -> false));
+            index.remove(larger);
+            var replacement = zone(SECOND, WORLD, local);
+            index.add(replacement);
+            assertTrue(index.anyCandidate(WORLD, local, candidate -> {
+                org.junit.jupiter.api.Assertions.assertSame(replacement, candidate);
+                return true;
+            }, () -> false));
+            assertEquals(0, index.largeDimensionCount());
+        }
     }
 
     @Test
