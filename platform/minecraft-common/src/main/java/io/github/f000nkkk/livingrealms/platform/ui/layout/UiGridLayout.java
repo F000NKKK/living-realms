@@ -16,6 +16,7 @@ public final class UiGridLayout {
     private final int extraWidth;
     private final int contentHeight;
     private final int viewportHeight;
+    private final int viewportWidth;
 
     /**
      * Fit as many columns as possible without shrinking below the preferred minimum,
@@ -31,6 +32,7 @@ public final class UiGridLayout {
         this.cellHeight = cellHeight;
         this.gap = gap;
         this.viewportHeight = viewportHeight;
+        this.viewportWidth = viewportWidth;
         long fitting = ((long) viewportWidth + gap) / ((long) minimumCellWidth + gap);
         columns = Math.max(1, (int) Math.min(itemCount, fitting));
         int availableWidth = viewportWidth - (columns - 1) * gap;
@@ -39,6 +41,38 @@ public final class UiGridLayout {
         long rows = ((long) itemCount + columns - 1) / columns;
         contentHeight = rows == 0 ? 0
                 : Math.toIntExact(rows * cellHeight + (rows - 1) * gap);
+    }
+
+    public int itemCount() {
+        return itemCount;
+    }
+
+    public int viewportHeight() {
+        return viewportHeight;
+    }
+
+    /** Index at the clipped viewport coordinate, or -1 in gaps/outside cells. */
+    public int hit(int x, int y, int scroll) {
+        if (x < 0 || x >= viewportWidth || y < 0 || y >= viewportHeight) {
+            return -1;
+        }
+        long contentY = (long) y + clampScroll(scroll);
+        long pitch = (long) cellHeight + gap;
+        if (contentY >= contentHeight || contentY % pitch >= cellHeight) {
+            return -1;
+        }
+        int row = (int) (contentY / pitch);
+        for (int column = 0; column < columns; column++) {
+            long index = (long) row * columns + column;
+            if (index >= itemCount) {
+                break;
+            }
+            var cell = cell((int) index, scroll);
+            if (x >= cell.x() && x < (long) cell.x() + cell.width()) {
+                return (int) index;
+            }
+        }
+        return -1;
     }
 
     public int columns() {

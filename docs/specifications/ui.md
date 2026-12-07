@@ -26,3 +26,7 @@ The ticket gate exposes cooldown-eligible, unspent published scope/context pairs
 ### Visual themes
 
 `platform.ui.theme` owns immutable renderer-independent ARGB palettes and GUI-scaled metrics. A theme combines panel/text roles with a complete button state palette. Features inject a theme rather than embedding colors or dimensions; the shared default is a replaceable initial design, not a feature registry. The wand layout receives metrics explicitly and the client adapter provides the selected theme. Input components resolve visual states; rendering, text fitting and interactive widgets are subsequent work.
+
+### Interactive components
+
+`platform.ui.widget.UiActionGrid<A>` composes an immutable action list with grid geometry and transient input state. It emits typed intent rather than invoking feature code. Pointer capture, keyboard focus, scroll and enabled state belong to the controller; visual state maps to the shared theme. The screen maps physical input, renders clipped cells and forwards intent to its feature session. It recreates the controller when a snapshot or viewport changes, so stale pointer capture cannot target a new action. The first concrete consumer is WandUiLayout; no Minecraft dependencies enter the shared controller.

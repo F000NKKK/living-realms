@@ -4,6 +4,7 @@ import java.util.List;
 
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiGridLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiMetrics;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
 
 import static java.util.Objects.requireNonNull;
 
@@ -22,6 +23,11 @@ public final class WandUiLayout {
 
     public List<WandUiAction> actions() {
         return actions;
+    }
+
+    /** Create input state once per screen projection; the screen owns its lifetime. */
+    public UiActionGrid<WandUiAction> interaction() {
+        return new UiActionGrid<>(actions, grid);
     }
 
     public UiGridLayout grid() {

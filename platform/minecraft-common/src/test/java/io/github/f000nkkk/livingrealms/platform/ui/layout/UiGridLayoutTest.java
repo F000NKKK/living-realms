@@ -57,6 +57,29 @@ final class UiGridLayoutTest {
     }
 
     @Test
+    void hitTestingClipsViewportAndIgnoresGapsAndEmptyCells() {
+        var grid = new UiGridLayout(22, 22, 3, 10, 10, 2);
+        assertEquals(3, grid.itemCount());
+        assertEquals(22, grid.viewportHeight());
+        assertEquals(0, grid.hit(0, 0, 0));
+        assertEquals(0, grid.hit(9, 9, 0));
+        assertEquals(1, grid.hit(12, 0, 0));
+        assertEquals(2, grid.hit(0, 12, 0));
+        assertEquals(-1, grid.hit(10, 0, 0));
+        assertEquals(-1, grid.hit(0, 10, 0));
+        assertEquals(-1, grid.hit(12, 12, 0));
+        assertEquals(-1, grid.hit(-1, 0, 0));
+        assertEquals(-1, grid.hit(22, 0, 0));
+        assertEquals(-1, grid.hit(0, -1, 0));
+        assertEquals(-1, grid.hit(0, 22, 0));
+        var shortGrid = new UiGridLayout(22, 30, 2, 10, 10, 2);
+        assertEquals(-1, shortGrid.hit(0, 20, 0));
+        var scrolled = new UiGridLayout(22, 10, 3, 10, 10, 2);
+        assertEquals(2, scrolled.hit(0, 0, Integer.MAX_VALUE));
+        assertEquals(-1, scrolled.hit(12, 0, 12));
+    }
+
+    @Test
     void validatesDimensionsAndRejectsOverflow() {
         assertThrows(IllegalArgumentException.class, () -> new UiGridLayout(0, 1, 1, 1, 1, 0));
         assertThrows(IllegalArgumentException.class, () -> new UiGridLayout(1, -1, 1, 1, 1, 0));

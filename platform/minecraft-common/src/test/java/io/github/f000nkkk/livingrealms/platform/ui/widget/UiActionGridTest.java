@@ -1,0 +1,124 @@
+package io.github.f000nkkk.livingrealms.platform.ui.widget;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiGridLayout;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonState;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class UiActionGridTest {
+
+    private enum Action implements UiAction { BUY, SELL, INSPECT }
+
+    private static UiActionGrid<Action> grid() {
+        return new UiActionGrid<>(List.of(Action.BUY, Action.SELL, Action.INSPECT),
+                new UiGridLayout(22, 10, 3, 10, 10, 2));
+    }
+
+    @Test
+    void pointerCaptureRequiresSameCellAndReleaseOnlyOnce() {
+        var grid = grid();
+        assertEquals(UiButtonState.NORMAL, grid.visualState(0));
+        grid.movePointer(0, 0);
+        assertEquals(UiButtonState.HOVERED, grid.visualState(0));
+        assertTrue(grid.press(0, 0));
+        assertEquals(UiButtonState.PRESSED, grid.visualState(0));
+        grid.movePointer(12, 0);
+        assertEquals(UiButtonState.FOCUSED, grid.visualState(0));
+        assertEquals(UiButtonState.HOVERED, grid.visualState(1));
+        assertEquals(none(), grid.release(12, 0));
+        assertEquals(none(), grid.release(0, 0));
+        assertFalse(grid.press(10, 0));
+        assertEquals(none(), grid.release(10, 0));
+        assertTrue(grid.press(12, 0));
+        assertEquals(some(Action.SELL), grid.release(12, 0));
+        assertEquals(none(), grid.release(12, 0));
+        assertEquals(UiButtonState.HOVERED, grid.visualState(1));
+        assertThrows(IndexOutOfBoundsException.class, () -> grid.visualState(3));
+    }
+
+    @Test
+    void keyboardWrapsAndRevealsFocusedRows() {
+        var grid = grid();
+        assertEquals(none(), grid.activateFocus());
+        assertTrue(grid.moveFocus(true));
+        assertEquals(some(Action.BUY), grid.activateFocus());
+        assertTrue(grid.moveFocus(true));
+        assertEquals(some(Action.SELL), grid.activateFocus());
+        assertTrue(grid.moveFocus(true));
+        assertEquals(12, grid.scroll());
+        assertEquals(some(Action.INSPECT), grid.activateFocus());
+        assertTrue(grid.moveFocus(true));
+        assertEquals(0, grid.scroll());
+        assertEquals(some(Action.BUY), grid.activateFocus());
+        assertTrue(grid.moveFocus(false));
+        assertEquals(12, grid.scroll());
+        assertEquals(some(Action.INSPECT), grid.activateFocus());
+        assertTrue(grid.moveFocus(false));
+        assertEquals(0, grid.scroll());
+        assertEquals(some(Action.SELL), grid.activateFocus());
+
+        var backwards = grid();
+        assertTrue(backwards.moveFocus(false));
+        assertEquals(some(Action.INSPECT), backwards.activateFocus());
+    }
+
+    @Test
+    void disablingScrollingAndKeyboardCancelPointerCapture() {
+        var grid = grid();
+        assertTrue(grid.press(0, 0));
+        grid.setEnabled(false);
+        assertEquals(UiButtonState.DISABLED, grid.visualState(0));
+        assertFalse(grid.press(0, 0));
+        assertFalse(grid.moveFocus(true));
+        assertEquals(none(), grid.activateFocus());
+        grid.setEnabled(true);
+        assertEquals(UiButtonState.FOCUSED, grid.visualState(0));
+        assertEquals(none(), grid.release(0, 0));
+        assertTrue(grid.press(0, 0));
+        grid.scrollBy(Integer.MAX_VALUE);
+        assertEquals(12, grid.scroll());
+        assertEquals(none(), grid.release(0, 0));
+        assertTrue(grid.press(0, 0));
+        assertEquals(some(Action.INSPECT), grid.release(0, 0));
+        grid.scrollBy(Integer.MIN_VALUE);
+        assertEquals(0, grid.scroll());
+        assertTrue(grid.press(0, 0));
+        assertTrue(grid.moveFocus(true));
+        assertEquals(none(), grid.release(0, 0));
+    }
+
+    @Test
+    void validatesProjectionAndHandlesEmptyOrInvisibleViewports() {
+        var empty = new UiActionGrid<Action>(List.of(), new UiGridLayout(10, 10, 0, 10, 10, 0));
+        assertFalse(empty.moveFocus(true));
+        assertFalse(empty.press(0, 0));
+        var hidden = new UiActionGrid<>(List.of(Action.BUY), new UiGridLayout(10, 0, 1, 10, 10, 0));
+        assertFalse(hidden.moveFocus(true));
+        assertFalse(hidden.press(0, 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new UiActionGrid<>(List.of(Action.BUY), new UiGridLayout(10, 10, 0, 10, 10, 0)));
+        assertThrows(NullPointerException.class, () -> new UiActionGrid<Action>(null,
+                new UiGridLayout(10, 10, 0, 10, 10, 0)));
+        assertThrows(NullPointerException.class, () -> new UiActionGrid<>(List.of(Action.BUY), null));
+
+        var actions = new ArrayList<>(List.of(Action.BUY));
+        var one = new UiActionGrid<>(actions, new UiGridLayout(10, 5, 1, 10, 10, 0));
+        actions.clear();
+        assertTrue(one.moveFocus(true));
+        assertEquals(5, one.scroll());
+        assertEquals(some(Action.BUY), one.activateFocus());
+        assertTrue(one.moveFocus(true));
+        assertEquals(0, one.scroll());
+        assertEquals(some(Action.BUY), one.activateFocus());
+    }
+}

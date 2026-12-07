@@ -11,8 +11,10 @@ import io.github.f000nkkk.livingrealms.platform.ui.theme.UiMetrics;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class WandUiLayoutTest {
 
@@ -35,6 +37,10 @@ final class WandUiLayoutTest {
         assertEquals(3, compact.grid().columns());
         assertEquals(16, compact.grid().contentHeight());
         assertEquals(wide.actions(), compact.actions());
+        var input = wide.interaction();
+        assertTrue(input.press(122, 1));
+        assertEquals(some(wide.actions().get(1)), input.release(122, 1));
+        assertEquals(none(), wide.interaction().release(122, 1));
         assertThrows(NullPointerException.class, () -> new WandUiLayout(state, 120, 40, null));
         assertThrows(UnsupportedOperationException.class, () -> wide.actions().clear());
         assertThrows(NullPointerException.class, () -> new WandUiLayout(null, 120, 40, RealmUiThemes.DEFAULT.metrics()));
