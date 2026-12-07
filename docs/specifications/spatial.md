@@ -399,3 +399,7 @@ The old Long.hashCode folds packed X and Z by XOR; a signed 32x32 grid yields on
 ## R5.4 evidence update / Knowledge boundary
 
 CI #250 and #251 passed all jobs. Five-outline changed-frame smoke allocation was 264.122 and 264.102 B/op respectively versus 712.015 B/op in #248; partial-frame was 192.060 and 192.049 B/op. #251 synthetic native projection was 112.002/184.004 B/op at 1/5 outlines. Timings on shared runners vary and are not a controlled latency claim. Controlled host and in-game acceptance remain open; the independent knowledge core can proceed without claiming those gates have passed.
+
+## R5.4 profiling evidence update (CI #252–256)
+
+All five completed runs reported 42/42 platform spatial cases. At 1024 visible candidates, targeted overlay capture ns/op and B/op respectively: #252 238495.843 / 688.819, #253 185745.050 / 685.081, #254 106396.906 / 671.499, #255 202302.884 / 677.944, #256 69362.591 / 668.892. Local visitor at 1024 zones: #254 496.402 ns/op and 79.874 B/op, #255 263.520 and 112.019, #256 155.801 and 112.011. Broad visitor at 1024: #254 8432.224 ns/op, #255 16027.494, #256 6900.912. High run-to-run variation precludes attributing speedup or regression to an individual change. No retained heap or dedicated-host JFR/NMT/RSS measurements yet. #257 and #258 loader builds passed; core pending at inspection.

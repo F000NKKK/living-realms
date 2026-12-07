@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.foundation.memory.IntColumn;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScopeState;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
@@ -119,6 +120,12 @@ public final class BlockSample implements AutoCloseable {
 
     public SampleBlockState stateAt(int index) {
         return palette.get(cells.get(index));
+    }
+
+    void checkOpen() {
+        if (scope.state() != MemoryScopeState.OPEN) {
+            throw new IllegalStateException("Block sample is not open");
+        }
     }
 
     @Override
