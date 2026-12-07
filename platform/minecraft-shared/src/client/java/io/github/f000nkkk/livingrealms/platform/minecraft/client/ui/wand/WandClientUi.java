@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
 import net.minecraft.client.Minecraft;
 
@@ -91,23 +92,30 @@ public final class WandClientUi {
         }
     }
 
-    public void accept(WandUiState state) {
-        context(Minecraft.getInstance()).match(dimension -> {
+    public void accept(WandUiDelivery delivery) {
+        var client = Minecraft.getInstance();
+        boolean alreadyOpen = client.screen instanceof WandScreen && screen.isOpen();
+        if (!alreadyOpen && (!delivery.open() || client.screen != null)) {
+            return;
+        }
+        context(client).filter(delivery.state().context()::equals).inspect(dimension -> {
             var previous = session.state();
-            session.accept(state, dimension, true);
+            session.accept(delivery.state(), dimension, true);
             if (!previous.equals(session.state())) {
                 screen.suspendInput();
             }
-            return true;
-        }, () -> {
-            clear();
-            return false;
+            if (!alreadyOpen && session.state().isSome()) {
+                client.setScreen(new WandScreen(this));
+            }
         });
     }
 
     public void tick(Minecraft client) {
         validateContext(client);
         session.advanceTick();
+        if (client.screen instanceof WandScreen && !screen.isOpen()) {
+            client.setScreen(null);
+        }
     }
 
     private void validateContext(Minecraft client) {

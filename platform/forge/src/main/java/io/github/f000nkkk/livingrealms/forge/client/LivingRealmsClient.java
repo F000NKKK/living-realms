@@ -5,7 +5,7 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraftforge.network.Channel;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
-import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 
 import java.util.function.BiConsumer;
 
@@ -36,7 +36,7 @@ public final class LivingRealmsClient {
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> wandUi.clear());
     }
 
-    public static void acceptWandUi(WandUiState state, Connection connection) {
+    public static void acceptWandUi(WandUiDelivery state, Connection connection) {
         var listener = Minecraft.getInstance().getConnection();
         if (listener != null && listener.getConnection() == connection) {
             wandUi.accept(state);

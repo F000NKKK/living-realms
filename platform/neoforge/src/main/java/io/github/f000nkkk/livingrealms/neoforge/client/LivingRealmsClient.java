@@ -36,7 +36,7 @@ public final class LivingRealmsClient {
     @SubscribeEvent
     public static void registerPayloads(RegisterClientPayloadHandlersEvent event) {
         event.register(RealmOverlayPayload.TYPE, (payload, context) -> OVERLAY.accept(payload.frame()));
-        event.register(WandUiStatePayload.TYPE, (payload, context) -> WAND_UI.accept(payload.state()));
+        event.register(WandUiStatePayload.TYPE, (payload, context) -> WAND_UI.accept(payload.delivery()));
     }
 
     @SubscribeEvent

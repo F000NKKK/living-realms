@@ -30,6 +30,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRefreshQueue;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
@@ -79,7 +80,7 @@ public final class MinecraftRealmZones {
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
     private final RealmOverlayTransport transport;
-    private final UiStateTransport<WandUiState> wandUiTransport;
+    private final UiStateTransport<WandUiDelivery> wandUiTransport;
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private RealmSelection selection;
@@ -102,7 +103,7 @@ public final class MinecraftRealmZones {
         this(transport, UiStateTransport.disabled());
     }
 
-    public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiState> wandUiTransport) {
+    public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiDelivery> wandUiTransport) {
         this.transport = java.util.Objects.requireNonNull(transport);
         this.wandUiTransport = java.util.Objects.requireNonNull(wandUiTransport);
     }
@@ -161,7 +162,8 @@ public final class MinecraftRealmZones {
             layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
             uiRefresh.drain(uiTick, (id, context) -> {
                 if (liveUiScope(server, id, context)) {
-                    wandUiTransport.publish(context.player(), () -> captureUiState(context.player()));
+                    wandUiTransport.publish(context.player(), () -> captureUiState(context.player())
+                            .map(state -> new WandUiDelivery(false, state)));
                 }
             });
             uiRequests.visitRefreshCandidates(uiTick, (id, published) -> {
@@ -335,10 +337,12 @@ public final class MinecraftRealmZones {
                         && isLayerVisible(player, zone)));
     }
 
-    /** Transitional native panel plus optional private snapshot; custom screen wiring follows. */
+    /** Air use alone publishes an opening intent; refreshes cannot reopen a closed screen. */
     void openWandMenu(ServerPlayer player) {
-        if (wandUiTransport.publish(player, () -> captureUiState(player))) {
+        if (wandUiTransport.publish(player, () -> captureUiState(player)
+                .map(state -> new WandUiDelivery(true, state)))) {
             uiRefresh.cancel(player.getUUID());
+            return;
         }
         RealmWandMenu.open(player, this);
     }

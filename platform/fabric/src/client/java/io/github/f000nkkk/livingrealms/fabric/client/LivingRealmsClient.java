@@ -28,7 +28,7 @@ public final class LivingRealmsClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(RealmOverlayPayload.TYPE,
                 (payload, context) -> overlay.accept(payload.frame()));
         ClientPlayNetworking.registerGlobalReceiver(WandUiStatePayload.TYPE,
-                (payload, context) -> wandUi.accept(payload.state()));
+                (payload, context) -> wandUi.accept(payload.delivery()));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             overlay.clear();
             wandUi.clear();
