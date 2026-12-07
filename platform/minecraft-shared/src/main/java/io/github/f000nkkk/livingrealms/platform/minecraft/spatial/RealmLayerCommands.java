@@ -28,7 +28,7 @@ final class RealmLayerCommands {
                 .then(action("show", zones, Action.SHOW))
                 .then(action("hide", zones, Action.HIDE))
                 .then(action("toggle", zones, Action.TOGGLE))
-                .then(Commands.literal("reset").executes(context -> reset(context, zones))));
+                .then(Commands.literal("reset").executes(context -> reset(context.getSource(), zones))));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> action(
