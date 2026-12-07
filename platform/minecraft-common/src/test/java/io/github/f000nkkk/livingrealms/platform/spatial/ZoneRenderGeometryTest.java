@@ -67,6 +67,38 @@ final class ZoneRenderGeometryTest {
     }
 
     @Test
+    void partialFramesReuseMatchingBoxesAcrossReorderButNotStyleOrDimensionChanges() {
+        var cache = new ClientZoneOverlay();
+        cache.accept(new ZoneOverlayFrame(WORLD, OVERLAY));
+        var original = cache.geometry();
+        var changed = new ZoneOverlay.Outline(ONE.bounds(), ZoneOverlay.TARGET_COLOR);
+        var next = new ZoneOverlay(List.of(HUGE, changed, ONE, HUGE));
+        cache.accept(new ZoneOverlayFrame(WORLD, next));
+        var updated = cache.geometry();
+        assertNotSame(original, updated);
+        assertEquals(ZoneRenderGeometry.from(next), updated);
+        assertSame(original.boxes().get(1), updated.boxes().get(0));
+        assertNotSame(original.boxes().get(0), updated.boxes().get(1));
+        assertSame(original.boxes().get(0), updated.boxes().get(2));
+        assertSame(original.boxes().get(1), updated.boxes().get(3));
+        assertEquals(ZoneRenderGeometry.from(OVERLAY), original);
+
+        var reduced = new ZoneOverlay(List.of(changed));
+        cache.accept(new ZoneOverlayFrame(WORLD, reduced));
+        assertSame(updated.boxes().get(1), cache.geometry().boxes().getFirst());
+        var retained = cache.geometry();
+        var other = new NamespacedId("minecraft", "the_nether");
+        cache.accept(new ZoneOverlayFrame(other, reduced));
+        assertEquals(retained, cache.geometry());
+        assertNotSame(retained.boxes().getFirst(), cache.geometry().boxes().getFirst());
+        cache.accept(new ZoneOverlayFrame(other, new ZoneOverlay(List.of())));
+        assertTrue(cache.geometry().boxes().isEmpty());
+        cache.accept(new ZoneOverlayFrame(other, reduced));
+        assertEquals(retained, cache.geometry());
+        assertNotSame(retained.boxes().getFirst(), cache.geometry().boxes().getFirst());
+    }
+
+    @Test
     void identicalFramesReuseRenderGeometryButResetExpiry() {
         var cache = new ClientZoneOverlay();
         var empty = cache.geometry();

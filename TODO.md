@@ -139,7 +139,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.4.2.1 CI #246 passed all jobs; record existing spatial/overlay JMH smoke baseline and add paired ordered/visitor checksum benchmarks, 1,024-candidate overlay fixture and explicit registry teardown. New CI pending.
 - [x] R5.4.2.2.1 Ordered exact queries reuse the LRMS-deduplicated visitor, collect only matching zones, sort natural UUIDs and publish an immutable list; remove the redundant broad-phase UUID list API. Signed ordering, fallback, snapshot and churn regression tests. New CI pending.
 - [x] R5.4.2.2.2 CI #248 passed all jobs; record paired smoke results, stream target picking through authorized traversal with one reference accumulator, remove per-candidate capturing target predicate from overlay and add targeted capture JMH. New CI pending.
-- [ ] R5.4.2.2.3 Run longer controlled latency/allocation measurements, measure retained heap footprint; audit remaining projection allocations and validate trusted target visibility callback contract in game.
+- [x] R5.4.2.2.3.1 Client geometry projection uses a direct array loop and reuses equal immutable boxes on same-dimension partial/reordered frames, including duplicate outlines; no cross-dimension reuse. Regression tests and partial-frame JMH fixture; CI pending.
+- [ ] R5.4.2.2.3.2 Audit native renderer projection allocations; run longer controlled latency/allocation measurements, measure retained heap footprint and validate trusted target visibility callback contract in game. CI #249 loader jobs passed, core still in progress at last check.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

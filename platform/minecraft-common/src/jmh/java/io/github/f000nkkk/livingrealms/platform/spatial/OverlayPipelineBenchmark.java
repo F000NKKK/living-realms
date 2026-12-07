@@ -30,9 +30,12 @@ public class OverlayPipelineBenchmark {
     private ZoneOverlayFrame first;
     private ZoneOverlayFrame identical;
     private ZoneOverlayFrame changed;
+    private ZoneOverlayFrame partial;
     private byte[] encoded;
     private ClientZoneOverlay unchangedCache;
     private ClientZoneOverlay changingCache;
+    private ClientZoneOverlay partialCache;
+    private boolean partialAlternate;
     private boolean alternate;
 
     @Setup
@@ -40,6 +43,12 @@ public class OverlayPipelineBenchmark {
         first = frame(0);
         identical = frame(0);
         changed = frame(1);
+        var partialOutlines = new ArrayList<>(first.overlay().outlines());
+        partialOutlines.set(0, changed.overlay().outlines().getFirst());
+        partial = new ZoneOverlayFrame(WORLD, new ZoneOverlay(partialOutlines));
+        partialCache = new ClientZoneOverlay();
+        partialCache.accept(first);
+        partialAlternate = true;
         encoded = ZoneOverlayCodec.encode(first);
         unchangedCache = new ClientZoneOverlay();
         unchangedCache.accept(first);
@@ -55,6 +64,19 @@ public class OverlayPipelineBenchmark {
         if (unchangedCache.geometry() != geometry) {
             throw new IllegalStateException("Identical overlay did not retain geometry");
         }
+        var previous = partialCache.geometry();
+        var projected = partialFrame();
+        if (!projected.equals(ZoneRenderGeometry.from(partial.overlay()))
+                || projected.boxes().getFirst() == previous.boxes().getFirst()) {
+            throw new IllegalStateException("Invalid partial projection");
+        }
+        for (int i = 1; i < outlines; i++) {
+            if (projected.boxes().get(i) != previous.boxes().get(i)) {
+                throw new IllegalStateException("Unchanged box was rebuilt");
+            }
+        }
+        partialCache.accept(first);
+        partialAlternate = true;
     }
 
     private ZoneOverlayFrame frame(int offset) {
@@ -93,6 +115,13 @@ public class OverlayPipelineBenchmark {
         changingCache.accept(alternate ? changed : first);
         alternate = !alternate;
         return changingCache.geometry();
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry partialFrame() {
+        partialCache.accept(partialAlternate ? partial : first);
+        partialAlternate = !partialAlternate;
+        return partialCache.geometry();
     }
 
     @Benchmark

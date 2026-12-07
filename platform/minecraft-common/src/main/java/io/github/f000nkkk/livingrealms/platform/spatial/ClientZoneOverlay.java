@@ -21,7 +21,9 @@ public final class ClientZoneOverlay {
     public void accept(ZoneOverlayFrame next) {
         requireNonNull(next);
         if (!next.equals(frame)) {
-            geometry = ZoneRenderGeometry.from(next.overlay());
+            geometry = frame != null && frame.dimension().equals(next.dimension())
+                    ? ZoneRenderGeometry.reconcile(next.overlay(), frame.overlay(), geometry)
+                    : ZoneRenderGeometry.from(next.overlay());
         }
         frame = next;
         remaining = TTL_TICKS;
