@@ -275,6 +275,46 @@ final class SpatialZoneRegistryTest {
     }
 
     @Test
+    void repeatedFullCapacityLifecycleReturnsSharedBudgetAndRetainsPublishedValues() {
+        int capacity = 128;
+        long bytes = SpatialZoneRegistry.indexMemoryBytes(capacity);
+        var parent = new MemoryBudget(bytes + 1);
+        var baseline = parent.reserve(1).unwrapOrElse(error -> { throw new AssertionError(error); });
+        try (baseline) {
+            var child = parent.child(bytes);
+            var closedRegistries = new java.util.ArrayList<SpatialZoneRegistry>();
+            for (int cycle = 0; cycle < 4; cycle++) {
+                var registry = SpatialZoneRegistry.create(DIMENSIONS, TYPES, capacity, 1000, child)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var first = value(registry.create(OWNER, A, def(WORLD, ROAD, SELECTED)));
+                for (int i = 1; i < capacity; i++) {
+                    value(registry.create(OWNER, new UUID(1, i), def(WORLD, ROAD, SELECTED)));
+                }
+                var published = registry.intersecting(WORLD, SELECTED);
+                assertEquals(capacity, published.size());
+                assertEquals(bytes + 1, parent.reservedBytes());
+                assertEquals(3L, parent.snapshot().activeReservations());
+                registry.close();
+                registry.close();
+                closedRegistries.add(registry);
+                assertEquals(1L, parent.reservedBytes());
+                assertEquals(1L, parent.snapshot().activeReservations());
+                assertEquals(0L, child.reservedBytes());
+                assertEquals(0L, child.snapshot().activeReservations());
+                assertEquals(first, published.getFirst());
+                assertEquals(capacity, published.size());
+            }
+            for (var registry : closedRegistries) {
+                assertThrows(IllegalStateException.class, registry::snapshot);
+                assertThrows(IllegalStateException.class, () -> registry.find(A));
+                registry.close();
+            }
+        }
+        assertEquals(0L, parent.reservedBytes());
+        assertEquals(0L, parent.snapshot().activeReservations());
+    }
+
+    @Test
     void registryAccessIsOwnerConfined() throws Exception {
         var registry = registry();
         var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, registry::snapshot));

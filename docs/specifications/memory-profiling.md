@@ -33,3 +33,12 @@ python3 tools/analyze_platform_spatial_jmh.py platform/minecraft-common/build/jm
 ```
 
 Keep both raw JSON files and reports per commit. The platform report requires 42 cases; dense index measurements are retained in the raw JSON. The paired checksums compare the same exact results through different APIs. Capture uses three zones per visible candidate (visible, hidden and foreign). The changed-frame fixture can share some equal outlines; partial-frame changes exactly one. Native projection is a synthetic factory wrapper, not actual AABB/GizmoStyle construction. For retained heap, use a separate instrumented process/heap dump after warmup and again after registry close and reference release, compare dominators and LRMS reservation baselines; do not infer retained heap from JMH B/op. Actual Minecraft client/server JFR, NMT and RSS measurements remain separate acceptance work.
+
+### Explicit local spatial lifecycle process
+
+```sh
+./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon \\
+  -PspatialProfileZones=10000 -PspatialProfileCycles=3
+```
+
+The process reports PID and phases baseline, empty-registry, populated (after warmup), after-workload, closed-reachable and released. It verifies exact local/broad checksums and that the isolated LRMS budget returns to zero bytes/tokens every cycle. Set `-PspatialProfilePauseSeconds=15 -PspatialProfileNmt=true` for a separate diagnostic run with time for external `jcmd` NMT baseline/diff and `/proc/PID/smaps_rollup` readings; use the printed child JVM PID, not Gradle's. Optional `-PspatialProfileJfr=/absolute/path/spatial.jfr` enables JFR. Optional `-PspatialProfileHeapDumps=/absolute/new/directory` creates live HPROF files at each phase (use an empty directory, adequate disk space and a small initial fixture). This is intrusive and can force GC; never combine heap-dump timings with JMH. The closed-reachable phase explicitly retains the closed registry until after the checkpoint, so compare dominators against the populated phase, then the released phase. JVM heapUsed is process-wide and not retained heap. Default cycles/zone count may be increased within the trusted diagnostic bounds of 100 cycles and 100,000 zones; these are spatial zones, not citizens. No actual controlled-host execution is asserted here.

@@ -39,7 +39,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
     private final int capacity;
     private final long maxVolume;
     private final TreeMap<UUID, SpatialZone> zones = new TreeMap<>();
-    private final ChunkZoneIndex index;
+    private ChunkZoneIndex index;
     private boolean closed;
     private boolean visiting;
     private Revision revision;
@@ -343,8 +343,14 @@ public final class SpatialZoneRegistry implements AutoCloseable {
     public void close() {
         checkThread();
         checkNotVisiting();
+        if (closed) {
+            return;
+        }
         index.close();
         zones.clear();
+        // A closed registry may remain reachable through an old session/access scope.
+        // Release the index itself, including HashMap tables and the fixed UUID reference array.
+        index = null;
         closed = true;
     }
 

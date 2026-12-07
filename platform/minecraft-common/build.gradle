@@ -87,3 +87,22 @@ tasks.register('jmhSpatial', JavaExec) {
          '-rff', layout.buildDirectory.file('jmh/spatial-results.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
+
+// Explicit local diagnostics; optional pauses let jcmd/RSS samples align with phase boundaries.
+tasks.register('profileSpatialMemory', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'io.github.f000nkkk.livingrealms.core.spatial.SpatialMemoryProfile'
+    args providers.gradleProperty('spatialProfileZones').orElse('10000').get(),
+         providers.gradleProperty('spatialProfileCycles').orElse('3').get(),
+         providers.gradleProperty('spatialProfilePauseSeconds').orElse('0').get()
+    if (providers.gradleProperty('spatialProfileHeapDumps').isPresent()) {
+        args providers.gradleProperty('spatialProfileHeapDumps').get()
+    }
+    if (providers.gradleProperty('spatialProfileNmt').orElse('false').get().toBoolean()) {
+        jvmArgs '-XX:NativeMemoryTracking=summary'
+    }
+    if (providers.gradleProperty('spatialProfileJfr').isPresent()) {
+        jvmArgs "-XX:StartFlightRecording=filename=${providers.gradleProperty('spatialProfileJfr').get()},settings=profile,dumponexit=true"
+    }
+}
