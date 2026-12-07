@@ -16,7 +16,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] CI #190–193 individually completed successfully; CI #206 (e654af7, run 47808434581) completed successfully, including ticket-correlated feedback.
 - [x] CI #207 (84013e2, run 47818001053) completed successfully.
 - [x] CI #208 (90dd2a1, run 47819018574) completed successfully.
-- [ ] Verify CI #209 and current HUD/creative-tab increment; correct any failures without lowering thresholds.
+- [x] CI #209 passed. CI #210 passed core, NeoForge and Forge; Fabric compile failed on the obsolete FabricItemGroup API. Replaced with FabricCreativeModeTab from creativetab.v1.
+- [ ] Verify the Fabric creative-tab API fix and HUD increments without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.

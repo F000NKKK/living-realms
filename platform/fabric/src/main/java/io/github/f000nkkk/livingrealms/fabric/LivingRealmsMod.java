@@ -16,7 +16,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPa
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.core.Registry;
-import net.fabricmc.fabric.api.itemgroup.v1.FabricItemGroup;
+import net.fabricmc.fabric.api.creativetab.v1.FabricCreativeModeTab;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
@@ -47,7 +47,7 @@ public final class LivingRealmsMod implements ModInitializer {
                 (packet, context) -> requests.accept(context.player(), packet.request()));
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, RealmCreativeTab.KEY,
-                RealmCreativeTab.create(FabricItemGroup.builder(), () -> wand));
+                RealmCreativeTab.create(FabricCreativeModeTab.builder(), () -> wand));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             zones.start(server);
