@@ -61,3 +61,8 @@ The server now owns a bounded WandDeleteConfirmation store keyed by player, live
 
 
 The confirmation projection exposes only OPEN (labeled Cancel) and the exact target DELETE. The ordinary VIEW projection offers REQUEST_DELETE only without a draft. WandScreen displays a wrapped localized warning and zone identity/revision, defaults focus to cancellation, suppresses modal double-clicks, handles Esc as cancellation, and refuses destructive input unless the entire warning was drawn. Physical grid input is tied to the last painted projection instance, not only the current ticket. Runtime acceptance and finer disabled styling remain in TODO.
+
+
+### HUD-first interaction (owner revision)
+
+The primary wand interface is moving to a non-pausing in-world HUD without cursor capture. UiCycleSelector and WandHudControls derive bidirectional mode/type intents from authoritative snapshots, leaving networking, actual wheel capture, remappable bindings and HUD rendering to the next tracked increments. Optional detailed inspection and destructive confirmation remain explicit. Visual target: compact rounded translucent cards, subtle depth and restrained accent inspired by modern iOS, not a copied system UI. The former full-window grid is transitional. See TODO S4.7.6.14.5.

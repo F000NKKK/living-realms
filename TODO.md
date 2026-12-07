@@ -15,7 +15,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] Latest preceding master 2f947fc: CI run 47786475256 completed successfully (core, Fabric, NeoForge, Forge).
 - [x] CI #190–193 individually completed successfully; CI #206 (e654af7, run 47808434581) completed successfully, including ticket-correlated feedback.
 - [x] CI #207 (84013e2, run 47818001053) completed successfully.
-- [ ] Verify CI #208 and modal increment; correct any failures without lowering thresholds.
+- [x] CI #208 (90dd2a1, run 47819018574) completed successfully.
+- [ ] Verify CI #209 and current HUD/creative-tab increment; correct any failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
@@ -58,10 +59,17 @@ For each development increment, update this file in the same commit, split the a
   - [x] S4.7.6.14.3 Modal confirmation projection with only Cancel (OPEN) and DELETE, exact target identity/revision and wrapped localized warning, default cancel focus, explicit Esc cancel, double-click suppression, current painted projection identity guard and unreadable-warning delete guard. Implemented; runtime unverified.
   - [ ] Verify confirmation modal CI, physical input and visible-warning protection: tiny/zero viewports, keyboard focus, double clicks, fresh ticket/resize between paint and input, expiry while pressed, details mode, server cancellation, mixed versions. Improve visual disabled state for unreadable confirmation; current guard rejects destructive intent but may still draw its button as enabled. Add dedicated client integration tests.
   - [ ] S4.7.6.14.4 End-to-end tests on all loaders: stale targets/revisions, permission changes, cancellation, repeat, close/reopen, reconnect, mixed versions/native fallback, persistence; verify actual screen and no block mutation.
-- [ ] S4.7.6.14.5 Compact wand UI redesign from owner screenshots (priority before gameplay acceptance).
+- [ ] S4.7.6.14.5 HUD-first wand redesign (supersedes main modal grid; priority before gameplay acceptance).
+  - [x] S4.7.6.14.5.1 Shared cyclic selector and feature-scoped mode/type intents derived from authoritative state; test wraparound, active drafts, missing selections and confirmation isolation. No physical input yet.
+  - [ ] S4.7.6.14.5.2 Screen-independent authenticated HUD subscription with read-only recovery, single-use tickets, no forced window open, scope revocation on item/world/connection changes, stale packet rejection and bounded input.
+  - [ ] S4.7.6.14.5.3 Shared HUD rendering: compact iOS-inspired translucent rounded cards, subtle depth, clear hierarchy, restrained accent, responsive safe area; respect HUD visibility and GUI scaling; no cursor capture. Rounded geometry and compositing are not yet implemented.
+  - [ ] S4.7.6.14.5.4 Remappable Minecraft Controls category Living Realms on Fabric/NeoForge/Forge: mode-wheel modifier (default Ctrl), type-wheel modifier (tentatively Alt), next/previous mode and type keyboard alternatives, contextual action, cancel/reset, layer controls and details. Resolve key conflicts and display actual assigned bindings; do not register dead bindings. Mouse wheel intercepted only when holding wand, in gameplay, with matching modifier; preserve hotbar otherwise. Test repeat, fractional wheel, focus loss and rebinding.
+  - [ ] S4.7.6.14.5.5 Remove automatic full-screen wand menu from primary workflow; all ordinary operations possible in-world. Explicit optional details/advanced controls and destructive confirmation remain isolated, accessible via remappable controls.
+  - [x] S4.7.6.14.5.6 Creative tab definition with wand icon/item and registration on all three loaders; localized title. Implementation only.
+  - [ ] Verify creative tab visibility, search, icon, dedicated-server startup and registry compatibility on all loaders; extend tab when new items arrive.
   - [ ] Shared typed select/dropdown, cycle selector and toggle controls; keyboard navigation, popup focus, outside click/Esc, bounded scrolling, disabled state, theme and tests.
-  - [ ] Replace separate mode action buttons with one mode selector showing the selected mode and localized choices.
-  - [ ] Replace zone type action button list with one selected-type dropdown; reuse for editing draft type and extensible type catalog.
+  - [ ] Show mode as a single localized HUD selector; reuse shared cyclic selection and optional dropdown in advanced controls.
+  - [ ] Show selected zone type as a single HUD selector; reuse for edit draft and extensible catalogs. Optional dropdown only in advanced controls.
   - [ ] Replace show/hide layer action buttons with labeled on/off switches reflecting authoritative visibility; keep reset as secondary action.
   - [ ] Separate settings from contextual primary actions and destructive operations; reduce repeated text and excess empty space, group mode-specific actions, show selection/target status concisely.
   - [ ] Preserve typed actions, ticket binding, pending/disabled behavior, modal deletion, full-label tooltips, details and accessibility; validate layout at narrow and wide GUI sizes in English/Russian.

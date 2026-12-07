@@ -93,5 +93,6 @@
   "gui.livingrealms.realm.screen_layers": "Visible layers: %s / %s",
   "gui.livingrealms.realm.screen_point": "(%s, %s, %s)",
   "gui.livingrealms.realm.screen_delete_identity": "Zone: %s | revision %s",
-  "gui.livingrealms.realm.screen_delete_enlarge": "Enlarge the window to read the entire warning, or cancel."
+  "gui.livingrealms.realm.screen_delete_enlarge": "Enlarge the window to read the entire warning, or cancel.",
+  "itemGroup.livingrealms.living_realms": "Living Realms"
 }

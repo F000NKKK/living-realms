@@ -93,5 +93,6 @@
   "gui.livingrealms.realm.screen_layers": "Видимые слои: %s / %s",
   "gui.livingrealms.realm.screen_point": "(%s, %s, %s)",
   "gui.livingrealms.realm.screen_delete_identity": "Зона: %s | ревизия %s",
-  "gui.livingrealms.realm.screen_delete_enlarge": "Увеличьте окно, чтобы прочитать предупреждение, или отмените удаление."
+  "gui.livingrealms.realm.screen_delete_enlarge": "Увеличьте окно, чтобы прочитать предупреждение, или отмените удаление.",
+  "itemGroup.livingrealms.living_realms": "Living Realms"
 }

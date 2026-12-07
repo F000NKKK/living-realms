@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.forge.client.LivingRealmsClient;
 import io.github.f000nkkk.livingrealms.forge.network.ForgeOverlayNetwork;
 import net.minecraftforge.api.distmarker.Dist;
@@ -17,6 +18,7 @@ import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -38,8 +40,11 @@ public final class LivingRealmsMod {
             LivingRealmsClient.registerWandUi(wandRequests);
         }
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
-        items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
+        var wand = items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(context.getModBusGroup());
+        var tabs = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, LivingRealmsCore.MOD_ID);
+        tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get));
+        tabs.register(context.getModBusGroup());
         RegisterCommandsEvent.BUS.addListener(event -> zones.register(event.getDispatcher()));
         ServerStartedEvent.BUS.addListener(event -> {
             zones.start(event.getServer());

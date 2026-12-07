@@ -298,3 +298,8 @@ WandDeleteConfirmation binds an owner-thread entry to an authenticated screen sc
 ## S4.7.6.14.3 — modal confirmation controls
 
 The ordinary VIEW target offers REQUEST_DELETE when there is no draft. An authoritative confirmation snapshot replaces all ordinary actions with Cancel (OPEN) and DELETE. WandScreen renders localized warning text including the existing statement that blocks remain, zone identity and revision. The first focus is Cancel; Esc submits cancel; modal double-clicks are suppressed. Destructive action is refused when the complete warning cannot fit. Pointer and keyboard grid input require the last painted projection instance, preventing new tickets or resize from accepting an unrendered cell. Existing screen close still revokes the subscription. Common snapshot tests assert the exact modal action sequence and absence of direct deletion in ordinary state. Client runtime and integration verification pending; see TODO.
+
+
+## S4.7.6.14.5.1 / 14.5.6 — HUD selection and creative inventory
+
+UiCycleSelector provides reusable cyclic choice; WandHudControls translates the current server mode/type/draft into typed forward/backward actions without predicting state locally. VIEW and confirmation do not cycle type; confirmation does not cycle mode. Unit tests cover boundaries and invalid inputs. RealmCreativeTab centralizes the creative inventory definition with the wand as icon and content, registered through each loader. HUD subscription, physical inputs, remappable bindings, visual design and runtime/CI validation remain in TODO.
