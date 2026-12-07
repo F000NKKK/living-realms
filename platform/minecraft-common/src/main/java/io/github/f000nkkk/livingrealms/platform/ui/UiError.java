@@ -28,7 +28,9 @@ public enum UiError implements StructuredError {
     REQUEST_TRANSPORT("request_transport", ErrorCategory.UNAVAILABLE),
     REQUEST_TICKET("request_ticket", ErrorCategory.PERMISSION),
     REQUEST_STALE_CONTEXT("request_stale_context", ErrorCategory.CONFLICT),
-    PACKET_CATALOG("packet_catalog", ErrorCategory.CAPACITY);
+    PACKET_CATALOG("packet_catalog", ErrorCategory.CAPACITY),
+    INGRESS_CAPACITY("ingress_capacity", ErrorCategory.VALIDATION),
+    INGRESS_MEMORY("ingress_memory", ErrorCategory.CAPACITY);
 
     private final ErrorDescriptor descriptor;
 

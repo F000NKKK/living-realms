@@ -20,6 +20,9 @@ import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Err;
+import io.github.f000nkkk.livingrealms.foundation.types.Ok;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
@@ -68,6 +71,7 @@ public final class MinecraftRealmZones {
     private static final int MAX_ZONES = 10_000;
     private static final long MAX_ZONE_VOLUME = 16_777_216L;
     private static final int MAX_SELECTIONS = 256;
+    private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
@@ -141,6 +145,13 @@ public final class MinecraftRealmZones {
             dimensions.put(dimension(level), new Cuboid(new BlockPoint(-WORLD_LIMIT, minY, -WORLD_LIMIT),
                     new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
         }
+        var admission = UiIngress.create(MAX_SELECTIONS, new MemoryBudget(UI_INGRESS_MEMORY_BYTES));
+        if (admission instanceof Err<UiIngress, UiError> failure) {
+            LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
+            return;
+        }
+        uiIngress = ((Ok<UiIngress, UiError>) admission).value();
+        boolean started = false;
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
@@ -149,7 +160,6 @@ public final class MinecraftRealmZones {
             modes = new RealmWandModes(MAX_SELECTIONS);
             targets = new RealmZoneTargets(MAX_SELECTIONS);
             uiRequests = new UiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
-            uiIngress = new UiIngress(MAX_SELECTIONS);
             deleteConfirmations = new WandDeleteConfirmation<>(MAX_SELECTIONS, DELETE_CONFIRMATION_TICKS);
             uiPeers = new UiPeerReadiness<>(MAX_SELECTIONS);
             uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
@@ -160,8 +170,13 @@ public final class MinecraftRealmZones {
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
+            started = true;
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
+        } finally {
+            if (!started) {
+                releaseServerState();
+            }
         }
     }
 
@@ -183,7 +198,7 @@ public final class MinecraftRealmZones {
             selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
             uiRefresh.drain(uiTick, (id, context) -> {
-                if (liveUiScope(server, id, context) && uiRequests.scope(id).isSomeAnd(context::equals)) {
+                if (liveUiScope(server, id, context) && uiRequests.hasScope(id, context)) {
                     wandUiTransport.publish(context.player(), () -> captureUiState(context)
                             .map(state -> new WandUiDelivery(false, context.sessionId(), state, takeFeedback(id, context))));
                 }
@@ -217,7 +232,13 @@ public final class MinecraftRealmZones {
             session.save();
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot save Living Realms world zones", failure);
+        } finally {
+            releaseServerState();
         }
+    }
+
+    private void releaseServerState() {
+        uiIngress.close();
         session = null;
         selection = null;
         editDraft = null;
