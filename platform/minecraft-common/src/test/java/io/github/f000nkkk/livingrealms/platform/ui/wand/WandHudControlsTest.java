@@ -15,7 +15,6 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 
 final class WandHudControlsTest {
     private static final NamespacedId WORLD = new NamespacedId("test", "world");
@@ -73,7 +72,8 @@ final class WandHudControlsTest {
     void hudPolicyExplicitlyExcludesDeletionAndLifecycle() {
         assertTrue(WandHudControls.allows(new WandUiAction.Mode(RealmWandMode.VIEW)));
         assertTrue(WandHudControls.allows(new WandUiAction.Type(ROAD, false)));
-        assertFalse(WandHudControls.allows(new WandUiAction.Layer(ROAD, true)));
+        assertTrue(WandHudControls.allows(new WandUiAction.Layer(ROAD, true)));
+        assertTrue(WandHudControls.allows(new WandUiAction.Layer(ROAD, false)));
         for (var action : WandUiAction.Simple.values()) {
             boolean expected = List.of(WandUiAction.Simple.CREATE, WandUiAction.Simple.CLEAR_SELECTION,
                     WandUiAction.Simple.CLEAR_TARGET, WandUiAction.Simple.RESET_LAYERS).contains(action);
@@ -84,6 +84,45 @@ final class WandHudControlsTest {
                     WandHudControls.allows(TARGET.action(operation)));
         }
         assertThrows(NullPointerException.class, () -> WandHudControls.allows(null));
+    }
+
+    @Test
+    void selectsLayersByIdentityAndTogglesAuthoritativeVisibility() {
+        var road = new WandUiState.Layer(ROAD, true);
+        var house = new WandUiState.Layer(HOUSE, false);
+        var view = new WandUiState(new UUID(0, 1), WORLD, RealmWandMode.VIEW, ROAD, TYPES,
+                List.of(road, house), none(), false, some(TARGET), none());
+        assertEquals(some(road), WandHudControls.currentLayer(view, none()));
+        assertEquals(some(road), WandHudControls.currentLayer(view, some(CURB)));
+        assertEquals(some(house), WandHudControls.currentLayer(view, some(HOUSE)));
+        assertEquals(some(HOUSE), WandHudControls.cycleLayer(view, some(ROAD), true));
+        assertEquals(some(ROAD), WandHudControls.cycleLayer(view, some(HOUSE), true));
+        assertEquals(some(HOUSE), WandHudControls.cycleLayer(view, some(ROAD), false));
+        assertEquals(some(ROAD), WandHudControls.cycleLayer(view, some(HOUSE), false));
+        var hide = new WandUiAction.Layer(ROAD, false);
+        var show = new WandUiAction.Layer(HOUSE, true);
+        assertEquals(some(hide), WandHudControls.toggleLayer(view, none()));
+        assertEquals(some(show), WandHudControls.toggleLayer(view, some(HOUSE)));
+        assertTrue(view.availableActions().contains(hide));
+        assertTrue(view.availableActions().contains(show));
+        var reordered = new WandUiState(view.ticket(), WORLD, view.mode(), ROAD, TYPES,
+                List.of(house, road), none(), false, some(TARGET), none());
+        assertEquals(some(road), WandHudControls.currentLayer(reordered, some(ROAD)));
+        var single = new WandUiState(view.ticket(), WORLD, view.mode(), ROAD, TYPES,
+                List.of(house), none(), false, some(TARGET), none());
+        assertEquals(some(house), WandHudControls.currentLayer(single, some(ROAD)));
+        assertEquals(none(), WandHudControls.cycleLayer(single, none(), true));
+        var empty = state(RealmWandMode.VIEW, none(), false);
+        assertEquals(none(), WandHudControls.currentLayer(empty, none()));
+        assertEquals(none(), WandHudControls.cycleLayer(empty, none(), true));
+        assertEquals(none(), WandHudControls.toggleLayer(empty, none()));
+        var confirmation = new WandUiState(view.ticket(), WORLD, view.mode(), ROAD, TYPES,
+                List.of(road, house), none(), false, some(TARGET), none(), true);
+        assertEquals(none(), WandHudControls.currentLayer(confirmation, some(ROAD)));
+        assertEquals(none(), WandHudControls.cycleLayer(confirmation, some(ROAD), true));
+        assertEquals(none(), WandHudControls.toggleLayer(confirmation, some(ROAD)));
+        assertThrows(NullPointerException.class, () -> WandHudControls.currentLayer(null, none()));
+        assertThrows(NullPointerException.class, () -> WandHudControls.currentLayer(view, null));
     }
 
     @Test

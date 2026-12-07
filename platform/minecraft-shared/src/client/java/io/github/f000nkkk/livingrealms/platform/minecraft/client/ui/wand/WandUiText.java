@@ -6,6 +6,7 @@ import java.util.Locale;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -122,7 +123,7 @@ final class WandUiText {
         return List.copyOf(lines);
     }
 
-    static List<Component> hudContext(WandUiState state) {
+    static List<Component> hudContext(WandUiState state, Option<WandUiState.Layer> layer) {
         var lines = new ArrayList<Component>();
         lines.add(message("hud_context"));
         if (state.mode() == RealmWandMode.CREATE) {
@@ -139,7 +140,12 @@ final class WandUiText {
         }
         long visible = state.layers().stream().filter(WandUiState.Layer::visible).count();
         lines.add(message("screen_layers", visible, state.layers().size()));
+        layer.inspect(value -> lines.add(hudLayer(value)));
         return List.copyOf(lines);
+    }
+
+    static Component hudLayer(WandUiState.Layer layer) {
+        return message(layer.visible() ? "hud_layer_visible" : "hud_layer_hidden", label(LAYER_KEY, layer.id()));
     }
 
     static Component hudNotice(WandUiState state) {

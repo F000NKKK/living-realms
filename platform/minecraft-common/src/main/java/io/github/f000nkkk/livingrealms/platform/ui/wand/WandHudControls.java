@@ -25,7 +25,7 @@ public final class WandHudControls {
         return switch (requireNonNull(action)) {
             case WandUiAction.Mode ignored -> true;
             case WandUiAction.Type ignored -> true;
-            case WandUiAction.Layer ignored -> false;
+            case WandUiAction.Layer ignored -> true;
             case WandUiAction.Simple simple -> switch (simple) {
                 case CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS -> true;
                 case OPEN, CLOSE, HELLO, RECOVER, HUD_OPEN -> false;
@@ -66,6 +66,34 @@ public final class WandHudControls {
 
     private static Option<WandUiAction> targetAction(WandUiState state, WandUiAction.Operation operation) {
         return state.target().map(target -> target.action(operation));
+    }
+
+    /** Prefer the selected ID, falling back to the first advertised layer when the catalog changes. */
+    public static Option<WandUiState.Layer> currentLayer(WandUiState state, Option<NamespacedId> selected) {
+        requireNonNull(state);
+        requireNonNull(selected);
+        if (state.deleteConfirmation() || state.layers().isEmpty()) {
+            return none();
+        }
+        for (var layer : state.layers()) {
+            if (selected.isSomeAnd(layer.id()::equals)) {
+                return some(layer);
+            }
+        }
+        return some(state.layers().getFirst());
+    }
+
+    /** Local cursor movement only; it does not spend a server ticket. */
+    public static Option<NamespacedId> cycleLayer(WandUiState state, Option<NamespacedId> selected, boolean forward) {
+        return currentLayer(state, selected).andThen(layer -> UiCycleSelector.step(
+                state.layers().stream().map(WandUiState.Layer::id).toList(), layer.id(), forward));
+    }
+
+    /** Send an explicit visibility value from the authoritative snapshot, not a replay-sensitive toggle. */
+    public static Option<WandUiAction> toggleLayer(WandUiState state, Option<NamespacedId> selected) {
+        return currentLayer(state, selected)
+                .<WandUiAction>map(layer -> new WandUiAction.Layer(layer.id(), !layer.visible()))
+                .filter(state.availableActions()::contains);
     }
 
     public static Option<NamespacedId> currentType(WandUiState state) {

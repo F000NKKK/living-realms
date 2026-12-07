@@ -46,6 +46,7 @@ public final class WandClientUi {
     private Option<UUID> subscription = none();
     private Option<UUID> pendingHud = none();
     private boolean hud;
+    private Option<NamespacedId> selectedHudLayer = none();
     private final UiSnapshotRecovery hudOpenRetry = new UiSnapshotRecovery(HUD_OPEN_RETRY_TICKS, HUD_OPEN_RETRY_TICKS);
     private Option<NamespacedId> subscriptionDimension = none();
     private final UiSnapshotRecovery recovery = new UiSnapshotRecovery(SNAPSHOT_RENEWAL_TICKS, SNAPSHOT_RETRY_TICKS);
@@ -76,6 +77,23 @@ public final class WandClientUi {
         var client = Minecraft.getInstance();
         validateContext(client);
         return hud && client.gui.screen() == null ? state() : none();
+    }
+
+    public Option<WandUiState.Layer> selectedHudLayer(WandUiState snapshot) {
+        return WandHudControls.currentLayer(snapshot, selectedHudLayer);
+    }
+
+    public void cycleHudLayer(boolean forward) {
+        hudState().inspect(snapshot -> {
+            selectedHudLayer = selectedHudLayer(snapshot).map(WandUiState.Layer::id);
+            WandHudControls.cycleLayer(snapshot, selectedHudLayer, forward)
+                    .inspect(id -> selectedHudLayer = some(id));
+        });
+    }
+
+    public void toggleHudLayer() {
+        hudState().inspect(snapshot -> WandHudControls.toggleLayer(snapshot, selectedHudLayer)
+                .inspect(this::submitHud));
     }
 
     public boolean submitHud(WandUiAction action) {
@@ -181,6 +199,7 @@ public final class WandClientUi {
             if (delivery.open()) {
                 if (!subscription.isSomeAnd(delivery.session()::equals)) {
                     session.clear();
+                    selectedHudLayer = none();
                     feedback.clear();
                     recovery.reset();
                 }
@@ -285,6 +304,7 @@ public final class WandClientUi {
         subscription = none();
         pendingHud = none();
         hud = false;
+        selectedHudLayer = none();
         hudOpenRetry.reset();
         subscriptionDimension = none();
         recovery.reset();

@@ -323,3 +323,7 @@ Shared WandKeyBindings connects native Controls mappings to the HUD action path.
 ## S4.7.6.14.5.4.3.1 — contextual HUD actions
 
 Primary resolves CREATE only for a complete selection, INSPECT for a view target, BEGIN_EDIT or CONFIRM_EDIT for an edit target depending on the active draft. Cancel resolves clear selection/target or cancel draft. REFRESH_TARGET and RESET_LAYERS are explicit optional binds. Snapshot membership, scope policy and server-side domain checks remain distinct; HUD never admits REQUEST_DELETE or DELETE. Tests exercise mode/target/draft/selection affordances and the complete action vocabulary. CI and gameplay tests remain outstanding.
+
+## S4.7.6.14.5.4.3.2.1 — selected overlay layer
+
+HUD scope admits existing typed Layer intents; the server still checks the registered layer catalog and player-local visibility capacity. Cycling the local cursor sends no request. Toggling derives the requested visibility from the authoritative state, with deletion confirmation excluded. Runtime and CI acceptance remain tracked in TODO.

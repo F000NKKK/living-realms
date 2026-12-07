@@ -109,5 +109,10 @@
   "key.livingrealms.wand.primary": "Контекстное действие посоха",
   "key.livingrealms.wand.cancel": "Отменить или сбросить выделение",
   "key.livingrealms.wand.refresh_target": "Обновить содержимое выбранной зоны",
-  "key.livingrealms.wand.reset_layers": "Сбросить видимость слоёв"
+  "key.livingrealms.wand.reset_layers": "Сбросить видимость слоёв",
+  "key.livingrealms.wand.next_layer": "Следующий слой разметки",
+  "key.livingrealms.wand.previous_layer": "Предыдущий слой разметки",
+  "key.livingrealms.wand.toggle_layer": "Переключить видимость выбранного слоя",
+  "gui.livingrealms.realm.hud_layer_visible": "%s: ВКЛ",
+  "gui.livingrealms.realm.hud_layer_hidden": "%s: ВЫКЛ"
 }

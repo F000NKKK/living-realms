@@ -109,5 +109,10 @@
   "key.livingrealms.wand.primary": "Wand context action",
   "key.livingrealms.wand.cancel": "Cancel or clear wand selection",
   "key.livingrealms.wand.refresh_target": "Refresh selected zone content",
-  "key.livingrealms.wand.reset_layers": "Reset layer visibility"
+  "key.livingrealms.wand.reset_layers": "Reset layer visibility",
+  "key.livingrealms.wand.next_layer": "Next overlay layer",
+  "key.livingrealms.wand.previous_layer": "Previous overlay layer",
+  "key.livingrealms.wand.toggle_layer": "Toggle selected overlay layer",
+  "gui.livingrealms.realm.hud_layer_visible": "%s: ON",
+  "gui.livingrealms.realm.hud_layer_hidden": "%s: OFF"
 }

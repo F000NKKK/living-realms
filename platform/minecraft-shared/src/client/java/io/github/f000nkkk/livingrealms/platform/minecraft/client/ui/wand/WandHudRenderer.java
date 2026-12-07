@@ -42,6 +42,7 @@ public final class WandHudRenderer {
     private final WandClientUi ui;
     private Option<MinecraftUiRenderer> painter = none();
     private Option<WandUiState> previous = none();
+    private Option<WandUiState.Layer> previousLayer = none();
     private List<Component> settings = List.of();
     private List<Component> context = List.of();
     private Option<Component> notice = none();
@@ -61,24 +62,32 @@ public final class WandHudRenderer {
             return true;
         }, () -> {
             previous = none();
+            previousLayer = none();
             notice = none();
             return false;
         });
     }
 
     private void update(WandUiState state) {
-        if (previous.isSomeAnd(old -> old.ticket().equals(state.ticket()))) {
+        var layer = ui.selectedHudLayer(state);
+        if (previous.isSomeAnd(old -> old.ticket().equals(state.ticket())) && previousLayer.equals(layer)) {
             return;
         }
         previous.inspect(old -> {
             if (old.mode() != state.mode() || !WandHudControls.currentType(old).equals(WandHudControls.currentType(state))) {
                 notice = some(WandUiText.hudNotice(state));
                 noticeStart = System.nanoTime();
+            } else if (!previousLayer.equals(layer)) {
+                layer.inspect(value -> {
+                    notice = some(WandUiText.hudLayer(value));
+                    noticeStart = System.nanoTime();
+                });
             }
         });
         settings = WandUiText.hudSettings(state);
-        context = WandUiText.hudContext(state);
+        context = WandUiText.hudContext(state, layer);
         previous = some(state);
+        previousLayer = layer;
     }
 
     private void paint(GuiGraphicsExtractor graphics, Minecraft client) {

@@ -28,6 +28,9 @@ public final class WandKeyBindings {
     private final KeyMapping cancel;
     private final KeyMapping refreshTarget;
     private final KeyMapping resetLayers;
+    private final KeyMapping nextLayer;
+    private final KeyMapping previousLayer;
+    private final KeyMapping toggleLayer;
 
     public WandKeyBindings(WandClientUi ui, KeyMapping.Category category) {
         this.ui = requireNonNull(ui);
@@ -42,6 +45,9 @@ public final class WandKeyBindings {
         cancel = key("cancel", InputConstants.KEY_H, category);
         refreshTarget = key("refresh_target", InputConstants.UNKNOWN.getValue(), category);
         resetLayers = key("reset_layers", InputConstants.UNKNOWN.getValue(), category);
+        nextLayer = key("next_layer", InputConstants.KEY_V, category);
+        previousLayer = key("previous_layer", InputConstants.UNKNOWN.getValue(), category);
+        toggleLayer = key("toggle_layer", InputConstants.KEY_B, category);
     }
 
     private static KeyMapping key(String name, int defaultKey, KeyMapping.Category category) {
@@ -51,7 +57,7 @@ public final class WandKeyBindings {
     public void register(Consumer<KeyMapping> registrar) {
         requireNonNull(registrar);
         List.of(modeModifier, typeModifier, nextMode, previousMode, nextType, previousType,
-                primary, cancel, refreshTarget, resetLayers)
+                primary, cancel, refreshTarget, resetLayers, nextLayer, previousLayer, toggleLayer)
                 .forEach(registrar);
     }
 
@@ -67,6 +73,9 @@ public final class WandKeyBindings {
         boolean cancelClicked = drain(cancel);
         boolean refreshClicked = drain(refreshTarget);
         boolean resetClicked = drain(resetLayers);
+        boolean layerNext = drain(nextLayer);
+        boolean layerPrevious = drain(previousLayer);
+        boolean layerToggle = drain(toggleLayer);
         if (!eligible(client) || ui.awaitingState()) {
             return;
         }
@@ -79,6 +88,10 @@ public final class WandKeyBindings {
             gesture(WandHudControls.Gesture.REFRESH_TARGET);
         } else if (resetClicked) {
             gesture(WandHudControls.Gesture.RESET_LAYERS);
+        } else if (layerToggle) {
+            ui.toggleHudLayer();
+        } else if (layerNext != layerPrevious) {
+            ui.cycleHudLayer(layerNext);
         } else if (modeNext != modePrevious) {
             cycle(true, modeNext);
         } else if (typeNext != typePrevious) {
