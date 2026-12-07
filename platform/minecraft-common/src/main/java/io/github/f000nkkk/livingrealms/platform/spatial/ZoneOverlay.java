@@ -11,11 +11,15 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+
 /** Bounded, immutable, permission-filtered render projection; never contains owner IDs. */
 public record ZoneOverlay(List<Outline> outlines) {
 
     public static final int MAX_ZONES = 4;
     public static final int SELECTION_COLOR = 0xffd34d;
+    public static final int TARGET_COLOR = 0xffffff;
+    private static final long TARGET_PRIORITY = -1L;
     private static final int DEFAULT_COLOR = 0xb69bff;
     private static final Map<NamespacedId, Integer> COLORS = Map.of(
             new NamespacedId("livingrealms", "roadway"), 0x55caff,
@@ -37,6 +41,12 @@ public record ZoneOverlay(List<Outline> outlines) {
     /** Apply the visibility predicate after authorization and before the visible-zone budget. */
     public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
             Predicate<SpatialZone> visible) {
+        return capture(access, selection, interest, visible, none());
+    }
+
+    /** A current, authorized target gets priority within the same committed-zone budget. */
+    public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
+            Predicate<SpatialZone> visible, Option<RealmZoneTargets.Target> target) {
         var result = new ArrayList<Outline>(MAX_ZONES + 1);
         if (selection instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
             result.add(new Outline(bounds, SELECTION_COLOR));
@@ -45,12 +55,18 @@ public record ZoneOverlay(List<Outline> outlines) {
         var nearest = new ArrayList<RankedZone>(MAX_ZONES);
         for (var zone : access.intersecting(interest)) {
             if (visible.test(zone)) {
-                insertNearest(nearest, zone, OverlayDistance.toBounds(origin, zone.definition().bounds()));
+                boolean selected = target.isSomeAnd(value -> value.id().equals(zone.id())
+                        && value.dimension().equals(zone.definition().dimension())
+                        && value.revision().equals(zone.revision()));
+                long distance = selected ? TARGET_PRIORITY : OverlayDistance.toBounds(origin, zone.definition().bounds());
+                insertNearest(nearest, zone, distance);
             }
         }
         for (var ranked : nearest) {
             var definition = ranked.zone().definition();
-            result.add(new Outline(definition.bounds(), COLORS.getOrDefault(definition.type(), DEFAULT_COLOR)));
+            int color = ranked.distance() == TARGET_PRIORITY ? TARGET_COLOR
+                    : COLORS.getOrDefault(definition.type(), DEFAULT_COLOR);
+            result.add(new Outline(definition.bounds(), color));
         }
         return new ZoneOverlay(result);
     }

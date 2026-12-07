@@ -57,6 +57,16 @@ final class ZoneRenderGeometryTest {
     }
 
     @Test
+    void targetStyleIsDistinctFromSelectionAndSemanticZones() {
+        var target = new ZoneOverlay.Outline(ONE.bounds(), ZoneOverlay.TARGET_COLOR);
+        var boxes = ZoneRenderGeometry.from(new ZoneOverlay(List.of(ONE, target, HUGE))).boxes();
+        assertEquals(new ZoneRenderGeometry.Box(-1, 0, 3, 0, 1, 4,
+                0xffffffff, 0x10ffffff, 4), boxes.get(1));
+        assertEquals(2.0f, boxes.getFirst().strokeWidth());
+        assertEquals(3.0f, boxes.getLast().strokeWidth());
+    }
+
+    @Test
     void identicalFramesReuseRenderGeometryButResetExpiry() {
         var cache = new ClientZoneOverlay();
         var empty = cache.geometry();

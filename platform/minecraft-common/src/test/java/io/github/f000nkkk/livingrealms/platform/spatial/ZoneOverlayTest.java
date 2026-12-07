@@ -112,6 +112,45 @@ final class ZoneOverlayTest {
     }
 
     @Test
+    void currentTargetGetsPriorityWithoutExpandingBudgetOrBypassingVisibility() {
+        var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS),
+                Map.of(ROAD, new ZoneType(ROAD, false)), 12, 1000);
+        var access = new PlayerZoneAccess(registry, OWNER, WORLD);
+        for (int id = 1; id <= ZoneOverlay.MAX_ZONES; id++) {
+            assertTrue(access.create(new UUID(0, id), ROAD, box(id, 0, 0, id, 0, 0)).isOk());
+        }
+        var bounds = box(8, 0, 0, 8, 0, 0);
+        var selected = access.create(new UUID(0, 5), ROAD, bounds)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        var foreign = new PlayerZoneAccess(registry, OTHER_PLAYER, WORLD).create(new UUID(0, 6), ROAD, bounds)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        var far = access.create(new UUID(0, 7), ROAD, FAR)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+        var target = new RealmZoneTargets.Target(selected.id(), WORLD, selected.revision());
+        var ordinary = ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST);
+        var highlighted = ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST, zone -> true,
+                Prelude.some(target));
+        assertEquals(ZoneOverlay.MAX_ZONES + 1, highlighted.outlines().size());
+        assertEquals(new ZoneOverlay.Outline(SELECTED, ZoneOverlay.SELECTION_COLOR), highlighted.outlines().getFirst());
+        assertEquals(new ZoneOverlay.Outline(bounds, ZoneOverlay.TARGET_COLOR), highlighted.outlines().get(1));
+        assertEquals(ordinary.outlines().subList(1, 4), highlighted.outlines().subList(2, 5));
+        assertEquals(ordinary, ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST,
+                zone -> !zone.id().equals(selected.id()), Prelude.some(target)));
+        for (var invalid : List.of(
+                new RealmZoneTargets.Target(selected.id(), OTHER, selected.revision()),
+                new RealmZoneTargets.Target(foreign.id(), WORLD, foreign.revision()),
+                new RealmZoneTargets.Target(far.id(), WORLD, far.revision()))) {
+            assertEquals(ordinary, ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST,
+                    zone -> true, Prelude.some(invalid)));
+        }
+        assertTrue(access.refresh(selected.id(), selected.revision()).isOk());
+        assertEquals(ordinary, ZoneOverlay.capture(access, Prelude.some(SELECTED), INTEREST,
+                zone -> true, Prelude.some(target)));
+        assertEquals(highlighted, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(
+                new ZoneOverlayFrame(WORLD, highlighted))).overlay());
+    }
+
+    @Test
     void distanceUsesAllAxesAndWidenedArithmetic() {
         var origin = new BlockPoint(0, 0, 0);
         assertEquals(0, OverlayDistance.toBounds(origin, SELECTED));

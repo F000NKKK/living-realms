@@ -225,6 +225,13 @@ public final class MinecraftRealmZones {
         return layerVisible(player, TYPES.get(zone.definition().type()).layer());
     }
 
+    Option<RealmZoneTargets.Target> overlayTarget(ServerPlayer player) {
+        if (mode(player) == RealmWandMode.CREATE) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
+        return targets.get(player.getUUID(), dimension(player.level()));
+    }
+
     Option<Cuboid> selectionBounds(ServerPlayer player) {
         return selection.bounds(player.getUUID(), dimension(player.level()));
     }

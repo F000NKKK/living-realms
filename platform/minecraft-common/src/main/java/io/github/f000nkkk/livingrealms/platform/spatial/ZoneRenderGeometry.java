@@ -10,6 +10,8 @@ public record ZoneRenderGeometry(List<Box> boxes) {
     private static final float STROKE_WIDTH = 2.0f;
     private static final int SELECTION_FILL_ALPHA = 0x18000000;
     private static final float SELECTION_STROKE_WIDTH = 3.0f;
+    private static final int TARGET_FILL_ALPHA = 0x10000000;
+    private static final float TARGET_STROKE_WIDTH = 4.0f;
 
     public record Box(double minX, double minY, double minZ, double maxX, double maxY, double maxZ,
             int strokeArgb, int fillArgb, float strokeWidth) {}
@@ -23,8 +25,9 @@ public record ZoneRenderGeometry(List<Box> boxes) {
             var min = outline.bounds().min();
             var max = outline.bounds().max();
             boolean selection = outline.rgb() == ZoneOverlay.SELECTION_COLOR;
-            int fillAlpha = selection ? SELECTION_FILL_ALPHA : FILL_ALPHA;
-            float strokeWidth = selection ? SELECTION_STROKE_WIDTH : STROKE_WIDTH;
+            boolean target = outline.rgb() == ZoneOverlay.TARGET_COLOR;
+            int fillAlpha = target ? TARGET_FILL_ALPHA : selection ? SELECTION_FILL_ALPHA : FILL_ALPHA;
+            float strokeWidth = target ? TARGET_STROKE_WIDTH : selection ? SELECTION_STROKE_WIDTH : STROKE_WIDTH;
             return new Box(min.x(), min.y(), min.z(), (double) max.x() + 1,
                     (double) max.y() + 1, (double) max.z() + 1,
                     STROKE_ALPHA | outline.rgb(), fillAlpha | outline.rgb(), strokeWidth);
