@@ -20,6 +20,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
@@ -46,8 +47,9 @@ public final class MinecraftRealmZones {
     private static final int MAX_SELECTIONS = 256;
     private static final NamespacedId INFRASTRUCTURE = id("infrastructure");
     private static final NamespacedId FUNCTIONAL = id("functional");
+    private static final NamespacedId DEFAULT_TYPE = id("roadway");
     private static final Map<NamespacedId, ZoneType> TYPES = Map.of(
-            id("roadway"), new ZoneType(INFRASTRUCTURE, false),
+            DEFAULT_TYPE, new ZoneType(INFRASTRUCTURE, false),
             id("curb"), new ZoneType(INFRASTRUCTURE, false),
             id("sidewalk"), new ZoneType(INFRASTRUCTURE, false),
             id("residential"), new ZoneType(FUNCTIONAL, true));
@@ -57,6 +59,7 @@ public final class MinecraftRealmZones {
     private WorldZoneSession session;
     private RealmSelection selection;
     private RealmWandModes modes;
+    private RealmZoneTypes selectedTypes;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
 
@@ -93,6 +96,7 @@ public final class MinecraftRealmZones {
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
+            selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             overlay = new RealmOverlayRenderer(transport);
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
         } catch (IOException failure) {
@@ -104,6 +108,7 @@ public final class MinecraftRealmZones {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             hiddenLayers.keySet().removeIf(player -> server.getPlayerList().getPlayer(player) == null);
             overlay.tick(server, this);
             try {
@@ -126,6 +131,7 @@ public final class MinecraftRealmZones {
         session = null;
         selection = null;
         modes = null;
+        selectedTypes = null;
         overlay = null;
         autosave = null;
         hiddenLayers.clear();
@@ -133,13 +139,19 @@ public final class MinecraftRealmZones {
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(RealmZoneCommands.attach(RealmLayerCommands.attach(RealmModeCommands.attach(Commands.literal(COMMAND)
+        var root = Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
-                .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
-                        .executes(context -> create(context.getSource(),
-                                StringArgumentType.getString(context, TYPE_ARGUMENT))))), this), this), this));
+                .then(Commands.literal("create")
+                        .executes(context -> createSelected(context.getSource()))
+                        .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
+                                .executes(context -> create(context.getSource(),
+                                        StringArgumentType.getString(context, TYPE_ARGUMENT)))));
+        RealmModeCommands.attach(root, this);
+        RealmTypeCommands.attach(root, this);
+        RealmLayerCommands.attach(root, this);
+        dispatcher.register(RealmZoneCommands.attach(root, this));
     }
 
     boolean isAvailable() {
@@ -166,6 +178,18 @@ public final class MinecraftRealmZones {
         }
         player.sendSystemMessage(Component.translatable("message.livingrealms.realm.mode_current",
                 RealmModeCommands.label(next)));
+    }
+
+    Set<NamespacedId> zoneTypes() {
+        return TYPES.keySet();
+    }
+
+    NamespacedId selectedType(ServerPlayer player) {
+        return selectedTypes.get(player.getUUID());
+    }
+
+    boolean setSelectedType(ServerPlayer player, NamespacedId type) {
+        return selectedTypes.set(player.getUUID(), type);
     }
 
     PlayerZoneAccess access(ServerPlayer player) {
@@ -260,6 +284,18 @@ public final class MinecraftRealmZones {
         selection.clear(player.getUUID());
         source.sendSuccess(() -> Component.literal("Realm selection cleared"), false);
         return 1;
+    }
+
+    private int createSelected(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable()) {
+            return reject(source, "Zone session unavailable");
+        }
+        if (mode(player) != RealmWandMode.CREATE) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.create_mode_required"));
+            return 0;
+        }
+        return create(source, selectedType(player).toString());
     }
 
     private int create(CommandSourceStack source, String type) throws CommandSyntaxException {
