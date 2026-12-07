@@ -8,6 +8,7 @@ from zipfile import ZipFile
 
 from analyze_vector_jmh import EXPECTED, summarize
 from analyze_platform_spatial_jmh import EXPECTED as SPATIAL_EXPECTED, PARAMETERS, summarize as summarize_spatial
+from analyze_knowledge_jmh import EXPECTED as KNOWLEDGE_EXPECTED, summarize as summarize_knowledge
 from verify_foundation_artifacts import INCUBATOR, RUNTIME, SCALAR, VECTOR, verify
 
 
@@ -94,6 +95,41 @@ class PlatformSpatialReportTest(unittest.TestCase):
                 item["secondaryMetrics"]["gc.alloc.rate.norm"]["scoreUnit"] = "MB/sec"
             with self.subTest(field=field), self.assertRaises(ValueError):
                 summarize_spatial(rows)
+
+
+class KnowledgeReportTest(unittest.TestCase):
+    def test_strict_matrix_and_invalid_metrics(self):
+        rows = [{
+            "benchmark": f"example.KnowledgeCaptureBenchmark.{method}",
+            "params": {"blocks": str(blocks), "paletteSize": str(palette)},
+            "primaryMetric": {"score": 100.0, "scoreUnit": "ns/op"},
+            "secondaryMetrics": {"gc.alloc.rate.norm": {"score": 0.0, "scoreUnit": "B/op"}},
+        } for method, blocks, palette in sorted(KNOWLEDGE_EXPECTED)]
+        report = summarize_knowledge(rows + [{"benchmark": "example.Other.run"}])
+        self.assertIn("24/24", report)
+        self.assertIn("| duplicateCycle | 4096 | 16 |", report)
+        for incomplete in ([], rows[:-1], rows + rows[:1]):
+            with self.assertRaises(ValueError):
+                summarize_knowledge(incomplete)
+        for field in ("method", "blocks", "palette", "zero", "nan", "unit", "allocation"):
+            broken = copy.deepcopy(rows)
+            item = broken[0]
+            if field == "method":
+                item["benchmark"] = "example.KnowledgeCaptureBenchmark.unknown"
+            elif field == "blocks":
+                item["params"]["blocks"] = "99"
+            elif field == "palette":
+                item["params"]["paletteSize"] = "99"
+            elif field == "zero":
+                item["primaryMetric"]["score"] = 0
+            elif field == "nan":
+                item["primaryMetric"]["score"] = math.nan
+            elif field == "unit":
+                item["primaryMetric"]["scoreUnit"] = "ms/op"
+            else:
+                item["secondaryMetrics"]["gc.alloc.rate.norm"]["score"] = -1
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                summarize_knowledge(broken)
 
 
 class ArtifactTest(unittest.TestCase):

@@ -403,3 +403,7 @@ CI #250 and #251 passed all jobs. Five-outline changed-frame smoke allocation wa
 ## R5.4 profiling evidence update (CI #252–256)
 
 All five completed runs reported 42/42 platform spatial cases. At 1024 visible candidates, targeted overlay capture ns/op and B/op respectively: #252 238495.843 / 688.819, #253 185745.050 / 685.081, #254 106396.906 / 671.499, #255 202302.884 / 677.944, #256 69362.591 / 668.892. Local visitor at 1024 zones: #254 496.402 ns/op and 79.874 B/op, #255 263.520 and 112.019, #256 155.801 and 112.011. Broad visitor at 1024: #254 8432.224 ns/op, #255 16027.494, #256 6900.912. High run-to-run variation precludes attributing speedup or regression to an individual change. No retained heap or dedicated-host JFR/NMT/RSS measurements yet. #257 and #258 loader builds passed; core pending at inspection.
+
+## CI #258 spatial evidence
+
+CI #258 completed all jobs with 42/42 platform spatial cases. Targeted overlay (1024 candidates) 156086.530 ns/op, 675.003 B/op; local visitor (1024 zones) 336.154 ns/op, 87.849 B/op; broad visitor (1024 zones) 13985.786 ns/op, 89.018 B/op. Compare #256 69362.591 ns/op targeted overlay and 668.892 B/op: timing varies substantially while allocation is similar. No dedicated-host regression conclusion or retained heap measurement.

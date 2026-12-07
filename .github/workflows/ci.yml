@@ -64,6 +64,8 @@ jobs:
         run: python3 tools/analyze_spatial_jmh.py modules/core/build/jmh/smoke.json modules/core/build/jmh/spatial-smoke.md
       - name: Summarize platform spatial benchmark smoke metrics
         run: python3 tools/analyze_platform_spatial_jmh.py platform/minecraft-common/build/jmh/smoke.json platform/minecraft-common/build/jmh/spatial-smoke.md
+      - name: Summarize knowledge capture smoke metrics
+        run: python3 tools/analyze_knowledge_jmh.py platform/minecraft-common/build/jmh/smoke.json platform/minecraft-common/build/jmh/knowledge-smoke.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:

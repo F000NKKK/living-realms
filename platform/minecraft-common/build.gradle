@@ -106,3 +106,14 @@ tasks.register('profileSpatialMemory', JavaExec) {
         jvmArgs "-XX:StartFlightRecording=filename=${providers.gradleProperty('spatialProfileJfr').get()},settings=profile,dumponexit=true"
     }
 }
+
+// Dedicated-host knowledge measurements; separate from spatial smoke comparisons.
+tasks.register('jmhKnowledge', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '.*KnowledgeCaptureBenchmark.*', '-f', '2', '-wi', '3', '-w', '1s',
+         '-i', '5', '-r', '1s', '-foe', 'true', '-prof', 'gc', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/knowledge-results.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+}
