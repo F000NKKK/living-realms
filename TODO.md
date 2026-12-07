@@ -130,7 +130,8 @@ For each development increment, update this file in the same commit, split the a
 ## Next playable vertical slice
 
 - [x] R5.1 Spatial quality audit: overflow-free volume admission, short-circuit overlap existence query with bounded scan fallback, avoid reindexing same horizontal span or same-dimension large-zone membership; exact arithmetic and index regression tests. CI pending.
-- [ ] R5.2 Audit chunk bucket storage, candidate deduplication, LRMS scratch/index memory and measured query/overlay performance.
+- [x] R5.2 Chunk lookup: separate reusable probe from immutable stored cell keys, allocate keys only for new occupied buckets, hash-deduplicate and sort once for ordered candidate output; collision/order/immutability tests and indexed query JMH fixture. CI and measurements pending.
+- [ ] R5.3 Design bounded LRMS scratch/index memory ownership and lifecycle; benchmark before moving long-lived reference-bearing buckets to primitive storage.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

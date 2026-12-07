@@ -1,11 +1,11 @@
 package io.github.f000nkkk.livingrealms.core.spatial;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -22,9 +22,53 @@ final class ChunkZoneIndex {
     static final int MAX_ZONE_CELLS = 64;
     static final int MAX_QUERY_CELLS = 256;
 
-    private record ChunkKey(NamespacedId dimension, long coordinates) {}
+    /** Stored keys are immutable; the separate probe is never inserted into the map. */
+    private sealed interface CellKey permits StoredKey, ProbeKey {
+        NamespacedId dimension();
+        long coordinates();
 
-    private final Map<ChunkKey, Set<UUID>> buckets = new HashMap<>();
+        default int cellHash() {
+            return 31 * dimension().hashCode() + Long.hashCode(coordinates());
+        }
+
+        default boolean sameCell(Object other) {
+            return other instanceof CellKey key && dimension().equals(key.dimension())
+                    && coordinates() == key.coordinates();
+        }
+    }
+
+    private record StoredKey(NamespacedId dimension, long coordinates) implements CellKey {
+        @Override
+        public int hashCode() { return cellHash(); }
+
+        @Override
+        public boolean equals(Object other) { return sameCell(other); }
+    }
+
+    private static final class ProbeKey implements CellKey {
+        private NamespacedId dimension;
+        private long coordinates;
+
+        void select(NamespacedId dimension, long coordinates) {
+            this.dimension = dimension;
+            this.coordinates = coordinates;
+        }
+
+        @Override
+        public NamespacedId dimension() { return dimension; }
+
+        @Override
+        public long coordinates() { return coordinates; }
+
+        @Override
+        public int hashCode() { return cellHash(); }
+
+        @Override
+        public boolean equals(Object other) { return sameCell(other); }
+    }
+
+    private final Map<StoredKey, Set<UUID>> buckets = new HashMap<>();
+    private final ProbeKey probe = new ProbeKey();
     private final Map<NamespacedId, Set<UUID>> largeZones = new HashMap<>();
 
     void add(SpatialZone zone) {
@@ -33,7 +77,7 @@ final class ChunkZoneIndex {
         if (span.cells() > MAX_ZONE_CELLS) {
             addMembership(largeZones, definition.dimension(), zone.id());
         } else {
-            span.forEach(key -> addMembership(buckets, new ChunkKey(definition.dimension(), key), zone.id()));
+            span.forEach(key -> addBucket(definition.dimension(), key, zone.id()));
         }
     }
 
@@ -43,7 +87,7 @@ final class ChunkZoneIndex {
         if (span.cells() > MAX_ZONE_CELLS) {
             removeMembership(largeZones, definition.dimension(), zone.id());
         } else {
-            span.forEach(key -> removeMembership(buckets, new ChunkKey(definition.dimension(), key), zone.id()));
+            span.forEach(key -> removeBucket(definition.dimension(), key, zone.id()));
         }
     }
 
@@ -76,7 +120,7 @@ final class ChunkZoneIndex {
         if (anyMember(largeZones.get(dimension), predicate)) {
             return true;
         }
-        return span.anyMatch(key -> anyMember(buckets.get(new ChunkKey(dimension, key)), predicate));
+        return span.anyMatch(key -> anyMember(bucket(dimension, key), predicate));
     }
 
     private static boolean anyMember(Set<UUID> members, Predicate<UUID> predicate) {
@@ -96,9 +140,38 @@ final class ChunkZoneIndex {
         if (span.cells() > MAX_QUERY_CELLS) {
             return none();
         }
-        var result = new TreeSet<>(largeZones.getOrDefault(dimension, Set.of()));
-        span.forEach(key -> result.addAll(buckets.getOrDefault(new ChunkKey(dimension, key), Set.of())));
-        return some(List.copyOf(result));
+        var unique = new HashSet<>(largeZones.getOrDefault(dimension, Set.of()));
+        span.forEach(key -> {
+            var members = bucket(dimension, key);
+            if (members != null) {
+                unique.addAll(members);
+            }
+        });
+        var ordered = new ArrayList<>(unique);
+        ordered.sort(UUID::compareTo);
+        return some(List.copyOf(ordered));
+    }
+
+    private Set<UUID> bucket(NamespacedId dimension, long coordinates) {
+        probe.select(dimension, coordinates);
+        return buckets.get(probe);
+    }
+
+    private void addBucket(NamespacedId dimension, long coordinates, UUID id) {
+        var members = bucket(dimension, coordinates);
+        if (members == null) {
+            members = new HashSet<>();
+            buckets.put(new StoredKey(dimension, coordinates), members);
+        }
+        members.add(id);
+    }
+
+    private void removeBucket(NamespacedId dimension, long coordinates, UUID id) {
+        var members = bucket(dimension, coordinates);
+        members.remove(id);
+        if (members.isEmpty()) {
+            buckets.remove(probe);
+        }
     }
 
     private static <K> void addMembership(Map<K, Set<UUID>> entries, K key, UUID id) {

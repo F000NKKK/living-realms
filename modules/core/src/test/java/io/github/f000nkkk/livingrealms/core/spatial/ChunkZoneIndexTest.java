@@ -96,6 +96,53 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
+    void reusableProbeSeparatesCollidingChunkKeysAndDimensions() {
+        var index = new ChunkZoneIndex();
+        // Packed keys (0,0) and (1,1) share Long.hashCode but are distinct cells.
+        var origin = box(0, 0, 0, 15, 0, 15);
+        var diagonal = box(16, 0, 16, 31, 0, 31);
+        var a = zone(FIRST, WORLD, origin);
+        var b = zone(SECOND, WORLD, diagonal);
+        var c = zone(FIRST, OTHER, diagonal);
+        index.add(a);
+        index.add(b);
+        index.add(c);
+        for (int query = 0; query < 1000; query++) {
+            assertEquals(List.of(FIRST), candidates(index, WORLD, origin));
+            assertEquals(List.of(SECOND), candidates(index, WORLD, diagonal));
+            assertEquals(List.of(FIRST), candidates(index, OTHER, diagonal));
+            assertEquals(List.of(), candidates(index, OTHER, origin));
+        }
+        index.remove(a);
+        assertEquals(2, index.bucketCount());
+        assertEquals(List.of(SECOND), candidates(index, WORLD, diagonal));
+        assertEquals(List.of(FIRST), candidates(index, OTHER, diagonal));
+        index.remove(b);
+        index.remove(c);
+        assertEquals(0, index.bucketCount());
+    }
+
+    @Test
+    void candidateOrderingAndDeduplicationSurviveSubsequentQueries() {
+        var index = new ChunkZoneIndex();
+        var wide = box(-16, 0, -16, 31, 0, 31);
+        var low = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
+        var high = new UUID(Long.MAX_VALUE, Long.MIN_VALUE);
+        var a = zone(high, WORLD, wide);
+        var b = zone(FIRST, WORLD, wide);
+        var c = zone(low, WORLD, wide);
+        index.add(a);
+        index.add(b);
+        index.add(c);
+        var published = candidates(index, WORLD, wide);
+        assertEquals(List.of(low, FIRST, high), published);
+        index.remove(b);
+        assertEquals(List.of(low, high), candidates(index, WORLD, wide));
+        assertEquals(List.of(low, FIRST, high), published);
+        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class, published::clear);
+    }
+
+    @Test
     void existenceSearchShortCircuitsAndUsesFallbackOnlyBeyondCellLimit() {
         var index = new ChunkZoneIndex();
         var small = box(0, 0, 0, 31, 0, 0);
