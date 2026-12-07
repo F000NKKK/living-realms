@@ -189,6 +189,7 @@ public final class MinecraftRealmZones {
                 return player != null && player.connection == connection;
             });
             uiRequests.retain((id, scope) -> liveUiScope(server, id, scope));
+            uiRefresh.retain(uiRequests::hasScope);
             deleteConfirmations.retain(uiRequests::hasScope);
             uiFeedback.entrySet().removeIf(entry -> !uiRequests.hasScope(entry.getKey(), entry.getValue().scope()));
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);

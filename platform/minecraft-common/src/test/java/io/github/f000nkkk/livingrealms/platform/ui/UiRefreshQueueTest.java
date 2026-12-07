@@ -81,6 +81,43 @@ final class UiRefreshQueueTest {
     }
 
     @Test
+    void retentionImmediatelyReleasesObsoleteContextsAndPreservesLiveOrder() {
+        var queue = new UiRefreshQueue<String>(2, 5);
+        var delivered = new ArrayList<String>();
+        assertTrue(queue.schedule(FIRST, "old", 0));
+        assertTrue(queue.schedule(SECOND, "live", 1));
+        queue.retain((id, context) -> id.equals(SECOND) && context.equals("live"));
+        assertTrue(queue.schedule(THIRD, "replacement", 2));
+        queue.drain(5, (id, context) -> delivered.add(context));
+        assertEquals(List.of(), delivered);
+        queue.drain(7, (id, context) -> delivered.add(context));
+        assertEquals(List.of("live", "replacement"), delivered);
+        queue.retain((id, context) -> { throw new AssertionError(); });
+    }
+
+    @Test
+    void recycledEntriesDoNotLeakContextOrDeadlineAcrossCancellationAndReplacement() {
+        var queue = new UiRefreshQueue<String>(1, 2);
+        var delivered = new ArrayList<String>();
+        assertTrue(queue.schedule(FIRST, "cancelled", 10));
+        queue.cancel(FIRST);
+        assertTrue(queue.schedule(SECOND, "second", 0));
+        assertTrue(queue.schedule(SECOND, "updated", 1));
+        queue.drain(2, (id, context) -> delivered.add(context));
+        assertEquals(List.of(), delivered);
+        queue.drain(3, (id, context) -> {
+            assertEquals(SECOND, id);
+            delivered.add(context);
+        });
+        assertTrue(queue.schedule(THIRD, "third", 4));
+        queue.drain(6, (id, context) -> {
+            assertEquals(THIRD, id);
+            delivered.add(context);
+        });
+        assertEquals(List.of("updated", "third"), delivered);
+    }
+
+    @Test
     void removesFailedPublicationAndRejectsInvalidContracts() throws InterruptedException {
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(0, 2));
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(1, 0));
@@ -92,6 +129,7 @@ final class UiRefreshQueueTest {
         assertThrows(IllegalArgumentException.class, () -> queue.drain(-1, (p, c) -> {}));
         assertThrows(NullPointerException.class, () -> queue.drain(0, null));
         assertThrows(NullPointerException.class, () -> queue.cancel(null));
+        assertThrows(NullPointerException.class, () -> queue.retain(null));
         assertTrue(queue.schedule(FIRST, 1, 0));
         assertThrows(IllegalStateException.class, () -> queue.drain(2, (p, c) -> {
             throw new IllegalStateException();
@@ -100,6 +138,7 @@ final class UiRefreshQueueTest {
         assertWrongThread(() -> queue.schedule(FIRST, 1, 2));
         assertWrongThread(() -> queue.drain(4, (p, c) -> {}));
         assertWrongThread(() -> queue.cancel(SECOND));
+        assertWrongThread(() -> queue.retain((id, context) -> true));
     }
 
     private static void assertWrongThread(Runnable action) throws InterruptedException {

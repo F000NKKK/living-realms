@@ -91,7 +91,8 @@ public final class UiIngress implements AutoCloseable {
         long key = high ^ Long.rotateLeft(low, HASH_ROTATION);
         int head = heads.getOrDefault(key, EMPTY);
         for (int row = head; row != EMPTY; row = next.get(row)) {
-            if (highBits.get(row) == high && lowBits.get(row) == low) {
+            // Compare all 128 bits in one predicate, without an unreachable short-circuit branch.
+            if (((highBits.get(row) ^ high) | (lowBits.get(row) ^ low)) == 0L) {
                 return false;
             }
         }
