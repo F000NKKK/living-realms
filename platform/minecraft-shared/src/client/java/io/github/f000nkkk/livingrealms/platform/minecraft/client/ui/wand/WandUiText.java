@@ -25,6 +25,10 @@ final class WandUiText {
         return message("title");
     }
 
+    static Component detailsTitle() {
+        return message("screen_details_title", title());
+    }
+
     static Component status(WandClientUi ui) {
         if (ui.timedOut()) {
             return message("screen_timeout");

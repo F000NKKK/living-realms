@@ -16,10 +16,13 @@ For each development increment, update this file in the same commit, split the a
 - [ ] Verify CI #190–191 individually if needed for historical evidence; correct current failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
-  - [ ] Verify renderer compilation on all loaders and exercise clipped text/buttons in a real screen; measure GUI scaling and add integration tests. Full-label tooltips and localization remain S4.7.6.13.3.
+  - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
+  - [ ] Exercise clipped text/buttons in a real screen; measure GUI scaling and add integration tests. Full-label tooltip runtime acceptance remains S4.7.6.13.3.
   - [x] S4.7.6.13.2.1 WandScreen rendering class, status and cached summary, typed action grid, English/Russian initial labels; init/render/removed callbacks implemented, not yet opened by protocol.
-  - [ ] S4.7.6.13.2.2 Verify screen compilation and runtime; refine compact layout (currently hides lower summary lines to reserve action space), add scroll indicator/summary access, propagate explicit server errors rather than chat alone. Wire input and resize below.
-  - [ ] S4.7.6.13.3 Localize labels, tooltips and status (English/Russian); measure localized text, truncate safely, expose full labels, verify GUI scales and narrow windows.
+  - [x] S4.7.6.13.2.2.1 Passive scroll indicator with bounded shared geometry, full summary via title tooltip, consistent action viewport for paint/hit tests; implementation.
+  - [ ] S4.7.6.13.2.2.2 Verify actual compact screen and tooltip behavior, add keyboard-accessible summary/details and draggable scrollbar, propagate explicit server errors rather than chat alone. Wire/verify remaining input and resize below.
+  - [x] S4.7.6.13.3.1 Full localized hover tooltips for title summary, visible summary rows, action labels and status; update recovery status in English/Russian.
+  - [ ] S4.7.6.13.3.2 Verify actual tooltip placement, wrapping and readability across GUI scales/languages/narrow windows; keyboard/narration access and additional integration tests.
   - [x] S4.7.6.13.4.1 Shared WandScreen physical input adapter: pointer move/press/release/drag, scroll, Tab/Shift+Tab and confirmation/Space with held-key repeat suppression; use one panel geometry for painting and hit testing, submit displayed ticket.
   - [ ] S4.7.6.13.4.2 Verify actual mouse/keyboard/resize/Esc/removal behavior on all loaders; test capture cancellation after state/viewport change, lost key release/window focus, double clicks, fractional scrolling and send failure; add integration tests. No per-loader UI duplication.
   - [x] S4.7.6.13.5.1 Explicit opening/refresh delivery envelope (initial v2, superseded by v3), shared client screen opening, refresh-only updates while open; native fallback when custom delivery is refused (implementation, runtime unverified).
@@ -27,7 +30,8 @@ For each development increment, update this file in the same commit, split the a
   - [ ] Verify explicit close while a mutation/refresh is pending, old-session close against a newer opening, close transport refusal, late opening races, expiry/idle recovery and same-connection lifecycle; add end-to-end integration tests.
   - [x] Fix Minecraft 26.3 screen access in 0f35ad6 after CI 47790097447 reported compilation errors on all loaders (Gui.screen()/Gui.setScreen()).
   - [x] Session cleanup b7c437a: Fabric, NeoForge and Forge compile successfully in CI 47790874731.
-  - [ ] Verify core gates and readiness increment CI; do not lower coverage or mutation gates.
+  - [x] CI #201 completed successfully for the latest recovery increment; existing coverage/mutation thresholds retained.
+  - [ ] Verify CI for scroll indicator and tooltip increment, including new common geometry tests and all three loader builds.
   - [x] S4.7.6.13.5.3.1 Explicit connection readiness HELLO over request v3 plus existing state v4 receiver negotiation; shared bounded peer store and unit tests. Native fallback until both directions are confirmed.
   - [ ] S4.7.6.13.5.3.2 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders; test HELLO timing/admission, capacity exhaustion and mixed versions. No runtime acceptance yet.
   - [x] S4.7.6.13.5.3.3 Rate-bounded HELLO recovery every 100 eligible client ticks until first authoritative state; reset on connection replacement, no mutation retry. Tests added for refusal, lost acknowledgement, cooldown and exceptions.

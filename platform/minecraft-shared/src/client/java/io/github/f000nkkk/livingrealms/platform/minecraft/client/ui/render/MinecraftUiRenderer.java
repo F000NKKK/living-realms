@@ -1,9 +1,11 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render;
 
+import java.util.List;
 import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiScrollThumb;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
 import net.minecraft.client.gui.Font;
@@ -20,6 +22,7 @@ import static java.util.Objects.requireNonNull;
 /** Shared client-only GUI extraction; the feature supplies localized labels and input state. */
 public final class MinecraftUiRenderer {
 
+    private static final int MINIMUM_THUMB_HEIGHT = 8;
     private static final String ELLIPSIS = "\u2026";
 
     private final Font font;
@@ -64,6 +67,32 @@ public final class MinecraftUiRenderer {
             }
         } finally {
             graphics.disableScissor();
+        }
+    }
+
+    /** Draw a passive scroll track outside the interactive action viewport. */
+    public void scrollIndicator(GuiGraphicsExtractor graphics, int x, int y, int width,
+            UiActionGrid<?> input) {
+        requireNonNull(graphics);
+        requireNonNull(input);
+        if (width <= 0) {
+            return;
+        }
+        var layout = input.layout();
+        UiScrollThumb.calculate(layout.viewportHeight(), layout.contentHeight(), input.scroll(),
+                MINIMUM_THUMB_HEIGHT).inspect(thumb -> {
+                    int right = Math.addExact(x, width);
+                    graphics.fill(x, y, right, Math.addExact(y, layout.viewportHeight()), theme.panelBorder());
+                    int top = Math.addExact(y, thumb.offset());
+                    graphics.fill(x, top, right, Math.addExact(top, thumb.height()), theme.accent());
+                });
+    }
+
+    /** Request a full localized tooltip outside the grid's clipping scope. */
+    public void tooltip(GuiGraphicsExtractor graphics, List<Component> lines, int mouseX, int mouseY) {
+        requireNonNull(graphics);
+        if (!requireNonNull(lines).isEmpty()) {
+            graphics.setComponentTooltipForNextFrame(font, lines, mouseX, mouseY);
         }
     }
 

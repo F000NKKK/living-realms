@@ -25,13 +25,20 @@ public final class WandScreen extends Screen {
 
     private static final int MAX_PANEL_WIDTH = 440;
     private static final int MAX_SUMMARY_ROWS = 6;
+    private static final int SCROLL_INDICATOR_WIDTH = 4;
 
     private record Panel(int x, int y, int width, int height, int contentX, int contentY,
-            int contentWidth, int lineHeight, int innerHeight, int summaryRows, int actionY, int actionHeight) {
+            int contentWidth, int lineHeight, int innerHeight, int summaryRows, int actionY, int actionHeight,
+            int actionWidth, int indicatorWidth) {
 
         boolean containsAction(double x, double y) {
-            return x >= contentX && x < (long) contentX + contentWidth
+            return x >= contentX && x < (long) contentX + actionWidth
                     && y >= actionY && y < (long) actionY + actionHeight;
+        }
+
+        boolean containsLine(int mouseX, int mouseY, int rowY) {
+            return mouseX >= contentX && mouseX < (long) contentX + contentWidth
+                    && mouseY >= rowY && mouseY < (long) rowY + lineHeight;
         }
 
         int relativeX(double x) {
@@ -90,12 +97,16 @@ public final class WandScreen extends Screen {
         int reservedRows = Math.min(maxSummaryRows, MAX_SUMMARY_ROWS);
         int actionY = contentY + (reservedRows + 1) * lineHeight;
         int actionHeight = Math.max(0, contentY + innerHeight - lineHeight - actionY);
+        int indicatorWidth = (long) contentWidth > SCROLL_INDICATOR_WIDTH + (long) metrics.gap()
+                ? SCROLL_INDICATOR_WIDTH : 0;
+        int actionWidth = indicatorWidth == 0 ? contentWidth : contentWidth - indicatorWidth - metrics.gap();
         return some(new Panel(panelX, padding, panelWidth, panelHeight, contentX, contentY,
-                contentWidth, lineHeight, innerHeight, reservedRows, actionY, actionHeight));
+                contentWidth, lineHeight, innerHeight, reservedRows, actionY, actionHeight,
+                actionWidth, indicatorWidth));
     }
 
     private Option<UiScreenSession.View<WandUiAction>> projection(Panel panel) {
-        return ui.screenProjection(panel.contentWidth(), panel.actionHeight());
+        return ui.screenProjection(panel.actionWidth(), panel.actionHeight());
     }
 
     private void paint(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
@@ -104,19 +115,39 @@ public final class WandScreen extends Screen {
         var projection = projection(panel);
         updateSummary();
         painter.panel(graphics, panel.x(), panel.y(), panel.width(), panel.height());
-        painter.textLine(graphics, title, panel.contentX(), panel.contentY(), panel.contentWidth(), theme.accent());
+        painter.textLine(graphics, WandUiText.detailsTitle(), panel.contentX(), panel.contentY(),
+                panel.contentWidth(), theme.accent());
+        if (panel.containsLine(mouseX, mouseY, panel.contentY())) {
+            painter.tooltip(graphics, summary.isEmpty() ? List.of(title, WandUiText.status(ui)) : summary,
+                    mouseX, mouseY);
+        }
         for (int row = 0; row < Math.min(summary.size(), panel.summaryRows()); row++) {
-            painter.textLine(graphics, summary.get(row), panel.contentX(),
-                    panel.contentY() + (row + 1) * panel.lineHeight(), panel.contentWidth(), theme.text());
+            int rowY = panel.contentY() + (row + 1) * panel.lineHeight();
+            var line = summary.get(row);
+            painter.textLine(graphics, line, panel.contentX(), rowY, panel.contentWidth(), theme.text());
+            if (panel.containsLine(mouseX, mouseY, rowY)) {
+                painter.tooltip(graphics, List.of(line), mouseX, mouseY);
+            }
         }
         projection.inspect(view -> {
             view.input().movePointer(panel.relativeX(mouseX), panel.relativeY(mouseY));
             painter.actionGrid(graphics, view.input(), panel.contentX(), panel.actionY(),
-                    panel.contentWidth(), panel.actionHeight(), WandUiText::action);
+                    panel.actionWidth(), panel.actionHeight(), WandUiText::action);
+            painter.scrollIndicator(graphics, panel.contentX() + panel.contentWidth() - panel.indicatorWidth(),
+                    panel.actionY(), panel.indicatorWidth(), view.input());
+            int hit = view.input().layout().hit(panel.relativeX(mouseX), panel.relativeY(mouseY),
+                    view.input().scroll());
+            if (hit >= 0) {
+                painter.tooltip(graphics, List.of(WandUiText.action(view.input().actions().get(hit))), mouseX, mouseY);
+            }
         });
-        painter.textLine(graphics, WandUiText.status(ui), panel.contentX(),
-                panel.contentY() + panel.innerHeight() - panel.lineHeight(), panel.contentWidth(),
+        int statusY = panel.contentY() + panel.innerHeight() - panel.lineHeight();
+        var status = WandUiText.status(ui);
+        painter.textLine(graphics, status, panel.contentX(), statusY, panel.contentWidth(),
                 ui.timedOut() ? theme.warning() : theme.mutedText());
+        if (panel.containsLine(mouseX, mouseY, statusY)) {
+            painter.tooltip(graphics, List.of(status), mouseX, mouseY);
+        }
     }
 
     @Override
