@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui.theme;
 
 import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -43,7 +44,7 @@ public final class UiHudPreferencesStore {
         requireNonNull(path);
         return requireNonNull(budget).reserve(READ_CAPACITY).mapErr(error -> UiError.CONFIG_READ_BUSY)
                 .andThen(reservation -> {
-                    try (var input = Files.newInputStream(path)) {
+                    try (var input = new DataInputStream(Files.newInputStream(path))) {
                         byte[] bytes = new byte[READ_CAPACITY];
                         int length = input.readNBytes(bytes, 0, bytes.length);
                         if (length > MAX_CONFIG_BYTES) {

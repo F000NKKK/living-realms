@@ -4,7 +4,6 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -22,7 +21,7 @@ public final class WandUiActionCodec {
 
     private static final int VERSION = 1;
     private static final int HEADER_BYTES = 2;
-    private static final int MAX_ID_BYTES = 255;
+    private static final int MAX_ID_BYTES = WandUiWireIds.MAX_BYTES;
     private static final int TARGET_BYTES = 3 * Long.BYTES;
     public static final int MAX_BYTES = HEADER_BYTES + MAX_ID_BYTES;
 
@@ -54,8 +53,35 @@ public final class WandUiActionCodec {
     private WandUiActionCodec() {}
 
     public static byte[] encode(WandUiAction action) {
-        var buffer = ByteBuffer.allocate(MAX_BYTES).put((byte) VERSION);
-        switch (requireNonNull(action)) {
+        requireNonNull(action);
+        return encodeResult(action).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    public static Result<byte[], UiError> encodeResult(WandUiAction action) {
+        requireNonNull(action);
+        return encodedSize(action).map(size -> {
+            var buffer = ByteBuffer.allocate(size);
+            write(buffer, action);
+            return buffer.array();
+        });
+    }
+
+    static Result<Integer, UiError> encodedSize(WandUiAction action) {
+        int payload = switch (action) {
+            case WandUiAction.Simple ignored -> 0;
+            case WandUiAction.Mode ignored -> 0;
+            case WandUiAction.Type type -> WandUiWireIds.length(type.id());
+            case WandUiAction.Layer layer -> WandUiWireIds.length(layer.id());
+            case WandUiAction.Target ignored -> TARGET_BYTES;
+        };
+        return payload > MAX_ID_BYTES ? err(UiError.PACKET_ID) : ok(HEADER_BYTES + payload);
+    }
+
+    static void write(ByteBuffer buffer, WandUiAction action) {
+        buffer.put((byte) VERSION);
+        switch (action) {
             case WandUiAction.Simple simple -> buffer.put((byte) switch (simple) {
                 case OPEN -> OPEN;
                 case CREATE -> CREATE;
@@ -75,11 +101,11 @@ public final class WandUiActionCodec {
             });
             case WandUiAction.Type type -> {
                 buffer.put((byte) (type.draft() ? DRAFT_TYPE : TYPE));
-                writeId(buffer, type.id());
+                WandUiWireIds.write(buffer, type.id());
             }
             case WandUiAction.Layer layer -> {
                 buffer.put((byte) (layer.visible() ? SHOW_LAYER : HIDE_LAYER));
-                writeId(buffer, layer.id());
+                WandUiWireIds.write(buffer, layer.id());
             }
             case WandUiAction.Target target -> {
                 buffer.put((byte) switch (target.operation()) {
@@ -96,7 +122,6 @@ public final class WandUiActionCodec {
                 buffer.putLong(target.expectedRevision().value());
             }
         }
-        return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
     /** Compatibility bridge for Minecraft's exception-based StreamCodec boundary. */
@@ -158,14 +183,6 @@ public final class WandUiActionCodec {
 
     private static Result<WandUiAction, UiError> fixed(WandUiAction action, int length) {
         return length == 0 ? ok(action) : err(UiError.PACKET_LENGTH);
-    }
-
-    private static void writeId(ByteBuffer buffer, NamespacedId id) {
-        byte[] bytes = id.toString().getBytes(StandardCharsets.US_ASCII);
-        if (bytes.length > MAX_ID_BYTES) {
-            throw new IllegalArgumentException("UI identifier too long");
-        }
-        buffer.put(bytes);
     }
 
     private static Result<NamespacedId, UiError> readId(byte[] bytes, int offset, int length) {

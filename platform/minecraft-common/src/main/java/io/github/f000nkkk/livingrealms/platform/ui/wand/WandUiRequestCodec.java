@@ -22,11 +22,20 @@ public final class WandUiRequestCodec {
 
     public static byte[] encode(UiRequest<WandUiAction> request) {
         requireNonNull(request);
-        byte[] action = WandUiActionCodec.encode(request.action());
-        return ByteBuffer.allocate(TICKET_BYTES + action.length)
-                .putLong(request.ticket().getMostSignificantBits())
-                .putLong(request.ticket().getLeastSignificantBits())
-                .put(action).array();
+        return encodeResult(request).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    public static Result<byte[], UiError> encodeResult(UiRequest<WandUiAction> request) {
+        requireNonNull(request);
+        return WandUiActionCodec.encodedSize(request.action()).map(size -> {
+            var buffer = ByteBuffer.allocate(TICKET_BYTES + size)
+                    .putLong(request.ticket().getMostSignificantBits())
+                    .putLong(request.ticket().getLeastSignificantBits());
+            WandUiActionCodec.write(buffer, request.action());
+            return buffer.array();
+        });
     }
 
     /** Compatibility bridge for the Minecraft transport boundary. */

@@ -34,9 +34,22 @@ public final class WandUiDeliveryCodec {
 
     public static byte[] encode(WandUiDelivery delivery) {
         requireNonNull(delivery);
-        var state = WandUiStateCodec.encode(delivery.state());
-        var bytes = new byte[PREFIX_BYTES + (delivery.feedback().isSome() ? TICKET_BYTES : 0) + state.length];
-        var buffer = ByteBuffer.wrap(bytes).put((byte) switch (delivery.kind()) {
+        return encodeResult(delivery).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    public static Result<byte[], UiError> encodeResult(WandUiDelivery delivery) {
+        requireNonNull(delivery);
+        return WandUiStateCodec.encodedSize(delivery.state()).map(size -> {
+            var buffer = ByteBuffer.allocate(PREFIX_BYTES + (delivery.feedback().isSome() ? TICKET_BYTES : 0) + size);
+            write(buffer, delivery);
+            return buffer.array();
+        });
+    }
+
+    private static void write(ByteBuffer buffer, WandUiDelivery delivery) {
+        buffer.put((byte) switch (delivery.kind()) {
                     case REFRESH -> REFRESH;
                     case OPEN -> OPEN;
                     case HUD_OPEN -> HUD_OPEN;
@@ -58,8 +71,7 @@ public final class WandUiDeliveryCodec {
             buffer.put((byte) NO_FEEDBACK);
             return false;
         });
-        buffer.put(state);
-        return bytes;
+        WandUiStateCodec.write(buffer, delivery.state());
     }
 
     /** Compatibility bridge for Minecraft's exception-based transport. */

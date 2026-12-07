@@ -5,7 +5,6 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -15,6 +14,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Ok;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
@@ -37,7 +37,7 @@ public final class WandUiStateCodec {
     private static final int DRAFT = 8;
     private static final int DELETE_CONFIRMATION = 16;
     private static final int FLAGS = PREVIEW | COMPLETE | TARGET | DRAFT | DELETE_CONFIRMATION;
-    private static final int MAX_ID_BYTES = 255;
+    private static final int MAX_ID_BYTES = WandUiWireIds.MAX_BYTES;
     private static final int ID_BYTES = 1 + MAX_ID_BYTES;
     private static final int UUID_BYTES = 2 * Long.BYTES;
     private static final int BOUNDS_BYTES = 6 * Integer.BYTES;
@@ -53,9 +53,60 @@ public final class WandUiStateCodec {
 
     public static byte[] encode(WandUiState state) {
         requireNonNull(state);
-        checkCount(state.types().size());
-        checkCount(state.layers().size());
-        var buffer = ByteBuffer.allocate(MAX_BYTES).put((byte) VERSION);
+        return encodeResult(state).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    public static Result<byte[], UiError> encodeResult(WandUiState state) {
+        requireNonNull(state);
+        return encodedSize(state).map(size -> {
+            var buffer = ByteBuffer.allocate(size);
+            write(buffer, state);
+            return buffer.array();
+        });
+    }
+
+    static Result<Integer, UiError> encodedSize(WandUiState state) {
+        if (state.types().size() > MAX_CATALOG_ENTRIES || state.layers().size() > MAX_CATALOG_ENTRIES) {
+            return err(UiError.PACKET_CATALOG);
+        }
+        if (!validFlags(flags(state))) {
+            return err(UiError.PACKET_FLAGS);
+        }
+        int dimensionLength = WandUiWireIds.length(state.dimension());
+        int selectedLength = WandUiWireIds.length(state.selectedType());
+        int longestId = Math.max(dimensionLength, selectedLength);
+        // Header, two ID length prefixes, both catalog counters, and the flags byte.
+        int size = HEADER_BYTES + 5 + dimensionLength + selectedLength;
+        for (var type : state.types()) {
+            int length = WandUiWireIds.length(type);
+            longestId = Math.max(longestId, length);
+            size += 1 + length;
+        }
+        for (var layer : state.layers()) {
+            int length = WandUiWireIds.length(layer.id());
+            longestId = Math.max(longestId, length);
+            size += 2 + length;
+        }
+        if (state.selectionPreview().isSome()) {
+            size += BOUNDS_BYTES;
+        }
+        if (state.target() instanceof Some<WandUiState.Target>(var target)) {
+            int length = WandUiWireIds.length(target.type());
+            longestId = Math.max(longestId, length);
+            size += UUID_BYTES + 1 + length + BOUNDS_BYTES + REVISION_BYTES;
+        }
+        if (state.draft() instanceof Some<WandUiState.Draft>(var draft)) {
+            int length = WandUiWireIds.length(draft.type());
+            longestId = Math.max(longestId, length);
+            size += 1 + length + BOUNDS_BYTES;
+        }
+        return longestId > MAX_ID_BYTES ? err(UiError.PACKET_ID) : ok(size);
+    }
+
+    static void write(ByteBuffer buffer, WandUiState state) {
+        buffer.put((byte) VERSION);
         writeUuid(buffer, state.ticket());
         buffer.put((byte) switch (state.mode()) {
             case CREATE -> CREATE;
@@ -71,13 +122,7 @@ public final class WandUiStateCodec {
             writeId(buffer, layer.id());
             buffer.put((byte) (layer.visible() ? 1 : 0));
         }
-        int flags = (state.selectionPreview().isSome() ? PREVIEW : 0)
-                | (state.selectionComplete() ? COMPLETE : 0)
-                | (state.target().isSome() ? TARGET : 0)
-                | (state.draft().isSome() ? DRAFT : 0)
-                | (state.deleteConfirmation() ? DELETE_CONFIRMATION : 0);
-        checkFlags(flags);
-        buffer.put((byte) flags);
+        buffer.put((byte) flags(state));
         state.selectionPreview().inspect(bounds -> writeBounds(buffer, bounds));
         state.target().inspect(target -> {
             writeUuid(buffer, target.id());
@@ -90,7 +135,14 @@ public final class WandUiStateCodec {
             writeId(buffer, draft.type());
             writeBounds(buffer, draft.bounds());
         });
-        return Arrays.copyOf(buffer.array(), buffer.position());
+    }
+
+    private static int flags(WandUiState state) {
+        return (state.selectionPreview().isSome() ? PREVIEW : 0)
+                | (state.selectionComplete() ? COMPLETE : 0)
+                | (state.target().isSome() ? TARGET : 0)
+                | (state.draft().isSome() ? DRAFT : 0)
+                | (state.deleteConfirmation() ? DELETE_CONFIRMATION : 0);
     }
 
     /** Compatibility bridge for Minecraft's exception-based transport. */
@@ -260,24 +312,9 @@ public final class WandUiStateCodec {
                 && (!has(flags, DRAFT) || has(flags, TARGET));
     }
 
-    private static void checkFlags(int flags) {
-        if (!validFlags(flags)) {
-            throw new IllegalArgumentException("Invalid UI state flags");
-        }
-    }
-
-    private static void checkCount(int count) {
-        if (count > MAX_CATALOG_ENTRIES) {
-            throw new IllegalArgumentException("UI catalog too large");
-        }
-    }
-
     private static void writeId(ByteBuffer buffer, NamespacedId id) {
-        byte[] bytes = id.toString().getBytes(StandardCharsets.US_ASCII);
-        if (bytes.length > MAX_ID_BYTES) {
-            throw new IllegalArgumentException("UI identifier too long");
-        }
-        buffer.put((byte) bytes.length).put(bytes);
+        buffer.put((byte) WandUiWireIds.length(id));
+        WandUiWireIds.write(buffer, id);
     }
 
     private static Result<NamespacedId, UiError> readId(ByteBuffer buffer) {

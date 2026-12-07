@@ -107,6 +107,17 @@ final class WandUiDeliveryCodecTest {
     }
 
     @Test
+    void typedDeliveryEncodingPreservesNestedErrors() {
+        var delivery = new WandUiDelivery(true, SESSION, STATE);
+        assertTrue(WandUiDeliveryCodec.encodeResult(delivery).isOkAnd(bytes ->
+                Arrays.equals(bytes, WandUiDeliveryCodec.encode(delivery))));
+        var invalid = new WandUiState(STATE.ticket(), WORLD, RealmWandMode.CREATE,
+                new NamespacedId("x", "a".repeat(254)), List.of(), List.of(), none(), false, none(), none());
+        assertTrue(WandUiDeliveryCodec.encodeResult(new WandUiDelivery(true, SESSION, invalid))
+                .isErrAnd(e -> e == UiError.PACKET_ID));
+    }
+
+    @Test
     void rejectsMalformedEnvelopeAndNestedState() {
         assertThrows(NullPointerException.class, () -> new WandUiDelivery(true, SESSION, null));
         assertThrows(NullPointerException.class, () -> new WandUiDelivery(true, null, STATE));

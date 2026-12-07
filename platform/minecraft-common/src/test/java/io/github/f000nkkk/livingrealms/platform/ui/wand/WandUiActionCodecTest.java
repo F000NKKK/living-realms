@@ -122,6 +122,21 @@ final class WandUiActionCodecTest {
     }
 
     @Test
+    void typedEncodingReturnsExactOwnedBytesAndRejectsOversizedIds() {
+        var type = new WandUiAction.Type(ID, false);
+        assertTrue(WandUiActionCodec.encodeResult(type).isOkAnd(bytes ->
+                Arrays.equals(bytes, WandUiActionCodec.encode(type))));
+        var oversized = new NamespacedId("x", "a".repeat(254));
+        assertTrue(WandUiActionCodec.encodeResult(new WandUiAction.Type(oversized, false))
+                .isErrAnd(e -> e == UiError.PACKET_ID));
+        assertTrue(WandUiActionCodec.encodeResult(new WandUiAction.Layer(oversized, true))
+                .isErrAnd(e -> e == UiError.PACKET_ID));
+        var first = WandUiActionCodec.encode(WandUiAction.Simple.OPEN);
+        first[0] = 0;
+        assertArrayEquals(new byte[]{1, 0}, WandUiActionCodec.encode(WandUiAction.Simple.OPEN));
+    }
+
+    @Test
     void rejectsNullContracts() {
         assertThrows(NullPointerException.class, () -> WandUiActionCodec.encode(null));
         assertThrows(NullPointerException.class, () -> WandUiActionCodec.decode(null));

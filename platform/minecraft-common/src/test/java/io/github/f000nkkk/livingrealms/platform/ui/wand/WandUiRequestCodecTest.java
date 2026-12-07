@@ -79,6 +79,15 @@ final class WandUiRequestCodecTest {
     }
 
     @Test
+    void typedRequestEncodingPreservesNestedErrors() {
+        assertTrue(WandUiRequestCodec.encodeResult(OPEN).isOkAnd(bytes ->
+                Arrays.equals(bytes, WandUiRequestCodec.encode(OPEN))));
+        var invalid = new UiRequest<WandUiAction>(TICKET, new WandUiAction.Type(
+                new NamespacedId("x", "a".repeat(254)), false));
+        assertTrue(WandUiRequestCodec.encodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_ID));
+    }
+
+    @Test
     void rejectsMalformedEnvelopeAndNestedAction() {
         var bytes = WandUiRequestCodec.encode(OPEN);
         assertThrows(IllegalArgumentException.class, () -> WandUiRequestCodec.decode(Arrays.copyOf(bytes, 17)));

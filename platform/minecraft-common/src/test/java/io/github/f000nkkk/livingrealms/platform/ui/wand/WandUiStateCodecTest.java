@@ -196,6 +196,25 @@ final class WandUiStateCodecTest {
     }
 
     @Test
+    void typedEncodingRejectsOversizedIdsInEachStateField() {
+        var oversized = new NamespacedId("x", "a".repeat(254));
+        var target = new WandUiState.Target(ZONE, oversized, BOUNDS, Revision.INITIAL,
+                Revision.INITIAL, Revision.INITIAL);
+        var invalidStates = List.of(
+                new WandUiState(TICKET, oversized, RealmWandMode.CREATE, ROAD, TYPES, LAYERS, none(), false, none(), none()),
+                new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, oversized, TYPES, LAYERS, none(), false, none(), none()),
+                new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD, List.of(oversized), LAYERS, none(), false, none(), none()),
+                new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD, TYPES, List.of(new WandUiState.Layer(oversized, false)), none(), false, none(), none()),
+                new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, TYPES, LAYERS, none(), false, some(target), none()),
+                new WandUiState(TICKET, WORLD, RealmWandMode.EDIT, ROAD, TYPES, LAYERS, none(), false, some(TARGET), some(new WandUiState.Draft(oversized, BOUNDS))));
+        for (var state : invalidStates) {
+            assertTrue(WandUiStateCodec.encodeResult(state).isErrAnd(e -> e == UiError.PACKET_ID));
+        }
+        assertTrue(WandUiStateCodec.encodeResult(full()).isOkAnd(bytes ->
+                Arrays.equals(bytes, WandUiStateCodec.encode(full()))));
+    }
+
+    @Test
     void rejectsInconsistentOptionalStateOnEncoding() {
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.encode(
                 new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD, TYPES, LAYERS,

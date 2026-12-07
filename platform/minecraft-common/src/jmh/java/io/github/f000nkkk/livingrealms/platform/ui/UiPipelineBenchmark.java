@@ -1,6 +1,13 @@
 package io.github.f000nkkk.livingrealms.platform.ui;
 
 import java.util.UUID;
+import java.util.List;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDeliveryCodec;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import java.util.concurrent.TimeUnit;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -29,8 +36,14 @@ public class UiPipelineBenchmark {
     private static final int HINT_ROWS = 8;
     private static final int RIGHT_INSET = 0;
     private final UiPeripheralHudLayoutCache cache = new UiPeripheralHudLayoutCache();
-    private final byte[] request = WandUiRequestCodec.encode(new UiRequest<WandUiAction>(
-            new UUID(1, 2), new WandUiAction.Type(new NamespacedId("livingrealms", "roadway"), false)));
+    private final NamespacedId road = new NamespacedId("livingrealms", "roadway");
+    private final UiRequest<WandUiAction> intent = new UiRequest<>(
+            new UUID(1, 2), new WandUiAction.Type(road, false));
+    private final byte[] request = WandUiRequestCodec.encode(intent);
+    private final WandUiDelivery delivery = new WandUiDelivery(true, new UUID(3, 4),
+            new WandUiState(new UUID(1, 2), new NamespacedId("minecraft", "overworld"),
+                    RealmWandMode.CREATE, road, List.of(road), List.of(), none(), false, none(), none()));
+    private final byte[] state = WandUiDeliveryCodec.encode(delivery);
     private final byte[] malformed = new byte[1];
 
     @Benchmark
@@ -41,6 +54,21 @@ public class UiPipelineBenchmark {
     @Benchmark
     public Object invalidRequest() {
         return WandUiRequestCodec.decodeResult(malformed);
+    }
+
+    @Benchmark
+    public Object encodeRequest() {
+        return WandUiRequestCodec.encodeResult(intent);
+    }
+
+    @Benchmark
+    public Object encodeDelivery() {
+        return WandUiDeliveryCodec.encodeResult(delivery);
+    }
+
+    @Benchmark
+    public Object decodeDelivery() {
+        return WandUiDeliveryCodec.decodeResult(state);
     }
 
     @Benchmark
