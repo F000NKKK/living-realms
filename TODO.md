@@ -1,0 +1,49 @@
+# Living Realms — TODO
+
+This is the canonical actionable backlog. Specifications and the roadmap retain design details and long-term ordering. Record every known unfinished implementation, integration, defect, workaround and unverified acceptance check here or in a linked, explicitly identified checklist. Do not mark an item complete merely because a contract or a mock exists.
+
+For each development increment, update this file in the same commit, split the active item into concrete subtasks as needed, and retain every unfinished subtask. Record verification separately from implementation. Completed items may be checked and later archived with evidence; do not silently delete open items. CI status is historical at the stated commit, not a live dashboard.
+
+## Current: Realm Wand / custom UI (S4.7.6)
+
+- [x] S4.7.6.10 Typed client/server transport and feature-specific packages; Fabric, NeoForge, Forge.
+- [x] S4.7.6.11 Refresh queue, client response timeout, context change detection.
+- [x] S4.7.6.12.1 Responsive geometry and layout.
+- [x] S4.7.6.12.2 Theme and metrics.
+- [x] S4.7.6.12.3 Pure action grid input (7c1bb09).
+- [x] S4.7.6.12.4 Pure screen projection lifecycle and wand client adapter (35542cc).
+- [ ] Verify CI #190–191 including mutation and benchmark gates; correct any failures without lowering thresholds.
+- [ ] S4.7.6.13 Custom Minecraft screen.
+  - [ ] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text.
+  - [ ] S4.7.6.13.2 Wand screen: actual rendering of mode, zone type, selection, target, draft, layers, pending/timeout and error state; resize/scroll; avoid recreating projections every frame.
+  - [ ] S4.7.6.13.3 Localize labels, tooltips and status (English/Russian); measure localized text, truncate safely, expose full labels, verify GUI scales and narrow windows.
+  - [ ] S4.7.6.13.4 Connect actual Minecraft screen events: initialization, resize, render, mouse move/press/release, scroll, Tab/Shift+Tab, Enter/Space without repeat, Esc, removal/replacement; preserve ticket binding and cancel capture when invalidated. Do not duplicate per loader.
+  - [ ] S4.7.6.13.5 Explicit open vs refresh protocol; open only for a player's wand interaction, not an unsolicited refresh; close/cancel server subscription, revoke ticket and pending publication, prevent stale reopening; test disconnect, respawn, dimension/item change, races, unsupported channels. Replace native menu only after custom screen works; keep compatible fallback until verified.
+  - [ ] Resolve expired idle ticket recovery and stale/late response behavior; no retry of mutation. Ensure shared connection-level admission budget before adding multiple UI features.
+  - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
+- [ ] S4.7.6.14 Safe zone deletion confirmation bound to authoritative target and revision; cancellation, stale target, permissions.
+- [ ] S4.7.6.15 In-game acceptance on all three loaders (client and dedicated server), multiplayer authorization, persistence, GUI scaling, localization, input, overlays, texture, latency, disconnect and lifecycle; record results in development smoke checklist.
+- [ ] Theme selection/resource-pack integration: define scope after first working screen; currently only injected default theme.
+- [ ] Review and fix known UI edge cases discovered during in-game validation; keep each defect in TODO.
+
+## Foundation / engineering acceptance still outstanding
+
+- [ ] Complete actual client/server startup and shutdown, VS Code F5 and dedicated-server smoke on all loaders; see [development client checklist](docs/development-client.md).
+- [ ] Controlled-host JFR/NMT/RSS, sustained latency and resource-leak verification; actual workload benchmarks at 100, 1,000, 10,000 and 100,000 logical citizens before scale claims; see [foundation acceptance](docs/specifications/foundation-acceptance.md).
+- [ ] Representative simulation workload and persistent citizens; optional SIMD target-host measurement, scalar default; million aggregate citizens exploratory.
+- [ ] Mechanical Java formatter and named-constant lint without false positives; see [Java style guide](docs/engineering/java-style.md).
+- [ ] Owner decision on licensing before redistribution.
+
+## Next playable vertical slice
+
+- [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
+- [ ] Knowledge: explicit sample capture and local style storage.
+- [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
+- [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.
+- [ ] Playable end-to-end settlement/road scenario with no mandatory commands.
+- [ ] Subsequent expansion: virtual citizen LOD, general construction, road network, production, economy, logistics, territory, settlement autonomy, SDK/Create, trade, diplomacy and nations; see [roadmap](docs/roadmap.md) for phase ordering and linked specifications.
+- [ ] Release gates: profiling, migration, crash recovery, multiplayer, large-scale performance and licensing.
+
+## Backlog maintenance
+
+Before ending a development increment, reconcile known limitations in changed code, specifications, test reports and user feedback with this list. Link detailed acceptance checklists for larger subsystems. This file records known outstanding work, not a claim that every historical source has already been audited.

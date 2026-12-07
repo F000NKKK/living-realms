@@ -1,6 +1,6 @@
 # Roadmap
 
-Status: scope ordering, not release dates or completed milestones.
+Status: scope ordering, not release dates or completed milestones. See the [canonical TODO backlog](../TODO.md) for actionable unfinished work and verification.
 
 ## Foundation (current)
 

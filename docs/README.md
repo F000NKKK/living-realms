@@ -29,6 +29,7 @@ This index is the source of truth for navigating the project. Documentation is w
 | [Contribution workflow](../CONTRIBUTING.md) | Development process |
 | [ADRs](adr/README.md) | Decision history |
 | [Roadmap](roadmap.md) | Ordered implementation and first playable slice |
+| [TODO backlog](../TODO.md) | Outstanding implementation, integration, defects and verification |
 
 ## Status vocabulary
 

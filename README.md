@@ -12,7 +12,7 @@ Minecraft 26.3 · Fabric / NeoForge / Forge · Java 25. Upgrade all loaders toge
 
 ## Documentation
 
-Start with the [documentation index](docs/README.md), [product vision](docs/vision.md), [architecture](docs/architecture.md), [engineering guidelines](docs/engineering-guidelines.md), [Java Style Guide](docs/engineering/java-style.md) and [roadmap](docs/roadmap.md). See [contribution workflow](CONTRIBUTING.md) for development rules. Specifications describe planned behavior, not a claim of implemented gameplay.
+Start with the [documentation index](docs/README.md), [product vision](docs/vision.md), [architecture](docs/architecture.md), [engineering guidelines](docs/engineering-guidelines.md), [Java Style Guide](docs/engineering/java-style.md) [roadmap](docs/roadmap.md) and [TODO backlog](TODO.md). See [contribution workflow](CONTRIBUTING.md) for development rules. Specifications describe planned behavior, not a claim of implemented gameplay.
 
 ## Development
 
