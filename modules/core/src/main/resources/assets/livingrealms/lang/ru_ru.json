@@ -98,5 +98,12 @@
   "gui.livingrealms.realm.hud_context": "Планирование",
   "gui.livingrealms.realm.hud_min_corner": "Мин: %s",
   "gui.livingrealms.realm.hud_max_corner": "Макс: %s",
-  "gui.livingrealms.realm.hud_notice": "%s · %s"
+  "gui.livingrealms.realm.hud_notice": "%s · %s",
+  "key.category.livingrealms.wand": "Living Realms",
+  "key.livingrealms.wand.mode_modifier": "Режим посоха — удерживать и прокручивать",
+  "key.livingrealms.wand.type_modifier": "Тип зоны — удерживать и прокручивать",
+  "key.livingrealms.wand.next_mode": "Следующий режим посоха",
+  "key.livingrealms.wand.previous_mode": "Предыдущий режим посоха",
+  "key.livingrealms.wand.next_type": "Следующий тип зоны",
+  "key.livingrealms.wand.previous_type": "Предыдущий тип зоны"
 }

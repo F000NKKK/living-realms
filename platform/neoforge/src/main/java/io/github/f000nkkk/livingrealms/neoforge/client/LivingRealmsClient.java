@@ -5,6 +5,8 @@ import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandHudRenderer;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandKeyBindings;
+import net.minecraft.client.KeyMapping;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
@@ -17,6 +19,8 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 
 /** Physically client-only event registration; payload callbacks run on the client main thread. */
@@ -34,8 +38,23 @@ public final class LivingRealmsClient {
     });
 
     private static final WandHudRenderer HUD = new WandHudRenderer(WAND_UI);
+    private static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(WandKeyBindings.CATEGORY_ID);
+    private static final WandKeyBindings KEYS = new WandKeyBindings(WAND_UI, KEY_CATEGORY);
 
     private LivingRealmsClient() {}
+
+    @SubscribeEvent
+    public static void registerKeys(RegisterKeyMappingsEvent event) {
+        event.registerCategory(KEY_CATEGORY);
+        KEYS.register(event::register);
+    }
+
+    @SubscribeEvent
+    public static void scroll(InputEvent.MouseScrollingEvent event) {
+        if (KEYS.scroll(event.getAccumulatedScrollY())) {
+            event.setCanceled(true);
+        }
+    }
 
     @SubscribeEvent
     public static void registerHud(RegisterGuiLayersEvent event) {
@@ -52,6 +71,7 @@ public final class LivingRealmsClient {
     public static void tick(ClientTickEvent.Post event) {
         OVERLAY.tick(Minecraft.getInstance());
         WAND_UI.tick(Minecraft.getInstance());
+        KEYS.tick(Minecraft.getInstance());
     }
 
     @SubscribeEvent

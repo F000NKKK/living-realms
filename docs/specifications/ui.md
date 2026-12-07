@@ -72,3 +72,8 @@ HUD_OPEN is a read-only subscription request using a client correlation UUID, no
 
 
 The first in-world HUD uses separate peripheral rounded translucent cards rather than a full-screen menu. Mode/type/status occupy the upper left; planning and layer counts occupy the upper right below an initial effects clearance. Width is limited to one third of the screen and cards are omitted if insufficient space remains above the hotbar. An authoritative mode/type change emits a short localized notification above the hotbar, not on initial acquisition. Rounded geometry is shared; scanlines do not overlap within a fill. Actual F1/layer ordering, adaptive collision avoidance, animation and visual acceptance remain outstanding in TODO.
+
+
+### Remappable wand selection input
+
+WandKeyBindings centralizes six Minecraft KeyMappings: two held scroll modifiers and four next/previous alternatives. The loader only registers the bindings and forwards scroll events. Default left Ctrl/Alt and K/J/U/Y are provisional; users can reassign through Controls. Opposite keyboard actions cancel and mode takes priority if both families are requested on one tick. In-world scroll is intercepted only for an available authoritative selection gesture; no action is retried while awaiting a new snapshot. Screens/spectators, unavailable gestures and unmodified wheel input retain vanilla behavior. Runtime conflicts, repeat, fractional deltas and all loader verification remain TODO.

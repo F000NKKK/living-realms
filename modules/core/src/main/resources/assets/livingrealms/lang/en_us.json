@@ -98,5 +98,12 @@
   "gui.livingrealms.realm.hud_context": "Planning",
   "gui.livingrealms.realm.hud_min_corner": "Min: %s",
   "gui.livingrealms.realm.hud_max_corner": "Max: %s",
-  "gui.livingrealms.realm.hud_notice": "%s · %s"
+  "gui.livingrealms.realm.hud_notice": "%s · %s",
+  "key.category.livingrealms.wand": "Living Realms",
+  "key.livingrealms.wand.mode_modifier": "Mode selection — hold and scroll",
+  "key.livingrealms.wand.type_modifier": "Zone type selection — hold and scroll",
+  "key.livingrealms.wand.next_mode": "Next wand mode",
+  "key.livingrealms.wand.previous_mode": "Previous wand mode",
+  "key.livingrealms.wand.next_type": "Next zone type",
+  "key.livingrealms.wand.previous_type": "Previous zone type"
 }

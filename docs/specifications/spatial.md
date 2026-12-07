@@ -313,3 +313,8 @@ A new HUD_OPEN request and delivery kind correlate an opening to the latest clie
 ## S4.7.6.14.5.3.1 — peripheral wand HUD
 
 A shared physical-client renderer consumes HUD snapshots and separates settings from planning/layer information at the screen edges, preserving the centre. It displays normalized selection bounds, not original corner ordering. Changes of confirmed mode/type create a two-second hotbar notice. Rounded translucent surfaces use bounded scanline geometry with unit tests and no external textures. Fabric HUD registry, NeoForge GUI layer registration and Forge overlay layer registration attach the same renderer. No gameplay input is changed. CI and runtime visual acceptance are pending; fixed placement, narrow-screen readability and collisions with other HUDs remain TODO items.
+
+
+## S4.7.6.14.5.4.1 — remappable mode/type input
+
+Shared WandKeyBindings connects native Controls mappings to the HUD action path. Fabric uses ClientHotbarScrollEvents.ALLOW, NeoForge uses accumulated vertical scrolling, and Forge uses a cancellable mouse-scroll listener. Both mode and type selectors use the server snapshot and existing one-use ticket. Default left Ctrl/Alt modifiers and K/J/U/Y alternatives are localized. Existing advanced menu and gameplay item interactions remain unchanged. CI and runtime verification pending, with remaining controls recorded in TODO.
