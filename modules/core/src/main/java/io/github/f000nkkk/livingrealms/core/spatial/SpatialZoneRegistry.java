@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.spatial;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
  * even if a deleted UUID is explicitly reused in this registry lifetime.
  */
 public final class SpatialZoneRegistry implements AutoCloseable {
+
+    private static final Comparator<SpatialZone> UUID_ORDER = Comparator.comparing(SpatialZone::id);
 
     private final Thread owner = Thread.currentThread();
     private final Map<NamespacedId, Cuboid> dimensions;
@@ -170,14 +174,10 @@ public final class SpatialZoneRegistry implements AutoCloseable {
 
     /** Stable UUID order, exact dimension and inclusive cuboid intersection. */
     public List<SpatialZone> intersecting(NamespacedId dimension, Cuboid bounds) {
-        checkOwner();
-        requireNonNull(dimension);
-        requireNonNull(bounds);
-        return index.candidates(dimension, bounds)
-                .match(ids -> ids.stream().map(zones::get), () -> zones.values().stream())
-                .filter(zone -> zone.definition().dimension().equals(dimension))
-                .filter(zone -> zone.definition().bounds().intersects(bounds))
-                .toList();
+        var matches = new ArrayList<SpatialZone>();
+        visitIntersecting(dimension, bounds, matches::add);
+        matches.sort(UUID_ORDER);
+        return List.copyOf(matches);
     }
 
     /**

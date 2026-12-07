@@ -43,7 +43,12 @@ final class ChunkZoneIndexTest {
     }
 
     private static List<UUID> candidates(ChunkZoneIndex index, NamespacedId dimension, Cuboid bounds) {
-        return index.candidates(dimension, bounds).unwrapOrElse(() -> { throw new AssertionError(); });
+        var seen = new java.util.TreeSet<UUID>();
+        assertFalse(index.anyCandidate(dimension, bounds, id -> {
+            assertTrue(seen.add(id), "Duplicate broad-phase candidate");
+            return false;
+        }, () -> { throw new AssertionError("Unexpected fallback"); }));
+        return List.copyOf(seen);
     }
 
     @Test
@@ -61,8 +66,10 @@ final class ChunkZoneIndexTest {
         var extreme = ChunkSpan.of(box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
                 Integer.MAX_VALUE, 0, Integer.MAX_VALUE));
         assertEquals(1L << 56, extreme.cells());
-        assertTrue(new ChunkZoneIndex(LIMIT).candidates(WORLD, box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
-                Integer.MAX_VALUE, 0, Integer.MAX_VALUE)).isNone());
+        try (var index = new ChunkZoneIndex(LIMIT)) {
+            assertTrue(index.anyCandidate(WORLD, box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
+                    Integer.MAX_VALUE, 0, Integer.MAX_VALUE), id -> { throw new AssertionError(); }, () -> true));
+        }
     }
 
     @Test
@@ -85,7 +92,8 @@ final class ChunkZoneIndexTest {
         assertEquals(List.of(), candidates(index, WORLD, box(-1, 0, -1, -1, 0, -1)));
         var queryLimit = box(0, 0, 0, ChunkZoneIndex.MAX_QUERY_CELLS * 16 - 1, 0, 0);
         assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, queryLimit));
-        assertTrue(index.candidates(WORLD, box(0, 0, 0, ChunkZoneIndex.MAX_QUERY_CELLS * 16, 0, 0)).isNone());
+        assertTrue(index.anyCandidate(WORLD, box(0, 0, 0, ChunkZoneIndex.MAX_QUERY_CELLS * 16, 0, 0),
+                id -> { throw new AssertionError(); }, () -> true));
         index.remove(a);
         index.remove(c);
         assertEquals(ChunkZoneIndex.MAX_ZONE_CELLS, index.bucketCount());
@@ -226,7 +234,7 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
-    void candidateOrderingAndDeduplicationSurviveSubsequentQueries() {
+    void signedCandidateIdsAndDeduplicationSurviveSubsequentQueries() {
         var index = new ChunkZoneIndex(LIMIT);
         var wide = box(-16, 0, -16, 31, 0, 31);
         var low = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
@@ -242,7 +250,6 @@ final class ChunkZoneIndexTest {
         index.remove(b);
         assertEquals(List.of(low, high), candidates(index, WORLD, wide));
         assertEquals(List.of(low, FIRST, high), published);
-        org.junit.jupiter.api.Assertions.assertThrows(UnsupportedOperationException.class, published::clear);
     }
 
     @Test

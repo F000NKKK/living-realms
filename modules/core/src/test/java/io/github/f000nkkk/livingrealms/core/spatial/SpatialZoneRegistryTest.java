@@ -247,6 +247,34 @@ final class SpatialZoneRegistryTest {
     }
 
     @Test
+    void orderedQueriesPublishOnlyExactMatchesWithSignedUuidOrderAcrossBothPaths() {
+        var world = box(-4096, -64, -4096, 4096, 319, 4096);
+        var broad = box(-4096, 0, -4096, 4096, 0, 4096);
+        var low = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
+        var high = new UUID(Long.MAX_VALUE, Long.MIN_VALUE);
+        try (var registry = new SpatialZoneRegistry(Map.of(WORLD, world, OTHER, world), TYPES, 5, 100000)) {
+            var last = value(registry.create(OWNER, high, def(WORLD, ROAD, SELECTED)));
+            var first = value(registry.create(OWNER, low, def(WORLD, ROAD, box(-64, 0, -64, 64, 0, 64))));
+            var middle = value(registry.create(OWNER, A, def(WORLD, ROAD, SELECTED)));
+            value(registry.create(OWNER, B, def(WORLD, ROAD, box(0, 1, 0, 0, 1, 0))));
+            value(registry.create(OWNER, C, def(OTHER, ROAD, SELECTED)));
+            var expected = List.of(first, middle, last);
+            var indexed = registry.intersecting(WORLD, SELECTED);
+            var fallback = registry.intersecting(WORLD, broad);
+            assertEquals(expected, indexed);
+            assertEquals(expected, fallback);
+            assertThrows(UnsupportedOperationException.class, indexed::clear);
+            assertThrows(UnsupportedOperationException.class, fallback::clear);
+            var refreshed = value(registry.refresh(OWNER, low, first.revision()));
+            assertEquals(List.of(refreshed, middle, last), registry.intersecting(WORLD, SELECTED));
+            assertEquals(expected, indexed);
+            assertEquals(expected, fallback);
+            assertThrows(NullPointerException.class, () -> registry.intersecting(null, SELECTED));
+            assertThrows(NullPointerException.class, () -> registry.intersecting(WORLD, null));
+        }
+    }
+
+    @Test
     void registryAccessIsOwnerConfined() throws Exception {
         var registry = registry();
         var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, registry::snapshot));

@@ -137,7 +137,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.3.4 Fixed per-slot row addresses and intrusive doubly linked buckets: O(1) unlink per membership, stable slot on edit, unchanged 524 bytes/zone LRMS ceiling, dense-bucket regression and JMH direct index churn. CI #244 passed all jobs; new CI and measurements pending.
 - [x] R5.4.1 Deduplicated unordered spatial visitor with exact filtering and owner reentry guard, shared LRMS traversal, authorization before overlay callback, fixed top-four ranking arrays with explicit UUID tie ordering. Regression tests added; CI pending.
 - [x] R5.4.2.1 CI #246 passed all jobs; record existing spatial/overlay JMH smoke baseline and add paired ordered/visitor checksum benchmarks, 1,024-candidate overlay fixture and explicit registry teardown. New CI pending.
-- [ ] R5.4.2.2 Verify paired benchmark results and run longer controlled latency/allocation measurements; measure retained heap footprint and audit remaining projection allocations.
+- [x] R5.4.2.2.1 Ordered exact queries reuse the LRMS-deduplicated visitor, collect only matching zones, sort natural UUIDs and publish an immutable list; remove the redundant broad-phase UUID list API. Signed ordering, fallback, snapshot and churn regression tests. New CI pending.
+- [ ] R5.4.2.2.2 Verify paired benchmark results (including R5.4.2.1, no push run visible yet), run longer controlled latency/allocation measurements; measure retained heap footprint and audit remaining projection allocations.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

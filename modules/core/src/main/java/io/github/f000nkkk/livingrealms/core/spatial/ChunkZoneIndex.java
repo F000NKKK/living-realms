@@ -1,8 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.spatial;
 
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
@@ -10,11 +8,7 @@ import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
-import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
-
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Derived owner-local broad phase. The registry remains the source of truth. */
 final class ChunkZoneIndex implements AutoCloseable {
@@ -203,21 +197,6 @@ final class ChunkZoneIndex implements AutoCloseable {
             }
         }
         return false;
-    }
-
-    /** None requests a bounded registry scan; Some contains deduplicated ordered candidates. */
-    Option<List<UUID>> candidates(NamespacedId dimension, Cuboid bounds) {
-        var span = ChunkSpan.of(bounds);
-        if (span.cells() > MAX_QUERY_CELLS) {
-            return none();
-        }
-        var ordered = new ArrayList<UUID>();
-        anyCandidate(dimension, span, id -> {
-            ordered.add(id);
-            return false;
-        });
-        ordered.sort(UUID::compareTo);
-        return some(List.copyOf(ordered));
     }
 
     @Override
