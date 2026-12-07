@@ -27,6 +27,8 @@ final class RealmWandMenu {
 
     private static final String KEY = "gui.livingrealms.realm.";
     private static final String COMMAND = "/realm ";
+    private static final String TYPE_LABEL = "zone_type.";
+    private static final String LAYER_LABEL = "layer.";
     private static final String MODE = "mode ";
     private static final String TYPE = "type ";
     private static final String DRAFT_TYPE = "target type ";
@@ -48,7 +50,6 @@ final class RealmWandMenu {
         var mode = zones.mode(player);
         var body = new ArrayList<DialogBody>();
         var actions = new ArrayList<ActionButton>();
-        body.add(message(Component.translatable(KEY + "current_mode", RealmModeCommands.label(mode))));
         for (var candidate : RealmWandMode.values()) {
             if (candidate != mode) {
                 actions.add(button(RealmModeCommands.label(candidate), MODE + candidate.name().toLowerCase(Locale.ROOT)));
@@ -61,10 +62,10 @@ final class RealmWandMenu {
         }
         for (var layer : zones.layerCatalog().stream().sorted(Comparator.comparing(NamespacedId::toString)).toList()) {
             var key = zones.layerVisible(player, layer) ? "hide_layer" : "show_layer";
-            actions.add(button(Component.translatable(KEY + key, layer.toString()), LAYER_TOGGLE + layer));
+            actions.add(button(Component.translatable(KEY + key, label(LAYER_LABEL, layer)), LAYER_TOGGLE + layer));
         }
         actions.add(button(Component.translatable(KEY + "reset_layers"), "layers reset"));
-        var common = new CommonDialogData(Component.translatable(KEY + "title"), Optional.empty(), true,
+        var common = new CommonDialogData(Component.translatable(KEY + "mode_title", RealmModeCommands.label(mode)), Optional.empty(), true,
                 false, DialogAction.CLOSE, List.copyOf(body), List.of());
         var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), BUTTON_WIDTH),
                 Optional.empty());
@@ -78,7 +79,7 @@ final class RealmWandMenu {
 
     static void openDelete(ServerPlayer player, SpatialZone zone) {
         var definition = zone.definition();
-        var warning = message(Component.translatable(KEY + "delete_warning", definition.type().toString(),
+        var warning = message(Component.translatable(KEY + "delete_warning", label(TYPE_LABEL, definition.type()),
                 definition.bounds().min().toString(), definition.bounds().max().toString()));
         var common = new CommonDialogData(Component.translatable(KEY + "delete_title"), Optional.empty(), true,
                 false, DialogAction.CLOSE, List.of(warning), List.of());
@@ -96,7 +97,7 @@ final class RealmWandMenu {
             List<DialogBody> body, List<ActionButton> actions) {
         var type = zones.selectedType(player);
         body.add(message(Component.translatable(KEY + "create_hint")));
-        body.add(message(Component.translatable(KEY + "current_type", type.toString())));
+        body.add(message(Component.translatable(KEY + "current_type", label(TYPE_LABEL, type))));
         addTypes(zones, actions, type, TYPE);
         if (zones.selectionBounds(player).isSome()) {
             actions.add(button(Component.translatable(KEY + "create"), "create"));
@@ -121,7 +122,7 @@ final class RealmWandMenu {
         if (zones.hasEditDraft(player)) {
             body.add(message(Component.translatable(KEY + "edit_hint")));
             zones.activeDraftType(player).inspect(type -> {
-                body.add(message(Component.translatable(KEY + "current_type", type.toString())));
+                body.add(message(Component.translatable(KEY + "current_type", label(TYPE_LABEL, type))));
                 addTypes(zones, actions, type, DRAFT_TYPE);
             });
             actions.add(button(Component.translatable(KEY + "confirm"), "target confirm"));
@@ -136,7 +137,7 @@ final class RealmWandMenu {
     private static void addTarget(ServerPlayer player, MinecraftRealmZones zones,
             List<DialogBody> body, List<ActionButton> actions) {
         zones.currentEditTarget(player).inspect(zone -> {
-            body.add(message(Component.translatable(KEY + "target", zone.definition().type().toString(),
+            body.add(message(Component.translatable(KEY + "target", label(TYPE_LABEL, zone.definition().type()),
                     zone.revision().value(), zone.definition().bounds().min().toString(),
                     zone.definition().bounds().max().toString())));
             actions.add(button(Component.translatable(KEY + "inspect"), "inspect"));
@@ -148,9 +149,13 @@ final class RealmWandMenu {
             NamespacedId current, String command) {
         for (var type : zones.zoneTypes().stream().sorted(Comparator.comparing(NamespacedId::toString)).toList()) {
             if (!type.equals(current)) {
-                actions.add(button(Component.translatable(KEY + "choose_type", type.toString()), command + type));
+                actions.add(button(label(TYPE_LABEL, type), command + type));
             }
         }
+    }
+
+    private static Component label(String category, NamespacedId id) {
+        return Component.translatableWithFallback(category + id.namespace() + "." + id.path(), id.path());
     }
 
     private static PlainMessage message(Component text) {
