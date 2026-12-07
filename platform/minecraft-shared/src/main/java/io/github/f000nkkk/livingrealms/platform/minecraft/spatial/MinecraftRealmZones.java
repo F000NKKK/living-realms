@@ -59,6 +59,7 @@ public final class MinecraftRealmZones {
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private RealmSelection selection;
+    private RealmSelection editDraft;
     private RealmWandModes modes;
     private RealmZoneTypes selectedTypes;
     private RealmZoneTargets targets;
@@ -97,6 +98,7 @@ public final class MinecraftRealmZones {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
+            editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
             targets = new RealmZoneTargets(MAX_SELECTIONS);
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
@@ -112,6 +114,7 @@ public final class MinecraftRealmZones {
     public void tick(MinecraftServer server) {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            editDraft.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             targets.retain(player -> server.getPlayerList().getPlayer(player) != null);
             selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -136,6 +139,7 @@ public final class MinecraftRealmZones {
         }
         session = null;
         selection = null;
+        editDraft = null;
         modes = null;
         targets = null;
         selectedTypes = null;
@@ -151,7 +155,9 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
                 .then(Commands.literal("target").executes(context -> describeTarget(context.getSource()))
-                        .then(Commands.literal("clear").executes(context -> clearTarget(context.getSource()))))
+                        .then(Commands.literal("clear").executes(context -> clearTarget(context.getSource())))
+                        .then(Commands.literal("begin").executes(context -> beginEdit(context.getSource())))
+                        .then(Commands.literal("cancel").executes(context -> cancelEdit(context.getSource()))))
                 .then(Commands.literal("create")
                         .executes(context -> createSelected(context.getSource()))
                         .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
@@ -237,8 +243,50 @@ public final class MinecraftRealmZones {
     }
 
     Option<Cuboid> selectionPreview(ServerPlayer player) {
-        return mode(player).selectsCorners() ? selection.preview(player.getUUID(), dimension(player.level()))
-                : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        var world = dimension(player.level());
+        return switch (mode(player)) {
+            case CREATE -> selection.preview(player.getUUID(), world);
+            case VIEW -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+            case EDIT -> currentEditTarget(player).andThen(zone -> editDraft.bounds(player.getUUID(), world));
+        };
+    }
+
+    private Option<SpatialZone> currentEditTarget(ServerPlayer player) {
+        return targets.get(player.getUUID(), dimension(player.level())).andThen(target ->
+                access(player).inspect(target.id()).filter(zone -> zone.revision().equals(target.revision())
+                        && isLayerVisible(player, zone)));
+    }
+
+    private int beginEdit(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable()) {
+            return reject(source, "Zone session unavailable");
+        }
+        if (mode(player) != RealmWandMode.EDIT) {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.edit_mode_required"));
+            return 0;
+        }
+        return currentEditTarget(player).match(zone -> {
+            if (!editDraft.replace(player.getUUID(), dimension(player.level()), zone.definition().bounds())) {
+                source.sendFailure(Component.translatable("message.livingrealms.realm.edit_capacity"));
+                return 0;
+            }
+            source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.edit_started"), false);
+            return 1;
+        }, () -> {
+            source.sendFailure(Component.translatable("message.livingrealms.realm.target_invalid"));
+            return 0;
+        });
+    }
+
+    private int cancelEdit(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable()) {
+            return reject(source, "Zone session unavailable");
+        }
+        editDraft.clear(player.getUUID());
+        source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.edit_cancelled"), false);
+        return 1;
     }
 
     void clearSelection(ServerPlayer player) {
@@ -256,6 +304,19 @@ public final class MinecraftRealmZones {
             return;
         }
         var dimension = dimension(player.level());
+        if (mode(player) == RealmWandMode.EDIT) {
+            if (currentEditTarget(player).isNone() || editDraft.bounds(player.getUUID(), dimension).isNone()) {
+                player.sendSystemMessage(Component.translatable("message.livingrealms.realm.edit_begin_required"));
+                return;
+            }
+            boolean moved = first ? editDraft.moveFirst(player.getUUID(), dimension, point)
+                    : editDraft.second(player.getUUID(), dimension, point);
+            if (moved) {
+                player.sendSystemMessage(Component.translatable("message.livingrealms.realm.corner",
+                        first ? 1 : 2, point.x(), point.y(), point.z()));
+            }
+            return;
+        }
         boolean accepted = first ? selection.first(player.getUUID(), dimension, point)
                 : selection.second(player.getUUID(), dimension, point);
         if (!accepted) {
@@ -272,11 +333,13 @@ public final class MinecraftRealmZones {
                 player.sendSystemMessage(Component.translatable("message.livingrealms.realm.target_capacity"));
                 return false;
             }
+            editDraft.clear(player.getUUID());
             player.sendSystemMessage(Component.translatable("message.livingrealms.realm.target_selected",
                     zone.id().toString(), zone.definition().type().toString(), zone.revision().value()));
             return true;
         }, () -> {
             targets.clear(player.getUUID());
+            editDraft.clear(player.getUUID());
             player.sendSystemMessage(Component.translatable("message.livingrealms.realm.target_missing"));
             return false;
         });
@@ -311,6 +374,7 @@ public final class MinecraftRealmZones {
             return reject(source, "Zone session unavailable");
         }
         targets.clear(player.getUUID());
+        editDraft.clear(player.getUUID());
         source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.target_cleared"), false);
         return 1;
     }

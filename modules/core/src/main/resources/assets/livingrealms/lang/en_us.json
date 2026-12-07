@@ -27,5 +27,11 @@
   "message.livingrealms.realm.target_selected": "Selected zone %s | type %s | revision %s",
   "message.livingrealms.realm.target_missing": "No available zone target. Click an owned visible zone in View mode.",
   "message.livingrealms.realm.target_stale": "The selected zone has changed. Select it again.",
-  "message.livingrealms.realm.target_cleared": "Zone target cleared."
+  "message.livingrealms.realm.target_cleared": "Zone target cleared.",
+  "message.livingrealms.realm.edit_mode_required": "Switch to Edit mode to begin a geometry draft.",
+  "message.livingrealms.realm.edit_capacity": "Too many active geometry drafts.",
+  "message.livingrealms.realm.edit_started": "Geometry draft started. Click to move the first corner; sneak-click to move the second.",
+  "message.livingrealms.realm.target_invalid": "Select a current owned visible zone again.",
+  "message.livingrealms.realm.edit_cancelled": "Geometry draft discarded. Saved zone unchanged.",
+  "message.livingrealms.realm.edit_begin_required": "Select a current zone and run /realm target begin before moving corners."
 }

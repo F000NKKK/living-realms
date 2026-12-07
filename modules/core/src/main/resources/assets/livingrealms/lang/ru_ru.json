@@ -27,5 +27,11 @@
   "message.livingrealms.realm.target_selected": "Выбрана зона %s | тип %s | ревизия %s",
   "message.livingrealms.realm.target_missing": "Нет доступной цели. Нажмите на свою видимую зону в режиме просмотра.",
   "message.livingrealms.realm.target_stale": "Выбранная зона изменилась. Выберите её заново.",
-  "message.livingrealms.realm.target_cleared": "Цель зоны сброшена."
+  "message.livingrealms.realm.target_cleared": "Цель зоны сброшена.",
+  "message.livingrealms.realm.edit_mode_required": "Переключитесь в режим редактирования, чтобы начать черновик геометрии.",
+  "message.livingrealms.realm.edit_capacity": "Слишком много активных черновиков геометрии.",
+  "message.livingrealms.realm.edit_started": "Черновик геометрии создан. ПКМ перемещает первый угол, Shift + ПКМ — второй.",
+  "message.livingrealms.realm.target_invalid": "Заново выберите актуальную собственную видимую зону.",
+  "message.livingrealms.realm.edit_cancelled": "Черновик отменён. Сохранённая зона не изменена.",
+  "message.livingrealms.realm.edit_begin_required": "Выберите актуальную зону и выполните /realm target begin перед перемещением углов."
 }

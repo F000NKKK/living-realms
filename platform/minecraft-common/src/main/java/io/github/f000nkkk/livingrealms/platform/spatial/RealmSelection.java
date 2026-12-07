@@ -54,6 +54,24 @@ public final class RealmSelection {
         return true;
     }
 
+    /** Initialize both corners from an existing immutable cuboid. */
+    public boolean replace(UUID player, NamespacedId dimension, Cuboid bounds) {
+        requireNonNull(bounds);
+        return first(player, dimension, bounds.min()) && second(player, dimension, bounds.max());
+    }
+
+    /** Move the first logical corner while retaining the second, even when they cross. */
+    public boolean moveFirst(UUID player, NamespacedId dimension, BlockPoint point) {
+        checkOwner();
+        requireNonNull(point);
+        var previous = current(player, dimension);
+        if (previous == null) {
+            return false;
+        }
+        selections.put(player, new Corners(dimension, point, previous.second()));
+        return true;
+    }
+
     public Option<Cuboid> bounds(UUID player, NamespacedId dimension) {
         checkOwner();
         var previous = current(player, dimension);
