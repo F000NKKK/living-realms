@@ -4,6 +4,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestP
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandHudRenderer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
@@ -15,6 +16,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
 
 /** Physically client-only event registration; payload callbacks run on the client main thread. */
@@ -31,7 +33,14 @@ public final class LivingRealmsClient {
         return true;
     });
 
+    private static final WandHudRenderer HUD = new WandHudRenderer(WAND_UI);
+
     private LivingRealmsClient() {}
+
+    @SubscribeEvent
+    public static void registerHud(RegisterGuiLayersEvent event) {
+        event.registerAboveAll(WandHudRenderer.ID, HUD::extract);
+    }
 
     @SubscribeEvent
     public static void registerPayloads(RegisterClientPayloadHandlersEvent event) {

@@ -69,3 +69,6 @@ The primary wand interface is moving to a non-pausing in-world HUD without curso
 
 
 HUD_OPEN is a read-only subscription request using a client correlation UUID, not an action ticket. The server issues a distinct authoritative HUD opening and a fresh action ticket. HUD refreshes share the existing recovery path and never invoke Screen creation. HUD scope currently allows only mode/type intents; explicit screen retains destructive confirmation. Client retries opening at a paced interval when holding the wand in gameplay. State v8/request v7 isolate older peers. Scope-loss recovery and runtime checks remain in TODO.
+
+
+The first in-world HUD uses separate peripheral rounded translucent cards rather than a full-screen menu. Mode/type/status occupy the upper left; planning and layer counts occupy the upper right below an initial effects clearance. Width is limited to one third of the screen and cards are omitted if insufficient space remains above the hotbar. An authoritative mode/type change emits a short localized notification above the hotbar, not on initial acquisition. Rounded geometry is shared; scanlines do not overlap within a fill. Actual F1/layer ordering, adaptive collision avoidance, animation and visual acceptance remain outstanding in TODO.

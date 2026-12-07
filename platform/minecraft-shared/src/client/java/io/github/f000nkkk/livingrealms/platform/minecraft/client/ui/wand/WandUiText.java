@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import net.minecraft.network.chat.Component;
 
 /** Wand-specific localized presentation; the shared renderer never interprets actions. */
@@ -112,6 +113,38 @@ final class WandUiText {
                 case DELETE -> "delete_confirm";
             });
         };
+    }
+
+    static List<Component> hudSettings(WandUiState state) {
+        var lines = new ArrayList<Component>();
+        lines.add(mode(state.mode()));
+        WandHudControls.currentType(state).inspect(type -> lines.add(label(TYPE_KEY, type)));
+        return List.copyOf(lines);
+    }
+
+    static List<Component> hudContext(WandUiState state) {
+        var lines = new ArrayList<Component>();
+        lines.add(message("hud_context"));
+        if (state.mode() == RealmWandMode.CREATE) {
+            state.selectionPreview().match(bounds -> {
+                lines.add(message("hud_min_corner", point(bounds.min())));
+                if (state.selectionComplete()) {
+                    lines.add(message("hud_max_corner", point(bounds.max())));
+                }
+                return true;
+            }, () -> lines.add(message("screen_selection_empty")));
+        } else {
+            lines.add(state.target().match(target -> label(TYPE_KEY, target.type()),
+                    () -> message("screen_target_empty")));
+        }
+        long visible = state.layers().stream().filter(WandUiState.Layer::visible).count();
+        lines.add(message("screen_layers", visible, state.layers().size()));
+        return List.copyOf(lines);
+    }
+
+    static Component hudNotice(WandUiState state) {
+        return WandHudControls.currentType(state).match(type ->
+                message("hud_notice", mode(state.mode()), label(TYPE_KEY, type)), () -> mode(state.mode()));
     }
 
     static List<Component> summary(WandUiState state) {

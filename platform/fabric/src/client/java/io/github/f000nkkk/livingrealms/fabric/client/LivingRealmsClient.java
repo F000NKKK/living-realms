@@ -3,11 +3,13 @@ package io.github.f000nkkk.livingrealms.fabric.client;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandHudRenderer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
@@ -25,6 +27,8 @@ public final class LivingRealmsClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        var hud = new WandHudRenderer(wandUi);
+        HudElementRegistry.addLast(WandHudRenderer.ID, hud::extract);
         ClientPlayNetworking.registerGlobalReceiver(RealmOverlayPayload.TYPE,
                 (payload, context) -> overlay.accept(payload.frame()));
         ClientPlayNetworking.registerGlobalReceiver(WandUiStatePayload.TYPE,

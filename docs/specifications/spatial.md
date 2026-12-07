@@ -308,3 +308,8 @@ UiCycleSelector provides reusable cyclic choice; WandHudControls translates the 
 ## S4.7.6.14.5.2.1 — screen-independent HUD subscription
 
 A new HUD_OPEN request and delivery kind correlate an opening to the latest client nonce. A server-owned action ticket is issued only for a ready connection holding the wand. Client accepts HUD openings only in gameplay matching the pending nonce, maintains HUD snapshots without opening a screen and exposes a restricted mode/type submission path. Refresh/close reuse the scoped lifecycle; existing explicit screen behavior remains until HUD rendering/input are wired. World item interaction invalidation now also schedules authoritative refresh. CI and integration checks pending.
+
+
+## S4.7.6.14.5.3.1 — peripheral wand HUD
+
+A shared physical-client renderer consumes HUD snapshots and separates settings from planning/layer information at the screen edges, preserving the centre. It displays normalized selection bounds, not original corner ordering. Changes of confirmed mode/type create a two-second hotbar notice. Rounded translucent surfaces use bounded scanline geometry with unit tests and no external textures. Fabric HUD registry, NeoForge GUI layer registration and Forge overlay layer registration attach the same renderer. No gameplay input is changed. CI and runtime visual acceptance are pending; fixed placement, narrow-screen readability and collisions with other HUDs remain TODO items.

@@ -94,5 +94,9 @@
   "gui.livingrealms.realm.screen_point": "(%s, %s, %s)",
   "gui.livingrealms.realm.screen_delete_identity": "Зона: %s | ревизия %s",
   "gui.livingrealms.realm.screen_delete_enlarge": "Увеличьте окно, чтобы прочитать предупреждение, или отмените удаление.",
-  "itemGroup.livingrealms.living_realms": "Living Realms"
+  "itemGroup.livingrealms.living_realms": "Living Realms",
+  "gui.livingrealms.realm.hud_context": "Планирование",
+  "gui.livingrealms.realm.hud_min_corner": "Мин: %s",
+  "gui.livingrealms.realm.hud_max_corner": "Макс: %s",
+  "gui.livingrealms.realm.hud_notice": "%s · %s"
 }
