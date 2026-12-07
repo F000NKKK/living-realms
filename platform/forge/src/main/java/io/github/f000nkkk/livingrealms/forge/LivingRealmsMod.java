@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.forge;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
+
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.forge.network.ForgeWandUiNetwork;
 
@@ -31,6 +33,7 @@ public final class LivingRealmsMod {
                 ? LivingRealmsClient.registerWandUi() : (state, connection) -> {});
         var zones = new MinecraftRealmZones(network,
                 new UiStateTransport<>(wandNetwork::supports, wandNetwork::send));
+        ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler(zones));
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(context.getModBusGroup());

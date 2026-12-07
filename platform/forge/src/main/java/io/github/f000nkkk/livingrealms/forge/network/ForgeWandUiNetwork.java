@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.forge.network;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
+
 import java.util.function.BiConsumer;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
@@ -17,6 +20,7 @@ import net.minecraftforge.network.NetworkProtocol;
 public final class ForgeWandUiNetwork {
 
     private static final String CHANNEL_PATH = "wand_ui";
+    private static final String REQUEST_CHANNEL_PATH = "wand_ui_requests";
     private static final int PROTOCOL_VERSION = 1;
 
     private final Channel<CustomPacketPayload> channel;
@@ -30,6 +34,23 @@ public final class ForgeWandUiNetwork {
                 .clientbound()
                 .addMain(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC,
                         (payload, context) -> receiver.accept(payload.state(), context.getConnection()))
+                .build();
+    }
+
+    /** Separate optional serverbound channel avoids a construction cycle with the state publisher. */
+    public static void registerRequests(WandUiRequestHandler handler) {
+        ChannelBuilder.named(Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, REQUEST_CHANNEL_PATH))
+                .networkProtocolVersion(PROTOCOL_VERSION)
+                .optional()
+                .payloadChannel()
+                .protocol(NetworkProtocol.PLAY)
+                .serverbound()
+                .addMain(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC, (packet, context) -> {
+                    var player = context.getSender();
+                    if (player != null) {
+                        handler.accept(player, packet.request());
+                    }
+                })
                 .build();
     }
 

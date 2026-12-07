@@ -1,5 +1,9 @@
 package io.github.f000nkkk.livingrealms.neoforge;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
+import net.minecraft.server.level.ServerPlayer;
+
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
@@ -23,14 +27,10 @@ import org.slf4j.LoggerFactory;
 
 @Mod(LivingRealmsCore.MOD_ID)
 public final class LivingRealmsMod {
-    private static final String OVERLAY_PROTOCOL_VERSION = "1";
+    private static final String PLAY_PROTOCOL_VERSION = "1";
 
     public LivingRealmsMod(IEventBus modBus) {
         var lifecycle = new ServerSimulationLifecycle();
-        modBus.addListener((RegisterPayloadHandlersEvent event) ->
-                event.registrar(OVERLAY_PROTOCOL_VERSION).optional()
-                        .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC)
-                        .playToClient(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC));
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (!player.connection.hasChannel(RealmOverlayPayload.TYPE)) {
                 return false;
@@ -39,6 +39,16 @@ public final class LivingRealmsMod {
             return true;
         }, new UiStateTransport<>(player -> player.connection.hasChannel(WandUiStatePayload.TYPE),
                 (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))));
+        var requests = new WandUiRequestHandler(zones);
+        modBus.addListener((RegisterPayloadHandlersEvent event) ->
+                event.registrar(PLAY_PROTOCOL_VERSION).optional()
+                        .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC)
+                        .playToClient(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC)
+                        .playToServer(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC, (packet, context) -> {
+                            if (context.player() instanceof ServerPlayer player) {
+                                requests.accept(player, packet.request());
+                            }
+                        }));
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(modBus);
