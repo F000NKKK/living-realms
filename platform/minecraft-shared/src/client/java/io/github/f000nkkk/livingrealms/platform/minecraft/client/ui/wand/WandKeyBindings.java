@@ -1,11 +1,14 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
@@ -59,6 +62,63 @@ public final class WandKeyBindings {
         List.of(modeModifier, typeModifier, nextMode, previousMode, nextType, previousType,
                 primary, cancel, refreshTarget, resetLayers, nextLayer, previousLayer, toggleLayer)
                 .forEach(registrar);
+    }
+
+    /** Read actual mappings on HUD projection refresh, never duplicate the configured key names. */
+    public List<Component> hudHints(WandUiState state) {
+        requireNonNull(state);
+        var lines = new ArrayList<Component>();
+        appendGesture(lines, state, WandHudControls.Gesture.PRIMARY, primary);
+        appendGesture(lines, state, WandHudControls.Gesture.CANCEL, cancel);
+        if (WandHudControls.cycleMode(state, true).isSome()) {
+            appendCycle(lines, "hud_hint_mode", modeModifier, nextMode, previousMode);
+        }
+        if (WandHudControls.cycleType(state, true).isSome()) {
+            appendCycle(lines, "hud_hint_type", typeModifier, nextType, previousType);
+        }
+        if (ui.selectedHudLayer(state).isSome()) {
+            if (state.layers().size() > 1) {
+                appendCycleKeys(lines, WandUiText.hintLabel("hud_hint_layer"), nextLayer, previousLayer);
+            }
+            appendBound(lines, toggleLayer, WandUiText.hintLabel("hud_hint_visibility"));
+        }
+        appendGesture(lines, state, WandHudControls.Gesture.REFRESH_TARGET, refreshTarget);
+        appendGesture(lines, state, WandHudControls.Gesture.RESET_LAYERS, resetLayers);
+        return List.copyOf(lines);
+    }
+
+    private static void appendGesture(List<Component> lines, WandUiState state,
+            WandHudControls.Gesture gesture, KeyMapping mapping) {
+        WandHudControls.resolve(state, gesture).inspect(action ->
+                appendBound(lines, mapping, WandUiText.action(action)));
+    }
+
+    private static void appendBound(List<Component> lines, KeyMapping mapping, Component label) {
+        if (!mapping.isUnbound()) {
+            lines.add(WandUiText.keyHint(mapping.getTranslatedKeyMessage(), label));
+        }
+    }
+
+    private static void appendCycle(List<Component> lines, String labelKey,
+            KeyMapping modifier, KeyMapping next, KeyMapping previous) {
+        var label = WandUiText.hintLabel(labelKey);
+        if (!modifier.isUnbound()) {
+            lines.add(WandUiText.keyHint(WandUiText.wheelHint(modifier.getTranslatedKeyMessage()), label));
+        } else {
+            appendCycleKeys(lines, label, next, previous);
+        }
+    }
+
+    private static void appendCycleKeys(List<Component> lines, Component label,
+            KeyMapping next, KeyMapping previous) {
+        if (!next.isUnbound() && !previous.isUnbound()) {
+            lines.add(WandUiText.keyHint(WandUiText.pairedKeys(next.getTranslatedKeyMessage(),
+                    previous.getTranslatedKeyMessage()), label));
+        } else if (!next.isUnbound()) {
+            appendBound(lines, next, label);
+        } else {
+            appendBound(lines, previous, label);
+        }
     }
 
     /** Consume queued clicks even in menus; never replay them when gameplay resumes. */

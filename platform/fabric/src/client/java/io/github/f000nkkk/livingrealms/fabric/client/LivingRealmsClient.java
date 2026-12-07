@@ -35,7 +35,7 @@ public final class LivingRealmsClient implements ClientModInitializer {
         keys.register(KeyMappingHelper::registerKeyMapping);
         ClientHotbarScrollEvents.ALLOW.register((inventory, current, next, horizontal, vertical) ->
                 !keys.scroll(vertical));
-        var hud = new WandHudRenderer(wandUi);
+        var hud = new WandHudRenderer(wandUi, keys);
         HudElementRegistry.addLast(WandHudRenderer.ID, hud::extract);
         ClientPlayNetworking.registerGlobalReceiver(RealmOverlayPayload.TYPE,
                 (payload, context) -> overlay.accept(payload.frame()));

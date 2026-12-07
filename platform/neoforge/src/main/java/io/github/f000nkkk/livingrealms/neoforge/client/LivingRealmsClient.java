@@ -37,9 +37,9 @@ public final class LivingRealmsClient {
         return true;
     });
 
-    private static final WandHudRenderer HUD = new WandHudRenderer(WAND_UI);
     private static final KeyMapping.Category KEY_CATEGORY = new KeyMapping.Category(WandKeyBindings.CATEGORY_ID);
     private static final WandKeyBindings KEYS = new WandKeyBindings(WAND_UI, KEY_CATEGORY);
+    private static final WandHudRenderer HUD = new WandHudRenderer(WAND_UI, KEYS);
 
     private LivingRealmsClient() {}
 

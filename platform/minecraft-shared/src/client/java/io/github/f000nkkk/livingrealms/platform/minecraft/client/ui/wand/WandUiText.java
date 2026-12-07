@@ -148,6 +148,22 @@ final class WandUiText {
         return message(layer.visible() ? "hud_layer_visible" : "hud_layer_hidden", label(LAYER_KEY, layer.id()));
     }
 
+    static Component hintLabel(String key) {
+        return message(key);
+    }
+
+    static Component keyHint(Component key, Component action) {
+        return message("hud_hint_key", key, action);
+    }
+
+    static Component wheelHint(Component modifier) {
+        return message("hud_hint_wheel", modifier);
+    }
+
+    static Component pairedKeys(Component next, Component previous) {
+        return message("hud_hint_pair", next, previous);
+    }
+
     static Component hudNotice(WandUiState state) {
         return WandHudControls.currentType(state).match(type ->
                 message("hud_notice", mode(state.mode()), label(TYPE_KEY, type)), () -> mode(state.mode()));

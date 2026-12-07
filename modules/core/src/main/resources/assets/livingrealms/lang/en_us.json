@@ -114,5 +114,12 @@
   "key.livingrealms.wand.previous_layer": "Previous overlay layer",
   "key.livingrealms.wand.toggle_layer": "Toggle selected overlay layer",
   "gui.livingrealms.realm.hud_layer_visible": "%s: ON",
-  "gui.livingrealms.realm.hud_layer_hidden": "%s: OFF"
+  "gui.livingrealms.realm.hud_layer_hidden": "%s: OFF",
+  "gui.livingrealms.realm.hud_hint_mode": "Mode",
+  "gui.livingrealms.realm.hud_hint_type": "Zone type",
+  "gui.livingrealms.realm.hud_hint_layer": "Layer",
+  "gui.livingrealms.realm.hud_hint_visibility": "Visibility",
+  "gui.livingrealms.realm.hud_hint_key": "%s · %s",
+  "gui.livingrealms.realm.hud_hint_wheel": "%s + wheel",
+  "gui.livingrealms.realm.hud_hint_pair": "%s / %s"
 }

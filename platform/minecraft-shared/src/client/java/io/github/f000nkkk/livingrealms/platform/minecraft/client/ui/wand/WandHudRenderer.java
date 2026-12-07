@@ -40,16 +40,19 @@ public final class WandHudRenderer {
     private static final long NOTICE_NANOS = TimeUnit.SECONDS.toNanos(2);
 
     private final WandClientUi ui;
+    private final WandKeyBindings keys;
     private Option<MinecraftUiRenderer> painter = none();
     private Option<WandUiState> previous = none();
     private Option<WandUiState.Layer> previousLayer = none();
     private List<Component> settings = List.of();
     private List<Component> context = List.of();
+    private List<Component> hints = List.of();
     private Option<Component> notice = none();
     private long noticeStart;
 
-    public WandHudRenderer(WandClientUi ui) {
+    public WandHudRenderer(WandClientUi ui, WandKeyBindings keys) {
         this.ui = requireNonNull(ui);
+        this.keys = requireNonNull(keys);
     }
 
     public void extract(GuiGraphicsExtractor graphics, DeltaTracker delta) {
@@ -86,6 +89,7 @@ public final class WandHudRenderer {
         });
         settings = WandUiText.hudSettings(state);
         context = WandUiText.hudContext(state, layer);
+        hints = keys.hudHints(state);
         previous = some(state);
         previousLayer = layer;
     }
@@ -105,6 +109,15 @@ public final class WandHudRenderer {
             card(graphics, renderer, settings, MARGIN, MARGIN, width, lineHeight, bottomLimit, true);
             card(graphics, renderer, context, screenWidth - MARGIN - width, EFFECTS_CLEARANCE,
                     width, lineHeight, bottomLimit, false);
+            if (!ui.awaitingState() && !hints.isEmpty()) {
+                int hintsY = MARGIN + cardHeight(settings.size() + 1, lineHeight) + SHADOW_OFFSET + MARGIN;
+                int availableRows = Math.max(0, (bottomLimit - hintsY - SHADOW_OFFSET - 2 * PADDING) / lineHeight);
+                int rows = Math.min(hints.size(), availableRows);
+                if (rows > 0) {
+                    card(graphics, renderer, hints.subList(0, rows), MARGIN, hintsY,
+                            width, lineHeight, bottomLimit, false);
+                }
+            }
         }
         if (System.nanoTime() - noticeStart >= NOTICE_NANOS) {
             notice = none();
@@ -119,9 +132,13 @@ public final class WandHudRenderer {
         });
     }
 
+    private static int cardHeight(int rows, int lineHeight) {
+        return 2 * PADDING + rows * lineHeight;
+    }
+
     private void card(GuiGraphicsExtractor graphics, MinecraftUiRenderer renderer, List<Component> lines,
             int x, int y, int width, int lineHeight, int bottomLimit, boolean status) {
-        int height = 2 * PADDING + (lines.size() + (status ? 1 : 0)) * lineHeight;
+        int height = cardHeight(lines.size() + (status ? 1 : 0), lineHeight);
         if (y + height + SHADOW_OFFSET > bottomLimit) {
             return;
         }

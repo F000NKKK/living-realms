@@ -43,7 +43,7 @@ public final class LivingRealmsClient {
         InputEvent.MouseScrollingEvent.BUS.addListener(event -> {
             return keys.scroll(event.getDeltaY());
         });
-        var hud = new WandHudRenderer(wandUi);
+        var hud = new WandHudRenderer(wandUi, keys);
         AddGuiOverlayLayersEvent.BUS.addListener(event ->
                 event.getLayeredDraw().add(WandHudRenderer.ID, hud::extract));
         TickEvent.ClientTickEvent.Post.BUS.addListener(event -> {

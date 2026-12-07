@@ -114,5 +114,12 @@
   "key.livingrealms.wand.previous_layer": "Предыдущий слой разметки",
   "key.livingrealms.wand.toggle_layer": "Переключить видимость выбранного слоя",
   "gui.livingrealms.realm.hud_layer_visible": "%s: ВКЛ",
-  "gui.livingrealms.realm.hud_layer_hidden": "%s: ВЫКЛ"
+  "gui.livingrealms.realm.hud_layer_hidden": "%s: ВЫКЛ",
+  "gui.livingrealms.realm.hud_hint_mode": "Режим",
+  "gui.livingrealms.realm.hud_hint_type": "Тип зоны",
+  "gui.livingrealms.realm.hud_hint_layer": "Слой",
+  "gui.livingrealms.realm.hud_hint_visibility": "Видимость",
+  "gui.livingrealms.realm.hud_hint_key": "%s · %s",
+  "gui.livingrealms.realm.hud_hint_wheel": "%s + колесо",
+  "gui.livingrealms.realm.hud_hint_pair": "%s / %s"
 }
