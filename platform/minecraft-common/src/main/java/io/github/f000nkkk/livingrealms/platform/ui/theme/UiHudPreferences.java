@@ -1,6 +1,11 @@
 package io.github.f000nkkk.livingrealms.platform.ui.theme;
 
 import java.util.Properties;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
 import static java.util.Objects.requireNonNull;
 
@@ -20,9 +25,18 @@ public record UiHudPreferences(float scale, float panelOpacity) {
     private static final int MAX_ALPHA = 255;
 
     public UiHudPreferences {
-        if (!inRange(scale, MIN_SCALE, MAX_SCALE) || !inRange(panelOpacity, MIN_OPACITY, MAX_OPACITY)) {
+        if (!valid(scale, panelOpacity)) {
             throw new IllegalArgumentException("Invalid HUD preferences");
         }
+    }
+
+    public static Result<UiHudPreferences, UiError> create(float scale, float panelOpacity) {
+        return valid(scale, panelOpacity) ? ok(new UiHudPreferences(scale, panelOpacity))
+                : err(UiError.INVALID_HUD_PREFERENCES);
+    }
+
+    private static boolean valid(float scale, float opacity) {
+        return inRange(scale, MIN_SCALE, MAX_SCALE) && inRange(opacity, MIN_OPACITY, MAX_OPACITY);
     }
 
     /** Independently restore defaults for malformed, missing or out-of-range values. */

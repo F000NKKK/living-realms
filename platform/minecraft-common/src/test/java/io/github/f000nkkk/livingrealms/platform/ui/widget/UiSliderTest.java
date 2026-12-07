@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui.widget;
 
 import org.junit.jupiter.api.Test;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -16,6 +17,16 @@ final class UiSliderTest {
         assertThrows(IllegalArgumentException.class, () -> new UiSlider(10, 20, 21));
         assertEquals(0.0, new UiSlider(10, 20, 10).fraction());
         assertEquals(1.0, new UiSlider(10, 20, 20).fraction());
+    }
+
+    @Test
+    void externalSliderRangesReturnStructuredErrors() {
+        assertTrue(UiSlider.create(10, 10, 10).isErrAnd(error -> error == UiError.INVALID_SLIDER));
+        assertTrue(UiSlider.create(10, 9, 10).isErr());
+        assertTrue(UiSlider.create(10, 20, 9).isErr());
+        assertTrue(UiSlider.create(10, 20, 21).isErr());
+        assertTrue(UiSlider.create(10, 20, 10).isOkAnd(slider -> slider.value() == 10));
+        assertTrue(UiSlider.create(10, 20, 20).isOkAnd(slider -> slider.value() == 20));
     }
 
     @Test

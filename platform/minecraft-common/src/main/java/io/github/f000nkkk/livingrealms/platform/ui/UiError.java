@@ -1,0 +1,31 @@
+package io.github.f000nkkk.livingrealms.platform.ui;
+
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.foundation.errors.ErrorCategory;
+import io.github.f000nkkk.livingrealms.foundation.errors.ErrorCode;
+import io.github.f000nkkk.livingrealms.foundation.errors.ErrorDescriptor;
+import io.github.f000nkkk.livingrealms.foundation.errors.StructuredError;
+
+/** Expected UI failures are data, not Throwable instances. */
+public enum UiError implements StructuredError {
+    INVALID_SLIDER("invalid_slider", ErrorCategory.VALIDATION),
+    INVALID_HUD_PREFERENCES("invalid_hud_preferences", ErrorCategory.VALIDATION),
+    CONFIG_MISSING("config_missing", ErrorCategory.NOT_FOUND),
+    CONFIG_INVALID("config_invalid", ErrorCategory.VALIDATION),
+    CONFIG_TOO_LARGE("config_too_large", ErrorCategory.CAPACITY),
+    CONFIG_READ_FAILED("config_read_failed", ErrorCategory.PERSISTENCE),
+    CONFIG_WRITE_FAILED("config_write_failed", ErrorCategory.PERSISTENCE),
+    CONFIG_ATOMIC_UNSUPPORTED("config_atomic_unsupported", ErrorCategory.UNSUPPORTED);
+
+    private final ErrorDescriptor descriptor;
+
+    UiError(String key, ErrorCategory category) {
+        descriptor = new ErrorDescriptor(new ErrorCode(LivingRealmsCore.MOD_ID + ":ui/" + key),
+                category, "error." + LivingRealmsCore.MOD_ID + ".ui." + key);
+    }
+
+    @Override
+    public ErrorDescriptor descriptor() {
+        return descriptor;
+    }
+}

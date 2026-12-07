@@ -1,56 +1,56 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+import java.util.Map;
+
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.logging.LogEvent;
+import io.github.f000nkkk.livingrealms.foundation.logging.LogLevel;
+import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferencesStore;
 
-import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
-/** Local-only configuration; never reads from a world save or the network. */
+/** Local configuration adapter; never reads from a world save or the network. */
 final class WandHudConfig {
 
-    private static final Logger LOGGER = LoggerFactory.getLogger(WandHudConfig.class);
+    private static final NamespacedId CATEGORY = new NamespacedId(LivingRealmsCore.MOD_ID, "ui/hud_config");
+    private static final Logger LOGGER = new Slf4jLoggerFactory().get(CATEGORY);
     private static final String CONFIG_DIRECTORY = "config";
     private static final String FILE_NAME = "livingrealms-hud.properties";
-    private static final String DESCRIPTION = "Living Realms HUD: scale 0.25..1.0; panel opacity 0.0..1.0. Restart client after editing.";
+    private static final String ERROR_FIELD = "error";
+    private static final String ERROR_TEMPLATE = "HUD configuration operation failed";
 
     private WandHudConfig() {}
 
     static UiHudPreferences load(Path gameDirectory) {
-        var path = gameDirectory.resolve(CONFIG_DIRECTORY).resolve(FILE_NAME);
-        try {
-            return UiHudPreferencesStore.load(path);
-        } catch (NoSuchFileException missing) {
-            createDefaults(path);
-        } catch (IOException | IllegalArgumentException failure) {
-            LOGGER.warn("Cannot read Living Realms HUD configuration; using defaults", failure);
-        }
-        return UiHudPreferences.DEFAULT;
-    }
-
-    static boolean save(Path gameDirectory, UiHudPreferences preferences) {
-        try {
-            UiHudPreferencesStore.save(gameDirectory.resolve(CONFIG_DIRECTORY).resolve(FILE_NAME), preferences);
-            return true;
-        } catch (IOException failure) {
-            LOGGER.warn("Cannot save Living Realms HUD configuration", failure);
-            return false;
-        }
-    }
-
-    private static void createDefaults(Path path) {
-        try {
-            Files.createDirectories(path.getParent());
-            try (var writer = Files.newBufferedWriter(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                UiHudPreferences.DEFAULT.toProperties().store(writer, DESCRIPTION);
+        var path = configPath(gameDirectory);
+        return UiHudPreferencesStore.load(path).unwrapOrElse(error -> {
+            if (error == UiError.CONFIG_MISSING) {
+                UiHudPreferencesStore.createDefaults(path).inspectErr(WandHudConfig::report);
+            } else {
+                report(error);
             }
-        } catch (IOException failure) {
-            LOGGER.warn("Cannot create Living Realms HUD configuration; using defaults", failure);
-        }
+            return UiHudPreferences.DEFAULT;
+        });
+    }
+
+    static Result<Unit, UiError> save(Path gameDirectory, UiHudPreferences preferences) {
+        return UiHudPreferencesStore.save(configPath(gameDirectory), preferences).inspectErr(WandHudConfig::report);
+    }
+
+    private static Path configPath(Path gameDirectory) {
+        return gameDirectory.resolve(CONFIG_DIRECTORY).resolve(FILE_NAME);
+    }
+
+    private static void report(UiError error) {
+        LOGGER.log(LogLevel.WARN, () -> new LogEvent(CATEGORY, ERROR_TEMPLATE,
+                Map.of(ERROR_FIELD, error.descriptor().code().value()), none(), none()));
     }
 }

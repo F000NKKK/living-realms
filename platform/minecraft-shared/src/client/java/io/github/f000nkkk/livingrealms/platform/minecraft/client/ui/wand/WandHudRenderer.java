@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.Minec
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHudLayout;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHudLayoutCache;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiNoticeFade;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
@@ -48,6 +49,7 @@ public final class WandHudRenderer {
 
     private final WandClientUi ui;
     private final WandKeyBindings keys;
+    private final UiPeripheralHudLayoutCache layoutCache = new UiPeripheralHudLayoutCache();
     private Option<MinecraftUiRenderer> painter = none();
     private Option<UiHudPreferences> preferences = none();
     private Option<UUID> previousScope = none();
@@ -137,7 +139,7 @@ public final class WandHudRenderer {
             painter = some(next);
             return next;
         });
-        var layout = UiPeripheralHudLayout.calculate(screenWidth, screenHeight, lineHeight,
+        var layout = layoutCache.resolve(screenWidth, screenHeight, lineHeight,
                 settings.size() + 1, context.size(), ui.awaitingState() ? 0 : hints.size(), rightTopInset(client, display));
         card(graphics, renderer, settings, layout.settings(), lineHeight, true, display);
         card(graphics, renderer, context, layout.context(), lineHeight, false, display);
@@ -159,10 +161,14 @@ public final class WandHudRenderer {
     }
 
     private static int rightTopInset(Minecraft client, UiHudPreferences display) {
-        if (client.player == null || client.player.getActiveEffects().stream().noneMatch(effect -> effect.showIcon())) {
-            return NO_RIGHT_INSET;
+        if (client.player != null) {
+            for (var effect : client.player.getActiveEffects()) {
+                if (effect.showIcon()) {
+                    return (int) Math.ceil(EFFECT_ICON_CLEARANCE_GUI / display.scale());
+                }
+            }
         }
-        return (int) Math.ceil(EFFECT_ICON_CLEARANCE_GUI / display.scale());
+        return NO_RIGHT_INSET;
     }
 
     private static int color(int alpha, int rgb) {

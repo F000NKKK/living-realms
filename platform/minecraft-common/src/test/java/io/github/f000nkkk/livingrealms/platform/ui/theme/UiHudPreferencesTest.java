@@ -67,6 +67,17 @@ final class UiHudPreferencesTest {
     }
 
     @Test
+    void externalPreferencesReturnTypedFailures() {
+        assertTrue(UiHudPreferences.create(0.24f, 0.2f).isErr());
+        assertTrue(UiHudPreferences.create(1.01f, 0.2f).isErr());
+        assertTrue(UiHudPreferences.create(0.5f, -0.01f).isErr());
+        assertTrue(UiHudPreferences.create(0.5f, 1.01f).isErr());
+        assertTrue(UiHudPreferences.create(Float.NaN, 0.2f).isErr());
+        assertTrue(UiHudPreferences.create(0.5f, Float.NaN).isErr());
+        assertTrue(UiHudPreferences.create(0.5f, 0.22f).isOkAnd(UiHudPreferences.DEFAULT::equals));
+    }
+
+    @Test
     void compositeOpacityTracksRequestedValueWithinQuantization() {
         for (int step = 0; step <= 100; step++) {
             float requested = step / 100.0f;

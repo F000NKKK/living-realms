@@ -1,5 +1,11 @@
 package io.github.f000nkkk.livingrealms.platform.ui.widget;
 
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+
 /** A discrete integer slider model; pixel mapping and keyboard steps share the same range. */
 public final class UiSlider {
 
@@ -7,13 +13,22 @@ public final class UiSlider {
     private final int maximum;
     private int value;
 
+    /** Trusted range; external inputs must use create. */
     public UiSlider(int minimum, int maximum, int value) {
-        if (minimum >= maximum || value < minimum || value > maximum) {
+        if (!valid(minimum, maximum, value)) {
             throw new IllegalArgumentException("Invalid slider range or value");
         }
         this.minimum = minimum;
         this.maximum = maximum;
         this.value = value;
+    }
+
+    public static Result<UiSlider, UiError> create(int minimum, int maximum, int value) {
+        return valid(minimum, maximum, value) ? ok(new UiSlider(minimum, maximum, value)) : err(UiError.INVALID_SLIDER);
+    }
+
+    private static boolean valid(int minimum, int maximum, int value) {
+        return minimum < maximum && value >= minimum && value <= maximum;
     }
 
     public int value() {
