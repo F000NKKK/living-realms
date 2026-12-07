@@ -63,3 +63,7 @@ hud.panelOpacity=0.22
 ```
 
 Scale range: 0.25–1.0; panel opacity range: 0.0–1.0 (0 hides background, not text). Restart the client after editing. Delete the file while the client is closed to regenerate defaults. Verify each loader, invalid values and unchanged world/server data. The in-game appearance settings screen is not implemented yet.
+
+## HUD hotbar regression
+
+With a wand in hotbar slot 1, select 2 then 1 using number keys, both slowly and rapidly. Repeat with wheel selection, main/off hand, inventory cursor transfer, drop/pickup, disconnect and dimension change. HUD must hide when neither hand holds the wand and return without inventory interaction or repeated `ui_wand_required` messages; explicit invalid actions must still be rejected. Check dedicated server with latency and each loader, stale/late responses and no duplicated mutations. Record timing and logs if reacquisition still fails. Automated timing tests alone do not prove this runtime bug is fixed.

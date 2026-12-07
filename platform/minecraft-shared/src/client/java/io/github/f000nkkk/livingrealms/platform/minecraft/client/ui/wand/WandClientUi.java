@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.UiFeedbackTracker;
 import io.github.f000nkkk.livingrealms.platform.ui.UiReadinessRetry;
 import io.github.f000nkkk.livingrealms.platform.ui.UiSnapshotRecovery;
+import io.github.f000nkkk.livingrealms.platform.ui.UiHudReacquisition;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -23,6 +24,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -34,7 +36,9 @@ public final class WandClientUi {
     private static final int READINESS_INTERVAL_TICKS = 100;
     private static final int SNAPSHOT_RENEWAL_TICKS = 1000;
     private static final int SNAPSHOT_RETRY_TICKS = 100;
-    private static final int HUD_OPEN_RETRY_TICKS = 41;
+    private static final int HUD_OPEN_RETRY_TICKS = 12;
+    private static final int HELD_ITEM_SETTLE_TICKS = 3;
+    private static final int HUD_MISSING_LIMIT_TICKS = 40;
 
     private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session =
             new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
@@ -43,6 +47,8 @@ public final class WandClientUi {
             new UiScreenSession<>();
 
     private final UiFeedbackTracker feedback = new UiFeedbackTracker();
+    private final UiHudReacquisition reacquisition = new UiHudReacquisition(
+            HELD_ITEM_SETTLE_TICKS, HUD_MISSING_LIMIT_TICKS);
     private Option<UUID> subscription = none();
     private Option<UUID> pendingHud = none();
     private Option<UUID> pendingAdvanced = none();
@@ -221,7 +227,11 @@ public final class WandClientUi {
             return;
         }
         if (delivery.kind() == WandUiDelivery.Kind.HUD_OPEN
-                && (alreadyOpen || client.gui.screen() != null || !pendingHud.isSomeAnd(delivery.session()::equals))) {
+                && (alreadyOpen || client.gui.screen() != null || client.gui.overlay() != null
+                    || !pendingHud.isSomeAnd(delivery.session()::equals))) {
+            if (!subscription.isSomeAnd(delivery.session()::equals)) {
+                notifyClose(delivery.session());
+            }
             return;
         }
         if (!delivery.open() && ((!alreadyOpen && !hud) || !subscription.isSomeAnd(delivery.session()::equals))) {
@@ -270,14 +280,20 @@ public final class WandClientUi {
             // not the advanced request, after returning to gameplay.
             clear();
         }
+        boolean gameplay = client.gui.screen() == null && client.gui.overlay() == null;
+        if (reacquisition.shouldReopen(hud && gameplay && pendingAdvanced.isNone(), session.state().isNone())) {
+            // The server may have revoked the old subscription while the hotbar changed.
+            releaseContext(client);
+        }
         if (pendingAdvanced.isNone() && (hud || (screen.isOpen() && client.gui.screen() instanceof WandScreen))) {
             subscription.inspect(id -> recovery.tick(session.awaitingState(), session.state().isNone(),
                     () -> requestRecovery(id)));
         }
-        if (subscription.isNone() && client.gui.screen() == null && client.gui.overlay() == null) {
-            context(client).inspect(dimension -> {
+        var heldContext = context(client);
+        if (reacquisition.readyToOpen(subscription.isNone() && gameplay && heldContext.isSome())) {
+            heldContext.inspect(dimension -> {
                 subscriptionDimension = some(dimension);
-                hudOpenRetry.tick(false, true, this::requestHudOpening);
+                hudOpenRetry.tick(false, true, () -> requestHudOpening(client));
             });
         }
         if (client.gui.screen() instanceof WandScreen && !screen.isOpen()) {
@@ -285,10 +301,17 @@ public final class WandClientUi {
         }
     }
 
-    private void requestHudOpening() {
+    private void requestHudOpening(Minecraft client) {
+        boolean retry = pendingHud.isSome();
         var nonce = UUID.randomUUID();
         pendingHud = some(nonce);
         try {
+            // An unanswered compatible request may have raced vanilla's selected-slot update.
+            // Reassert only the actual selected hotbar slot, never a client-claimed item.
+            if (retry && client.player != null && client.getConnection() != null) {
+                client.getConnection().send(new ServerboundSetCarriedItemPacket(
+                        client.player.getInventory().getSelectedSlot()));
+            }
             if (!sender.test(new UiRequest<>(nonce, WandUiAction.Simple.HUD_OPEN))) {
                 pendingHud = none();
             }
@@ -330,15 +353,29 @@ public final class WandClientUi {
     private void validateContext(Minecraft client) {
         context(client).match(dimension -> {
             if (subscriptionDimension.isSomeAnd(previous -> !previous.equals(dimension))) {
-                clear();
+                releaseContext(client);
             } else {
                 session.validateContext(dimension, true);
             }
             return true;
         }, () -> {
-            clear();
+            releaseContext(client);
             return false;
         });
+    }
+
+    /** Revoke abandoned scope IDs once; connection changes must not send into a new server. */
+    private void releaseContext(Minecraft client) {
+        var closing = subscription;
+        var opening = pendingHud;
+        var advanced = pendingAdvanced;
+        clear();
+        if (readinessConnection != null && readinessConnection == client.getConnection()) {
+            closing.inspect(this::notifyClose);
+            opening.filter(id -> !closing.isSomeAnd(id::equals)).inspect(this::notifyClose);
+            advanced.filter(id -> !closing.isSomeAnd(id::equals) && !opening.isSomeAnd(id::equals))
+                    .inspect(this::notifyClose);
+        }
     }
 
     public void clear() {
@@ -352,6 +389,7 @@ public final class WandClientUi {
         hud = false;
         selectedHudLayer = none();
         hudOpenRetry.reset();
+        reacquisition.reset();
         subscriptionDimension = none();
         recovery.reset();
     }

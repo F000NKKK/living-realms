@@ -443,6 +443,12 @@ public final class MinecraftRealmZones {
         }
         var source = player.createCommandSourceStack();
         if (!RealmWandItem.holdingWand(player)) {
+            // Read-only automatic subscription traffic may arrive before the vanilla slot update.
+            // Do not spam the user; authorization is still denied until the server sees the wand.
+            if (request.action() == WandUiAction.Simple.HUD_OPEN
+                    || request.action() == WandUiAction.Simple.RECOVER) {
+                return 0;
+            }
             return uiReject(source, "ui_wand_required");
         }
         var current = uiRequests.scope(id).filter(scope ->
@@ -480,7 +486,8 @@ public final class MinecraftRealmZones {
             return 0;
         }
         if (current.isNone()) {
-            return uiReject(source, "ui_stale");
+            // A revoked scope cannot be recovered; the client will open a fresh HUD scope.
+            return request.action() == WandUiAction.Simple.RECOVER ? 0 : uiReject(source, "ui_stale");
         }
         var scope = current.unwrapOrElse(() -> { throw new IllegalStateException("Missing UI scope"); });
         if (request.action() == WandUiAction.Simple.RECOVER) {

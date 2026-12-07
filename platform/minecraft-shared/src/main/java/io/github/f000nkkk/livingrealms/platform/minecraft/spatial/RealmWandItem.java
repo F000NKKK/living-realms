@@ -30,7 +30,7 @@ public final class RealmWandItem extends Item {
     }
 
     public static boolean holdingWand(Player player) {
-        return player.getMainHandItem().getItem() instanceof RealmWandItem
+        return player.getInventory().getSelectedItem().getItem() instanceof RealmWandItem
                 || player.getOffhandItem().getItem() instanceof RealmWandItem;
     }
 
