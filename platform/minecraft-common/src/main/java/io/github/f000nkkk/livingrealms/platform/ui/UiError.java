@@ -13,6 +13,7 @@ public enum UiError implements StructuredError {
     CONFIG_MISSING("config_missing", ErrorCategory.NOT_FOUND),
     CONFIG_INVALID("config_invalid", ErrorCategory.VALIDATION),
     CONFIG_TOO_LARGE("config_too_large", ErrorCategory.CAPACITY),
+    CONFIG_READ_BUSY("config_read_busy", ErrorCategory.CAPACITY),
     CONFIG_READ_FAILED("config_read_failed", ErrorCategory.PERSISTENCE),
     CONFIG_WRITE_FAILED("config_write_failed", ErrorCategory.PERSISTENCE),
     CONFIG_ATOMIC_UNSUPPORTED("config_atomic_unsupported", ErrorCategory.UNSUPPORTED),

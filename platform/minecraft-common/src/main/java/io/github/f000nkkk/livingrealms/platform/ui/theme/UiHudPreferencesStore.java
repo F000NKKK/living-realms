@@ -35,16 +35,22 @@ public final class UiHudPreferencesStore {
 
     /** Bound even a concurrently growing file, and account for the input buffer through LRMS. */
     public static Result<UiHudPreferences, UiError> load(Path path) {
+        return load(path, READ_BUDGET);
+    }
+
+    /** Explicit budget dependency permits shared admission and deterministic capacity tests. */
+    static Result<UiHudPreferences, UiError> load(Path path, MemoryBudget budget) {
         requireNonNull(path);
-        return READ_BUDGET.reserve(READ_CAPACITY).mapErr(error -> UiError.CONFIG_TOO_LARGE)
+        return requireNonNull(budget).reserve(READ_CAPACITY).mapErr(error -> UiError.CONFIG_READ_BUSY)
                 .andThen(reservation -> {
                     try (reservation; var input = Files.newInputStream(path)) {
-                        byte[] bytes = input.readNBytes(READ_CAPACITY);
-                        if (bytes.length > MAX_CONFIG_BYTES) {
+                        byte[] bytes = new byte[READ_CAPACITY];
+                        int length = input.readNBytes(bytes, 0, bytes.length);
+                        if (length > MAX_CONFIG_BYTES) {
                             return err(UiError.CONFIG_TOO_LARGE);
                         }
                         var properties = new Properties();
-                        try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8)) {
+                        try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes, 0, length), StandardCharsets.UTF_8)) {
                             properties.load(reader);
                         }
                         return ok(UiHudPreferences.fromProperties(properties));
@@ -77,8 +83,23 @@ public final class UiHudPreferencesStore {
 
     /** Fail safely if atomic replacement is unsupported; never truncate the live file. */
     public static Result<Unit, UiError> save(Path path, UiHudPreferences preferences) {
+        return save(path, preferences, UiHudPreferencesStore::replaceAtomically);
+    }
+
+    @FunctionalInterface
+    interface AtomicReplacement {
+        void replace(Path temporary, Path target) throws IOException;
+    }
+
+    private static void replaceAtomically(Path temporary, Path target) throws IOException {
+        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** The replacement dependency is the JDK filesystem boundary, not a fallback to a non-atomic move. */
+    static Result<Unit, UiError> save(Path path, UiHudPreferences preferences, AtomicReplacement replacement) {
         var target = requireNonNull(path).toAbsolutePath();
         requireNonNull(preferences);
+        requireNonNull(replacement);
         try {
             Files.createDirectories(target.getParent());
             var temporary = Files.createTempFile(target.getParent(), TEMP_PREFIX, TEMP_SUFFIX);
@@ -86,7 +107,7 @@ public final class UiHudPreferencesStore {
                 try (var writer = Files.newBufferedWriter(temporary)) {
                     preferences.toProperties().store(writer, DESCRIPTION);
                 }
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                replacement.replace(temporary, target);
                 return ok();
             } finally {
                 Files.deleteIfExists(temporary);
