@@ -94,8 +94,8 @@ public final class WandClientUi {
 
     public void accept(WandUiDelivery delivery) {
         var client = Minecraft.getInstance();
-        boolean alreadyOpen = client.screen instanceof WandScreen && screen.isOpen();
-        if (!alreadyOpen && (!delivery.open() || client.screen != null)) {
+        boolean alreadyOpen = client.gui.screen() instanceof WandScreen && screen.isOpen();
+        if (!alreadyOpen && (!delivery.open() || client.gui.screen() != null)) {
             return;
         }
         context(client).filter(delivery.state().context()::equals).inspect(dimension -> {
@@ -105,7 +105,7 @@ public final class WandClientUi {
                 screen.suspendInput();
             }
             if (!alreadyOpen && session.state().isSome()) {
-                client.setScreen(new WandScreen(this));
+                client.gui.setScreen(new WandScreen(this));
             }
         });
     }
@@ -113,8 +113,8 @@ public final class WandClientUi {
     public void tick(Minecraft client) {
         validateContext(client);
         session.advanceTick();
-        if (client.screen instanceof WandScreen && !screen.isOpen()) {
-            client.setScreen(null);
+        if (client.gui.screen() instanceof WandScreen && !screen.isOpen()) {
+            client.gui.setScreen(null);
         }
     }
 
