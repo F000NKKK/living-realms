@@ -28,6 +28,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequestGate;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiIngress;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequest;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiState;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
@@ -307,15 +308,26 @@ public final class MinecraftRealmZones {
                         && isLayerVisible(player, zone)));
     }
 
-    /** Issue only when publishing an authoritative UI snapshot, on the server owner thread. */
-    public Option<UUID> issueUiTicket(ServerPlayer player) {
+    /** Capture the displayed state and issue its ticket as one server-owner-thread operation. */
+    public Option<RealmUiState> captureUiState(ServerPlayer player) {
         if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
+        var context = uiContext(player);
+        var world = dimension(player.level());
         var token = UUID.randomUUID();
-        return uiRequests.issue(player.getUUID(), dimension(player.level()), token, uiContext(player), uiTick)
-                ? io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(token)
-                : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        if (!uiRequests.issue(player.getUUID(), world, token, context, uiTick)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
+        var types = zoneTypes().stream().sorted().toList();
+        var layers = layerCatalog().stream().sorted()
+                .map(layer -> new RealmUiState.Layer(layer, context.visibleLayers().contains(layer))).toList();
+        var target = context.target().map(RealmUiState.Target::from);
+        var draft = target.andThen(zone -> context.draftBounds().andThen(bounds ->
+                context.draftType().map(type -> new RealmUiState.Draft(type, bounds))));
+        return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new RealmUiState(token, world,
+                context.mode(), context.type(), types, layers, context.selectionPreview(),
+                context.selectionBounds().isSome(), target, draft));
     }
 
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
