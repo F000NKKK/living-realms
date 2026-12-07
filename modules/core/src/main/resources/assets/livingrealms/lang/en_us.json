@@ -22,5 +22,10 @@
   "message.livingrealms.realm.type_current": "Selected zone type: %s",
   "message.livingrealms.realm.type_capacity": "Too many active type selections. Try again later.",
   "message.livingrealms.realm.create_mode_required": "Switch to Create mode before confirming a new zone.",
-  "message.livingrealms.realm.layer_capacity": "Too many active layer visibility overrides. Try again later."
+  "message.livingrealms.realm.layer_capacity": "Too many active layer visibility overrides. Try again later.",
+  "message.livingrealms.realm.target_capacity": "Too many active zone targets. Try again later.",
+  "message.livingrealms.realm.target_selected": "Selected zone %s | type %s | revision %s",
+  "message.livingrealms.realm.target_missing": "No available zone target. Click an owned visible zone in View mode.",
+  "message.livingrealms.realm.target_stale": "The selected zone has changed. Select it again.",
+  "message.livingrealms.realm.target_cleared": "Zone target cleared."
 }

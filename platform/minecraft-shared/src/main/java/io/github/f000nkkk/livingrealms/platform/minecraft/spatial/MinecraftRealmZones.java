@@ -21,6 +21,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
@@ -60,6 +61,7 @@ public final class MinecraftRealmZones {
     private RealmSelection selection;
     private RealmWandModes modes;
     private RealmZoneTypes selectedTypes;
+    private RealmZoneTargets targets;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
 
@@ -96,6 +98,7 @@ public final class MinecraftRealmZones {
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
+            targets = new RealmZoneTargets(MAX_SELECTIONS);
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
@@ -110,6 +113,7 @@ public final class MinecraftRealmZones {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            targets.retain(player -> server.getPlayerList().getPlayer(player) != null);
             selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
             overlay.tick(server, this);
@@ -133,6 +137,7 @@ public final class MinecraftRealmZones {
         session = null;
         selection = null;
         modes = null;
+        targets = null;
         selectedTypes = null;
         overlay = null;
         autosave = null;
@@ -145,6 +150,8 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
+                .then(Commands.literal("target").executes(context -> describeTarget(context.getSource()))
+                        .then(Commands.literal("clear").executes(context -> clearTarget(context.getSource()))))
                 .then(Commands.literal("create")
                         .executes(context -> createSelected(context.getSource()))
                         .then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
@@ -238,8 +245,7 @@ public final class MinecraftRealmZones {
             return;
         }
         if (!mode(player).selectsCorners()) {
-            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.mode_current",
-                    RealmModeCommands.label(mode(player))));
+            pickTarget(player, point);
             return;
         }
         var dimension = dimension(player.level());
@@ -251,6 +257,55 @@ public final class MinecraftRealmZones {
         }
         player.sendSystemMessage(Component.translatable("message.livingrealms.realm.corner",
                 first ? 1 : 2, point.x(), point.y(), point.z()));
+    }
+
+    private void pickTarget(ServerPlayer player, BlockPoint point) {
+        RealmZoneTargets.pick(access(player), point, zone -> isLayerVisible(player, zone)).match(zone -> {
+            if (!targets.set(player.getUUID(), zone)) {
+                player.sendSystemMessage(Component.translatable("message.livingrealms.realm.target_capacity"));
+                return false;
+            }
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.target_selected",
+                    zone.id().toString(), zone.definition().type().toString(), zone.revision().value()));
+            return true;
+        }, () -> {
+            targets.clear(player.getUUID());
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.target_missing"));
+            return false;
+        });
+    }
+
+    private int describeTarget(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable()) {
+            return reject(source, "Zone session unavailable");
+        }
+        return targets.get(player.getUUID(), dimension(player.level())).match(target ->
+                access(player).inspect(target.id()).match(zone -> {
+                    if (!zone.revision().equals(target.revision())) {
+                        source.sendFailure(Component.translatable("message.livingrealms.realm.target_stale"));
+                        return 0;
+                    }
+                    source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.target_selected",
+                            zone.id().toString(), zone.definition().type().toString(), target.revision().value()), false);
+                    return 1;
+                }, () -> {
+                    source.sendFailure(Component.translatable("message.livingrealms.realm.target_missing"));
+                    return 0;
+                }), () -> {
+                    source.sendFailure(Component.translatable("message.livingrealms.realm.target_missing"));
+                    return 0;
+                });
+    }
+
+    private int clearTarget(CommandSourceStack source) throws CommandSyntaxException {
+        var player = source.getPlayerOrException();
+        if (!isAvailable()) {
+            return reject(source, "Zone session unavailable");
+        }
+        targets.clear(player.getUUID());
+        source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.target_cleared"), false);
+        return 1;
     }
 
     private int select(CommandSourceStack source, boolean first) throws CommandSyntaxException {
