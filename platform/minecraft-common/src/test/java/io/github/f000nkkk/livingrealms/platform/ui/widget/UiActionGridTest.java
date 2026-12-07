@@ -127,6 +127,39 @@ final class UiActionGridTest {
     }
 
     @Test
+    void trackAboveThumbAndExactThumbEdgesRespectCaptureGeometry() {
+        var grid = new UiActionGrid<>(List.of(Action.BUY, Action.SELL, Action.INSPECT),
+                new UiGridLayout(10, 20, 3, 10, 20, 0));
+        grid.scrollBy(40);
+        // At the bottom the thumb occupies [12, 20). A click above it is a track click.
+        assertTrue(grid.pressScrollbar(0));
+        assertEquals(0, grid.scroll());
+        assertTrue(grid.releaseScrollbar());
+
+        // The bottom edge of the top thumb is outside its half-open interval.
+        assertTrue(grid.pressScrollbar(8));
+        assertEquals(13, grid.scroll());
+        assertTrue(grid.releaseScrollbar());
+
+        grid.scrollBy(40);
+        assertTrue(grid.pressScrollbar(12));
+        assertEquals(40, grid.scroll());
+        assertTrue(grid.dragScrollbar(6));
+        assertEquals(20, grid.scroll());
+        assertTrue(grid.releaseScrollbar());
+
+        // A second press replaces the prior capture without preserving an obsolete offset.
+        grid.scrollBy(40);
+        assertTrue(grid.pressScrollbar(19));
+        assertTrue(grid.pressScrollbar(0));
+        assertEquals(0, grid.scroll());
+        assertTrue(grid.dragScrollbar(10));
+        assertEquals(20, grid.scroll());
+        assertTrue(grid.releaseScrollbar());
+        assertEquals(none(), grid.release(0, 0));
+    }
+
+    @Test
     void rejectsUnusableTracksAndCancelsCaptureOnOtherInput() {
         var grid = new UiActionGrid<>(List.of(Action.BUY, Action.SELL, Action.INSPECT),
                 new UiGridLayout(10, 20, 3, 10, 20, 0));

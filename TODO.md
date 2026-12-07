@@ -32,7 +32,9 @@ For each development increment, update this file in the same commit, split the a
   - [x] Fix Minecraft 26.3 screen access in 0f35ad6 after CI 47790097447 reported compilation errors on all loaders (Gui.screen()/Gui.setScreen()).
   - [x] Session cleanup b7c437a: Fabric, NeoForge and Forge compile successfully in CI 47790874731.
   - [x] CI #201 completed successfully for the latest recovery increment; existing coverage/mutation thresholds retained.
-  - [ ] Verify CI #202 (scroll indicator and tooltip: all three loader builds passed, final core checks pending) and current interactive scrollbar CI, including common coverage/mutations.
+  - [ ] Verify CI #202 (scroll indicator and tooltip: all three loader builds passed, final core checks pending).
+  - [x] Diagnose CI #203 (run 47805242476): UiActionGrid branch coverage below required 100%; add regression for track clicks above an existing thumb, exact thumb edges and replacement capture.
+  - [ ] Verify corrected scrollbar branch coverage and mutation gates on the new commit; retain 100% per-class line/branch and 95% mutation thresholds. If any failures remain, address before marking verification complete.
   - [x] S4.7.6.13.5.3.1 Explicit connection readiness HELLO over request v3 plus existing state v4 receiver negotiation; shared bounded peer store and unit tests. Native fallback until both directions are confirmed.
   - [ ] S4.7.6.13.5.3.2 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders; test HELLO timing/admission, capacity exhaustion and mixed versions. No runtime acceptance yet.
   - [x] S4.7.6.13.5.3.3 Rate-bounded HELLO recovery every 100 eligible client ticks until first authoritative state; reset on connection replacement, no mutation retry. Tests added for refusal, lost acknowledgement, cooldown and exceptions.
