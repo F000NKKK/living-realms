@@ -14,7 +14,6 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
-import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
@@ -49,6 +48,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
 import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureGate;
+import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureService;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
@@ -81,6 +81,7 @@ public final class MinecraftRealmZones {
     private static final int SAMPLE_BLOCKS_PER_CAPTURE = 4096;
     private static final int SAMPLE_BLOCKS_PER_TICK = 8192;
     private static final int SAMPLE_PALETTE_CAPACITY = 256;
+    private static final int SAMPLE_REPOSITORY_CAPACITY = 256;
     private static final long SAMPLE_MEMORY_BYTES = 4 * 1024 * 1024L;
     private static final long WORLD_PRIMITIVE_MEMORY_BYTES =
             UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES + SAMPLE_MEMORY_BYTES;
@@ -113,7 +114,7 @@ public final class MinecraftRealmZones {
     private RealmZoneTargets targets;
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
-    private SampleCaptureGate sampleCapture;
+    private SampleCaptureService sampleCapture;
     private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
@@ -167,8 +168,9 @@ public final class MinecraftRealmZones {
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
-            sampleCapture = new SampleCaptureGate(worldBudget.child(SAMPLE_MEMORY_BYTES),
-                    SAMPLE_BLOCKS_PER_CAPTURE, SAMPLE_BLOCKS_PER_TICK, SAMPLE_PALETTE_CAPACITY);
+            sampleCapture = new SampleCaptureService(worldBudget.child(SAMPLE_MEMORY_BYTES),
+                    SAMPLE_BLOCKS_PER_CAPTURE, SAMPLE_BLOCKS_PER_TICK, SAMPLE_PALETTE_CAPACITY,
+                    SAMPLE_REPOSITORY_CAPACITY);
             selection = new RealmSelection(MAX_SELECTIONS);
             editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
@@ -258,11 +260,17 @@ public final class MinecraftRealmZones {
 
     private void releaseServerState() {
         try {
-            if (session != null) {
-                session.close();
+            if (sampleCapture != null) {
+                sampleCapture.close();
             }
         } finally {
-            uiIngress.close();
+            try {
+                if (session != null) {
+                    session.close();
+                }
+            } finally {
+                uiIngress.close();
+            }
         }
         session = null;
         selection = null;
@@ -362,15 +370,16 @@ public final class MinecraftRealmZones {
     }
 
     /**
-     * Trusted server action boundary. The caller must consume a current UI ticket before entry
-     * and transfer the returned sample to owned storage or close it on the server thread.
-     * Not exposed as a network or command action until sample ownership is wired.
+     * Trusted server action boundary. The caller must consume a current UI ticket before entry.
+     * The world service owns successful samples; only immutable provenance is returned.
+     * Not yet exposed as a network or command action.
      */
-    Result<BlockSample, SampleCaptureGate.Failure> captureSample(ServerPlayer player, RealmZoneTargets.Target expected) {
+    Result<SpatialZone, SampleCaptureService.Failure> captureSample(ServerPlayer player,
+            RealmZoneTargets.Target expected) {
         if (!isAvailable() || !RealmWandItem.holdingWand(player)
                 || !overlayTarget(player).isSomeAnd(expected::equals)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
-                    SampleCaptureGate.AdmissionError.NOT_FOUND);
+                    new SampleCaptureService.CaptureFailure(SampleCaptureGate.AdmissionError.NOT_FOUND));
         }
         return sampleCapture.capture(access(player), expected, zone -> isLayerVisible(player, zone),
                 new MinecraftSampleReader(player.level(), SAMPLE_PALETTE_CAPACITY));

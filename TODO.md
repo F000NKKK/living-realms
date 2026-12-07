@@ -152,7 +152,8 @@ For each development increment, update this file in the same commit, split the a
   - [x] K1.2.1 Pure platform capture gate: authenticated scope and visible target, exact revision, shared per-tick block quota, per-capture limits, typed failures and post-read source revalidation/rollback. Regression tests; CI pending.
   - [x] K1.2.2.1 Shared loaded-only Minecraft block reader, bounded block-state metadata and identity cache, world LRMS child budget, synchronous tick quota reset and trusted current-target capture boundary. Core metadata regression tests; loader CI pending.
   - [x] K1.2.2.2.1 Bounded owner-confined SampleRepository, Foundation RepositoryReader/VersionedEntity and structured errors; exclusive transfer, newer-revision replacement, removal and close, budget lifecycle regression tests. New CI pending.
-  - [ ] K1.2.2.2.2 Bind repository to world lifecycle and one-use UI action ticket; authenticated live player/world; validate real loaded/unloaded chunk behavior on all loaders.
+  - [x] K1.2.2.2.2.1 World-owned SampleCaptureService composes admission and repository, publishes immutable provenance only, closes refused samples and drains storage on stop/start rollback. Shared parent LRMS budget and lifecycle regressions; CI pending.
+  - [ ] K1.2.2.2.2.2 Bind one-use UI action ticket and explicit capture intent, authenticated live player/world, localized feedback and client control; validate real loaded/unloaded chunk behavior on all loaders.
   - [ ] K1.3 Bounded local sample repository, schema/versioned persistence, lifecycle and restore; style extraction and explicit correction.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
