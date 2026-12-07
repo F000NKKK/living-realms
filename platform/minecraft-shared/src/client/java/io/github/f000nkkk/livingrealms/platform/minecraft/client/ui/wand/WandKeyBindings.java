@@ -40,8 +40,8 @@ public final class WandKeyBindings {
         previousType = key("previous_type", InputConstants.KEY_Y, category);
         primary = key("primary", InputConstants.KEY_G, category);
         cancel = key("cancel", InputConstants.KEY_H, category);
-        refreshTarget = key("refresh_target", InputConstants.KEY_UNKNOWN.getValue(), category);
-        resetLayers = key("reset_layers", InputConstants.KEY_UNKNOWN.getValue(), category);
+        refreshTarget = key("refresh_target", InputConstants.UNKNOWN.getValue(), category);
+        resetLayers = key("reset_layers", InputConstants.UNKNOWN.getValue(), category);
     }
 
     private static KeyMapping key(String name, int defaultKey, KeyMapping.Category category) {

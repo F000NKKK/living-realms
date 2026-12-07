@@ -20,7 +20,7 @@ For each development increment, update this file in the same commit, split the a
 - [x] CI #211 (96e3421, run 47827624430) and #212 (e698249, run 47828255300) passed all checks, including Fabric creative-tab fix and HUD protocol.
 - [x] CI #213 (9dfc795, run 47841917437) passed all checks.
 - [x] CI #214 (0729838, run 47857222852) passed all checks.
-- [ ] Verify contextual HUD input increment; correct failures without lowering thresholds.
+- [ ] Verify contextual HUD input increment and unbound key constant correction; correct failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
