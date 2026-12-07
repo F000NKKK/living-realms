@@ -199,8 +199,11 @@ public final class MinecraftRealmZones {
             layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
             uiRefresh.drain(uiTick, (id, context) -> {
                 if (liveUiScope(server, id, context) && uiRequests.hasScope(id, context)) {
-                    wandUiTransport.publish(context.player(), () -> captureUiState(context)
-                            .map(state -> new WandUiDelivery(false, context.sessionId(), state, takeFeedback(id, context))));
+                    var feedback = uiFeedback.peek(id, context);
+                    if (wandUiTransport.publish(context.player(), () -> captureUiState(context)
+                            .map(state -> new WandUiDelivery(false, context.sessionId(), state, feedback)))) {
+                        feedback.inspect(value -> uiFeedback.acknowledge(id, context, value));
+                    }
                 }
             });
             uiRequests.visitRefreshCandidates(uiTick, (id, published) -> {
@@ -540,10 +543,6 @@ public final class MinecraftRealmZones {
                 uiRefresh.schedule(id, scope, uiTick);
             }
         }
-    }
-
-    private Option<UiActionFeedback> takeFeedback(UUID player, WandRefreshContext scope) {
-        return uiFeedback.take(player, scope);
     }
 
     private UiContext uiContext(WandRefreshContext scope) {

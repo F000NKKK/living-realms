@@ -53,6 +53,28 @@ final class UiPendingFeedbackTest {
     }
 
     @Test
+    void failedPublicationRetainsFeedbackUntilExactAcknowledgement() {
+        var store = new UiPendingFeedback<Integer>(1);
+        assertTrue(store.peek(FIRST, 1).isNone());
+        assertTrue(store.record(FIRST, 1, TICKET, ACCEPTED).isOk());
+        var first = store.peek(FIRST, 1).toOptional().orElseThrow();
+        assertTrue(store.peek(FIRST, 1).isSomeAnd(value -> value == first));
+        assertTrue(store.peek(FIRST, 2).isNone());
+        assertTrue(!store.acknowledge(SECOND, 1, first));
+        assertTrue(!store.acknowledge(FIRST, 2, first));
+        assertTrue(!store.acknowledge(FIRST, 1, new UiActionFeedback(TICKET, ACCEPTED)));
+        assertTrue(store.peek(FIRST, 1).isSomeAnd(value -> value == first));
+        assertTrue(store.acknowledge(FIRST, 1, first));
+        assertTrue(!store.acknowledge(FIRST, 1, first));
+        assertTrue(store.peek(FIRST, 1).isNone());
+        assertTrue(store.record(FIRST, 1, TICKET, ACCEPTED).isOk());
+        assertTrue(!store.acknowledge(FIRST, 1, first));
+        assertTrue(store.record(FIRST, 2, NEXT, STALE).isOk());
+        assertTrue(!store.acknowledge(FIRST, 1, first));
+        assertTrue(store.take(FIRST, 2).isSomeAnd(new UiActionFeedback(NEXT, STALE)::equals));
+    }
+
+    @Test
     void validatesContractsAndOwnerThread() throws InterruptedException {
         assertThrows(IllegalArgumentException.class, () -> new UiPendingFeedback<>(0));
         assertThrows(IllegalArgumentException.class, () -> new UiPendingFeedback<>(-1));
@@ -61,11 +83,19 @@ final class UiPendingFeedbackTest {
         assertThrows(NullPointerException.class, () -> store.record(FIRST, null, TICKET, ACCEPTED));
         assertThrows(NullPointerException.class, () -> store.record(FIRST, 1, null, ACCEPTED));
         assertThrows(NullPointerException.class, () -> store.record(FIRST, 1, TICKET, null));
+        var feedback = new UiActionFeedback(TICKET, ACCEPTED);
+        assertThrows(NullPointerException.class, () -> store.peek(null, 1));
+        assertThrows(NullPointerException.class, () -> store.peek(FIRST, null));
+        assertThrows(NullPointerException.class, () -> store.acknowledge(null, 1, feedback));
+        assertThrows(NullPointerException.class, () -> store.acknowledge(FIRST, null, feedback));
+        assertThrows(NullPointerException.class, () -> store.acknowledge(FIRST, 1, null));
         assertThrows(NullPointerException.class, () -> store.take(null, 1));
         assertThrows(NullPointerException.class, () -> store.take(FIRST, null));
         assertThrows(NullPointerException.class, () -> store.cancel(null));
         assertThrows(NullPointerException.class, () -> store.retain(null));
         assertWrongThread(() -> store.record(FIRST, 1, TICKET, ACCEPTED));
+        assertWrongThread(() -> store.peek(FIRST, 1));
+        assertWrongThread(() -> store.acknowledge(FIRST, 1, feedback));
         assertWrongThread(() -> store.take(FIRST, 1));
         assertWrongThread(() -> store.cancel(FIRST));
         assertWrongThread(() -> store.retain((id, scope) -> true));

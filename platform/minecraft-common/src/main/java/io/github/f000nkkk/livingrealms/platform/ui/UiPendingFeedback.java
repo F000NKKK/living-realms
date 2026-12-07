@@ -57,18 +57,33 @@ public final class UiPendingFeedback<S> {
         return ok();
     }
 
-    /** A stale publication must not remove feedback belonging to a newer scope. */
-    public Option<UiActionFeedback> take(UUID player, S scope) {
+    /** Read without consuming. The transport may refuse or fail after capturing the snapshot. */
+    public Option<UiActionFeedback> peek(UUID player, S scope) {
         checkOwner();
         requireNonNull(scope);
         var entry = entries.get(requireNonNull(player));
-        if (entry == null || !entry.scope.equals(scope)) {
-            return none();
+        return entry != null && entry.scope.equals(scope) ? some(entry.feedback) : none();
+    }
+
+    /** Retire only the exact immutable feedback instance submitted to the transport. */
+    public boolean acknowledge(UUID player, S scope, UiActionFeedback feedback) {
+        checkOwner();
+        requireNonNull(scope);
+        requireNonNull(feedback);
+        var entry = entries.get(requireNonNull(player));
+        if (entry == null || !entry.scope.equals(scope) || entry.feedback != feedback) {
+            return false;
         }
-        var feedback = entry.feedback;
         entries.remove(player);
         recycle(entry);
-        return some(feedback);
+        return true;
+    }
+
+    /** A stale publication must not remove feedback belonging to a newer scope. */
+    public Option<UiActionFeedback> take(UUID player, S scope) {
+        var feedback = peek(player, scope);
+        feedback.inspect(value -> acknowledge(player, scope, value));
+        return feedback;
     }
 
     public void cancel(UUID player) {
