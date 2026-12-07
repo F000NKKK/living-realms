@@ -207,11 +207,37 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
+    void mixedChunkHashesDistributeGridAndDiagonalCoordinates() {
+        var hashes = new java.util.HashSet<Integer>();
+        var diagonal = new java.util.HashSet<Integer>();
+        var probe = new ChunkZoneIndex.ProbeKey();
+        for (int x = -16; x < 16; x++) {
+            for (int z = -16; z < 16; z++) {
+                long packed = ((long) x << Integer.SIZE) | Integer.toUnsignedLong(z);
+                var stored = new ChunkZoneIndex.StoredKey(WORLD, packed);
+                probe.select(WORLD, packed);
+                assertEquals(stored.hashCode(), probe.hashCode());
+                hashes.add(stored.hashCode());
+                if (x == z) {
+                    diagonal.add(stored.hashCode());
+                }
+            }
+        }
+        // Fixed regression fixture: raw XOR folding gives only 32 grid hashes and one diagonal hash.
+        assertEquals(1024, hashes.size());
+        assertEquals(32, diagonal.size());
+    }
+
+    @Test
     void reusableProbeSeparatesCollidingChunkKeysAndDimensions() {
         var index = new ChunkZoneIndex(LIMIT);
-        // Packed keys (0,0) and (1,1) share Long.hashCode but are distinct cells.
-        var origin = box(0, 0, 0, 15, 0, 15);
-        var diagonal = box(16, 0, 16, 31, 0, 31);
+        // Distinct packed keys with equal low 32 bits after the Foundation mixer.
+        var origin = box(171 * 16, 0, 110 * 16, 171 * 16 + 15, 0, 110 * 16 + 15);
+        var diagonal = box(194 * 16, 0, 351 * 16, 194 * 16 + 15, 0, 351 * 16 + 15);
+        long firstKey = ((long) 171 << Integer.SIZE) | 110;
+        long secondKey = ((long) 194 << Integer.SIZE) | 351;
+        assertEquals(new ChunkZoneIndex.StoredKey(WORLD, firstKey).hashCode(),
+                new ChunkZoneIndex.StoredKey(WORLD, secondKey).hashCode());
         var a = zone(FIRST, WORLD, origin);
         var b = zone(SECOND, WORLD, diagonal);
         var c = zone(THIRD, OTHER, diagonal);

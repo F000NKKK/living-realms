@@ -6,6 +6,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
+import io.github.f000nkkk.livingrealms.foundation.identity.HashMix;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -22,7 +23,7 @@ final class ChunkZoneIndex implements AutoCloseable {
         long coordinates();
 
         default int cellHash() {
-            return 31 * dimension().hashCode() + Long.hashCode(coordinates());
+            return 31 * dimension().hashCode() + HashMix.longToInt(coordinates());
         }
 
         default boolean sameCell(Object other) {

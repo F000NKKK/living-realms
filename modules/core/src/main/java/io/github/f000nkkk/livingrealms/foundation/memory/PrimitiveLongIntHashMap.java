@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.foundation.memory;
 import java.util.List;
 import java.util.NoSuchElementException;
 
+import io.github.f000nkkk.livingrealms.foundation.identity.HashMix;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static java.util.Objects.requireNonNull;
@@ -17,9 +18,6 @@ public final class PrimitiveLongIntHashMap {
     private static final int MAX_SLOTS = 1 << 27;
     private static final int LOAD_NUMERATOR = 3;
     private static final int LOAD_DENOMINATOR = 4;
-    private static final int MIX_SHIFT = 33;
-    private static final long MIX_FIRST = 0xff51afd7ed558ccdL;
-    private static final long MIX_SECOND = 0xc4ceb9fe1a85ec53L;
 
     private final LongColumn keys;
     private final IntColumn values;
@@ -148,12 +146,6 @@ public final class PrimitiveLongIntHashMap {
     }
 
     private int home(long key) {
-        long mixed = key;
-        mixed ^= mixed >>> MIX_SHIFT;
-        mixed *= MIX_FIRST;
-        mixed ^= mixed >>> MIX_SHIFT;
-        mixed *= MIX_SECOND;
-        mixed ^= mixed >>> MIX_SHIFT;
-        return (int) mixed & mask;
+        return HashMix.longToInt(key) & mask;
     }
 }

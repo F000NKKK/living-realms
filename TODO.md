@@ -144,7 +144,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.4.2.2.3.3.1 Focused platform spatial JMH task and strict 42-case report for query, capture and pipeline metrics; automatic smoke reporting and analyzer regression tests. CI pending.
 - [x] R5.4.2.2.3.3.2.1 Release closed registry index reference (including retained HashMap tables and UUID array), preserve idempotent owner close and published snapshots; repeated full-capacity shared-budget regression and opt-in spatial memory lifecycle profiler with live heap dumps, JFR/NMT flags and phase pauses. New CI pending.
 - [x] R5.4.2.2.3.3.2.2 Direct immutable spatial records in LRMS-indexed reference slots remove per-candidate TreeMap lookup; every successful edit/refresh publishes the current record even when membership is unchanged. Identity, revision and slot-reuse regression tests. New CI pending.
-- [ ] R5.4.2.2.3.3.2.3 Verify CI #249–253 and subsequent runs, execute controlled-host spatial JMH and memory profiler, analyze JFR/NMT/RSS and live heap dominators; validate native renderer and trusted target visibility callback in game.
+- [x] R5.4.2.2.3.3.2.3 Extract shared Foundation 64-bit hash mixer from primitive map; use it for packed chunk coordinates to avoid grid/diagonal XOR collisions. Signed grid distribution and genuine collision regressions; no LRMS or persisted format change. CI #249 passed all jobs; new CI pending.
+- [ ] R5.4.2.2.3.3.2.4 Verify CI #250–254 and subsequent runs, execute controlled-host spatial JMH and memory profiler, analyze JFR/NMT/RSS and live heap dominators; validate native renderer and trusted target visibility callback in game.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
