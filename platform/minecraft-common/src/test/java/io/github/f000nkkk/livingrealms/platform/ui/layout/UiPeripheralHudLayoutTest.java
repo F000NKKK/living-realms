@@ -11,9 +11,9 @@ final class UiPeripheralHudLayoutTest {
 
     @Test
     void keepsCardsAtEdgesAndReservesSpaceAboveHotbar() {
-        var layout = UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8);
+        var layout = UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, 0);
         assertEquals(new UiPeripheralHudLayout.Card(10, 10, 154, 3), layout.settings());
-        assertEquals(new UiPeripheralHudLayout.Card(436, 48, 154, 5), layout.context());
+        assertEquals(new UiPeripheralHudLayout.Card(436, 10, 154, 5), layout.context());
         assertEquals(new UiPeripheralHudLayout.Card(10, 74, 154, 8), layout.hints());
         assertEquals(314, layout.noticeY());
         assertEquals(52, UiPeripheralHudLayout.cardHeight(3, 12));
@@ -22,23 +22,23 @@ final class UiPeripheralHudLayoutTest {
 
     @Test
     void shrinksAndClipsRowsInsteadOfDiscardingEntireCards() {
-        var layout = UiPeripheralHudLayout.calculate(300, 180, 12, 3, 5, 8);
+        var layout = UiPeripheralHudLayout.calculate(300, 180, 12, 3, 5, 8, 0);
         assertEquals(new UiPeripheralHudLayout.Card(10, 10, 90, 3), layout.settings());
-        assertEquals(new UiPeripheralHudLayout.Card(200, 48, 90, 1), layout.context());
+        assertEquals(new UiPeripheralHudLayout.Card(200, 10, 90, 4), layout.context());
         assertFalse(layout.hints().visible());
-        var noSettings = UiPeripheralHudLayout.calculate(300, 400, 12, 0, 0, 1);
+        var noSettings = UiPeripheralHudLayout.calculate(300, 400, 12, 0, 0, 1, 0);
         assertFalse(noSettings.settings().visible());
         assertEquals(new UiPeripheralHudLayout.Card(10, 10, 90, 1), noSettings.hints());
     }
 
     @Test
     void suppressesCardsOnExtremelyNarrowOrShortViewports() {
-        var narrow = UiPeripheralHudLayout.calculate(221, 400, 12, 3, 5, 8);
+        var narrow = UiPeripheralHudLayout.calculate(221, 400, 12, 3, 5, 8, 0);
         assertEquals(new UiPeripheralHudLayout.Card(0, 0, 0, 0), narrow.settings());
         assertEquals(narrow.settings(), narrow.context());
         assertEquals(narrow.settings(), narrow.hints());
-        assertEquals(64, UiPeripheralHudLayout.calculate(222, 400, 12, 1, 1, 1).settings().width());
-        var shortView = UiPeripheralHudLayout.calculate(600, 0, 12, 3, 5, 8);
+        assertEquals(64, UiPeripheralHudLayout.calculate(222, 400, 12, 1, 1, 1, 0).settings().width());
+        var shortView = UiPeripheralHudLayout.calculate(600, 0, 12, 3, 5, 8, 0);
         assertFalse(shortView.settings().visible());
         assertFalse(shortView.context().visible());
         assertFalse(shortView.hints().visible());
@@ -47,21 +47,37 @@ final class UiPeripheralHudLayoutTest {
 
     @Test
     void checksInvalidInputsAndExactRowBoundary() {
-        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(-1, 100, 1, 1, 1, 1));
-        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, -1, 1, 1, 1, 1));
-        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 0, 1, 1, 1));
-        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, -1, 1, 1));
-        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, 1, -1, 1));
-        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, 1, 1, -1));
-        assertEquals(1, UiPeripheralHudLayout.calculate(300, 136, 12, 2, 0, 0).settings().rows());
-        assertEquals(0, UiPeripheralHudLayout.calculate(300, 135, 12, 2, 0, 0).settings().rows());
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(-1, 100, 1, 1, 1, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, -1, 1, 1, 1, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 0, 1, 1, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, -1, 1, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, 1, -1, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, 1, 1, -1, 0));
+        assertEquals(1, UiPeripheralHudLayout.calculate(300, 136, 12, 2, 0, 0, 0).settings().rows());
+        assertEquals(0, UiPeripheralHudLayout.calculate(300, 135, 12, 2, 0, 0, 0).settings().rows());
+    }
+
+    @Test
+    void alignsTopCardsUnlessRightSideHasAnObstacle() {
+        var aligned = UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, 0);
+        assertEquals(aligned.settings().y(), aligned.context().y());
+        assertEquals(10, UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, 5).context().y());
+        assertEquals(10, UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, 10).context().y());
+        var reserved = UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, 108);
+        assertEquals(108, reserved.context().y());
+        assertEquals(aligned.settings(), reserved.settings());
+        assertEquals(aligned.hints(), reserved.hints());
+        assertFalse(UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, Integer.MAX_VALUE)
+                .context().visible());
+        assertThrows(IllegalArgumentException.class,
+                () -> UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, -1));
     }
 
     @Test
     void geometryNeverIntersectsCentreOrNotificationAcrossViewportSizes() {
         for (int width = 0; width <= 900; width += 17) {
             for (int height = 0; height <= 600; height += 13) {
-                var layout = UiPeripheralHudLayout.calculate(width, height, 12, 3, 5, 8);
+                var layout = UiPeripheralHudLayout.calculate(width, height, 12, 3, 5, 8, 0);
                 for (var card : java.util.List.of(layout.settings(), layout.context(), layout.hints())) {
                     if (card.visible()) {
                         assertTrue(card.x() >= 0);

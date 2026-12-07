@@ -27,6 +27,9 @@ import static io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHud
 public final class WandHudRenderer {
     public static final Identifier ID = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, "wand_hud");
     private static final float HUD_SCALE = 0.5f;
+    // Vanilla status icons occupy up to two rows at the upper-right in GUI pixels.
+    private static final int EFFECT_ICON_CLEARANCE_GUI = 54;
+    private static final int NO_RIGHT_INSET = 0;
     private static final int RADIUS = 9;
     private static final int LINE_GAP = 3;
     private static final int SHADOW = 0x20000000;
@@ -110,7 +113,7 @@ public final class WandHudRenderer {
             return next;
         });
         var layout = UiPeripheralHudLayout.calculate(screenWidth, screenHeight, lineHeight,
-                settings.size() + 1, context.size(), ui.awaitingState() ? 0 : hints.size());
+                settings.size() + 1, context.size(), ui.awaitingState() ? 0 : hints.size(), rightTopInset(client));
         card(graphics, renderer, settings, layout.settings(), lineHeight, true);
         card(graphics, renderer, context, layout.context(), lineHeight, false);
         card(graphics, renderer, hints, layout.hints(), lineHeight, false);
@@ -125,6 +128,13 @@ public final class WandHudRenderer {
                 renderer.textLine(graphics, text, (screenWidth - textWidth) / 2, y, textWidth, TEXT);
             }
         });
+    }
+
+    private static int rightTopInset(Minecraft client) {
+        if (client.player == null || client.player.getActiveEffects().stream().noneMatch(effect -> effect.showIcon())) {
+            return NO_RIGHT_INSET;
+        }
+        return (int) Math.ceil(EFFECT_ICON_CLEARANCE_GUI / HUD_SCALE);
     }
 
     private void card(GuiGraphicsExtractor graphics, MinecraftUiRenderer renderer, List<Component> lines,
