@@ -28,8 +28,7 @@ public final class RealmClientOverlay {
     }
 
     private static boolean holdingWand(Minecraft client) {
-        return client.player != null && (client.player.getMainHandItem().getItem() instanceof RealmWandItem
-                || client.player.getOffhandItem().getItem() instanceof RealmWandItem);
+        return client.player != null && RealmWandItem.holdingWand(client.player);
     }
 
     public void tick(Minecraft client) {

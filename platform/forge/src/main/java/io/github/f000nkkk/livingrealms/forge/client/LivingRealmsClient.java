@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.forge.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+
 import java.util.function.BiConsumer;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
@@ -13,6 +16,18 @@ import net.minecraftforge.event.TickEvent;
 public final class LivingRealmsClient {
 
     private LivingRealmsClient() {}
+
+    public static BiConsumer<WandUiState, Connection> registerWandUi() {
+        var wandUi = new WandClientUi();
+        TickEvent.ClientTickEvent.Post.BUS.addListener(event -> wandUi.tick(Minecraft.getInstance()));
+        ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> wandUi.clear());
+        return (state, connection) -> {
+            var listener = Minecraft.getInstance().getConnection();
+            if (listener != null && listener.getConnection() == connection) {
+                wandUi.accept(state);
+            }
+        };
+    }
 
     public static BiConsumer<ZoneOverlayFrame, Connection> register() {
         var overlay = new RealmClientOverlay();

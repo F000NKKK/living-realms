@@ -72,11 +72,6 @@ final class RealmWandMenu {
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions), Optional.of(close), COLUMNS)));
     }
 
-    static boolean holdingWand(ServerPlayer player) {
-        return player.getMainHandItem().getItem() instanceof RealmWandItem
-                || player.getOffhandItem().getItem() instanceof RealmWandItem;
-    }
-
     static void openDelete(ServerPlayer player, SpatialZone zone) {
         var definition = zone.definition();
         var warning = message(Component.translatable(KEY + "delete_warning", label(TYPE_LABEL, definition.type()),

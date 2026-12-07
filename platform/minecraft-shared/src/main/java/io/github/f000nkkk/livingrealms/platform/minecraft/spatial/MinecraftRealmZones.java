@@ -29,6 +29,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
 import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
@@ -75,6 +76,7 @@ public final class MinecraftRealmZones {
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
     private final RealmOverlayTransport transport;
+    private final UiStateTransport<WandUiState> wandUiTransport;
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private RealmSelection selection;
@@ -93,7 +95,12 @@ public final class MinecraftRealmZones {
     }
 
     public MinecraftRealmZones(RealmOverlayTransport transport) {
+        this(transport, UiStateTransport.disabled());
+    }
+
+    public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiState> wandUiTransport) {
         this.transport = java.util.Objects.requireNonNull(transport);
+        this.wandUiTransport = java.util.Objects.requireNonNull(wandUiTransport);
     }
 
     private static NamespacedId id(String path) {
@@ -142,7 +149,7 @@ public final class MinecraftRealmZones {
             uiIngress.nextTick();
             uiRequests.retain(id -> {
                 var player = server.getPlayerList().getPlayer(id);
-                return player != null && RealmWandMenu.holdingWand(player);
+                return player != null && RealmWandItem.holdingWand(player);
             });
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             editDraft.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -308,9 +315,15 @@ public final class MinecraftRealmZones {
                         && isLayerVisible(player, zone)));
     }
 
+    /** Transitional native panel plus optional private snapshot; custom screen wiring follows. */
+    void openWandMenu(ServerPlayer player) {
+        wandUiTransport.publish(player, () -> captureUiState(player));
+        RealmWandMenu.open(player, this);
+    }
+
     /** Capture the displayed state and issue its ticket as one server-owner-thread operation. */
     public Option<WandUiState> captureUiState(ServerPlayer player) {
-        if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
+        if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
         var context = uiContext(player);
@@ -337,7 +350,7 @@ public final class MinecraftRealmZones {
             return 0;
         }
         var source = player.createCommandSourceStack();
-        if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
+        if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
         if (!uiRequests.consume(player.getUUID(), dimension(player.level()), request.ticket(), uiContext(player), uiTick)) {
@@ -362,7 +375,7 @@ public final class MinecraftRealmZones {
      */
     private int handleUiAction(ServerPlayer player, WandUiAction action) throws CommandSyntaxException {
         var source = player.createCommandSourceStack();
-        if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
+        if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
         if (!WandUiActionPolicy.allows(mode(player), action)) {
@@ -371,7 +384,7 @@ public final class MinecraftRealmZones {
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN -> {
-                    RealmWandMenu.open(player, this);
+                    openWandMenu(player);
                     yield 1;
                 }
                 case CREATE -> createSelected(source);
@@ -517,7 +530,7 @@ public final class MinecraftRealmZones {
             throws CommandSyntaxException {
         var source = context.getSource();
         var player = source.getPlayerOrException();
-        if (!isAvailable() || mode(player) != RealmWandMode.VIEW || !RealmWandMenu.holdingWand(player)) {
+        if (!isAvailable() || mode(player) != RealmWandMode.VIEW || !RealmWandItem.holdingWand(player)) {
             source.sendFailure(Component.translatable("message.livingrealms.realm.view_wand_required"));
             return 0;
         }

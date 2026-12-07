@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.neoforge.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
+
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
@@ -16,21 +19,25 @@ import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlers
 public final class LivingRealmsClient {
 
     private static final RealmClientOverlay OVERLAY = new RealmClientOverlay();
+    private static final WandClientUi WAND_UI = new WandClientUi();
 
     private LivingRealmsClient() {}
 
     @SubscribeEvent
     public static void registerPayloads(RegisterClientPayloadHandlersEvent event) {
         event.register(RealmOverlayPayload.TYPE, (payload, context) -> OVERLAY.accept(payload.frame()));
+        event.register(WandUiStatePayload.TYPE, (payload, context) -> WAND_UI.accept(payload.state()));
     }
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
         OVERLAY.tick(Minecraft.getInstance());
+        WAND_UI.tick(Minecraft.getInstance());
     }
 
     @SubscribeEvent
     public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
         OVERLAY.clear();
+        WAND_UI.clear();
     }
 }

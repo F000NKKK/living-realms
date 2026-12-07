@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.fabric;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
+
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
@@ -24,13 +27,15 @@ public final class LivingRealmsMod implements ModInitializer {
     public void onInitialize() {
         var lifecycle = new ServerSimulationLifecycle();
         PayloadTypeRegistry.clientboundPlay().register(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC);
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (ServerPlayNetworking.canSend(player, RealmOverlayPayload.TYPE)) {
                 ServerPlayNetworking.send(player, new RealmOverlayPayload(frame));
                 return true;
             }
             return false;
-        });
+        }, new UiStateTransport<>(player -> ServerPlayNetworking.canSend(player, WandUiStatePayload.TYPE),
+                (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))));
         Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {

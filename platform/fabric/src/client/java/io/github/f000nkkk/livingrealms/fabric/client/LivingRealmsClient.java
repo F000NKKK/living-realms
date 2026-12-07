@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.fabric.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
+
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.api.ClientModInitializer;
@@ -10,12 +13,19 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 public final class LivingRealmsClient implements ClientModInitializer {
 
     private final RealmClientOverlay overlay = new RealmClientOverlay();
+    private final WandClientUi wandUi = new WandClientUi();
 
     @Override
     public void onInitializeClient() {
         ClientPlayNetworking.registerGlobalReceiver(RealmOverlayPayload.TYPE,
                 (payload, context) -> overlay.accept(payload.frame()));
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> overlay.clear());
+        ClientPlayNetworking.registerGlobalReceiver(WandUiStatePayload.TYPE,
+                (payload, context) -> wandUi.accept(payload.state()));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            overlay.clear();
+            wandUi.clear();
+        });
         ClientTickEvents.END_CLIENT_TICK.register(overlay::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(wandUi::tick);
     }
 }

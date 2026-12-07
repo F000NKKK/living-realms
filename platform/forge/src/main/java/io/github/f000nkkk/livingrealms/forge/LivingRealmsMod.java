@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.forge;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
+import io.github.f000nkkk.livingrealms.forge.network.ForgeWandUiNetwork;
+
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
@@ -24,7 +27,10 @@ public final class LivingRealmsMod {
         var lifecycle = new ServerSimulationLifecycle();
         var network = new ForgeOverlayNetwork(FMLEnvironment.dist == Dist.CLIENT
                 ? LivingRealmsClient.register() : (frame, connection) -> {});
-        var zones = new MinecraftRealmZones(network);
+        var wandNetwork = new ForgeWandUiNetwork(FMLEnvironment.dist == Dist.CLIENT
+                ? LivingRealmsClient.registerWandUi() : (state, connection) -> {});
+        var zones = new MinecraftRealmZones(network,
+                new UiStateTransport<>(wandNetwork::supports, wandNetwork::send));
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(context.getModBusGroup());

@@ -29,6 +29,11 @@ public final class RealmWandItem extends Item {
         this.zones = requireNonNull(zones);
     }
 
+    public static boolean holdingWand(Player player) {
+        return player.getMainHandItem().getItem() instanceof RealmWandItem
+                || player.getOffhandItem().getItem() instanceof RealmWandItem;
+    }
+
     /** Air use opens the control panel; sneak-use cycles mode without opening it. */
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
@@ -36,7 +41,7 @@ public final class RealmWandItem extends Item {
             if (player.isShiftKeyDown()) {
                 zones.cycleMode(serverPlayer);
             } else {
-                RealmWandMenu.open(serverPlayer, zones);
+                zones.openWandMenu(serverPlayer);
             }
         }
         return InteractionResult.SUCCESS;

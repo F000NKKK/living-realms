@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.neoforge;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
+
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
@@ -26,14 +29,16 @@ public final class LivingRealmsMod {
         var lifecycle = new ServerSimulationLifecycle();
         modBus.addListener((RegisterPayloadHandlersEvent event) ->
                 event.registrar(OVERLAY_PROTOCOL_VERSION).optional()
-                        .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC));
+                        .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC)
+                        .playToClient(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC));
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (!player.connection.hasChannel(RealmOverlayPayload.TYPE)) {
                 return false;
             }
             PacketDistributor.sendToPlayer(player, new RealmOverlayPayload(frame));
             return true;
-        });
+        }, new UiStateTransport<>(player -> player.connection.hasChannel(WandUiStatePayload.TYPE),
+                (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))));
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         items.register(modBus);
