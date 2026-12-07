@@ -1,6 +1,10 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 
 import java.nio.ByteBuffer;
 import java.util.UUID;
@@ -25,15 +29,21 @@ public final class WandUiRequestCodec {
                 .put(action).array();
     }
 
+    /** Compatibility bridge for the Minecraft transport boundary. */
     public static UiRequest<WandUiAction> decode(byte[] bytes) {
         requireNonNull(bytes);
-        if (bytes.length < TICKET_BYTES + MIN_ACTION_BYTES || bytes.length > MAX_BYTES) {
-            throw new IllegalArgumentException("Invalid UI request length");
+        return decodeResult(bytes).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    public static Result<UiRequest<WandUiAction>, UiError> decodeResult(byte[] bytes) {
+        if (bytes == null || bytes.length < TICKET_BYTES + MIN_ACTION_BYTES || bytes.length > MAX_BYTES) {
+            return err(UiError.PACKET_LENGTH);
         }
-        var buffer = ByteBuffer.wrap(bytes);
-        var ticket = new UUID(buffer.getLong(), buffer.getLong());
-        byte[] action = new byte[buffer.remaining()];
-        buffer.get(action);
-        return new UiRequest<>(ticket, WandUiActionCodec.decode(action));
+        return WandUiActionCodec.decodeResult(bytes, TICKET_BYTES).map(action -> {
+            var buffer = ByteBuffer.wrap(bytes);
+            return new UiRequest<>(new UUID(buffer.getLong(), buffer.getLong()), action);
+        });
     }
 }

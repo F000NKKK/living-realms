@@ -10,10 +10,12 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import org.junit.jupiter.api.Test;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class WandUiActionCodecTest {
 
@@ -87,6 +89,36 @@ final class WandUiActionCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(Arrays.copyOf(target, 27)));
         ByteBuffer.wrap(target).putLong(18, -1);
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(target));
+    }
+
+    @Test
+    void malformedInputUsesTypedErrorsWithoutThrowing() {
+        assertTrue(WandUiActionCodec.decodeResult(null).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{2, 0}).isErrAnd(e -> e == UiError.PACKET_VERSION));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 24}).isErrAnd(e -> e == UiError.PACKET_TAG));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 0, 0}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 8}).isErrAnd(e -> e == UiError.PACKET_ID));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 10, -1}).isErrAnd(e -> e == UiError.PACKET_ID));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 12}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        var target = WandUiActionCodec.encode(new WandUiAction.Target(WandUiAction.Operation.DELETE, ZONE, REVISION));
+        ByteBuffer.wrap(target).putLong(18, -1);
+        assertTrue(WandUiActionCodec.decodeResult(target).isErrAnd(e -> e == UiError.PACKET_REVISION));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 0}).isOkAnd(a -> a == WandUiAction.Simple.OPEN));
+    }
+
+    @Test
+    void arbitraryBoundedBytesNeverThrowAndSuccessfulDecodesAreCanonical() {
+        var random = new java.util.Random(0x4c52L);
+        for (int i = 0; i < 4000; i++) {
+            var bytes = new byte[random.nextInt(WandUiActionCodec.MAX_BYTES + 2)];
+            random.nextBytes(bytes);
+            if (bytes.length > 0) {
+                bytes[0] = 1;
+            }
+            WandUiActionCodec.decodeResult(bytes).inspect(action ->
+                    assertArrayEquals(bytes, WandUiActionCodec.encode(action)));
+        }
     }
 
     @Test

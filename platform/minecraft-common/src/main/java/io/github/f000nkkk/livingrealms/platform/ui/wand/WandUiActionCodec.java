@@ -9,6 +9,11 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
 import static java.util.Objects.requireNonNull;
 
@@ -94,46 +99,65 @@ public final class WandUiActionCodec {
         return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
+    /** Compatibility bridge for Minecraft's exception-based StreamCodec boundary. */
     public static WandUiAction decode(byte[] bytes) {
         requireNonNull(bytes);
-        if (bytes.length < HEADER_BYTES || bytes.length > MAX_BYTES) {
-            throw new IllegalArgumentException("Invalid UI action length");
+        return decodeResult(bytes).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    /** Untrusted input: malformed packets return error data without creating a Throwable. */
+    public static Result<WandUiAction, UiError> decodeResult(byte[] bytes) {
+        if (bytes == null) {
+            return err(UiError.PACKET_LENGTH);
         }
-        var buffer = ByteBuffer.wrap(bytes);
-        if (Byte.toUnsignedInt(buffer.get()) != VERSION) {
-            throw new IllegalArgumentException("Unsupported UI action version");
+        return decodeResult(bytes, 0);
+    }
+
+    /** Decode an action in its enclosing request array without copying the nested bytes. */
+    static Result<WandUiAction, UiError> decodeResult(byte[] bytes, int offset) {
+        int length = bytes.length - offset;
+        if (length < HEADER_BYTES || length > MAX_BYTES) {
+            return err(UiError.PACKET_LENGTH);
         }
-        var action = switch (Byte.toUnsignedInt(buffer.get())) {
-            case OPEN -> WandUiAction.Simple.OPEN;
-            case CREATE -> WandUiAction.Simple.CREATE;
-            case CLEAR_SELECTION -> WandUiAction.Simple.CLEAR_SELECTION;
-            case CLEAR_TARGET -> WandUiAction.Simple.CLEAR_TARGET;
-            case RESET_LAYERS -> WandUiAction.Simple.RESET_LAYERS;
-            case CLOSE -> WandUiAction.Simple.CLOSE;
-            case HELLO -> WandUiAction.Simple.HELLO;
-            case RECOVER -> WandUiAction.Simple.RECOVER;
-            case HUD_OPEN -> WandUiAction.Simple.HUD_OPEN;
-            case ADVANCED_OPEN -> WandUiAction.Simple.ADVANCED_OPEN;
-            case MODE_CREATE -> new WandUiAction.Mode(RealmWandMode.CREATE);
-            case MODE_VIEW -> new WandUiAction.Mode(RealmWandMode.VIEW);
-            case MODE_EDIT -> new WandUiAction.Mode(RealmWandMode.EDIT);
-            case TYPE -> new WandUiAction.Type(readId(buffer), false);
-            case DRAFT_TYPE -> new WandUiAction.Type(readId(buffer), true);
-            case SHOW_LAYER -> new WandUiAction.Layer(readId(buffer), true);
-            case HIDE_LAYER -> new WandUiAction.Layer(readId(buffer), false);
-            case INSPECT -> readTarget(buffer, WandUiAction.Operation.INSPECT);
-            case BEGIN_EDIT -> readTarget(buffer, WandUiAction.Operation.BEGIN_EDIT);
-            case CANCEL_EDIT -> readTarget(buffer, WandUiAction.Operation.CANCEL_EDIT);
-            case CONFIRM_EDIT -> readTarget(buffer, WandUiAction.Operation.CONFIRM_EDIT);
-            case REFRESH -> readTarget(buffer, WandUiAction.Operation.REFRESH);
-            case REQUEST_DELETE -> readTarget(buffer, WandUiAction.Operation.REQUEST_DELETE);
-            case DELETE -> readTarget(buffer, WandUiAction.Operation.DELETE);
-            default -> throw new IllegalArgumentException("Unknown UI action");
+        if (Byte.toUnsignedInt(bytes[offset]) != VERSION) {
+            return err(UiError.PACKET_VERSION);
+        }
+        int tag = Byte.toUnsignedInt(bytes[offset + 1]);
+        int payloadOffset = offset + HEADER_BYTES;
+        int payloadLength = length - HEADER_BYTES;
+        return switch (tag) {
+            case OPEN -> fixed(WandUiAction.Simple.OPEN, payloadLength);
+            case CREATE -> fixed(WandUiAction.Simple.CREATE, payloadLength);
+            case CLEAR_SELECTION -> fixed(WandUiAction.Simple.CLEAR_SELECTION, payloadLength);
+            case CLEAR_TARGET -> fixed(WandUiAction.Simple.CLEAR_TARGET, payloadLength);
+            case RESET_LAYERS -> fixed(WandUiAction.Simple.RESET_LAYERS, payloadLength);
+            case CLOSE -> fixed(WandUiAction.Simple.CLOSE, payloadLength);
+            case HELLO -> fixed(WandUiAction.Simple.HELLO, payloadLength);
+            case RECOVER -> fixed(WandUiAction.Simple.RECOVER, payloadLength);
+            case HUD_OPEN -> fixed(WandUiAction.Simple.HUD_OPEN, payloadLength);
+            case ADVANCED_OPEN -> fixed(WandUiAction.Simple.ADVANCED_OPEN, payloadLength);
+            case MODE_CREATE -> fixed(new WandUiAction.Mode(RealmWandMode.CREATE), payloadLength);
+            case MODE_VIEW -> fixed(new WandUiAction.Mode(RealmWandMode.VIEW), payloadLength);
+            case MODE_EDIT -> fixed(new WandUiAction.Mode(RealmWandMode.EDIT), payloadLength);
+            case TYPE -> readId(bytes, payloadOffset, payloadLength).map(id -> new WandUiAction.Type(id, false));
+            case DRAFT_TYPE -> readId(bytes, payloadOffset, payloadLength).map(id -> new WandUiAction.Type(id, true));
+            case SHOW_LAYER -> readId(bytes, payloadOffset, payloadLength).map(id -> new WandUiAction.Layer(id, true));
+            case HIDE_LAYER -> readId(bytes, payloadOffset, payloadLength).map(id -> new WandUiAction.Layer(id, false));
+            case INSPECT -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.INSPECT);
+            case BEGIN_EDIT -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.BEGIN_EDIT);
+            case CANCEL_EDIT -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.CANCEL_EDIT);
+            case CONFIRM_EDIT -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.CONFIRM_EDIT);
+            case REFRESH -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.REFRESH);
+            case REQUEST_DELETE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.REQUEST_DELETE);
+            case DELETE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.DELETE);
+            default -> err(UiError.PACKET_TAG);
         };
-        if (buffer.hasRemaining()) {
-            throw new IllegalArgumentException("Trailing UI action bytes");
-        }
-        return action;
+    }
+
+    private static Result<WandUiAction, UiError> fixed(WandUiAction action, int length) {
+        return length == 0 ? ok(action) : err(UiError.PACKET_LENGTH);
     }
 
     private static void writeId(ByteBuffer buffer, NamespacedId id) {
@@ -144,18 +168,20 @@ public final class WandUiActionCodec {
         buffer.put(bytes);
     }
 
-    private static NamespacedId readId(ByteBuffer buffer) {
-        byte[] bytes = new byte[buffer.remaining()];
-        buffer.get(bytes);
-        return NamespacedId.parse(new String(bytes, StandardCharsets.US_ASCII))
-                .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid UI identifier"); });
+    private static Result<NamespacedId, UiError> readId(byte[] bytes, int offset, int length) {
+        return NamespacedId.parse(new String(bytes, offset, length, StandardCharsets.US_ASCII))
+                .mapErr(error -> UiError.PACKET_ID);
     }
 
-    private static WandUiAction.Target readTarget(ByteBuffer buffer, WandUiAction.Operation operation) {
-        if (buffer.remaining() != TARGET_BYTES) {
-            throw new IllegalArgumentException("Invalid target action length");
+    private static Result<WandUiAction, UiError> readTarget(byte[] bytes, int offset, int length,
+            WandUiAction.Operation operation) {
+        if (length != TARGET_BYTES) {
+            return err(UiError.PACKET_LENGTH);
         }
-        return new WandUiAction.Target(operation, new UUID(buffer.getLong(), buffer.getLong()),
-                new Revision(buffer.getLong()));
+        var buffer = ByteBuffer.wrap(bytes, offset, length);
+        long high = buffer.getLong();
+        long low = buffer.getLong();
+        return Revision.of(buffer.getLong()).mapErr(error -> UiError.PACKET_REVISION)
+                .map(revision -> new WandUiAction.Target(operation, new UUID(high, low), revision));
     }
 }

@@ -12,10 +12,12 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import org.junit.jupiter.api.Test;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class WandUiRequestCodecTest {
 
@@ -54,6 +56,26 @@ final class WandUiRequestCodecTest {
         assertArrayEquals(ByteBuffer.allocate(18).putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE)
                 .put((byte) 1).put((byte) 23).array(), WandUiRequestCodec.encode(request));
         assertEquals(request, WandUiRequestCodec.decode(WandUiRequestCodec.encode(request)));
+    }
+
+    @Test
+    void typedDecodePreservesNestedErrorsAndTicket() {
+        assertTrue(WandUiRequestCodec.decodeResult(null).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiRequestCodec.decodeResult(new byte[17]).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiRequestCodec.decodeResult(new byte[274]).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        var bytes = WandUiRequestCodec.encode(OPEN);
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isOkAnd(OPEN::equals));
+        bytes[16] = 2;
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_VERSION));
+        bytes[16] = 1;
+        bytes[17] = 24;
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_TAG));
+        var target = new UiRequest<WandUiAction>(TICKET, new WandUiAction.Target(
+                WandUiAction.Operation.INSPECT, new UUID(7, 9), new Revision(42)));
+        assertTrue(WandUiRequestCodec.decodeResult(WandUiRequestCodec.encode(target)).isOkAnd(target::equals));
+        var type = new UiRequest<WandUiAction>(TICKET,
+                new WandUiAction.Type(new NamespacedId("test", "road"), true));
+        assertTrue(WandUiRequestCodec.decodeResult(WandUiRequestCodec.encode(type)).isOkAnd(type::equals));
     }
 
     @Test

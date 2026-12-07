@@ -65,9 +65,10 @@ public final class UiHudPreferencesStore {
             Files.createDirectories(target.getParent());
             try (var writer = Files.newBufferedWriter(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 UiHudPreferences.DEFAULT.toProperties().store(writer, DESCRIPTION);
+            } catch (java.nio.file.FileAlreadyExistsException exists) {
+                // A concurrent creator is benign only at the target, not in the parent path.
+                return Files.isRegularFile(target) ? ok() : err(UiError.CONFIG_WRITE_FAILED);
             }
-            return ok();
-        } catch (java.nio.file.FileAlreadyExistsException exists) {
             return ok();
         } catch (IOException | SecurityException failure) {
             return err(UiError.CONFIG_WRITE_FAILED);

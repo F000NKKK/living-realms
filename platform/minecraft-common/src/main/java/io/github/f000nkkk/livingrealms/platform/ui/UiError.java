@@ -15,7 +15,12 @@ public enum UiError implements StructuredError {
     CONFIG_TOO_LARGE("config_too_large", ErrorCategory.CAPACITY),
     CONFIG_READ_FAILED("config_read_failed", ErrorCategory.PERSISTENCE),
     CONFIG_WRITE_FAILED("config_write_failed", ErrorCategory.PERSISTENCE),
-    CONFIG_ATOMIC_UNSUPPORTED("config_atomic_unsupported", ErrorCategory.UNSUPPORTED);
+    CONFIG_ATOMIC_UNSUPPORTED("config_atomic_unsupported", ErrorCategory.UNSUPPORTED),
+    PACKET_LENGTH("packet_length", ErrorCategory.VALIDATION),
+    PACKET_VERSION("packet_version", ErrorCategory.UNSUPPORTED),
+    PACKET_TAG("packet_tag", ErrorCategory.VALIDATION),
+    PACKET_ID("packet_id", ErrorCategory.VALIDATION),
+    PACKET_REVISION("packet_revision", ErrorCategory.VALIDATION);
 
     private final ErrorDescriptor descriptor;
 
