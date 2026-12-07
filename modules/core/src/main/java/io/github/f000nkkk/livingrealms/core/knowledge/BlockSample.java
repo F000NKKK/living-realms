@@ -21,7 +21,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 public final class BlockSample implements AutoCloseable {
 
     public enum CaptureError {
-        VOLUME_EXCEEDED, MEMORY_CAPACITY, BLOCK_UNAVAILABLE, PALETTE_CAPACITY
+        VOLUME_EXCEEDED, MEMORY_CAPACITY, BLOCK_UNAVAILABLE, PALETTE_CAPACITY, METADATA_CAPACITY
     }
 
     /** Trusted reader: authorized, already-loaded world only. None means unavailable, not air. */
@@ -88,6 +88,9 @@ public final class BlockSample implements AutoCloseable {
                     var value = requireNonNull(reader.read((int) x, (int) y, (int) z));
                     if (!(value instanceof Some<SampleBlockState>(var state))) {
                         return err(CaptureError.BLOCK_UNAVAILABLE);
+                    }
+                    if (!state.fitsMetadata()) {
+                        return err(CaptureError.METADATA_CAPACITY);
                     }
                     var slot = indices.get(state);
                     if (slot == null) {

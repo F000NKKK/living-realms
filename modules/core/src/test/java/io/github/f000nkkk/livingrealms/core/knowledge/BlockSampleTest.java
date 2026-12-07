@@ -99,6 +99,39 @@ final class BlockSampleTest {
     }
 
     @Test
+    void boundsStateMetadataAndRollsBackPartiallyReadSamples() {
+        var source = zone(new BlockPoint(0, 0, 0), new BlockPoint(1, 0, 0));
+        var budget = new MemoryBudget(2 * Integer.BYTES);
+        int idLimit = SampleBlockState.MAX_IDENTIFIER_LENGTH;
+        int propertyLimit = SampleBlockState.MAX_PROPERTY_LENGTH;
+        var boundary = new SampleBlockState(new NamespacedId("a".repeat(idLimit), "b".repeat(idLimit)),
+                Map.of("k".repeat(propertyLimit), "v".repeat(propertyLimit)));
+        assertTrue(boundary.fitsMetadata());
+        var properties = new HashMap<String, String>();
+        for (int i = 0; i < SampleBlockState.MAX_PROPERTIES; i++) {
+            properties.put("p" + i, "v");
+        }
+        assertTrue(new SampleBlockState(BLOCK, properties).fitsMetadata());
+        properties.put("overflow", "v");
+        for (var invalid : List.of(
+                new SampleBlockState(new NamespacedId("a".repeat(idLimit + 1), "b"), Map.of()),
+                new SampleBlockState(new NamespacedId("a", "b".repeat(idLimit + 1)), Map.of()),
+                new SampleBlockState(BLOCK, properties),
+                new SampleBlockState(BLOCK, Map.of("k".repeat(propertyLimit + 1), "v")),
+                new SampleBlockState(BLOCK, Map.of("k", "v".repeat(propertyLimit + 1))))) {
+            org.junit.jupiter.api.Assertions.assertFalse(invalid.fitsMetadata());
+            assertTrue(BlockSample.capture(source, (x, y, z) -> some(x == 0 ? FIRST : invalid), 2, 2, budget)
+                    .isErrAnd(BlockSample.CaptureError.METADATA_CAPACITY::equals));
+            assertEquals(0L, budget.reservedBytes());
+            assertEquals(0L, budget.snapshot().activeReservations());
+        }
+        try (var captured = BlockSample.capture(source, (x, y, z) -> some(boundary), 2, 1, budget)
+                .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            assertEquals(boundary, captured.stateAt(1));
+        }
+    }
+
+    @Test
     void handlesExtremeCoordinatesAndTrustedArgumentGuards() {
         var point = new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
         var source = zone(point, point);

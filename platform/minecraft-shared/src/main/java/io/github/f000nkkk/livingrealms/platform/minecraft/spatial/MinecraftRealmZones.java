@@ -14,6 +14,7 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
@@ -24,6 +25,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Ok;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
@@ -46,6 +48,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
+import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureGate;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
@@ -75,7 +78,12 @@ public final class MinecraftRealmZones {
     private static final int MAX_SELECTIONS = 256;
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
     private static final long SPATIAL_INDEX_MEMORY_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_ZONES);
-    private static final long WORLD_PRIMITIVE_MEMORY_BYTES = UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES;
+    private static final int SAMPLE_BLOCKS_PER_CAPTURE = 4096;
+    private static final int SAMPLE_BLOCKS_PER_TICK = 8192;
+    private static final int SAMPLE_PALETTE_CAPACITY = 256;
+    private static final long SAMPLE_MEMORY_BYTES = 4 * 1024 * 1024L;
+    private static final long WORLD_PRIMITIVE_MEMORY_BYTES =
+            UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES + SAMPLE_MEMORY_BYTES;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
@@ -105,6 +113,7 @@ public final class MinecraftRealmZones {
     private RealmZoneTargets targets;
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
+    private SampleCaptureGate sampleCapture;
     private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
@@ -158,6 +167,8 @@ public final class MinecraftRealmZones {
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
+            sampleCapture = new SampleCaptureGate(worldBudget.child(SAMPLE_MEMORY_BYTES),
+                    SAMPLE_BLOCKS_PER_CAPTURE, SAMPLE_BLOCKS_PER_TICK, SAMPLE_PALETTE_CAPACITY);
             selection = new RealmSelection(MAX_SELECTIONS);
             editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
@@ -187,6 +198,7 @@ public final class MinecraftRealmZones {
         if (selection != null) {
             uiTick++;
             uiIngress.nextTick();
+            sampleCapture.nextTick();
             uiPeers.retain((id, connection) -> {
                 var player = server.getPlayerList().getPlayer(id);
                 return player != null && player.connection == connection;
@@ -259,6 +271,7 @@ public final class MinecraftRealmZones {
         targets = null;
         uiRequests = null;
         uiIngress = null;
+        sampleCapture = null;
         deleteConfirmations = null;
         uiPeers = null;
         uiRefresh = null;
@@ -346,6 +359,21 @@ public final class MinecraftRealmZones {
 
     boolean setSelectedType(ServerPlayer player, NamespacedId type) {
         return selectedTypes.set(player.getUUID(), type);
+    }
+
+    /**
+     * Trusted server action boundary. The caller must consume a current UI ticket before entry
+     * and transfer the returned sample to owned storage or close it on the server thread.
+     * Not exposed as a network or command action until sample ownership is wired.
+     */
+    Result<BlockSample, SampleCaptureGate.Failure> captureSample(ServerPlayer player, RealmZoneTargets.Target expected) {
+        if (!isAvailable() || !RealmWandItem.holdingWand(player)
+                || !overlayTarget(player).isSomeAnd(expected::equals)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureGate.AdmissionError.NOT_FOUND);
+        }
+        return sampleCapture.capture(access(player), expected, zone -> isLayerVisible(player, zone),
+                new MinecraftSampleReader(player.level(), SAMPLE_PALETTE_CAPACITY));
     }
 
     PlayerZoneAccess access(ServerPlayer player) {
