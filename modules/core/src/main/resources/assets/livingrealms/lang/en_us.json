@@ -68,5 +68,7 @@
   "zone_type.livingrealms.sidewalk": "Sidewalk",
   "zone_type.livingrealms.residential": "Housing",
   "layer.livingrealms.infrastructure": "Infrastructure",
-  "layer.livingrealms.functional": "Functional"
+  "layer.livingrealms.functional": "Functional",
+  "message.livingrealms.realm.ui_wand_required": "Hold the Realm Wand to use its controls.",
+  "message.livingrealms.realm.ui_action_unavailable": "This action is unavailable in the current mode."
 }

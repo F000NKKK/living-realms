@@ -68,5 +68,7 @@
   "zone_type.livingrealms.sidewalk": "Тротуар",
   "zone_type.livingrealms.residential": "Жилая зона",
   "layer.livingrealms.infrastructure": "Дороги",
-  "layer.livingrealms.functional": "Функц. зоны"
+  "layer.livingrealms.functional": "Функц. зоны",
+  "message.livingrealms.realm.ui_wand_required": "Возьмите посох владений, чтобы пользоваться интерфейсом.",
+  "message.livingrealms.realm.ui_action_unavailable": "Действие недоступно в текущем режиме."
 }

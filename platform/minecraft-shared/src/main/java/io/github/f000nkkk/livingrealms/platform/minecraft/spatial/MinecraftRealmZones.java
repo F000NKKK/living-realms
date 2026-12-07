@@ -23,6 +23,8 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiAction;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
@@ -279,6 +281,93 @@ public final class MinecraftRealmZones {
         return targets.get(player.getUUID(), dimension(player.level())).andThen(target ->
                 access(player).inspect(target.id()).filter(zone -> zone.revision().equals(target.revision())
                         && isLayerVisible(player, zone)));
+    }
+
+    /**
+     * Server-thread entry point for typed UI requests. The player must come from the connection.
+     * CommandSourceStack is used only for localized feedback, not command parsing or execution.
+     */
+    public int handleUiAction(ServerPlayer player, RealmUiAction action) throws CommandSyntaxException {
+        var source = player.createCommandSourceStack();
+        if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
+            return uiReject(source, "ui_wand_required");
+        }
+        if (!RealmUiActionPolicy.allows(mode(player), action)) {
+            return uiReject(source, "ui_action_unavailable");
+        }
+        return switch (action) {
+            case RealmUiAction.Simple simple -> switch (simple) {
+                case OPEN -> {
+                    RealmWandMenu.open(player, this);
+                    yield 1;
+                }
+                case CREATE -> createSelected(source);
+                case CLEAR_SELECTION -> clear(source);
+                case CLEAR_TARGET -> clearTarget(source);
+                case RESET_LAYERS -> {
+                    resetLayers(player);
+                    yield 1;
+                }
+            };
+            case RealmUiAction.Mode change -> setMode(player, change.mode())
+                    ? 1 : uiReject(source, "mode_capacity");
+            case RealmUiAction.Type type -> applyUiType(player, source, type);
+            case RealmUiAction.Layer layer -> {
+                if (!layerCatalog().contains(layer.id())) {
+                    yield uiReject(source, "invalid_layer");
+                }
+                yield setLayerVisible(player, layer.id(), layer.visible())
+                        ? 1 : uiReject(source, "layer_capacity");
+            }
+            case RealmUiAction.Target target -> applyUiTarget(player, source, target);
+        };
+    }
+
+    private int applyUiType(ServerPlayer player, CommandSourceStack source, RealmUiAction.Type type) {
+        if (!zoneTypes().contains(type.id())) {
+            return uiReject(source, "invalid_type");
+        }
+        if (!type.draft()) {
+            return setSelectedType(player, type.id()) ? 1 : uiReject(source, "type_capacity");
+        }
+        if (!hasEditDraft(player)) {
+            return uiReject(source, "edit_begin_required");
+        }
+        return targets.setDraftType(player.getUUID(), dimension(player.level()), type.id(), zoneTypes())
+                ? 1 : uiReject(source, "target_invalid");
+    }
+
+    private int applyUiTarget(ServerPlayer player, CommandSourceStack source, RealmUiAction.Target action)
+            throws CommandSyntaxException {
+        var world = dimension(player.level());
+        if (!targets.get(player.getUUID(), world).isSomeAnd(target -> RealmUiActionPolicy.matches(target, action))
+                || currentEditTarget(player).isNone()) {
+            return uiReject(source, "target_invalid");
+        }
+        return switch (action.operation()) {
+            case INSPECT -> describeTarget(source);
+            case BEGIN_EDIT -> beginEdit(source);
+            case CANCEL_EDIT -> cancelEdit(source);
+            case CONFIRM_EDIT -> confirmEdit(source);
+            case REFRESH -> targets.mutate(player.getUUID(), world, access(player),
+                    new RealmZoneTargets.Target(action.id(), world, action.expectedRevision()),
+                    zone -> isLayerVisible(player, zone), false).match(zone -> {
+                        editDraft.clear(player.getUUID());
+                        source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.content_refreshed",
+                                zone.revision().value()), false);
+                        return 1;
+                    }, error -> {
+                        source.sendFailure(Component.translatable("message.livingrealms.realm.mutation_rejected",
+                                error.name()));
+                        return 0;
+                    });
+            case REQUEST_DELETE, DELETE -> uiReject(source, "ui_action_unavailable");
+        };
+    }
+
+    private static int uiReject(CommandSourceStack source, String suffix) {
+        source.sendFailure(Component.translatable("message.livingrealms.realm." + suffix));
+        return 0;
     }
 
     private int beginEdit(CommandSourceStack source) throws CommandSyntaxException {
