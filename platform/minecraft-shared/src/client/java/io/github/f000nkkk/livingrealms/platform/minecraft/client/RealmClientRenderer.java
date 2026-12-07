@@ -1,8 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
-import java.util.ArrayList;
-import java.util.List;
-
+import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.gizmos.GizmoStyle;
@@ -14,12 +12,10 @@ final class RealmClientRenderer {
 
     private record NativeBox(AABB bounds, GizmoStyle style) {}
 
-    private ZoneRenderGeometry source;
-    private List<NativeBox> boxes = List.of();
+    private final RenderProjectionCache<NativeBox> cache = new RenderProjectionCache<>(RealmClientRenderer::project);
 
     void clear() {
-        source = null;
-        boxes = List.of();
+        cache.clear();
     }
 
     void submit(Minecraft client, ZoneRenderGeometry geometry) {
@@ -31,27 +27,19 @@ final class RealmClientRenderer {
         if (client.level == null || !client.level.tickRateManager().runsNormally()) {
             return;
         }
-        prepare(geometry);
+        var boxes = cache.prepare(geometry);
         try (var ignored = client.collectPerTickGizmos()) {
-            for (var box : boxes) {
+            for (int i = 0; i < boxes.size(); i++) {
+                var box = boxes.get(i);
                 Gizmos.cuboid(box.bounds(), box.style());
             }
         }
     }
 
-    private void prepare(ZoneRenderGeometry geometry) {
-        // ClientZoneOverlay preserves geometry identity for identical frames.
-        if (source == geometry) {
-            return;
-        }
-        var prepared = new ArrayList<NativeBox>(geometry.boxes().size());
-        for (var box : geometry.boxes()) {
-            var bounds = new AABB(box.minX(), box.minY(), box.minZ(),
-                    box.maxX(), box.maxY(), box.maxZ());
-            var style = GizmoStyle.strokeAndFill(box.strokeArgb(), box.strokeWidth(), box.fillArgb());
-            prepared.add(new NativeBox(bounds, style));
-        }
-        boxes = List.copyOf(prepared);
-        source = geometry;
+    private static NativeBox project(ZoneRenderGeometry.Box box) {
+        var bounds = new AABB(box.minX(), box.minY(), box.minZ(),
+                box.maxX(), box.maxY(), box.maxZ());
+        var style = GizmoStyle.strokeAndFill(box.strokeArgb(), box.strokeWidth(), box.fillArgb());
+        return new NativeBox(bounds, style);
     }
 }

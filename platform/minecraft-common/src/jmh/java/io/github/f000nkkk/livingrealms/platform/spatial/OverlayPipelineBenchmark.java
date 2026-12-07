@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -37,6 +38,11 @@ public class OverlayPipelineBenchmark {
     private ClientZoneOverlay partialCache;
     private boolean partialAlternate;
     private boolean alternate;
+    private record NativeFixture(ZoneRenderGeometry.Box box) {}
+    private RenderProjectionCache<NativeFixture> nativeCache;
+    private ZoneRenderGeometry nativeFirst;
+    private ZoneRenderGeometry nativePartial;
+    private boolean nativeAlternate;
 
     @Setup
     public void setup() {
@@ -77,6 +83,13 @@ public class OverlayPipelineBenchmark {
         }
         partialCache.accept(first);
         partialAlternate = true;
+        nativeFirst = partialCache.geometry();
+        partialCache.accept(partial);
+        nativePartial = partialCache.geometry();
+        nativeCache = new RenderProjectionCache<>(NativeFixture::new);
+        nativeCache.prepare(nativeFirst);
+        nativeAlternate = true;
+        partialCache.accept(first);
     }
 
     private ZoneOverlayFrame frame(int offset) {
@@ -122,6 +135,13 @@ public class OverlayPipelineBenchmark {
         partialCache.accept(partialAlternate ? partial : first);
         partialAlternate = !partialAlternate;
         return partialCache.geometry();
+    }
+
+    @Benchmark
+    public List<NativeFixture> nativeProjectionPartial() {
+        var result = nativeCache.prepare(nativeAlternate ? nativePartial : nativeFirst);
+        nativeAlternate = !nativeAlternate;
+        return result;
     }
 
     @Benchmark
