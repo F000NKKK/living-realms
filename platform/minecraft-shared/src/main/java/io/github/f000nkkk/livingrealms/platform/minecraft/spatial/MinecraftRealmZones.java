@@ -26,6 +26,8 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiAction;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequestGate;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiIngress;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmUiRequest;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
@@ -80,6 +82,7 @@ public final class MinecraftRealmZones {
     private RealmZoneTypes selectedTypes;
     private RealmZoneTargets targets;
     private RealmUiRequestGate<UiContext> uiRequests;
+    private RealmUiIngress uiIngress;
     private long uiTick;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -120,6 +123,7 @@ public final class MinecraftRealmZones {
             modes = new RealmWandModes(MAX_SELECTIONS);
             targets = new RealmZoneTargets(MAX_SELECTIONS);
             uiRequests = new RealmUiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
+            uiIngress = new RealmUiIngress(MAX_SELECTIONS);
             uiTick = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -134,6 +138,7 @@ public final class MinecraftRealmZones {
     public void tick(MinecraftServer server) {
         if (selection != null) {
             uiTick++;
+            uiIngress.nextTick();
             uiRequests.retain(id -> {
                 var player = server.getPlayerList().getPlayer(id);
                 return player != null && RealmWandMenu.holdingWand(player);
@@ -168,6 +173,7 @@ public final class MinecraftRealmZones {
         modes = null;
         targets = null;
         uiRequests = null;
+        uiIngress = null;
         selectedTypes = null;
         overlay = null;
         autosave = null;
@@ -313,16 +319,19 @@ public final class MinecraftRealmZones {
     }
 
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
-    public int handleUiRequest(ServerPlayer player, UUID token, RealmUiAction action)
+    public int handleUiRequest(ServerPlayer player, RealmUiRequest request)
             throws CommandSyntaxException {
+        if (!isAvailable() || !uiIngress.admit(player.getUUID())) {
+            return 0;
+        }
         var source = player.createCommandSourceStack();
         if (!isAvailable() || !RealmWandMenu.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
-        if (!uiRequests.consume(player.getUUID(), dimension(player.level()), token, uiContext(player), uiTick)) {
+        if (!uiRequests.consume(player.getUUID(), dimension(player.level()), request.ticket(), uiContext(player), uiTick)) {
             return uiReject(source, "ui_stale");
         }
-        return handleUiAction(player, action);
+        return handleUiAction(player, request.action());
     }
 
     private UiContext uiContext(ServerPlayer player) {
