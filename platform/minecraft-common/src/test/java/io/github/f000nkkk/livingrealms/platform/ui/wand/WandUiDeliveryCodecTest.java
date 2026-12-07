@@ -8,6 +8,7 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -79,6 +80,29 @@ final class WandUiDeliveryCodecTest {
             assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(true, SESSION, STATE, result));
             bytes[0] = 1;
             assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(bytes));
+        }
+    }
+
+    @Test
+    void typedEnvelopeAndNestedErrorsKeepTheirMeaning() {
+        var delivery = new WandUiDelivery(false, SESSION, STATE,
+                some(new UiActionFeedback(SESSION, UiActionFeedback.Outcome.ACCEPTED)));
+        var bytes = WandUiDeliveryCodec.encode(delivery);
+        assertTrue(WandUiDeliveryCodec.decodeResult(bytes).isOkAnd(delivery::equals));
+        assertTrue(WandUiDeliveryCodec.decodeResult(null).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        var invalid = bytes.clone();
+        invalid[0] = 4;
+        assertTrue(WandUiDeliveryCodec.decodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_TAG));
+        invalid[0] = 1;
+        assertTrue(WandUiDeliveryCodec.decodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_FLAGS));
+        invalid[0] = 0;
+        invalid[17] = 99;
+        assertTrue(WandUiDeliveryCodec.decodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_TAG));
+        invalid[17] = 1;
+        invalid[34] = 99;
+        assertTrue(WandUiDeliveryCodec.decodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_VERSION));
+        for (int length = 0; length < bytes.length; length++) {
+            assertTrue(WandUiDeliveryCodec.decodeResult(Arrays.copyOf(bytes, length)).isErr());
         }
     }
 

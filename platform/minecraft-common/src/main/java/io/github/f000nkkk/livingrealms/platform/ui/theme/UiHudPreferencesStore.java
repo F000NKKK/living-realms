@@ -43,7 +43,7 @@ public final class UiHudPreferencesStore {
         requireNonNull(path);
         return requireNonNull(budget).reserve(READ_CAPACITY).mapErr(error -> UiError.CONFIG_READ_BUSY)
                 .andThen(reservation -> {
-                    try (reservation; var input = Files.newInputStream(path)) {
+                    try (var input = Files.newInputStream(path)) {
                         byte[] bytes = new byte[READ_CAPACITY];
                         int length = input.readNBytes(bytes, 0, bytes.length);
                         if (length > MAX_CONFIG_BYTES) {
@@ -60,6 +60,8 @@ public final class UiHudPreferencesStore {
                         return err(UiError.CONFIG_INVALID);
                     } catch (IOException | SecurityException failure) {
                         return err(UiError.CONFIG_READ_FAILED);
+                    } finally {
+                        reservation.close();
                     }
                 });
     }

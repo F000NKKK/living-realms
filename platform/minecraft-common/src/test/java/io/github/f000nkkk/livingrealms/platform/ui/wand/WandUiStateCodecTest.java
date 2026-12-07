@@ -13,12 +13,14 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import org.junit.jupiter.api.Test;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class WandUiStateCodecTest {
 
@@ -52,6 +54,7 @@ final class WandUiStateCodecTest {
 
     private static void roundTrip(WandUiState state) {
         assertEquals(state, WandUiStateCodec.decode(WandUiStateCodec.encode(state)));
+        assertTrue(WandUiStateCodec.decodeResult(WandUiStateCodec.encode(state)).isOkAnd(state::equals));
     }
 
     private static byte[] change(byte[] input, int offset, int value) {
@@ -158,6 +161,38 @@ final class WandUiStateCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiStateCodec.decode(invalidRevision));
         assertThrows(NullPointerException.class, () -> WandUiStateCodec.encode(null));
         assertThrows(NullPointerException.class, () -> WandUiStateCodec.decode(null));
+    }
+
+    @Test
+    void structuredFailuresCoverEachBoundAxisAndRevision() {
+        var empty = WandUiStateCodec.encode(empty(RealmWandMode.CREATE));
+        assertTrue(WandUiStateCodec.decodeResult(null).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiStateCodec.decodeResult(change(empty, 0, 1)).isErrAnd(e -> e == UiError.PACKET_VERSION));
+        assertTrue(WandUiStateCodec.decodeResult(change(empty, 17, 3)).isErrAnd(e -> e == UiError.PACKET_TAG));
+        assertTrue(WandUiStateCodec.decodeResult(change(empty, 19, 255)).isErrAnd(e -> e == UiError.PACKET_ID));
+        assertTrue(WandUiStateCodec.decodeResult(change(empty, TYPE_COUNT_OFFSET, 33)).isErrAnd(e -> e == UiError.PACKET_CATALOG));
+        assertTrue(WandUiStateCodec.decodeResult(change(empty, EMPTY_FLAGS_OFFSET, 16)).isErrAnd(e -> e == UiError.PACKET_FLAGS));
+        assertTrue(WandUiStateCodec.decodeResult(change(change(empty, 17, 1), EMPTY_FLAGS_OFFSET, 16))
+                .isErrAnd(e -> e == UiError.PACKET_FLAGS));
+        var preview = new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD,
+                List.of(), List.of(), some(BOUNDS), false, none(), none());
+        for (int axis = 0; axis < 3; axis++) {
+            var bytes = WandUiStateCodec.encode(preview);
+            ByteBuffer.wrap(bytes).putInt(29 + axis * Integer.BYTES, Integer.MAX_VALUE)
+                    .putInt(41 + axis * Integer.BYTES, Integer.MIN_VALUE);
+            assertTrue(WandUiStateCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_BOUNDS));
+        }
+        var target = new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD,
+                List.of(), List.of(), none(), false, some(TARGET), none());
+        for (int index = 1; index <= 3; index++) {
+            var bytes = WandUiStateCodec.encode(target);
+            ByteBuffer.wrap(bytes).putLong(bytes.length - index * Long.BYTES, -1);
+            assertTrue(WandUiStateCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_REVISION));
+        }
+        var complete = WandUiStateCodec.encode(full());
+        for (int length = 0; length < complete.length; length++) {
+            assertTrue(WandUiStateCodec.decodeResult(Arrays.copyOf(complete, length)).isErr());
+        }
     }
 
     @Test

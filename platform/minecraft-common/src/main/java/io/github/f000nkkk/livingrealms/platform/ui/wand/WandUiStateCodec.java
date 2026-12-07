@@ -2,7 +2,6 @@ package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 
-import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -14,10 +13,16 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Ok;
+import io.github.f000nkkk.livingrealms.foundation.types.Err;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
 import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 
 /** Bounded, versioned S2C state projection; no Java object serialization. */
 public final class WandUiStateCodec {
@@ -36,6 +41,8 @@ public final class WandUiStateCodec {
     private static final int ID_BYTES = 1 + MAX_ID_BYTES;
     private static final int UUID_BYTES = 2 * Long.BYTES;
     private static final int BOUNDS_BYTES = 6 * Integer.BYTES;
+    private static final int HEADER_BYTES = 1 + UUID_BYTES + 1;
+    private static final int REVISION_BYTES = 3 * Long.BYTES;
     public static final int MAX_CATALOG_ENTRIES = 32;
     public static final int MAX_BYTES = 1 + UUID_BYTES + 1 + 2 * ID_BYTES
             + 1 + MAX_CATALOG_ENTRIES * ID_BYTES + 1 + MAX_CATALOG_ENTRIES * (ID_BYTES + 1)
@@ -86,74 +93,175 @@ public final class WandUiStateCodec {
         return Arrays.copyOf(buffer.array(), buffer.position());
     }
 
+    /** Compatibility bridge for Minecraft's exception-based transport. */
     public static WandUiState decode(byte[] bytes) {
         requireNonNull(bytes);
-        if (bytes.length > MAX_BYTES) {
-            throw new IllegalArgumentException("UI state too large");
-        }
-        try {
-            return read(ByteBuffer.wrap(bytes));
-        } catch (BufferUnderflowException truncated) {
-            throw new IllegalArgumentException("Truncated UI state", truncated);
-        }
+        return decodeResult(bytes).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
     }
 
-    private static WandUiState read(ByteBuffer buffer) {
+    /** Reject malformed server state with Foundation error data, not a Throwable. */
+    public static Result<WandUiState, UiError> decodeResult(byte[] bytes) {
+        if (bytes == null) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        return decodeResult(bytes, 0);
+    }
+
+    /** The envelope passes its validated offset; no nested byte-array copy. */
+    static Result<WandUiState, UiError> decodeResult(byte[] bytes, int offset) {
+        int length = bytes.length - offset;
+        if (length < HEADER_BYTES || length > MAX_BYTES) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        var buffer = ByteBuffer.wrap(bytes, offset, length);
         if (Byte.toUnsignedInt(buffer.get()) != VERSION) {
-            throw new IllegalArgumentException("Unsupported UI state version");
+            return err(UiError.PACKET_VERSION);
         }
         var ticket = readUuid(buffer);
-        var mode = switch (Byte.toUnsignedInt(buffer.get())) {
-            case CREATE -> RealmWandMode.CREATE;
-            case VIEW -> RealmWandMode.VIEW;
-            case EDIT -> RealmWandMode.EDIT;
-            default -> throw new IllegalArgumentException("Invalid UI mode");
+        Option<RealmWandMode> mode = switch (Byte.toUnsignedInt(buffer.get())) {
+            case CREATE -> some(RealmWandMode.CREATE);
+            case VIEW -> some(RealmWandMode.VIEW);
+            case EDIT -> some(RealmWandMode.EDIT);
+            default -> none();
         };
+        if (mode.isNone()) {
+            return err(UiError.PACKET_TAG);
+        }
+        var selectedMode = mode.unwrapOr(RealmWandMode.CREATE);
         var dimension = readId(buffer);
+        if (dimension instanceof Err<NamespacedId, UiError> failure) {
+            return err(failure.error());
+        }
         var selectedType = readId(buffer);
-        int typeCount = readCount(buffer);
+        if (selectedType instanceof Err<NamespacedId, UiError> failure) {
+            return err(failure.error());
+        }
+        if (!buffer.hasRemaining()) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        int typeCount = Byte.toUnsignedInt(buffer.get());
+        if (typeCount > MAX_CATALOG_ENTRIES) {
+            return err(UiError.PACKET_CATALOG);
+        }
         var types = new ArrayList<NamespacedId>(typeCount);
         for (int i = 0; i < typeCount; i++) {
-            types.add(readId(buffer));
+            var id = readId(buffer);
+            if (id instanceof Err<NamespacedId, UiError> failure) {
+                return err(failure.error());
+            }
+            types.add(((Ok<NamespacedId, UiError>) id).value());
         }
-        int layerCount = readCount(buffer);
+        if (!buffer.hasRemaining()) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        int layerCount = Byte.toUnsignedInt(buffer.get());
+        if (layerCount > MAX_CATALOG_ENTRIES) {
+            return err(UiError.PACKET_CATALOG);
+        }
         var layers = new ArrayList<WandUiState.Layer>(layerCount);
         for (int i = 0; i < layerCount; i++) {
             var id = readId(buffer);
-            boolean visible = switch (Byte.toUnsignedInt(buffer.get())) {
-                case 0 -> false;
-                case 1 -> true;
-                default -> throw new IllegalArgumentException("Invalid layer visibility");
-            };
-            layers.add(new WandUiState.Layer(id, visible));
+            if (id instanceof Err<NamespacedId, UiError> failure) {
+                return err(failure.error());
+            }
+            if (!buffer.hasRemaining()) {
+                return err(UiError.PACKET_LENGTH);
+            }
+            int visibility = Byte.toUnsignedInt(buffer.get());
+            if (visibility > 1) {
+                return err(UiError.PACKET_TAG);
+            }
+            layers.add(new WandUiState.Layer(((Ok<NamespacedId, UiError>) id).value(), visibility == 1));
+        }
+        if (!buffer.hasRemaining()) {
+            return err(UiError.PACKET_LENGTH);
         }
         int flags = Byte.toUnsignedInt(buffer.get());
-        checkFlags(flags);
-        Option<Cuboid> preview = has(flags, PREVIEW) ? some(readBounds(buffer))
-                : none();
-        Option<WandUiState.Target> target = has(flags, TARGET) ? some(readTarget(buffer))
-                : none();
-        Option<WandUiState.Draft> draft = has(flags, DRAFT) ? some(new WandUiState.Draft(readId(buffer), readBounds(buffer)))
-                : none();
-        if (buffer.hasRemaining()) {
-            throw new IllegalArgumentException("Trailing UI state bytes");
+        if (!validFlags(flags)) {
+            return err(UiError.PACKET_FLAGS);
         }
-        return new WandUiState(ticket, dimension, mode, selectedType, types, layers,
-                preview, has(flags, COMPLETE), target, draft, has(flags, DELETE_CONFIRMATION));
+        if (has(flags, DELETE_CONFIRMATION) && (selectedMode != RealmWandMode.VIEW
+                || !has(flags, TARGET) || has(flags, DRAFT))) {
+            return err(UiError.PACKET_FLAGS);
+        }
+        Option<Cuboid> preview = none();
+        if (has(flags, PREVIEW)) {
+            var bounds = readBounds(buffer);
+            if (bounds instanceof Err<Cuboid, UiError> failure) {
+                return err(failure.error());
+            }
+            preview = some(((Ok<Cuboid, UiError>) bounds).value());
+        }
+        Option<WandUiState.Target> target = none();
+        if (has(flags, TARGET)) {
+            var value = readTarget(buffer);
+            if (value instanceof Err<WandUiState.Target, UiError> failure) {
+                return err(failure.error());
+            }
+            target = some(((Ok<WandUiState.Target, UiError>) value).value());
+        }
+        Option<WandUiState.Draft> draft = none();
+        if (has(flags, DRAFT)) {
+            var id = readId(buffer);
+            if (id instanceof Err<NamespacedId, UiError> failure) {
+                return err(failure.error());
+            }
+            var bounds = readBounds(buffer);
+            if (bounds instanceof Err<Cuboid, UiError> failure) {
+                return err(failure.error());
+            }
+            draft = some(new WandUiState.Draft(((Ok<NamespacedId, UiError>) id).value(),
+                    ((Ok<Cuboid, UiError>) bounds).value()));
+        }
+        if (buffer.hasRemaining()) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        return ok(new WandUiState(ticket, ((Ok<NamespacedId, UiError>) dimension).value(), selectedMode,
+                ((Ok<NamespacedId, UiError>) selectedType).value(), types, layers,
+                preview, has(flags, COMPLETE), target, draft, has(flags, DELETE_CONFIRMATION)));
     }
 
-    private static WandUiState.Target readTarget(ByteBuffer buffer) {
-        return new WandUiState.Target(readUuid(buffer), readId(buffer), readBounds(buffer),
-                new Revision(buffer.getLong()), new Revision(buffer.getLong()), new Revision(buffer.getLong()));
+    private static Result<WandUiState.Target, UiError> readTarget(ByteBuffer buffer) {
+        if (buffer.remaining() < UUID_BYTES) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        var id = readUuid(buffer);
+        var type = readId(buffer);
+        if (type instanceof Err<NamespacedId, UiError> failure) {
+            return err(failure.error());
+        }
+        var bounds = readBounds(buffer);
+        if (bounds instanceof Err<Cuboid, UiError> failure) {
+            return err(failure.error());
+        }
+        if (buffer.remaining() < REVISION_BYTES) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        long revision = buffer.getLong();
+        long geometry = buffer.getLong();
+        long content = buffer.getLong();
+        // One sign test validates all three before constructing trusted revision values.
+        if ((revision | geometry | content) < 0) {
+            return err(UiError.PACKET_REVISION);
+        }
+        return ok(new WandUiState.Target(id, ((Ok<NamespacedId, UiError>) type).value(),
+                ((Ok<Cuboid, UiError>) bounds).value(), new Revision(revision),
+                new Revision(geometry), new Revision(content)));
     }
 
     private static boolean has(int flags, int bit) {
         return (flags & bit) != 0;
     }
 
+    private static boolean validFlags(int flags) {
+        return (flags & ~FLAGS) == 0 && (!has(flags, COMPLETE) || has(flags, PREVIEW))
+                && (!has(flags, DRAFT) || has(flags, TARGET));
+    }
+
     private static void checkFlags(int flags) {
-        if ((flags & ~FLAGS) != 0 || (has(flags, COMPLETE) && !has(flags, PREVIEW))
-                || (has(flags, DRAFT) && !has(flags, TARGET))) {
+        if (!validFlags(flags)) {
             throw new IllegalArgumentException("Invalid UI state flags");
         }
     }
@@ -164,12 +272,6 @@ public final class WandUiStateCodec {
         }
     }
 
-    private static int readCount(ByteBuffer buffer) {
-        int count = Byte.toUnsignedInt(buffer.get());
-        checkCount(count);
-        return count;
-    }
-
     private static void writeId(ByteBuffer buffer, NamespacedId id) {
         byte[] bytes = id.toString().getBytes(StandardCharsets.US_ASCII);
         if (bytes.length > MAX_ID_BYTES) {
@@ -178,11 +280,18 @@ public final class WandUiStateCodec {
         buffer.put((byte) bytes.length).put(bytes);
     }
 
-    private static NamespacedId readId(ByteBuffer buffer) {
-        byte[] bytes = new byte[Byte.toUnsignedInt(buffer.get())];
-        buffer.get(bytes);
-        return NamespacedId.parse(new String(bytes, StandardCharsets.US_ASCII))
-                .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid UI identifier"); });
+    private static Result<NamespacedId, UiError> readId(ByteBuffer buffer) {
+        if (!buffer.hasRemaining()) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        int count = Byte.toUnsignedInt(buffer.get());
+        if (buffer.remaining() < count) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        int offset = buffer.position();
+        var value = new String(buffer.array(), offset, count, StandardCharsets.US_ASCII);
+        buffer.position(offset + count);
+        return NamespacedId.parse(value).mapErr(error -> UiError.PACKET_ID);
     }
 
     private static void writeUuid(ByteBuffer buffer, UUID id) {
@@ -198,8 +307,16 @@ public final class WandUiStateCodec {
         writePoint(buffer, bounds.max());
     }
 
-    private static Cuboid readBounds(ByteBuffer buffer) {
-        return new Cuboid(readPoint(buffer), readPoint(buffer));
+    private static Result<Cuboid, UiError> readBounds(ByteBuffer buffer) {
+        if (buffer.remaining() < BOUNDS_BYTES) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        var min = readPoint(buffer);
+        var max = readPoint(buffer);
+        if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z()) {
+            return err(UiError.PACKET_BOUNDS);
+        }
+        return ok(new Cuboid(min, max));
     }
 
     private static void writePoint(ByteBuffer buffer, BlockPoint point) {

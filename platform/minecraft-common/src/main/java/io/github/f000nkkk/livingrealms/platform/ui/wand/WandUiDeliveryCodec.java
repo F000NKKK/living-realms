@@ -1,14 +1,16 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 
 import static java.util.Objects.requireNonNull;
 
@@ -60,37 +62,56 @@ public final class WandUiDeliveryCodec {
         return bytes;
     }
 
+    /** Compatibility bridge for Minecraft's exception-based transport. */
     public static WandUiDelivery decode(byte[] bytes) {
         requireNonNull(bytes);
-        if (bytes.length <= PREFIX_BYTES || bytes.length > MAX_BYTES) {
-            throw new IllegalArgumentException("Invalid wand delivery length");
+        return decodeResult(bytes).unwrapOrElse(error -> {
+            throw new IllegalArgumentException(error.descriptor().code().value());
+        });
+    }
+
+    public static Result<WandUiDelivery, UiError> decodeResult(byte[] bytes) {
+        if (bytes == null || bytes.length <= PREFIX_BYTES || bytes.length > MAX_BYTES) {
+            return err(UiError.PACKET_LENGTH);
         }
-        var kind = switch (Byte.toUnsignedInt(bytes[0])) {
-            case OPEN -> WandUiDelivery.Kind.OPEN;
-            case REFRESH -> WandUiDelivery.Kind.REFRESH;
-            case HUD_OPEN -> WandUiDelivery.Kind.HUD_OPEN;
-            case ADVANCED_OPEN -> WandUiDelivery.Kind.ADVANCED_OPEN;
-            default -> throw new IllegalArgumentException("Invalid wand delivery kind");
+        Option<WandUiDelivery.Kind> kind = switch (Byte.toUnsignedInt(bytes[0])) {
+            case OPEN -> some(WandUiDelivery.Kind.OPEN);
+            case REFRESH -> some(WandUiDelivery.Kind.REFRESH);
+            case HUD_OPEN -> some(WandUiDelivery.Kind.HUD_OPEN);
+            case ADVANCED_OPEN -> some(WandUiDelivery.Kind.ADVANCED_OPEN);
+            default -> none();
         };
+        if (kind.isNone()) {
+            return err(UiError.PACKET_TAG);
+        }
+        var deliveryKind = kind.unwrapOr(WandUiDelivery.Kind.REFRESH);
         var buffer = ByteBuffer.wrap(bytes);
-        buffer.get(); // Opening/refresh tag was validated above.
+        buffer.get();
         var session = new UUID(buffer.getLong(), buffer.getLong());
         int tag = Byte.toUnsignedInt(buffer.get());
         Option<UiActionFeedback> feedback = none();
         if (tag != NO_FEEDBACK) {
-            var outcome = switch (tag) {
-                case ACCEPTED -> UiActionFeedback.Outcome.ACCEPTED;
-                case REJECTED -> UiActionFeedback.Outcome.REJECTED;
-                case STALE -> UiActionFeedback.Outcome.STALE;
-                case FAILED -> UiActionFeedback.Outcome.FAILED;
-                default -> throw new IllegalArgumentException("Invalid wand feedback tag");
+            Option<UiActionFeedback.Outcome> outcome = switch (tag) {
+                case ACCEPTED -> some(UiActionFeedback.Outcome.ACCEPTED);
+                case REJECTED -> some(UiActionFeedback.Outcome.REJECTED);
+                case STALE -> some(UiActionFeedback.Outcome.STALE);
+                case FAILED -> some(UiActionFeedback.Outcome.FAILED);
+                default -> none();
             };
-            if (buffer.remaining() <= TICKET_BYTES) {
-                throw new IllegalArgumentException("Missing wand feedback ticket or state");
+            if (outcome.isNone()) {
+                return err(UiError.PACKET_TAG);
             }
-            feedback = some(new UiActionFeedback(new UUID(buffer.getLong(), buffer.getLong()), outcome));
+            if (buffer.remaining() <= TICKET_BYTES) {
+                return err(UiError.PACKET_LENGTH);
+            }
+            if (deliveryKind != WandUiDelivery.Kind.REFRESH) {
+                return err(UiError.PACKET_FLAGS);
+            }
+            feedback = some(new UiActionFeedback(new UUID(buffer.getLong(), buffer.getLong()),
+                    outcome.unwrapOr(UiActionFeedback.Outcome.REJECTED)));
         }
-        return new WandUiDelivery(kind, session,
-                WandUiStateCodec.decode(Arrays.copyOfRange(bytes, buffer.position(), bytes.length)), feedback);
+        var resultFeedback = feedback;
+        return WandUiStateCodec.decodeResult(bytes, buffer.position()).map(state ->
+                new WandUiDelivery(deliveryKind, session, state, resultFeedback));
     }
 }

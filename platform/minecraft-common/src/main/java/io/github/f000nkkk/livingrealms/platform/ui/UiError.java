@@ -21,7 +21,10 @@ public enum UiError implements StructuredError {
     PACKET_VERSION("packet_version", ErrorCategory.UNSUPPORTED),
     PACKET_TAG("packet_tag", ErrorCategory.VALIDATION),
     PACKET_ID("packet_id", ErrorCategory.VALIDATION),
-    PACKET_REVISION("packet_revision", ErrorCategory.VALIDATION);
+    PACKET_REVISION("packet_revision", ErrorCategory.VALIDATION),
+    PACKET_BOUNDS("packet_bounds", ErrorCategory.VALIDATION),
+    PACKET_FLAGS("packet_flags", ErrorCategory.VALIDATION),
+    PACKET_CATALOG("packet_catalog", ErrorCategory.CAPACITY);
 
     private final ErrorDescriptor descriptor;
 
