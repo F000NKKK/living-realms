@@ -68,6 +68,47 @@ final class UiRequestGateTest {
     }
 
     @Test
+    void rejectsUnmatchedTicketsBeforeEvaluatingWorldContext() {
+        var gate = gate();
+        java.util.function.Supplier<String> mustNotCapture = () -> { throw new AssertionError("world context captured"); };
+        assertTrue(gate.consumeResult(PLAYER, WORLD, TOKEN, mustNotCapture, 0)
+                .isErrAnd(e -> e == UiError.REQUEST_TICKET));
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 5));
+        assertTrue(gate.consumeResult(PLAYER, WORLD, NEXT, mustNotCapture, 5)
+                .isErrAnd(e -> e == UiError.REQUEST_TICKET));
+        assertTrue(gate.consumeResult(PLAYER, WORLD, TOKEN, () -> "draft", 5).isOk());
+        assertTrue(gate.consumeResult(PLAYER, WORLD, TOKEN, mustNotCapture, 6)
+                .isErrAnd(e -> e == UiError.REQUEST_TICKET));
+        assertTrue(gate.issue(PLAYER, WORLD, NEXT, "draft", 7));
+        assertTrue(gate.consumeResult(PLAYER, WORLD, NEXT, mustNotCapture, 17)
+                .isErrAnd(e -> e == UiError.REQUEST_STALE_CONTEXT));
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 18));
+        assertTrue(gate.consumeResult(PLAYER, ELSEWHERE, TOKEN, mustNotCapture, 18)
+                .isErrAnd(e -> e == UiError.REQUEST_STALE_CONTEXT));
+        assertTrue(gate.issue(PLAYER, WORLD, NEXT, "draft", 20));
+        assertTrue(gate.consumeResult(PLAYER, WORLD, NEXT, mustNotCapture, 19)
+                .isErrAnd(e -> e == UiError.REQUEST_STALE_CONTEXT));
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 22));
+        assertTrue(gate.consumeResult(PLAYER, WORLD, TOKEN, () -> "changed", 22)
+                .isErrAnd(e -> e == UiError.REQUEST_STALE_CONTEXT));
+        assertTrue(gate.consumeResult(PLAYER, WORLD, TOKEN, mustNotCapture, 22)
+                .isErrAnd(e -> e == UiError.REQUEST_TICKET));
+    }
+
+    @Test
+    void scopeComparisonDoesNotDependOnSpentState() {
+        var gate = gate();
+        assertFalse(gate.hasScope(PLAYER, WORLD));
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 0));
+        assertTrue(gate.hasScope(PLAYER, WORLD));
+        assertFalse(gate.hasScope(PLAYER, ELSEWHERE));
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "draft", 0));
+        assertTrue(gate.hasScope(PLAYER, WORLD));
+        assertTrue(gate.close(PLAYER, WORLD));
+        assertFalse(gate.hasScope(PLAYER, WORLD));
+    }
+
+    @Test
     void supportsNonSpatialScope() {
         var gate = new UiRequestGate<Integer, String>(1, 10, 2);
         assertTrue(gate.issue(PLAYER, 42, TOKEN, "offer", 0));
@@ -179,6 +220,10 @@ final class UiRequestGateTest {
         assertThrows(NullPointerException.class, () -> gate.scope(null));
         assertThrows(NullPointerException.class, () -> gate.close(null, WORLD));
         assertThrows(NullPointerException.class, () -> gate.close(PLAYER, null));
+        assertThrows(NullPointerException.class, () -> gate.hasScope(null, WORLD));
+        assertThrows(NullPointerException.class, () -> gate.hasScope(PLAYER, null));
+        assertThrows(NullPointerException.class, () -> gate.consumeResult(PLAYER, WORLD, TOKEN, null, 0));
+        assertWrongThread(() -> gate.hasScope(PLAYER, WORLD));
         assertWrongThread(() -> gate.scope(PLAYER));
         assertWrongThread(() -> gate.close(PLAYER, WORLD));
         assertThrows(NullPointerException.class, () -> gate.invalidate(null));

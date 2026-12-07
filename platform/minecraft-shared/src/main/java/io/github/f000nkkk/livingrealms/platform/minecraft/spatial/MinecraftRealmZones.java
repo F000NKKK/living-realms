@@ -28,6 +28,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandDeleteConfirmation;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
 import io.github.f000nkkk.livingrealms.platform.ui.UiPeerReadiness;
@@ -173,9 +174,8 @@ public final class MinecraftRealmZones {
                 return player != null && player.connection == connection;
             });
             uiRequests.retain((id, scope) -> liveUiScope(server, id, scope));
-            deleteConfirmations.retain((id, scope) -> uiRequests.scope(id).isSomeAnd(scope::equals));
-            uiFeedback.entrySet().removeIf(entry -> !uiRequests.scope(entry.getKey())
-                    .isSomeAnd(entry.getValue().scope()::equals));
+            deleteConfirmations.retain(uiRequests::hasScope);
+            uiFeedback.entrySet().removeIf(entry -> !uiRequests.hasScope(entry.getKey(), entry.getValue().scope()));
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             editDraft.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -497,9 +497,15 @@ public final class MinecraftRealmZones {
             }
             return 0;
         }
+        var admission = uiRequests.consumeResult(id, scope, request.ticket(), () -> uiContext(scope), uiTick);
+        if (admission.isErrAnd(error -> error == UiError.REQUEST_TICKET)) {
+            // Unknown and replayed tickets cannot occupy the authoritative feedback slot.
+            uiRefresh.schedule(id, scope, uiTick);
+            return uiReject(source, "ui_stale");
+        }
         var outcome = UiActionFeedback.Outcome.FAILED;
         try {
-            if (!uiRequests.consume(id, scope, request.ticket(), uiContext(scope), uiTick)) {
+            if (admission.isErr()) {
                 outcome = UiActionFeedback.Outcome.STALE;
                 return uiReject(source, "ui_stale");
             }

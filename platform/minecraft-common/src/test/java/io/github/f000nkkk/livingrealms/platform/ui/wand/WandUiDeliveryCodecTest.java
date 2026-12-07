@@ -113,8 +113,10 @@ final class WandUiDeliveryCodecTest {
                 Arrays.equals(bytes, WandUiDeliveryCodec.encode(delivery))));
         var invalid = new WandUiState(STATE.ticket(), WORLD, RealmWandMode.CREATE,
                 new NamespacedId("x", "a".repeat(254)), List.of(), List.of(), none(), false, none(), none());
-        assertTrue(WandUiDeliveryCodec.encodeResult(new WandUiDelivery(true, SESSION, invalid))
-                .isErrAnd(e -> e == UiError.PACKET_ID));
+        var invalidDelivery = new WandUiDelivery(true, SESSION, invalid);
+        assertTrue(WandUiDeliveryCodec.encodeResult(invalidDelivery).isErrAnd(e -> e == UiError.PACKET_ID));
+        var exception = assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.encode(invalidDelivery));
+        assertEquals(UiError.PACKET_ID.descriptor().code().value(), exception.getMessage());
     }
 
     @Test

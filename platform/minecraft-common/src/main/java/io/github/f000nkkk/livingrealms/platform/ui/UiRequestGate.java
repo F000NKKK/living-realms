@@ -5,6 +5,12 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
+import java.util.function.Supplier;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
@@ -78,6 +84,16 @@ public final class UiRequestGate<S, C> {
 
     /** A matching ticket is spent even if its context or lifetime is no longer valid. */
     public boolean consume(UUID player, S scope, UUID token, C context, long tick) {
+        requireNonNull(context);
+        return consumeResult(player, scope, token, () -> context, tick).isOk();
+    }
+
+    /**
+     * Reject unknown and spent tokens before capturing potentially expensive world context.
+     * A matching token is spent even if its scope, age or current context is invalid.
+     */
+    public Result<Unit, UiError> consumeResult(UUID player, S scope, UUID token,
+            Supplier<C> context, long tick) {
         checkOwner();
         requireNonNull(player);
         requireNonNull(scope);
@@ -86,11 +102,14 @@ public final class UiRequestGate<S, C> {
         checkTick(tick);
         var entry = entries.get(player);
         if (entry == null || entry.used() || !entry.token().equals(token)) {
-            return false;
+            return err(UiError.REQUEST_TICKET);
         }
         entry.used = true;
-        return tick >= entry.tick() && tick - entry.tick() < lifetimeTicks
-                && entry.scope().equals(scope) && entry.context().equals(context);
+        if (tick < entry.tick() || tick - entry.tick() >= lifetimeTicks || !entry.scope().equals(scope)) {
+            return err(UiError.REQUEST_STALE_CONTEXT);
+        }
+        return entry.context().equals(requireNonNull(context.get()))
+                ? ok() : err(UiError.REQUEST_STALE_CONTEXT);
     }
 
     /** Current subscription scope remains available even after its action ticket was spent. */
@@ -98,6 +117,14 @@ public final class UiRequestGate<S, C> {
         checkOwner();
         var entry = entries.get(requireNonNull(player));
         return entry == null ? none() : some(entry.scope());
+    }
+
+    /** Allocation-free comparison for owner-thread retention passes. */
+    public boolean hasScope(UUID player, S scope) {
+        checkOwner();
+        requireNonNull(scope);
+        var entry = entries.get(requireNonNull(player));
+        return entry != null && entry.scope().equals(scope);
     }
 
     /** Revoke only the matching subscription, not a newer screen belonging to the same player. */

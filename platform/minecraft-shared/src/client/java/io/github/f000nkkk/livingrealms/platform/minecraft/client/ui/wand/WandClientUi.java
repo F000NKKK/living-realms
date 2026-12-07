@@ -1,6 +1,13 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
 import java.util.UUID;
+import java.util.Map;
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.foundation.logging.LogEvent;
+import io.github.f000nkkk.livingrealms.foundation.logging.LogLevel;
+import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
+import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
+import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import static java.util.Objects.requireNonNull;
@@ -32,6 +39,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Physical-client wand state adapter; no game classes enter the common UI contracts. */
 public final class WandClientUi {
 
+    private static final NamespacedId LOG_CATEGORY = new NamespacedId(LivingRealmsCore.MOD_ID, "ui/wand_client");
+    private static final Logger LOGGER = new Slf4jLoggerFactory().get(LOG_CATEGORY);
     private static final int RESPONSE_TIMEOUT_TICKS = 100;
     private static final int READINESS_INTERVAL_TICKS = 100;
     private static final int SNAPSHOT_RENEWAL_TICKS = 1000;
@@ -70,6 +79,11 @@ public final class WandClientUi {
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender, UiTheme theme) {
         this.sender = requireNonNull(sender);
         this.theme = requireNonNull(theme);
+    }
+
+    private static void reportTransportFailure(String message, RuntimeException failure) {
+        LOGGER.log(LogLevel.DEBUG, () -> new LogEvent(LOG_CATEGORY, message,
+                Map.of("error", UiError.REQUEST_TRANSPORT.descriptor().code().value()), none(), some(failure)));
     }
 
     public UiTheme theme() {
@@ -124,7 +138,7 @@ public final class WandClientUi {
             }
         } catch (RuntimeException failure) {
             pendingAdvanced = none();
-            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot open advanced wand screen", failure);
+            reportTransportFailure("Cannot open advanced wand screen", failure);
         }
     }
 
@@ -156,7 +170,7 @@ public final class WandClientUi {
             sender.test(new UiRequest<>(id, WandUiAction.Simple.CLOSE));
         } catch (RuntimeException failure) {
             // Local removal must succeed even if the connection vanished.
-            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot notify wand UI close", failure);
+            reportTransportFailure("Cannot notify wand UI close", failure);
         }
     }
 
@@ -202,7 +216,7 @@ public final class WandClientUi {
                                     io.github.f000nkkk.livingrealms.platform.ui.UiError.REQUEST_TRANSPORT);
                 } catch (RuntimeException failure) {
                     // External transport is the exception boundary; never replay the spent ticket.
-                    org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot submit wand UI action", failure);
+                    reportTransportFailure("Cannot submit wand UI action", failure);
                     return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
                             io.github.f000nkkk.livingrealms.platform.ui.UiError.REQUEST_TRANSPORT);
                 } finally {
@@ -326,7 +340,7 @@ public final class WandClientUi {
             }
         } catch (RuntimeException failure) {
             pendingHud = none();
-            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot open wand HUD subscription", failure);
+            reportTransportFailure("Cannot open wand HUD subscription", failure);
         }
     }
 
@@ -336,7 +350,7 @@ public final class WandClientUi {
         try {
             sender.test(new UiRequest<>(id, WandUiAction.Simple.RECOVER));
         } catch (RuntimeException failure) {
-            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot recover wand UI state", failure);
+            reportTransportFailure("Cannot recover wand UI state", failure);
         }
     }
 
@@ -355,7 +369,7 @@ public final class WandClientUi {
             readiness.tick(() -> sender.test(new UiRequest<>(
                     WandUiAction.HELLO_TICKET, WandUiAction.Simple.HELLO)));
         } catch (RuntimeException failure) {
-            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot announce wand UI readiness", failure);
+            reportTransportFailure("Cannot announce wand UI readiness", failure);
         }
     }
 
