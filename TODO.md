@@ -12,14 +12,16 @@ For each development increment, update this file in the same commit, split the a
 - [x] S4.7.6.12.2 Theme and metrics.
 - [x] S4.7.6.12.3 Pure action grid input (7c1bb09).
 - [x] S4.7.6.12.4 Pure screen projection lifecycle and wand client adapter (35542cc).
-- [ ] Verify CI #190–191 including mutation and benchmark gates; correct any failures without lowering thresholds.
+- [x] Latest preceding master 2f947fc: CI run 47786475256 completed successfully (core, Fabric, NeoForge, Forge).
+- [ ] Verify CI #190–191 individually if needed for historical evidence; correct current failures without lowering thresholds.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [ ] Verify renderer compilation on all loaders and exercise clipped text/buttons in a real screen; measure GUI scaling and add integration tests. Full-label tooltips and localization remain S4.7.6.13.3.
   - [x] S4.7.6.13.2.1 WandScreen rendering class, status and cached summary, typed action grid, English/Russian initial labels; init/render/removed callbacks implemented, not yet opened by protocol.
   - [ ] S4.7.6.13.2.2 Verify screen compilation and runtime; refine compact layout (currently hides lower summary lines to reserve action space), add scroll indicator/summary access, propagate explicit server errors rather than chat alone. Wire input and resize below.
   - [ ] S4.7.6.13.3 Localize labels, tooltips and status (English/Russian); measure localized text, truncate safely, expose full labels, verify GUI scales and narrow windows.
-  - [ ] S4.7.6.13.4 Connect actual Minecraft screen events: initialization, resize, render, mouse move/press/release, scroll, Tab/Shift+Tab, Enter/Space without repeat, Esc, removal/replacement; preserve ticket binding and cancel capture when invalidated. Do not duplicate per loader.
+  - [x] S4.7.6.13.4.1 Shared WandScreen physical input adapter: pointer move/press/release/drag, scroll, Tab/Shift+Tab and confirmation/Space with held-key repeat suppression; use one panel geometry for painting and hit testing, submit displayed ticket.
+  - [ ] S4.7.6.13.4.2 Verify input adapter compilation and actual mouse/keyboard/resize/Esc/removal behavior on all loaders; test capture cancellation after state/viewport change, lost key release/window focus, double clicks, fractional scrolling and send failure; add integration tests. No per-loader UI duplication.
   - [ ] S4.7.6.13.5 Explicit open vs refresh protocol; open only for a player's wand interaction, not an unsolicited refresh; close/cancel server subscription, revoke ticket and pending publication, prevent stale reopening; test disconnect, respawn, dimension/item change, races, unsupported channels. Replace native menu only after custom screen works; keep compatible fallback until verified.
   - [ ] Resolve expired idle ticket recovery and stale/late response behavior; no retry of mutation. Ensure shared connection-level admission budget before adding multiple UI features.
   - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
