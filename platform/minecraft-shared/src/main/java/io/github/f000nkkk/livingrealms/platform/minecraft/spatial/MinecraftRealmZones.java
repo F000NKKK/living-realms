@@ -27,6 +27,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
 import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
+import io.github.f000nkkk.livingrealms.platform.ui.UiRefreshQueue;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
@@ -63,6 +64,8 @@ public final class MinecraftRealmZones {
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
 
+    private record WandRefreshContext(ServerPlayer player, NamespacedId dimension) {}
+
     private record UiContext(RealmWandMode mode, NamespacedId type, Option<Cuboid> selectionPreview,
             Option<Cuboid> selectionBounds, Option<SpatialZone> target, Option<Cuboid> draftBounds,
             Option<NamespacedId> draftType, Set<NamespacedId> visibleLayers) {}
@@ -86,6 +89,7 @@ public final class MinecraftRealmZones {
     private RealmZoneTargets targets;
     private UiRequestGate<NamespacedId, UiContext> uiRequests;
     private UiIngress uiIngress;
+    private UiRefreshQueue<WandRefreshContext> uiRefresh;
     private long uiTick;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -132,6 +136,7 @@ public final class MinecraftRealmZones {
             targets = new RealmZoneTargets(MAX_SELECTIONS);
             uiRequests = new UiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
             uiIngress = new UiIngress(MAX_SELECTIONS);
+            uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
             uiTick = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -157,6 +162,13 @@ public final class MinecraftRealmZones {
             targets.retain(player -> server.getPlayerList().getPlayer(player) != null);
             selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            uiRefresh.drain(uiTick, (id, context) -> {
+                var player = server.getPlayerList().getPlayer(id);
+                if (player == context.player() && RealmWandItem.holdingWand(player)
+                        && dimension(player.level()).equals(context.dimension())) {
+                    wandUiTransport.publish(player, () -> captureUiState(player));
+                }
+            });
             overlay.tick(server, this);
             try {
                 autosave.tick(session);
@@ -182,6 +194,7 @@ public final class MinecraftRealmZones {
         targets = null;
         uiRequests = null;
         uiIngress = null;
+        uiRefresh = null;
         selectedTypes = null;
         overlay = null;
         autosave = null;
@@ -317,7 +330,9 @@ public final class MinecraftRealmZones {
 
     /** Transitional native panel plus optional private snapshot; custom screen wiring follows. */
     void openWandMenu(ServerPlayer player) {
-        wandUiTransport.publish(player, () -> captureUiState(player));
+        if (wandUiTransport.publish(player, () -> captureUiState(player))) {
+            uiRefresh.cancel(player.getUUID());
+        }
         RealmWandMenu.open(player, this);
     }
 
@@ -353,10 +368,16 @@ public final class MinecraftRealmZones {
         if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
-        if (!uiRequests.consume(player.getUUID(), dimension(player.level()), request.ticket(), uiContext(player), uiTick)) {
-            return uiReject(source, "ui_stale");
+        var world = dimension(player.level());
+        try {
+            if (!uiRequests.consume(player.getUUID(), world, request.ticket(), uiContext(player), uiTick)) {
+                return uiReject(source, "ui_stale");
+            }
+            return handleUiAction(player, request.action());
+        } finally {
+            // Even a rejected action needs authoritative recovery, never a repeated mutation.
+            uiRefresh.schedule(player.getUUID(), new WandRefreshContext(player, world), uiTick);
         }
-        return handleUiAction(player, request.action());
     }
 
     private UiContext uiContext(ServerPlayer player) {
@@ -383,10 +404,7 @@ public final class MinecraftRealmZones {
         }
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
-                case OPEN -> {
-                    openWandMenu(player);
-                    yield 1;
-                }
+                case OPEN -> 1; // Refresh the existing typed session; never open a native dialog.
                 case CREATE -> createSelected(source);
                 case CLEAR_SELECTION -> clear(source);
                 case CLEAR_TARGET -> clearTarget(source);

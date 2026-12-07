@@ -7,6 +7,7 @@ Java package layout mirrors source directories. `platform.ui` contains loader-in
 - `UiAction` is an extensible marker; each feature may define its own closed action vocabulary.
 - `UiState<A, C>` exposes a ticket, feature-defined context and typed available actions.
 - `UiRequest<A>` and `ClientUiSession<A, C, S>` bind intent to the displayed snapshot and prevent repeated clicks before fresh state.
+- `UiRefreshQueue<C>` provides bounded coalescing of deferred state publication; the feature validates the connection/context before delivery.
 - `UiRequestGate<S, C>` and `UiIngress` are owner-thread server primitives. Each feature chooses its scope, context, lifetime, capacity and admission policy; shared per-connection budgeting across features requires a separate integration decision.
 - `WandUiState` uses a dimension context, and `WandUiAction` owns the spatial vocabulary. The wand request/state codecs preserve the existing bounded v1 bytes and payload identifiers.
 

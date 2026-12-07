@@ -1,0 +1,97 @@
+package io.github.f000nkkk.livingrealms.platform.ui;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class UiRefreshQueueTest {
+
+    private static final UUID FIRST = new UUID(0, 1);
+    private static final UUID SECOND = new UUID(0, 2);
+    private static final UUID THIRD = new UUID(0, 3);
+
+    @Test
+    void coalescesWithoutPostponingAndReleasesCapacityAtDueTick() {
+        var queue = new UiRefreshQueue<Integer>(2, 2);
+        var delivered = new ArrayList<Integer>();
+        assertTrue(queue.schedule(FIRST, 10, 4));
+        assertTrue(queue.schedule(FIRST, 10, 5));
+        assertTrue(queue.schedule(SECOND, 20, 5));
+        assertFalse(queue.schedule(THIRD, 30, 5));
+        queue.drain(5, (player, context) -> delivered.add(context));
+        assertEquals(List.of(), delivered);
+        queue.drain(6, (player, context) -> {
+            assertEquals(FIRST, player);
+            delivered.add(context);
+        });
+        assertEquals(List.of(10), delivered);
+        assertTrue(queue.schedule(THIRD, 30, 6));
+        queue.drain(7, (player, context) -> {
+            assertEquals(SECOND, player);
+            delivered.add(context);
+        });
+        queue.drain(8, (player, context) -> {
+            assertEquals(THIRD, player);
+            delivered.add(context);
+        });
+        queue.drain(9, (player, context) -> { throw new AssertionError(); });
+        assertEquals(List.of(10, 20, 30), delivered);
+    }
+
+    @Test
+    void replacesChangedContextAndCancelsObsoletePublication() {
+        var queue = new UiRefreshQueue<String>(1, 2);
+        var delivered = new ArrayList<String>();
+        assertTrue(queue.schedule(FIRST, "offer-a", 0));
+        assertTrue(queue.schedule(FIRST, "offer-b", 1));
+        queue.drain(2, (player, context) -> delivered.add(context));
+        assertEquals(List.of(), delivered);
+        queue.drain(3, (player, context) -> delivered.add(context));
+        assertEquals(List.of("offer-b"), delivered);
+        assertTrue(queue.schedule(FIRST, "offer-c", 4));
+        queue.cancel(SECOND);
+        queue.cancel(FIRST);
+        assertTrue(queue.schedule(SECOND, "offer-d", 5));
+        queue.drain(7, (player, context) -> delivered.add(context));
+        assertEquals(List.of("offer-b", "offer-d"), delivered);
+    }
+
+    @Test
+    void removesFailedPublicationAndRejectsInvalidContracts() throws InterruptedException {
+        assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(0, 2));
+        assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(1, 0));
+        var queue = new UiRefreshQueue<Integer>(1, 2);
+        assertThrows(NullPointerException.class, () -> queue.schedule(null, 1, 0));
+        assertThrows(NullPointerException.class, () -> queue.schedule(FIRST, null, 0));
+        assertThrows(IllegalArgumentException.class, () -> queue.schedule(FIRST, 1, -1));
+        assertThrows(ArithmeticException.class, () -> queue.schedule(FIRST, 1, Long.MAX_VALUE));
+        assertThrows(IllegalArgumentException.class, () -> queue.drain(-1, (p, c) -> {}));
+        assertThrows(NullPointerException.class, () -> queue.drain(0, null));
+        assertThrows(NullPointerException.class, () -> queue.cancel(null));
+        assertTrue(queue.schedule(FIRST, 1, 0));
+        assertThrows(IllegalStateException.class, () -> queue.drain(2, (p, c) -> {
+            throw new IllegalStateException();
+        }));
+        assertTrue(queue.schedule(SECOND, 2, 2));
+        assertWrongThread(() -> queue.schedule(FIRST, 1, 2));
+        assertWrongThread(() -> queue.drain(4, (p, c) -> {}));
+        assertWrongThread(() -> queue.cancel(SECOND));
+    }
+
+    private static void assertWrongThread(Runnable action) throws InterruptedException {
+        var task = new FutureTask<Void>(action, null);
+        Thread.ofVirtual().start(task).join();
+        var error = assertThrows(ExecutionException.class, task::get);
+        assertInstanceOf(IllegalStateException.class, error.getCause());
+    }
+}
