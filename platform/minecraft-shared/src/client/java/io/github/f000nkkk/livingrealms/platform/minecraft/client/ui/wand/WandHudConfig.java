@@ -5,7 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.Properties;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferencesStore;
 
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
 import org.slf4j.Logger;
@@ -23,16 +23,24 @@ final class WandHudConfig {
 
     static UiHudPreferences load(Path gameDirectory) {
         var path = gameDirectory.resolve(CONFIG_DIRECTORY).resolve(FILE_NAME);
-        var properties = new Properties();
-        try (var reader = Files.newBufferedReader(path)) {
-            properties.load(reader);
-            return UiHudPreferences.fromProperties(properties);
+        try {
+            return UiHudPreferencesStore.load(path);
         } catch (NoSuchFileException missing) {
             createDefaults(path);
         } catch (IOException | IllegalArgumentException failure) {
             LOGGER.warn("Cannot read Living Realms HUD configuration; using defaults", failure);
         }
         return UiHudPreferences.DEFAULT;
+    }
+
+    static boolean save(Path gameDirectory, UiHudPreferences preferences) {
+        try {
+            UiHudPreferencesStore.save(gameDirectory.resolve(CONFIG_DIRECTORY).resolve(FILE_NAME), preferences);
+            return true;
+        } catch (IOException failure) {
+            LOGGER.warn("Cannot save Living Realms HUD configuration", failure);
+            return false;
+        }
     }
 
     private static void createDefaults(Path path) {
