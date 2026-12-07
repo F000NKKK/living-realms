@@ -155,6 +155,7 @@ For each development increment, update this file in the same commit, split the a
   - [x] K1.2.2.2.2.1 World-owned SampleCaptureService composes admission and repository, publishes immutable provenance only, closes refused samples and drains storage on stop/start rollback. Shared parent LRMS budget and lifecycle regressions; CI pending.
   - [x] K1.2.2.2.2.2 Explicit CAPTURE_SAMPLE target intent (wire tag 24), advanced VIEW affordance, existing one-use UI ticket and exact target validation, typed localized feedback in en_us/ru_ru. Codec/policy/affordance tests; CI pending.
   - [x] K1.2.2.2.2.3.1 Synthetic knowledge capture JMH (24 cases), dedicated-host task, strict report and CI smoke integration with LRMS lifecycle checks; new CI pending.
+  - [x] K1.2.2.2.2.3.1a Repair CI #261 request-codec fixture for assigned capture tag 24; assert malformed capture length, unknown tag 25, nested capture round trip and invalid revision. CI confirmation pending.
   - [ ] K1.2.2.2.2.3.2 Review knowledge JMH results and runtime capture acceptance across loaders: actual loaded/unloaded chunks, token replay, refresh/recapture, owner isolation, shutdown budget and profiling.
   - [ ] K1.3 Bounded local sample repository, schema/versioned persistence, lifecycle and restore; style extraction and explicit correction.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.

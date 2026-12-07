@@ -69,6 +69,8 @@ final class WandUiRequestCodecTest {
         assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_VERSION));
         bytes[16] = 1;
         bytes[17] = 24;
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        bytes[17] = 25;
         assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_TAG));
         var target = new UiRequest<WandUiAction>(TICKET, new WandUiAction.Target(
                 WandUiAction.Operation.INSPECT, new UUID(7, 9), new Revision(42)));
@@ -76,6 +78,20 @@ final class WandUiRequestCodecTest {
         var type = new UiRequest<WandUiAction>(TICKET,
                 new WandUiAction.Type(new NamespacedId("test", "road"), true));
         assertTrue(WandUiRequestCodec.decodeResult(WandUiRequestCodec.encode(type)).isOkAnd(type::equals));
+    }
+
+    @Test
+    void captureIntentPreservesTicketAndRejectsTruncatedAndInvalidRevision() {
+        var request = new UiRequest<WandUiAction>(TICKET, new WandUiAction.Target(
+                WandUiAction.Operation.CAPTURE_SAMPLE, new UUID(7, 9), new Revision(42)));
+        byte[] bytes = WandUiRequestCodec.encode(request);
+        assertArrayEquals(ByteBuffer.allocate(42).putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE)
+                .put((byte) 1).put((byte) 24).putLong(7).putLong(9).putLong(42).array(), bytes);
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isOkAnd(request::equals));
+        assertTrue(WandUiRequestCodec.decodeResult(Arrays.copyOf(bytes, bytes.length - 1))
+                .isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        ByteBuffer.wrap(bytes).putLong(bytes.length - Long.BYTES, -1);
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_REVISION));
     }
 
     @Test
