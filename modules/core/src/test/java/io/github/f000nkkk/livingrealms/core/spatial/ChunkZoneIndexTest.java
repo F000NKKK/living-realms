@@ -112,6 +112,35 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
+    void fullMembershipArenaReusesRowsAcrossChunkAndLargeZoneTransitions() {
+        var bounds = box(0, 0, 0, ChunkZoneIndex.MAX_ZONE_CELLS * 16 - 1, 0, 0);
+        var moved = box(-1024, 0, 0, -1, 0, 0);
+        var wide = box(0, 0, 0, 2047, 0, 0);
+        try (var index = new ChunkZoneIndex(2)) {
+            var a = zone(FIRST, WORLD, bounds);
+            var b = zone(SECOND, WORLD, bounds);
+            index.add(a);
+            index.add(b);
+            assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, bounds));
+            for (int round = 0; round < 100; round++) {
+                var relocated = zone(FIRST, WORLD, moved);
+                index.update(a, relocated);
+                assertEquals(List.of(SECOND), candidates(index, WORLD, bounds));
+                assertEquals(List.of(FIRST), candidates(index, WORLD, moved));
+                var large = zone(FIRST, OTHER, wide);
+                index.update(relocated, large);
+                assertEquals(List.of(FIRST), candidates(index, OTHER, bounds));
+                index.update(large, a);
+                assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, bounds));
+            }
+            index.remove(a);
+            index.remove(b);
+            assertEquals(0, index.bucketCount());
+            assertEquals(0, index.largeDimensionCount());
+        }
+    }
+
+    @Test
     void slotReuseAtCapacityNeverSuppressesNewCandidates() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> new ChunkZoneIndex(SpatialQueryScratch.MAX_CAPACITY + 1));

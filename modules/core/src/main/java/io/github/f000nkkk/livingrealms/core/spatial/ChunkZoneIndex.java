@@ -2,10 +2,8 @@ package io.github.f000nkkk.livingrealms.core.spatial;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
@@ -69,9 +67,13 @@ final class ChunkZoneIndex implements AutoCloseable {
         public boolean equals(Object other) { return sameCell(other); }
     }
 
-    private final Map<StoredKey, Set<UUID>> buckets = new HashMap<>();
+    private final Map<StoredKey, Bucket> buckets = new HashMap<>();
     private final ProbeKey probe = new ProbeKey();
-    private final Map<NamespacedId, Set<UUID>> largeZones = new HashMap<>();
+    private final Map<NamespacedId, Bucket> largeZones = new HashMap<>();
+
+    private static final class Bucket {
+        private int head = SpatialMemberships.EMPTY;
+    }
 
     private static final class Slot {
         private final int index;
@@ -84,50 +86,82 @@ final class ChunkZoneIndex implements AutoCloseable {
 
     private final Map<UUID, Slot> slots = new HashMap<>();
     private final SpatialQueryScratch scratch;
+    private final SpatialMemberships memberships;
+    private final UUID[] ids;
+
+    private record Storage(SpatialQueryScratch scratch, SpatialMemberships memberships, int capacity) {}
 
     ChunkZoneIndex(int capacity) {
-        this(SpatialQueryScratch.create(capacity,
-                new MemoryBudget(SpatialZoneRegistry.queryMemoryBytes(capacity)))
+        this(allocateStorage(capacity, new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(capacity)))
                 .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid trusted spatial index capacity"); }));
     }
 
-    private ChunkZoneIndex(SpatialQueryScratch scratch) {
-        this.scratch = scratch;
+    private ChunkZoneIndex(Storage storage) {
+        scratch = storage.scratch();
+        memberships = storage.memberships();
+        ids = new UUID[storage.capacity()];
     }
 
     static Result<ChunkZoneIndex, ZoneMutationError> create(int capacity, MemoryBudget budget) {
-        return SpatialQueryScratch.create(capacity, budget).map(ChunkZoneIndex::new);
+        return allocateStorage(capacity, budget).map(ChunkZoneIndex::new);
+    }
+
+    private static Result<Storage, ZoneMutationError> allocateStorage(int capacity, MemoryBudget budget) {
+        if (capacity <= 0 || capacity > SpatialMemberships.MAX_ZONE_CAPACITY) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(ZoneMutationError.CAPACITY_EXCEEDED);
+        }
+        return SpatialQueryScratch.create(capacity, budget).andThen(scratch -> {
+            boolean retained = false;
+            try {
+                var result = SpatialMemberships.create(capacity, budget)
+                        .map(memberships -> new Storage(scratch, memberships, capacity));
+                retained = result.isOk();
+                return result;
+            } finally {
+                if (!retained) {
+                    scratch.close();
+                }
+            }
+        });
     }
 
     void add(SpatialZone zone) {
         var slot = slots.get(zone.id());
         if (slot == null) {
-            slots.put(zone.id(), new Slot(scratch.acquire()));
+            slot = new Slot(scratch.acquire());
+            slots.put(zone.id(), slot);
+            ids[slot.index] = zone.id();
         } else {
             // The broad phase also supports a repeated ID in another dimension.
             slot.memberships++;
         }
         var definition = zone.definition();
         var span = ChunkSpan.of(definition.bounds());
+        int index = slot.index;
         if (span.cells() > MAX_ZONE_CELLS) {
-            addMembership(largeZones, definition.dimension(), zone.id());
+            addMembership(largeZones.computeIfAbsent(definition.dimension(), ignored -> new Bucket()), index);
         } else {
-            span.forEach(key -> addBucket(definition.dimension(), key, zone.id()));
+            span.forEach(key -> addBucket(definition.dimension(), key, index));
         }
     }
 
     void remove(SpatialZone zone) {
         var definition = zone.definition();
         var span = ChunkSpan.of(definition.bounds());
-        if (span.cells() > MAX_ZONE_CELLS) {
-            removeMembership(largeZones, definition.dimension(), zone.id());
-        } else {
-            span.forEach(key -> removeBucket(definition.dimension(), key, zone.id()));
-        }
         var slot = slots.get(zone.id());
+        int index = slot.index;
+        if (span.cells() > MAX_ZONE_CELLS) {
+            var bucket = largeZones.get(definition.dimension());
+            if (removeMembership(bucket, index)) {
+                largeZones.remove(definition.dimension());
+            }
+        } else {
+            span.forEach(key -> removeBucket(definition.dimension(), key, index));
+        }
         if (--slot.memberships == 0) {
             slots.remove(zone.id());
-            scratch.release(slot.index);
+            ids[index] = null;
+            scratch.release(index);
         }
     }
 
@@ -163,10 +197,10 @@ final class ChunkZoneIndex implements AutoCloseable {
         return span.anyMatch(key -> anyMember(bucket(dimension, key), predicate));
     }
 
-    private static boolean anyMember(Set<UUID> members, Predicate<UUID> predicate) {
-        if (members != null) {
-            for (var id : members) {
-                if (predicate.test(id)) {
+    private boolean anyMember(Bucket bucket, Predicate<UUID> predicate) {
+        if (bucket != null) {
+            for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
+                if (predicate.test(ids[memberships.slot(row)])) {
                     return true;
                 }
             }
@@ -188,11 +222,12 @@ final class ChunkZoneIndex implements AutoCloseable {
         return some(List.copyOf(ordered));
     }
 
-    private void collect(Set<UUID> members, List<UUID> ordered) {
-        if (members != null) {
-            for (var id : members) {
-                if (scratch.firstVisit(slots.get(id).index)) {
-                    ordered.add(id);
+    private void collect(Bucket bucket, List<UUID> ordered) {
+        if (bucket != null) {
+            for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
+                int slot = memberships.slot(row);
+                if (scratch.firstVisit(slot)) {
+                    ordered.add(ids[slot]);
                 }
             }
         }
@@ -200,45 +235,45 @@ final class ChunkZoneIndex implements AutoCloseable {
 
     @Override
     public void close() {
-        scratch.close();
+        try {
+            memberships.close();
+        } finally {
+            scratch.close();
+        }
+        java.util.Arrays.fill(ids, null);
         slots.clear();
         buckets.clear();
         largeZones.clear();
     }
 
-    private Set<UUID> bucket(NamespacedId dimension, long coordinates) {
+    private Bucket bucket(NamespacedId dimension, long coordinates) {
         probe.select(dimension, coordinates);
         return buckets.get(probe);
     }
 
-    private void addBucket(NamespacedId dimension, long coordinates, UUID id) {
-        var members = bucket(dimension, coordinates);
-        if (members == null) {
-            members = new HashSet<>();
-            buckets.put(new StoredKey(dimension, coordinates), members);
+    private void addBucket(NamespacedId dimension, long coordinates, int slot) {
+        var bucket = bucket(dimension, coordinates);
+        if (bucket == null) {
+            bucket = new Bucket();
+            buckets.put(new StoredKey(dimension, coordinates), bucket);
         }
-        members.add(id);
+        addMembership(bucket, slot);
     }
 
-    private void removeBucket(NamespacedId dimension, long coordinates, UUID id) {
-        var members = bucket(dimension, coordinates);
-        members.remove(id);
-        if (members.isEmpty()) {
+    private void removeBucket(NamespacedId dimension, long coordinates, int slot) {
+        if (removeMembership(bucket(dimension, coordinates), slot)) {
             buckets.remove(probe);
         }
     }
 
-    private static <K> void addMembership(Map<K, Set<UUID>> entries, K key, UUID id) {
-        entries.computeIfAbsent(key, ignored -> new HashSet<>()).add(id);
+    private void addMembership(Bucket bucket, int slot) {
+        bucket.head = memberships.add(bucket.head, slot);
     }
 
     /** Called only for live index membership; empty buckets must not accumulate under churn. */
-    private static <K> void removeMembership(Map<K, Set<UUID>> entries, K key, UUID id) {
-        var members = entries.get(key);
-        members.remove(id);
-        if (members.isEmpty()) {
-            entries.remove(key);
-        }
+    private boolean removeMembership(Bucket bucket, int slot) {
+        bucket.head = memberships.remove(bucket.head, slot);
+        return bucket.head == SpatialMemberships.EMPTY;
     }
 
     int bucketCount() {

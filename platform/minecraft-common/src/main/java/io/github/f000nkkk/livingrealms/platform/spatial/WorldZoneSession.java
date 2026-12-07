@@ -36,7 +36,7 @@ public final class WorldZoneSession implements AutoCloseable {
     public static WorldZoneSession open(Path path, Map<NamespacedId, Cuboid> dimensions,
             Map<NamespacedId, ZoneType> types, int capacity, long maxVolume) throws IOException {
         return open(path, dimensions, types, capacity, maxVolume,
-                new MemoryBudget(SpatialZoneRegistry.queryMemoryBytes(capacity)));
+                new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(capacity)));
     }
 
     /** Shares logical storage accounting with other world-owned subsystems. */

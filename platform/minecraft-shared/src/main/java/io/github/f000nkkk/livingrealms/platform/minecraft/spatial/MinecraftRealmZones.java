@@ -74,8 +74,8 @@ public final class MinecraftRealmZones {
     private static final long MAX_ZONE_VOLUME = 16_777_216L;
     private static final int MAX_SELECTIONS = 256;
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
-    private static final long SPATIAL_QUERY_MEMORY_BYTES = SpatialZoneRegistry.queryMemoryBytes(MAX_ZONES);
-    private static final long WORLD_PRIMITIVE_MEMORY_BYTES = UI_INGRESS_MEMORY_BYTES + SPATIAL_QUERY_MEMORY_BYTES;
+    private static final long SPATIAL_INDEX_MEMORY_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_ZONES);
+    private static final long WORLD_PRIMITIVE_MEMORY_BYTES = UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
@@ -157,7 +157,7 @@ public final class MinecraftRealmZones {
         boolean started = false;
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
-                    dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_QUERY_MEMORY_BYTES));
+                    dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
             selection = new RealmSelection(MAX_SELECTIONS);
             editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);

@@ -157,8 +157,9 @@ final class SpatialZoneRegistryTest {
 
     @Test
     void sharedBudgetRejectsCompetingRegistryAndRecoversAfterClose() {
-        long bytes = SpatialZoneRegistry.queryMemoryBytes(5);
-        assertEquals(60L, bytes);
+        long bytes = SpatialZoneRegistry.indexMemoryBytes(5);
+        assertEquals(2620L, bytes);
+        assertEquals(60L, SpatialZoneRegistry.queryMemoryBytes(5));
         var parent = new MemoryBudget(bytes);
         var child = parent.child(bytes);
         assertTrue(SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, parent.child(bytes - 1))
@@ -166,7 +167,7 @@ final class SpatialZoneRegistryTest {
         assertEquals(0L, parent.reservedBytes());
         try (var first = SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, child).ok().toOptional().orElseThrow()) {
             assertEquals(bytes, parent.reservedBytes());
-            assertEquals(1L, parent.snapshot().activeReservations());
+            assertEquals(2L, parent.snapshot().activeReservations());
             assertTrue(SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, parent.child(bytes))
                     .isErrAnd(error -> error == ZoneMutationError.CAPACITY_EXCEEDED));
             assertEquals(bytes, parent.reservedBytes());
@@ -181,7 +182,7 @@ final class SpatialZoneRegistryTest {
 
     @Test
     void failedBudgetedRestoreReleasesStagedStorage() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.queryMemoryBytes(5));
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(5));
         ZoneArchive archive;
         try (var original = registry()) {
             value(original.create(OWNER, A, def(WORLD, ROAD, SELECTED)));

@@ -170,7 +170,7 @@ final class WorldZoneSessionTest {
 
     @Test
     void worldAndIngressShareParentBudgetAcrossOpenSaveAndShutdown() throws IOException {
-        long spatialBytes = SpatialZoneRegistry.queryMemoryBytes(8);
+        long spatialBytes = SpatialZoneRegistry.indexMemoryBytes(8);
         var root = new MemoryBudget(spatialBytes + 4096);
         var spatial = root.child(spatialBytes);
         var network = root.child(4096);
@@ -183,7 +183,7 @@ final class WorldZoneSessionTest {
             assertEquals(networkBytes, root.reservedBytes());
             try (var session = WorldZoneSession.open(path, DIMENSIONS, TYPES, 8, 10000, spatial)) {
                 assertEquals(networkBytes + spatialBytes, root.reservedBytes());
-                assertEquals(2L, root.snapshot().activeReservations());
+                assertEquals(3L, root.snapshot().activeReservations());
                 assertTrue(session.access(PLAYER, WORLD).create(ZONE, ROAD, BOUNDS).isOk());
                 assertTrue(ingress.admit(PLAYER));
                 session.save();

@@ -74,6 +74,11 @@ public final class SpatialZoneRegistry implements AutoCloseable {
         return (long) capacity * SpatialQueryScratch.BYTES_PER_ZONE;
     }
 
+    /** Maximum logical LRMS bytes for query scratch and chunk membership rows. */
+    public static long indexMemoryBytes(int capacity) {
+        return queryMemoryBytes(capacity) + SpatialMemberships.bytes(capacity);
+    }
+
     /** Budget refusal is a typed capacity failure, not a partially initialized registry. */
     public static Result<SpatialZoneRegistry, ZoneMutationError> create(
             Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
@@ -95,7 +100,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
             Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
             int capacity, long maxVolume) {
         return restore(archive, dimensions, types, capacity, maxVolume,
-                new MemoryBudget(queryMemoryBytes(capacity)));
+                new MemoryBudget(indexMemoryBytes(capacity)));
     }
 
     public static Result<SpatialZoneRegistry, ZoneMutationError> restore(ZoneArchive archive,

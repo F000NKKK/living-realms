@@ -133,7 +133,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.2 Chunk lookup: separate reusable probe from immutable stored cell keys, allocate keys only for new occupied buckets, hash-deduplicate and sort once for ordered candidate output; collision/order/immutability tests and indexed query JMH fixture. CI and measurements pending.
 - [x] R5.3.1 LRMS query deduplication: reusable private zone slots and PrimitiveSparseSet/PrimitiveIntList in a heap MemoryScope; 12 bytes per configured zone; explicit registry/world close and staged restore cleanup. CellKey equality tests for CI #241 coverage failure. Slot churn and budget tests added; new CI pending.
 - [x] R5.3.2 Shared world budget: typed budget-aware spatial create/restore, world session open overload, parent with child ceilings for ingress and spatial scratch, release on failed restore and shutdown; tests for competing registries, child refusal and save/reopen with ingress. CI pending.
-- [ ] R5.3.3 Evaluate primitive chunk membership storage and measure total index footprint; shared budget currently accounts only for LRMS allocations.
+- [x] R5.3.3 Primitive chunk memberships: shared fixed LRMS row arena, intrusive per-bucket lists, UUID references resolved through private zone slots, row reuse across movement/removal, staged allocation rollback and maximum occupancy tests. CI pending.
+- [ ] R5.3.4 Measure total index footprint and query/update latency; assess dense-bucket deletion complexity and alternative storage before further tuning.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
