@@ -21,5 +21,6 @@
   "message.livingrealms.realm.mode_capacity": "Слишком много активных настроек режимов. Попробуйте позже.",
   "message.livingrealms.realm.type_current": "Выбран тип зоны: %s",
   "message.livingrealms.realm.type_capacity": "Слишком много активных настроек типов. Попробуйте позже.",
-  "message.livingrealms.realm.create_mode_required": "Перед подтверждением новой зоны переключитесь в режим создания."
+  "message.livingrealms.realm.create_mode_required": "Перед подтверждением новой зоны переключитесь в режим создания.",
+  "message.livingrealms.realm.layer_capacity": "Слишком много активных настроек видимости слоёв. Попробуйте позже."
 }

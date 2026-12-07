@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.HashSet;
 import java.util.UUID;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -18,6 +17,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
@@ -55,7 +55,7 @@ public final class MinecraftRealmZones {
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
     private final RealmOverlayTransport transport;
-    private final Map<UUID, Set<NamespacedId>> hiddenLayers = new HashMap<>();
+    private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private RealmSelection selection;
     private RealmWandModes modes;
@@ -97,6 +97,8 @@ public final class MinecraftRealmZones {
             selection = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
+            layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
+                    .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
         } catch (IOException failure) {
@@ -109,7 +111,7 @@ public final class MinecraftRealmZones {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
-            hiddenLayers.keySet().removeIf(player -> server.getPlayerList().getPlayer(player) == null);
+            layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
             overlay.tick(server, this);
             try {
                 autosave.tick(session);
@@ -134,7 +136,7 @@ public final class MinecraftRealmZones {
         selectedTypes = null;
         overlay = null;
         autosave = null;
-        hiddenLayers.clear();
+        layers = null;
     }
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
@@ -196,32 +198,24 @@ public final class MinecraftRealmZones {
         return session.access(player.getUUID(), dimension(player.level()));
     }
 
+    Set<NamespacedId> layerCatalog() {
+        return layers.catalog();
+    }
+
     boolean setLayerVisible(ServerPlayer player, NamespacedId layer, boolean visible) {
-        if (TYPES.values().stream().noneMatch(type -> type.layer().equals(layer))) {
-            return false;
-        }
-        var id = player.getUUID();
-        if (visible) {
-            var hidden = hiddenLayers.get(id);
-            if (hidden != null) {
-                hidden.remove(layer);
-                if (hidden.isEmpty()) {
-                    hiddenLayers.remove(id);
-                }
-            }
-        } else {
-            hiddenLayers.computeIfAbsent(id, key -> new HashSet<>()).add(layer);
-        }
-        return true;
+        return layers.set(player.getUUID(), layer, visible);
+    }
+
+    boolean layerVisible(ServerPlayer player, NamespacedId layer) {
+        return layers.visible(player.getUUID(), layer);
     }
 
     void resetLayers(ServerPlayer player) {
-        hiddenLayers.remove(player.getUUID());
+        layers.reset(player.getUUID());
     }
 
     boolean isLayerVisible(ServerPlayer player, SpatialZone zone) {
-        return !hiddenLayers.getOrDefault(player.getUUID(), Set.of())
-                .contains(TYPES.get(zone.definition().type()).layer());
+        return layerVisible(player, TYPES.get(zone.definition().type()).layer());
     }
 
     Option<Cuboid> selectionBounds(ServerPlayer player) {
