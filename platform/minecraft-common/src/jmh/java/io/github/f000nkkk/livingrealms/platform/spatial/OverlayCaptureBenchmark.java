@@ -19,6 +19,7 @@ import org.openjdk.jmh.annotations.Param;
 import org.openjdk.jmh.annotations.Scope;
 import org.openjdk.jmh.annotations.Setup;
 import org.openjdk.jmh.annotations.State;
+import org.openjdk.jmh.annotations.TearDown;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
@@ -39,14 +40,15 @@ public class OverlayCaptureBenchmark {
     private static final Cuboid SELECTION = Cuboid.between(new BlockPoint(-1, 0, -1), new BlockPoint(1, 1, 1));
     private static final Predicate<SpatialZone> VISIBLE = zone -> zone.definition().type().equals(ROAD);
 
-    @Param({"4", "64", "256"})
+    @Param({"4", "64", "256", "1024"})
     public int ownedCandidates;
 
     private PlayerZoneAccess access;
+    private SpatialZoneRegistry registry;
 
     @Setup
     public void setup() {
-        var registry = new SpatialZoneRegistry(Map.of(WORLD, INTEREST),
+        registry = new SpatialZoneRegistry(Map.of(WORLD, INTEREST),
                 Map.of(ROAD, new ZoneType(ROAD, false), HIDDEN, new ZoneType(HIDDEN, false)),
                 ownedCandidates * 3, INTEREST.volume());
         access = new PlayerZoneAccess(registry, OWNER, WORLD);
@@ -64,6 +66,11 @@ public class OverlayCaptureBenchmark {
                 || result.outlines().subList(1, result.outlines().size()).stream().anyMatch(outline -> outline.rgb() != 0x55caff)) {
             throw new IllegalStateException("Invalid overlay capture fixture");
         }
+    }
+
+    @TearDown
+    public void tearDown() {
+        registry.close();
     }
 
     @Benchmark
