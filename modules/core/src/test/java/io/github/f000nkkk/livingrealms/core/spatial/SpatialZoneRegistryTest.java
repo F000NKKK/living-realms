@@ -155,6 +155,22 @@ final class SpatialZoneRegistryTest {
     }
 
     @Test
+    void closingRegistryInvalidatesAccessButNotPublishedValues() throws Exception {
+        var registry = registry();
+        var zone = value(registry.create(OWNER, A, def(WORLD, ROAD, SELECTED)));
+        var snapshot = registry.intersecting(WORLD, SELECTED);
+        var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, registry::close));
+        new Thread(task).start();
+        task.get(5, TimeUnit.SECONDS);
+        assertEquals(List.of(zone), registry.snapshot());
+        registry.close();
+        registry.close();
+        assertThrows(IllegalStateException.class, registry::snapshot);
+        assertThrows(IllegalStateException.class, () -> registry.intersecting(WORLD, SELECTED));
+        assertEquals(List.of(zone), snapshot);
+    }
+
+    @Test
     void registryAccessIsOwnerConfined() throws Exception {
         var registry = registry();
         var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, registry::snapshot));

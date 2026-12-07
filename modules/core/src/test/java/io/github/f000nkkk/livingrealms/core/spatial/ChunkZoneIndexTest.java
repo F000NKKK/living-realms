@@ -56,13 +56,13 @@ final class ChunkZoneIndexTest {
         var extreme = ChunkSpan.of(box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
                 Integer.MAX_VALUE, 0, Integer.MAX_VALUE));
         assertEquals(1L << 56, extreme.cells());
-        assertTrue(new ChunkZoneIndex().candidates(WORLD, box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
+        assertTrue(new ChunkZoneIndex(LIMIT).candidates(WORLD, box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
                 Integer.MAX_VALUE, 0, Integer.MAX_VALUE)).isNone());
     }
 
     @Test
     void bucketsDeduplicateAndRetireEmptyMembershipAtBothLimits() {
-        var index = new ChunkZoneIndex();
+        var index = new ChunkZoneIndex(LIMIT);
         var exact = box(0, 0, 0, ChunkZoneIndex.MAX_ZONE_CELLS * 16 - 1, 0, 0);
         var wide = box(0, 0, 0, ChunkZoneIndex.MAX_ZONE_CELLS * 16, 0, 0);
         var a = zone(FIRST, WORLD, exact);
@@ -96,8 +96,44 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
+    void cellKeyEqualityIsSymmetricAndChecksEveryField() {
+        var stored = new ChunkZoneIndex.StoredKey(WORLD, 0);
+        var probe = new ChunkZoneIndex.ProbeKey();
+        probe.select(WORLD, 0);
+        assertEquals(stored, probe);
+        assertEquals(probe, stored);
+        assertEquals(stored.hashCode(), probe.hashCode());
+        assertFalse(stored.equals(null));
+        assertFalse(probe.equals("cell"));
+        probe.select(OTHER, 0);
+        assertFalse(stored.equals(probe));
+        probe.select(WORLD, 1);
+        assertFalse(probe.equals(stored));
+    }
+
+    @Test
+    void slotReuseAtCapacityNeverSuppressesNewCandidates() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ChunkZoneIndex(SpatialQueryScratch.MAX_CAPACITY + 1));
+        try (var index = new ChunkZoneIndex(1)) {
+            var bounds = box(0, 0, 0, 31, 0, 31);
+            var first = zone(FIRST, WORLD, bounds);
+            var second = zone(SECOND, WORLD, bounds);
+            for (int i = 0; i < 1000; i++) {
+                index.add(first);
+                assertEquals(List.of(FIRST), candidates(index, WORLD, bounds));
+                index.remove(first);
+                index.add(second);
+                assertEquals(List.of(SECOND), candidates(index, WORLD, bounds));
+                index.remove(second);
+                assertEquals(List.of(), candidates(index, WORLD, bounds));
+            }
+        }
+    }
+
+    @Test
     void reusableProbeSeparatesCollidingChunkKeysAndDimensions() {
-        var index = new ChunkZoneIndex();
+        var index = new ChunkZoneIndex(LIMIT);
         // Packed keys (0,0) and (1,1) share Long.hashCode but are distinct cells.
         var origin = box(0, 0, 0, 15, 0, 15);
         var diagonal = box(16, 0, 16, 31, 0, 31);
@@ -124,7 +160,7 @@ final class ChunkZoneIndexTest {
 
     @Test
     void candidateOrderingAndDeduplicationSurviveSubsequentQueries() {
-        var index = new ChunkZoneIndex();
+        var index = new ChunkZoneIndex(LIMIT);
         var wide = box(-16, 0, -16, 31, 0, 31);
         var low = new UUID(Long.MIN_VALUE, Long.MAX_VALUE);
         var high = new UUID(Long.MAX_VALUE, Long.MIN_VALUE);
@@ -144,7 +180,7 @@ final class ChunkZoneIndexTest {
 
     @Test
     void existenceSearchShortCircuitsAndUsesFallbackOnlyBeyondCellLimit() {
-        var index = new ChunkZoneIndex();
+        var index = new ChunkZoneIndex(LIMIT);
         var small = box(0, 0, 0, 31, 0, 0);
         var large = box(0, 0, 0, 2047, 0, 0);
         var wideQuery = box(0, 0, 0, 8191, 0, 0);
@@ -166,7 +202,7 @@ final class ChunkZoneIndexTest {
 
     @Test
     void updatePreservesMembershipForEquivalentSpansAndMovesChangedMembership() {
-        var index = new ChunkZoneIndex();
+        var index = new ChunkZoneIndex(LIMIT);
         var first = zone(FIRST, WORLD, box(0, 0, 0, 15, 0, 15));
         var same = zone(FIRST, WORLD, box(2, 1, 2, 10, 5, 10));
         var second = zone(FIRST, WORLD, box(32, 0, 0, 47, 0, 15));

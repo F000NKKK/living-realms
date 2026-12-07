@@ -11,19 +11,20 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Derived owner-local broad phase. The registry remains the source of truth. */
-final class ChunkZoneIndex {
+final class ChunkZoneIndex implements AutoCloseable {
 
     static final int MAX_ZONE_CELLS = 64;
     static final int MAX_QUERY_CELLS = 256;
 
     /** Stored keys are immutable; the separate probe is never inserted into the map. */
-    private sealed interface CellKey permits StoredKey, ProbeKey {
+    sealed interface CellKey permits StoredKey, ProbeKey {
         NamespacedId dimension();
         long coordinates();
 
@@ -37,7 +38,7 @@ final class ChunkZoneIndex {
         }
     }
 
-    private record StoredKey(NamespacedId dimension, long coordinates) implements CellKey {
+    record StoredKey(NamespacedId dimension, long coordinates) implements CellKey {
         @Override
         public int hashCode() { return cellHash(); }
 
@@ -45,7 +46,7 @@ final class ChunkZoneIndex {
         public boolean equals(Object other) { return sameCell(other); }
     }
 
-    private static final class ProbeKey implements CellKey {
+    static final class ProbeKey implements CellKey {
         private NamespacedId dimension;
         private long coordinates;
 
@@ -71,7 +72,32 @@ final class ChunkZoneIndex {
     private final ProbeKey probe = new ProbeKey();
     private final Map<NamespacedId, Set<UUID>> largeZones = new HashMap<>();
 
+    private static final class Slot {
+        private final int index;
+        private int memberships = 1;
+
+        Slot(int index) {
+            this.index = index;
+        }
+    }
+
+    private final Map<UUID, Slot> slots = new HashMap<>();
+    private final SpatialQueryScratch scratch;
+
+    ChunkZoneIndex(int capacity) {
+        this.scratch = SpatialQueryScratch.create(capacity,
+                new MemoryBudget((long) capacity * SpatialQueryScratch.BYTES_PER_ZONE))
+                .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid trusted spatial index capacity"); });
+    }
+
     void add(SpatialZone zone) {
+        var slot = slots.get(zone.id());
+        if (slot == null) {
+            slots.put(zone.id(), new Slot(scratch.acquire()));
+        } else {
+            // The broad phase also supports a repeated ID in another dimension.
+            slot.memberships++;
+        }
         var definition = zone.definition();
         var span = ChunkSpan.of(definition.bounds());
         if (span.cells() > MAX_ZONE_CELLS) {
@@ -88,6 +114,11 @@ final class ChunkZoneIndex {
             removeMembership(largeZones, definition.dimension(), zone.id());
         } else {
             span.forEach(key -> removeBucket(definition.dimension(), key, zone.id()));
+        }
+        var slot = slots.get(zone.id());
+        if (--slot.memberships == 0) {
+            slots.remove(zone.id());
+            scratch.release(slot.index);
         }
     }
 
@@ -140,16 +171,30 @@ final class ChunkZoneIndex {
         if (span.cells() > MAX_QUERY_CELLS) {
             return none();
         }
-        var unique = new HashSet<>(largeZones.getOrDefault(dimension, Set.of()));
-        span.forEach(key -> {
-            var members = bucket(dimension, key);
-            if (members != null) {
-                unique.addAll(members);
-            }
-        });
-        var ordered = new ArrayList<>(unique);
+        scratch.begin();
+        var ordered = new ArrayList<UUID>();
+        collect(largeZones.get(dimension), ordered);
+        span.forEach(key -> collect(bucket(dimension, key), ordered));
         ordered.sort(UUID::compareTo);
         return some(List.copyOf(ordered));
+    }
+
+    private void collect(Set<UUID> members, List<UUID> ordered) {
+        if (members != null) {
+            for (var id : members) {
+                if (scratch.firstVisit(slots.get(id).index)) {
+                    ordered.add(id);
+                }
+            }
+        }
+    }
+
+    @Override
+    public void close() {
+        scratch.close();
+        slots.clear();
+        buckets.clear();
+        largeZones.clear();
     }
 
     private Set<UUID> bucket(NamespacedId dimension, long coordinates) {

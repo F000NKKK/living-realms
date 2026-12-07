@@ -241,7 +241,13 @@ public final class MinecraftRealmZones {
     }
 
     private void releaseServerState() {
-        uiIngress.close();
+        try {
+            if (session != null) {
+                session.close();
+            }
+        } finally {
+            uiIngress.close();
+        }
         session = null;
         selection = null;
         editDraft = null;

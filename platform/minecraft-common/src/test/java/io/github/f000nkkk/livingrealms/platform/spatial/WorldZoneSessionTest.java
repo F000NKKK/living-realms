@@ -166,6 +166,22 @@ final class WorldZoneSessionTest {
     }
 
     @Test
+    void closeReleasesRegistryAndAllowsExplicitReopen() throws IOException {
+        var path = directory.resolve("closed.bin");
+        var session = open(path);
+        var access = session.access(PLAYER, WORLD);
+        assertTrue(access.create(ZONE, ROAD, BOUNDS).isOk());
+        session.save();
+        session.close();
+        session.close();
+        assertThrows(IllegalStateException.class, session::isDirty);
+        assertThrows(IllegalStateException.class, () -> access.inspect(ZONE));
+        try (var reopened = open(path)) {
+            assertTrue(reopened.access(PLAYER, WORLD).inspect(ZONE).isSome());
+        }
+    }
+
+    @Test
     void failedSaveRemainsDirtyUntilExplicitRetry() throws IOException {
         var folder = directory.resolve("missing");
         var path = folder.resolve("zones.bin");

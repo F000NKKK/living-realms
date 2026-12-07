@@ -18,7 +18,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import static java.util.Objects.requireNonNull;
 
 /** One world-owned zone registry. Startup and save are explicit blocking lifecycle operations. */
-public final class WorldZoneSession {
+public final class WorldZoneSession implements AutoCloseable {
 
     private final Path path;
     private final SpatialZoneRegistry registry;
@@ -55,6 +55,12 @@ public final class WorldZoneSession {
 
     public boolean isDirty() {
         return !registry.revision().equals(savedRevision);
+    }
+
+    /** Closing releases query storage; saving remains an explicit operation. */
+    @Override
+    public void close() {
+        registry.close();
     }
 
     /** The dirty watermark advances only after successful replacement. */

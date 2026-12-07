@@ -25,7 +25,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
  * All mutations use a single monotonic registry revision, preventing stale ABA
  * even if a deleted UUID is explicitly reused in this registry lifetime.
  */
-public final class SpatialZoneRegistry {
+public final class SpatialZoneRegistry implements AutoCloseable {
 
     private final Thread owner = Thread.currentThread();
     private final Map<NamespacedId, Cuboid> dimensions;
@@ -33,7 +33,8 @@ public final class SpatialZoneRegistry {
     private final int capacity;
     private final long maxVolume;
     private final TreeMap<UUID, SpatialZone> zones = new TreeMap<>();
-    private final ChunkZoneIndex index = new ChunkZoneIndex();
+    private final ChunkZoneIndex index;
+    private boolean closed;
     private Revision revision;
 
     public SpatialZoneRegistry(Map<NamespacedId, Cuboid> dimensions,
@@ -51,6 +52,7 @@ public final class SpatialZoneRegistry {
         this.capacity = capacity;
         this.maxVolume = maxVolume;
         this.revision = requireNonNull(revision);
+        this.index = new ChunkZoneIndex(capacity);
     }
 
     /** Stage and validate a complete replacement before handing it to the caller. */
@@ -58,25 +60,38 @@ public final class SpatialZoneRegistry {
             Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
             int capacity, long maxVolume) {
         var staged = new SpatialZoneRegistry(dimensions, types, capacity, maxVolume, archive.revision());
+        boolean retained = false;
+        try {
+            var restored = staged.restoreZones(archive);
+            retained = restored.isOk();
+            return restored;
+        } finally {
+            if (!retained) {
+                staged.close();
+            }
+        }
+    }
+
+    private Result<SpatialZoneRegistry, ZoneMutationError> restoreZones(ZoneArchive archive) {
         if (archive.zones().size() > capacity) {
             return err(ZoneMutationError.CAPACITY_EXCEEDED);
         }
         var revisions = new HashSet<Revision>();
         for (var zone : archive.zones()) {
-            if (staged.zones.containsKey(zone.id())) {
+            if (zones.containsKey(zone.id())) {
                 return err(ZoneMutationError.DUPLICATE_ID);
             }
             if (!validRevisions(zone, archive.revision()) || !revisions.add(zone.revision())) {
                 return err(ZoneMutationError.INVALID_REVISION);
             }
-            var validation = staged.validate(zone.id(), zone.definition());
+            var validation = validate(zone.id(), zone.definition());
             if (validation instanceof Err<ZoneDefinition, ZoneMutationError>(var failure)) {
                 return err(failure);
             }
-            staged.index.add(zone);
-            staged.zones.put(zone.id(), zone);
+            index.add(zone);
+            zones.put(zone.id(), zone);
         }
-        return ok(staged);
+        return ok(this);
     }
 
     private static boolean validRevisions(SpatialZone zone, Revision ceiling) {
@@ -239,7 +254,23 @@ public final class SpatialZoneRegistry {
         });
     }
 
+    /** Explicit world shutdown; published immutable snapshots remain valid. */
+    @Override
+    public void close() {
+        checkThread();
+        index.close();
+        zones.clear();
+        closed = true;
+    }
+
     private void checkOwner() {
+        checkThread();
+        if (closed) {
+            throw new IllegalStateException("Spatial zone registry is closed");
+        }
+    }
+
+    private void checkThread() {
         if (Thread.currentThread() != owner) {
             throw new IllegalStateException("Spatial zone registry belongs to another thread");
         }
