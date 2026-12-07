@@ -35,7 +35,7 @@ final class ClientUiSessionTest {
 
     @Test
     void spendsTicketOnlyForAnAvailableActionAndWaitsForFreshState() {
-        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
+        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>(3);
         assertEquals(none(), client.state());
         assertFalse(client.awaitingState());
         assertEquals(none(), client.takeRequest(VIEW));
@@ -63,7 +63,7 @@ final class ClientUiSessionTest {
 
     @Test
     void rejectsWrongWorldOrMissingWandAndClearsOnContextChange() {
-        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
+        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>(3);
         var first = snapshot(FIRST, WORLD, RealmWandMode.CREATE);
         client.accept(first, OTHER_WORLD, true);
         assertEquals(none(), client.state());
@@ -97,8 +97,8 @@ final class ClientUiSessionTest {
 
     @Test
     void supportsIndependentNonSpatialUiContexts() {
-        var trade = new ClientUiSession<TradeAction, Integer, TradeState>();
-        var wand = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
+        var trade = new ClientUiSession<TradeAction, Integer, TradeState>(3);
+        var wand = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>(3);
         var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
         trade.accept(offer, 17, true);
         wand.accept(snapshot(FIRST, WORLD, RealmWandMode.CREATE), WORLD, true);
@@ -114,7 +114,7 @@ final class ClientUiSessionTest {
 
     @Test
     void submitsOnlyOneAllowedRequestThroughTransport() {
-        var client = new ClientUiSession<TradeAction, Integer, TradeState>();
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>(3);
         var requests = new ArrayList<UiRequest<TradeAction>>();
         var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
         assertFalse(client.submit(TradeAction.BUY, requests::add));
@@ -133,7 +133,7 @@ final class ClientUiSessionTest {
 
     @Test
     void transportRefusalOrExceptionDiscardsTicketWithoutRetry() {
-        var client = new ClientUiSession<TradeAction, Integer, TradeState>();
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>(3);
         client.accept(new TradeState(FIRST, 17, List.of(TradeAction.BUY)), 17, true);
         assertFalse(client.submit(TradeAction.BUY, request -> false));
         assertEquals(none(), client.state());
@@ -151,8 +151,76 @@ final class ClientUiSessionTest {
     }
 
     @Test
+    void timesOutAtExactBoundaryAndNeverReusesExpiredTicket() {
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>(3);
+        var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
+        client.accept(offer, 17, true);
+        for (int tick = 0; tick < 4; tick++) {
+            client.advanceTick();
+        }
+        assertFalse(client.timedOut());
+        assertTrue(client.submit(TradeAction.BUY, request -> true));
+        for (int tick = 0; tick < 2; tick++) {
+            client.advanceTick();
+            assertTrue(client.awaitingState());
+            assertFalse(client.timedOut());
+            assertEquals(some(offer), client.state());
+        }
+        client.advanceTick();
+        assertTrue(client.timedOut());
+        assertFalse(client.awaitingState());
+        assertEquals(none(), client.state());
+        assertFalse(client.submit(TradeAction.BUY, request -> { throw new AssertionError(); }));
+        client.advanceTick();
+        client.accept(offer, 17, true);
+        assertTrue(client.timedOut());
+        assertEquals(none(), client.state());
+
+        var refreshed = new TradeState(SECOND, 17, List.of(TradeAction.BUY));
+        client.accept(refreshed, 17, true);
+        assertFalse(client.timedOut());
+        assertEquals(some(refreshed), client.state());
+        assertTrue(client.submit(TradeAction.BUY, request -> true));
+        client.advanceTick();
+        assertTrue(client.awaitingState());
+        client.advanceTick();
+        assertTrue(client.awaitingState());
+        client.advanceTick();
+        assertTrue(client.timedOut());
+        client.validateContext(18, true);
+        assertFalse(client.timedOut());
+        assertEquals(none(), client.state());
+    }
+
+    @Test
+    void resetsTimeoutOnFreshStateAndExplicitClear() {
+        assertThrows(IllegalArgumentException.class,
+                () -> new ClientUiSession<TradeAction, Integer, TradeState>(0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new ClientUiSession<TradeAction, Integer, TradeState>(-1));
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>(2);
+        var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
+        client.accept(offer, 17, true);
+        client.takeRequest(TradeAction.BUY);
+        client.advanceTick();
+        client.accept(new TradeState(SECOND, 17, List.of(TradeAction.BUY)), 17, true);
+        client.takeRequest(TradeAction.BUY);
+        client.advanceTick();
+        assertTrue(client.awaitingState());
+        client.advanceTick();
+        assertTrue(client.timedOut());
+        client.clear();
+        assertFalse(client.timedOut());
+        assertFalse(client.awaitingState());
+        client.accept(offer, 17, true);
+        client.takeRequest(TradeAction.BUY);
+        client.advanceTick();
+        assertTrue(client.awaitingState());
+    }
+
+    @Test
     void clearResetsPendingRequestAndNullContracts() {
-        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>();
+        var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>(3);
         var first = snapshot(FIRST, WORLD, RealmWandMode.CREATE);
         client.accept(first, WORLD, true);
         client.takeRequest(VIEW);

@@ -11,8 +11,18 @@ import static java.util.Objects.requireNonNull;
 /** One feature session's snapshot and request state; access only on the client thread. */
 public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C>> {
 
+    private final int responseTimeoutTicks;
     private Option<S> state = none();
     private boolean awaitingState;
+    private boolean timedOut;
+    private int waitingTicks;
+
+    public ClientUiSession(int responseTimeoutTicks) {
+        if (responseTimeoutTicks <= 0) {
+            throw new IllegalArgumentException("Invalid UI response timeout");
+        }
+        this.responseTimeoutTicks = responseTimeoutTicks;
+    }
 
     /** Ordered play-channel delivery; duplicate tickets cannot re-enable submitted actions. */
     public void accept(S next, C context, boolean eligible) {
@@ -26,7 +36,7 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
             return;
         }
         state = some(next);
-        awaitingState = false;
+        resetWaiting();
     }
 
     /** Called on context changes and before screen interaction. */
@@ -38,17 +48,33 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
     }
 
     public Option<S> state() {
-        return state;
+        return timedOut ? none() : state;
     }
 
     public boolean awaitingState() {
         return awaitingState;
     }
 
+    public boolean timedOut() {
+        return timedOut;
+    }
+
+    /**
+     * Advance exactly once per client tick, not once per input or render.
+     * Keep the expired ticket internally so its duplicate cannot re-enable actions.
+     * A fresh authoritative snapshot may recover the session; never resend an action.
+     */
+    public void advanceTick() {
+        if (awaitingState && ++waitingTicks == responseTimeoutTicks) {
+            awaitingState = false;
+            timedOut = true;
+        }
+    }
+
     /** A locally allowed action spends the ticket before transport; server authorization remains mandatory. */
     public Option<UiRequest<A>> takeRequest(A action) {
         requireNonNull(action);
-        if (awaitingState) {
+        if (awaitingState || timedOut) {
             return none();
         }
         Option<UiRequest<A>> request = state.filter(current -> current.availableActions().contains(action))
@@ -79,6 +105,12 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
     /** Also used on disconnect, screen close or transport failure; never retry a spent ticket. */
     public void clear() {
         state = none();
+        resetWaiting();
+    }
+
+    private void resetWaiting() {
         awaitingState = false;
+        timedOut = false;
+        waitingTicks = 0;
     }
 }

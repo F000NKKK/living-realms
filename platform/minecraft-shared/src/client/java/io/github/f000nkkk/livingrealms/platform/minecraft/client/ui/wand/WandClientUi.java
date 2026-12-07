@@ -18,7 +18,10 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Physical-client wand state adapter; no game classes enter the common UI contracts. */
 public final class WandClientUi {
 
-    private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session = new ClientUiSession<>();
+    private static final int RESPONSE_TIMEOUT_TICKS = 100;
+
+    private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session =
+            new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
 
     private final Predicate<UiRequest<WandUiAction>> sender;
 
@@ -34,9 +37,13 @@ public final class WandClientUi {
         return session.awaitingState();
     }
 
+    public boolean timedOut() {
+        return session.timedOut();
+    }
+
     /** Recheck the live world and held item before spending the displayed ticket. */
     public boolean submit(WandUiAction action) {
-        tick(Minecraft.getInstance());
+        validateContext(Minecraft.getInstance());
         return session.submit(action, sender);
     }
 
@@ -51,6 +58,11 @@ public final class WandClientUi {
     }
 
     public void tick(Minecraft client) {
+        validateContext(client);
+        session.advanceTick();
+    }
+
+    private void validateContext(Minecraft client) {
         context(client).match(dimension -> {
             session.validateContext(dimension, true);
             return true;
