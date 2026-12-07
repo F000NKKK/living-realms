@@ -21,3 +21,15 @@ The budget snapshot is coherent under its existing admission monitor; each activ
 7. For shutdown, verify no tracked jobs, no retained reader leases, terminated workers and exact budget/token baseline. If closure fails, preserve the session and collect diagnostics; do not force-free live storage.
 
 No physical profiling session has been run as part of this commit. Native physical release, controlled-host throughput and actual Minecraft startup/shutdown still require measurement. M9.2 adds measured kernel improvements and optional SIMD; M9.3 acceptance records remaining evidence.
+
+## Spatial and overlay workload (R5.4)
+
+On the same dedicated host and Java 25 runtime, record the environment and commit, then run:
+
+```sh
+./gradlew -Pplatforms=none :modules:core:jmhSpatial :platform:minecraft-common:jmhSpatial --no-daemon
+python3 tools/analyze_spatial_jmh.py modules/core/build/jmh/spatial-results.json modules/core/build/jmh/spatial-results.md
+python3 tools/analyze_platform_spatial_jmh.py platform/minecraft-common/build/jmh/spatial-results.json platform/minecraft-common/build/jmh/spatial-results.md
+```
+
+Keep both raw JSON files and reports per commit. The platform report requires 42 cases; dense index measurements are retained in the raw JSON. The paired checksums compare the same exact results through different APIs. Capture uses three zones per visible candidate (visible, hidden and foreign). The changed-frame fixture can share some equal outlines; partial-frame changes exactly one. Native projection is a synthetic factory wrapper, not actual AABB/GizmoStyle construction. For retained heap, use a separate instrumented process/heap dump after warmup and again after registry close and reference release, compare dominators and LRMS reservation baselines; do not infer retained heap from JMH B/op. Actual Minecraft client/server JFR, NMT and RSS measurements remain separate acceptance work.

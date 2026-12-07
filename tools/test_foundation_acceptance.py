@@ -7,6 +7,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from analyze_vector_jmh import EXPECTED, summarize
+from analyze_platform_spatial_jmh import EXPECTED as SPATIAL_EXPECTED, PARAMETERS, summarize as summarize_spatial
 from verify_foundation_artifacts import INCUBATOR, RUNTIME, SCALAR, VECTOR, verify
 
 
@@ -50,6 +51,49 @@ class VectorReportTest(unittest.TestCase):
         item["secondaryMetrics"]["gc.alloc.rate.norm"]["scoreUnit"] = "MB/sec"
         with self.assertRaises(ValueError):
             summarize([item])
+
+
+def spatial_rows():
+    return [{
+        "benchmark": f"example.{cls}.{method}",
+        "params": {PARAMETERS[cls]: str(size)},
+        "primaryMetric": {"score": 200.0 if "Ordered" in method else 100.0, "scoreUnit": "ns/op"},
+        "secondaryMetrics": {"gc.alloc.rate.norm": {"score": 0.0, "scoreUnit": "B/op"}},
+    } for cls, method, size in sorted(SPATIAL_EXPECTED)]
+
+
+class PlatformSpatialReportTest(unittest.TestCase):
+    def test_complete_comparison_and_ignored_other_benchmarks(self):
+        report = summarize_spatial(spatial_rows() + [{"benchmark": "example.Other.run"}])
+        self.assertIn("42/42", report)
+        self.assertEqual(6, report.count("2.00x"))
+        self.assertIn("| 1024 | 3072 |", report)
+        self.assertIn("| nativeProjectionPartial | 5 |", report)
+
+    def test_missing_duplicate_unknown_and_invalid_metrics(self):
+        valid = spatial_rows()
+        for rows in ([], valid[:-1], valid + valid[:1]):
+            with self.assertRaises(ValueError):
+                summarize_spatial(rows)
+        for field in ("method", "size", "unit", "zero", "nan", "negative", "allocationUnit"):
+            rows = copy.deepcopy(valid)
+            item = rows[0]
+            if field == "method":
+                item["benchmark"] = item["benchmark"].rsplit(".", 1)[0] + ".unknown"
+            elif field == "size":
+                item["params"][next(iter(item["params"]))] = "99"
+            elif field == "unit":
+                item["primaryMetric"]["scoreUnit"] = "ms/op"
+            elif field == "zero":
+                item["primaryMetric"]["score"] = 0
+            elif field == "nan":
+                item["primaryMetric"]["score"] = math.nan
+            elif field == "negative":
+                item["secondaryMetrics"]["gc.alloc.rate.norm"]["score"] = -1
+            else:
+                item["secondaryMetrics"]["gc.alloc.rate.norm"]["scoreUnit"] = "MB/sec"
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                summarize_spatial(rows)
 
 
 class ArtifactTest(unittest.TestCase):

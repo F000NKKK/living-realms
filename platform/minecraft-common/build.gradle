@@ -75,3 +75,15 @@ tasks.register('jmhSmoke', JavaExec) {
          '-rff', layout.buildDirectory.file('jmh/smoke.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
+
+// Focused controlled-host run; keep CI smoke independent of its duration.
+tasks.register('jmhSpatial', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '.*(SpatialIndex|OverlayCapture|OverlayPipeline|DenseChunkIndex)Benchmark.*',
+         '-f', '2', '-wi', '3', '-w', '1s', '-i', '5', '-r', '1s',
+         '-foe', 'true', '-prof', 'gc', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/spatial-results.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+}

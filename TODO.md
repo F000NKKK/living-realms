@@ -141,7 +141,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.4.2.2.2 CI #248 passed all jobs; record paired smoke results, stream target picking through authorized traversal with one reference accumulator, remove per-candidate capturing target predicate from overlay and add targeted capture JMH. New CI pending.
 - [x] R5.4.2.2.3.1 Client geometry projection uses a direct array loop and reuses equal immutable boxes on same-dimension partial/reordered frames, including duplicate outlines; no cross-dimension reuse. Regression tests and partial-frame JMH fixture; CI pending.
 - [x] R5.4.2.2.3.2 Native render projection cache reuses AABB/GizmoStyle bundles by immutable source-box identity, retains one frame, clears on lifecycle reset, preserves order and duplicates, and removes iterator from native submission loop. Pure cache regression tests and synthetic native-projection JMH; new CI pending.
-- [ ] R5.4.2.2.3.3 Verify CI #249/#250 and subsequent runs; run longer controlled latency/allocation measurements, measure retained heap footprint, validate native renderer and trusted target visibility callback in game.
+- [x] R5.4.2.2.3.3.1 Focused platform spatial JMH task and strict 42-case report for query, capture and pipeline metrics; automatic smoke reporting and analyzer regression tests. CI pending.
+- [ ] R5.4.2.2.3.3.2 Verify CI #249–251 and subsequent runs, execute controlled-host spatial JMH, JFR/NMT/RSS and retained heap measurements; validate native renderer and trusted target visibility callback in game.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
