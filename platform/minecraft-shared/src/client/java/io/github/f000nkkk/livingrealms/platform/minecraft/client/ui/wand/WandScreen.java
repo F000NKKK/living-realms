@@ -8,6 +8,7 @@ import java.util.UUID;
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftTextReader;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -61,6 +62,9 @@ public final class WandScreen extends Screen {
     private Option<MinecraftUiRenderer> renderer = none();
     private Option<UUID> summaryTicket = none();
     private List<Component> summary = List.of();
+    private List<Component> details = List.of();
+    private Option<MinecraftTextReader> reader = none();
+    private boolean detailsOpen;
     private boolean opened;
 
     public WandScreen(WandClientUi ui) {
@@ -71,6 +75,7 @@ public final class WandScreen extends Screen {
     @Override
     protected void init() {
         renderer = some(new MinecraftUiRenderer(font, ui.theme()));
+        reader = some(new MinecraftTextReader(font));
         if (!opened) {
             ui.openScreen();
             opened = true;
@@ -118,9 +123,13 @@ public final class WandScreen extends Screen {
     private void paint(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
             int mouseX, int mouseY) {
         var theme = ui.theme();
-        var projection = projection(panel);
         updateSummary();
         painter.panel(graphics, panel.x(), panel.y(), panel.width(), panel.height());
+        if (detailsOpen) {
+            paintDetails(graphics, painter, panel);
+            return;
+        }
+        var projection = projection(panel);
         painter.textLine(graphics, WandUiText.detailsTitle(), panel.contentX(), panel.contentY(),
                 panel.contentWidth(), theme.accent());
         if (panel.containsLine(mouseX, mouseY, panel.contentY())) {
@@ -156,8 +165,45 @@ public final class WandScreen extends Screen {
         }
     }
 
+    private void updateReader(MinecraftTextReader text, Panel panel) {
+        updateSummary();
+        int rows = Math.max(0, panel.innerHeight() / panel.lineHeight() - 2);
+        text.update(details.isEmpty() ? List.of(WandUiText.status(ui)) : details, panel.contentWidth(), rows);
+    }
+
+    private void paintDetails(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel) {
+        var theme = ui.theme();
+        painter.textLine(graphics, WandUiText.readerTitle(), panel.contentX(), panel.contentY(),
+                panel.contentWidth(), theme.accent());
+        reader.inspect(text -> {
+            updateReader(text, panel);
+            text.paint(graphics, panel.contentX(), panel.contentY() + panel.lineHeight(),
+                    panel.lineHeight(), theme.text());
+            painter.textLine(graphics, WandUiText.readerStatus(text.firstVisibleLine(),
+                    text.lastVisibleLine(), text.lineCount()), panel.contentX(),
+                    panel.contentY() + panel.innerHeight() - panel.lineHeight(), panel.contentWidth(),
+                    theme.mutedText());
+        });
+    }
+
+    private void toggleDetails() {
+        panel().inspect(layout -> projection(layout).inspect(view -> view.input().setEnabled(false)));
+        detailsOpen = !detailsOpen;
+        reader.inspect(text -> text.scrollBy(Integer.MIN_VALUE));
+    }
+
+    private void scrollDetails(int rows) {
+        panel().inspect(layout -> reader.inspect(text -> {
+            updateReader(text, layout);
+            text.scrollBy(rows);
+        }));
+    }
+
     @Override
     public void mouseMoved(double x, double y) {
+        if (detailsOpen) {
+            return;
+        }
         panel().inspect(layout -> projection(layout).inspect(view ->
                 view.input().movePointer(layout.relativeX(x), layout.relativeY(y))));
         super.mouseMoved(x, y);
@@ -166,6 +212,16 @@ public final class WandScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+            if (panel().isSomeAnd(layout -> layout.containsLine(
+                    (int) Math.floor(event.x()), (int) Math.floor(event.y()), layout.contentY()))) {
+                if (!doubleClick) {
+                    toggleDetails();
+                }
+                return true;
+            }
+            if (detailsOpen) {
+                return true;
+            }
             return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view -> {
                 if (layout.containsScrollbar(event.x(), event.y())) {
                     return view.input().pressScrollbar(layout.relativeY(event.y()));
@@ -178,6 +234,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (detailsOpen) {
+            return true;
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
                     view.input().releaseScrollbar()
@@ -189,6 +248,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (detailsOpen) {
+            return true;
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (!panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
                     view.input().dragScrollbar(layout.relativeY(event.y()))))) {
@@ -201,6 +263,10 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (detailsOpen) {
+            scrollDetails((int) Math.copySign(Math.ceil(Math.abs(scrollY)), -scrollY));
+            return true;
+        }
         if (scrollY == 0) {
             return super.mouseScrolled(x, y, scrollX, scrollY);
         }
@@ -216,6 +282,24 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (event.key() == InputConstants.KEY_I
+                || (event.key() == InputConstants.KEY_ESCAPE && (detailsOpen || heldKeys.contains(event.key())))) {
+            if (heldKeys.add(event.key())) {
+                toggleDetails();
+            }
+            return true;
+        }
+        if (detailsOpen) {
+            if (event.key() == InputConstants.KEY_UP) {
+                scrollDetails(-1);
+            } else if (event.key() == InputConstants.KEY_DOWN) {
+                scrollDetails(1);
+            } else if (event.isConfirmation() || event.key() == InputConstants.KEY_SPACE || event.isCycleFocus()) {
+                // A key held while leaving the reader must not activate a newly visible action.
+                heldKeys.add(event.key());
+            }
+            return true;
+        }
         boolean traversal = event.isCycleFocus();
         boolean activation = event.isConfirmation() || event.key() == InputConstants.KEY_SPACE;
         if (!traversal && !activation) {
@@ -244,12 +328,14 @@ public final class WandScreen extends Screen {
         ui.state().match(state -> {
             if (!summaryTicket.isSomeAnd(state.ticket()::equals)) {
                 summary = WandUiText.summary(state);
+                details = WandUiText.details(state, summary);
                 summaryTicket = some(state.ticket());
             }
             return true;
         }, () -> {
             summaryTicket = none();
             summary = List.of();
+            details = List.of();
             return false;
         });
     }
@@ -267,6 +353,9 @@ public final class WandScreen extends Screen {
         renderer = none();
         summaryTicket = none();
         summary = List.of();
+        details = List.of();
+        reader = none();
+        detailsOpen = false;
         super.removed();
     }
 }

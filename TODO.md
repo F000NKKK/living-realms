@@ -21,9 +21,10 @@ For each development increment, update this file in the same commit, split the a
   - [x] S4.7.6.13.2.1 WandScreen rendering class, status and cached summary, typed action grid, English/Russian initial labels; init/render/removed callbacks implemented, not yet opened by protocol.
   - [x] S4.7.6.13.2.2.1 Passive scroll indicator with bounded shared geometry, full summary via title tooltip, consistent action viewport for paint/hit tests; implementation.
   - [x] S4.7.6.13.2.2.2 Shared scrollbar thumb capture, track click, drag clamping and release; wired Minecraft mouse events; reuse shared minimum thumb size. Implementation.
-  - [ ] S4.7.6.13.2.2.3 Verify compact screen, tooltips and scrollbar drag in-game (including outside track, resizing, fresh ticket/disable, zero travel, focus loss); add keyboard-accessible summary/details, propagate explicit server errors rather than chat alone. Wire/verify remaining input and resize below.
+  - [x] S4.7.6.13.2.2.3 Read-only wrapped details mode: title click / I, Esc return, arrow keys and wheel, full summary and action labels; reusable reader and line-scroll tests.
+  - [ ] S4.7.6.13.2.2.4 Verify compact screen, tooltips and scrollbar drag in-game (including outside track, resizing, fresh ticket/disable, zero travel, focus loss); verify details input isolation and wrapping. Propagate explicit server errors rather than chat alone.
   - [x] S4.7.6.13.3.1 Full localized hover tooltips for title summary, visible summary rows, action labels and status; update recovery status in English/Russian.
-  - [ ] S4.7.6.13.3.2 Verify actual tooltip placement, wrapping and readability across GUI scales/languages/narrow windows; keyboard/narration access and additional integration tests.
+  - [ ] S4.7.6.13.3.2 Verify tooltip placement and details wrapping/readability across GUI scales/languages/narrow windows; narration, remappable shortcut and additional integration tests.
   - [x] S4.7.6.13.4.1 Shared WandScreen physical input adapter: pointer move/press/release/drag, scroll, Tab/Shift+Tab and confirmation/Space with held-key repeat suppression; use one panel geometry for painting and hit testing, submit displayed ticket.
   - [ ] S4.7.6.13.4.2 Verify actual mouse/keyboard/resize/Esc/removal behavior on all loaders; test capture cancellation after state/viewport change, lost key release/window focus, double clicks, fractional scrolling and send failure; add integration tests. No per-loader UI duplication.
   - [x] S4.7.6.13.5.1 Explicit opening/refresh delivery envelope (initial v2, superseded by v3), shared client screen opening, refresh-only updates while open; native fallback when custom delivery is refused (implementation, runtime unverified).
@@ -34,7 +35,8 @@ For each development increment, update this file in the same commit, split the a
   - [x] CI #201 completed successfully for the latest recovery increment; existing coverage/mutation thresholds retained.
   - [ ] Verify CI #202 (scroll indicator and tooltip: all three loader builds passed, final core checks pending).
   - [x] Diagnose CI #203 (run 47805242476): UiActionGrid branch coverage below required 100%; add regression for track clicks above an existing thumb, exact thumb edges and replacement capture.
-  - [ ] Verify corrected scrollbar branch coverage and mutation gates on the new commit; retain 100% per-class line/branch and 95% mutation thresholds. If any failures remain, address before marking verification complete.
+  - [x] CI #204 (b33054a, run 47805554720) completed successfully, including restored coverage and mutation gates; thresholds unchanged.
+  - [ ] Verify details-reader increment CI and in-game keyboard/mouse transition, held-key suppression, snapshot refresh and resize; no gameplay action from details mode.
   - [x] S4.7.6.13.5.3.1 Explicit connection readiness HELLO over request v3 plus existing state v4 receiver negotiation; shared bounded peer store and unit tests. Native fallback until both directions are confirmed.
   - [ ] S4.7.6.13.5.3.2 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders; test HELLO timing/admission, capacity exhaustion and mixed versions. No runtime acceptance yet.
   - [x] S4.7.6.13.5.3.3 Rate-bounded HELLO recovery every 100 eligible client ticks until first authoritative state; reset on connection replacement, no mutation retry. Tests added for refusal, lost acknowledgement, cooldown and exceptions.

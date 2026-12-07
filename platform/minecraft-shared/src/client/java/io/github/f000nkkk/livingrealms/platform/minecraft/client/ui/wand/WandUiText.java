@@ -29,6 +29,21 @@ final class WandUiText {
         return message("screen_details_title", title());
     }
 
+    static Component readerTitle() {
+        return message("screen_reader_title");
+    }
+
+    static Component readerStatus(int first, int last, int count) {
+        return message("screen_reader_status", first, last, count);
+    }
+
+    static List<Component> details(WandUiState state, List<Component> summary) {
+        var lines = new ArrayList<>(summary);
+        lines.add(message("screen_reader_actions"));
+        state.availableActions().forEach(action -> lines.add(action(action)));
+        return List.copyOf(lines);
+    }
+
     static Component status(WandClientUi ui) {
         if (ui.timedOut()) {
             return message("screen_timeout");
