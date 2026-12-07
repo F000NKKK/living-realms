@@ -27,6 +27,8 @@ final class UiActionGridTest {
     @Test
     void pointerCaptureRequiresSameCellAndReleaseOnlyOnce() {
         var grid = grid();
+        assertEquals(List.of(Action.BUY, Action.SELL, Action.INSPECT), grid.actions());
+        assertEquals(3, grid.layout().itemCount());
         assertEquals(UiButtonState.NORMAL, grid.visualState(0));
         grid.movePointer(0, 0);
         assertEquals(UiButtonState.HOVERED, grid.visualState(0));

@@ -30,3 +30,7 @@ The ticket gate exposes cooldown-eligible, unspent published scope/context pairs
 ### Interactive components
 
 `platform.ui.widget.UiActionGrid<A>` composes an immutable action list with grid geometry and transient input state. It emits typed intent rather than invoking feature code. Pointer capture, keyboard focus, scroll and enabled state belong to the controller; visual state maps to the shared theme. The screen maps physical input, renders clipped cells and forwards intent to its feature session. It recreates the controller when a snapshot or viewport changes, so stale pointer capture cannot target a new action. The first concrete consumer is WandUiLayout; no Minecraft dependencies enter the shared controller.
+
+### Screen projection lifecycle
+
+`UiScreenSession<A,C,S>` owns the client-thread lifetime of a single cached grid projection, keyed by snapshot ticket and viewport. Screens explicitly open/close, synchronize before rendering and input, and carry the displayed ticket into feature submission. Old input is disabled on replacement and suspension. The wand adapter connects these operations to its authoritative client session. Actual Minecraft screen events and server subscription closure are separate feature integration work.

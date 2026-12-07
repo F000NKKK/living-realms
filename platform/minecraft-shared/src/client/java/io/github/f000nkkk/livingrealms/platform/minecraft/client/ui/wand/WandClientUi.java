@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
+import java.util.UUID;
 import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import static java.util.Objects.requireNonNull;
@@ -13,6 +14,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
 import net.minecraft.client.Minecraft;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -25,6 +27,9 @@ public final class WandClientUi {
 
     private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session =
             new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
+
+    private final UiScreenSession<WandUiAction, NamespacedId, WandUiState> screen =
+            new UiScreenSession<>();
 
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
@@ -46,9 +51,19 @@ public final class WandClientUi {
         return session.state();
     }
 
-    /** Project current authoritative actions into a caller-provided scroll viewport. */
-    public Option<WandUiLayout> layout(int viewportWidth, int viewportHeight) {
-        return state().map(snapshot -> new WandUiLayout(snapshot, viewportWidth, viewportHeight, theme.metrics()));
+    public void openScreen() {
+        screen.open();
+    }
+
+    public void closeScreen() {
+        clear();
+    }
+
+    /** Synchronize before rendering or handling input; never recreate a controller every frame. */
+    public Option<UiScreenSession.View<WandUiAction>> screenProjection(int viewportWidth, int viewportHeight) {
+        validateContext(Minecraft.getInstance());
+        return screen.synchronize(state(), viewportWidth, viewportHeight, !awaitingState(),
+                snapshot -> new WandUiLayout(snapshot, viewportWidth, viewportHeight, theme.metrics()).interaction());
     }
 
     public boolean awaitingState() {
@@ -60,14 +75,29 @@ public final class WandClientUi {
     }
 
     /** Recheck the live world and held item before spending the displayed ticket. */
-    public boolean submit(WandUiAction action) {
+    public boolean submit(UUID displayedTicket, WandUiAction action) {
+        requireNonNull(displayedTicket);
+        requireNonNull(action);
         validateContext(Minecraft.getInstance());
-        return session.submit(action, sender);
+        if (!screen.isOpen() || !state().isSomeAnd(snapshot -> snapshot.ticket().equals(displayedTicket))) {
+            return false;
+        }
+        try {
+            return session.submit(action, sender);
+        } finally {
+            if (session.awaitingState() || state().isNone()) {
+                screen.suspendInput();
+            }
+        }
     }
 
     public void accept(WandUiState state) {
         context(Minecraft.getInstance()).match(dimension -> {
+            var previous = session.state();
             session.accept(state, dimension, true);
+            if (!previous.equals(session.state())) {
+                screen.suspendInput();
+            }
             return true;
         }, () -> {
             clear();
@@ -82,7 +112,11 @@ public final class WandClientUi {
 
     private void validateContext(Minecraft client) {
         context(client).match(dimension -> {
-            session.validateContext(dimension, true);
+            if (session.state().isSomeAnd(snapshot -> !snapshot.context().equals(dimension))) {
+                clear();
+            } else {
+                session.validateContext(dimension, true);
+            }
             return true;
         }, () -> {
             clear();
@@ -91,6 +125,7 @@ public final class WandClientUi {
     }
 
     public void clear() {
+        screen.close();
         session.clear();
     }
 

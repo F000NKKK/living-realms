@@ -32,6 +32,14 @@ public final class UiActionGrid<A extends UiAction> {
         }
     }
 
+    public List<A> actions() {
+        return actions;
+    }
+
+    public UiGridLayout layout() {
+        return layout;
+    }
+
     public int scroll() {
         return scroll;
     }
