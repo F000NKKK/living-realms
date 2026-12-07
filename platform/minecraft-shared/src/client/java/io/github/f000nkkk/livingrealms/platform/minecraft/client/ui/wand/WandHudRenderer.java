@@ -26,10 +26,11 @@ import static io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHud
 /** Non-interactive HUD with separate peripheral cards and a short hotbar notification. */
 public final class WandHudRenderer {
     public static final Identifier ID = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, "wand_hud");
+    private static final float HUD_SCALE = 0.5f;
     private static final int RADIUS = 9;
     private static final int LINE_GAP = 3;
-    private static final int SHADOW = 0x48000000;
-    private static final int SURFACE = 0xE5202024;
+    private static final int SHADOW = 0x20000000;
+    private static final int SURFACE = 0x60202024;
     private static final int TEXT = 0xFFF5F5F7;
     private static final int SECONDARY = 0xFFB7B7C0;
     private static final int ACCENT = 0xFF93C5FD;
@@ -57,7 +58,14 @@ public final class WandHudRenderer {
         ui.hudState().match(state -> {
             update(state);
             if (!client.gameRenderer.gameRenderState().guiRenderState.isHudHidden) {
-                paint(graphics, client);
+                var pose = graphics.pose();
+                pose.pushMatrix();
+                try {
+                    pose.scale(HUD_SCALE, HUD_SCALE);
+                    paint(graphics, client);
+                } finally {
+                    pose.popMatrix();
+                }
             }
             return true;
         }, () -> {
@@ -92,8 +100,9 @@ public final class WandHudRenderer {
     }
 
     private void paint(GuiGraphicsExtractor graphics, Minecraft client) {
-        int screenWidth = graphics.guiWidth();
-        int screenHeight = graphics.guiHeight();
+        // Layout uses the HUD's logical coordinate system; the rest of Minecraft keeps its GUI scale.
+        int screenWidth = (int) (graphics.guiWidth() / HUD_SCALE);
+        int screenHeight = (int) (graphics.guiHeight() / HUD_SCALE);
         int lineHeight = client.font.lineHeight + LINE_GAP;
         var renderer = painter.unwrapOrElse(() -> {
             var next = new MinecraftUiRenderer(client.font, ui.theme());
