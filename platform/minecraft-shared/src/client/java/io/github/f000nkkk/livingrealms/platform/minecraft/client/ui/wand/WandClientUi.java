@@ -8,6 +8,8 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
@@ -25,9 +27,19 @@ public final class WandClientUi {
             new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
 
     private final Predicate<UiRequest<WandUiAction>> sender;
+    private final UiTheme theme;
 
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender) {
+        this(sender, RealmUiThemes.DEFAULT);
+    }
+
+    public WandClientUi(Predicate<UiRequest<WandUiAction>> sender, UiTheme theme) {
         this.sender = requireNonNull(sender);
+        this.theme = requireNonNull(theme);
+    }
+
+    public UiTheme theme() {
+        return theme;
     }
 
     public Option<WandUiState> state() {
@@ -36,7 +48,7 @@ public final class WandClientUi {
 
     /** Project current authoritative actions into a caller-provided scroll viewport. */
     public Option<WandUiLayout> layout(int viewportWidth, int viewportHeight) {
-        return state().map(snapshot -> new WandUiLayout(snapshot, viewportWidth, viewportHeight));
+        return state().map(snapshot -> new WandUiLayout(snapshot, viewportWidth, viewportHeight, theme.metrics()));
     }
 
     public boolean awaitingState() {

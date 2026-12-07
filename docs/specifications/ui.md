@@ -22,3 +22,7 @@ The ticket gate exposes cooldown-eligible, unspent published scope/context pairs
 ### Visual layout
 
 `platform.ui.layout.UiGridLayout` is a renderer-independent immutable geometry primitive. A feature supplies its own preferred dimensions, item count and viewport; the grid provides cell bounds and scroll limits. `platform.ui.wand.WandUiLayout` is the first concrete consumer and owns the action ordering and sizing policy. The client adapter exposes this projection; actual screens must cache it per snapshot/viewport revision, clip painting and input, and account for localized text. Shared layout contains no wand-specific constants and can be reused for trade offers or colony actions.
+
+### Visual themes
+
+`platform.ui.theme` owns immutable renderer-independent ARGB palettes and GUI-scaled metrics. A theme combines panel/text roles with a complete button state palette. Features inject a theme rather than embedding colors or dimensions; the shared default is a replaceable initial design, not a feature registry. The wand layout receives metrics explicitly and the client adapter provides the selected theme. Input components resolve visual states; rendering, text fitting and interactive widgets are subsequent work.
