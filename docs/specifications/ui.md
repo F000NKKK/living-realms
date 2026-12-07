@@ -1,6 +1,6 @@
 # UI architecture
 
-Status: common contracts and feature boundaries implemented; network registration and custom screens pending.
+Status: common contracts, feature boundaries and typed network adapters implemented; custom screen rendering pending.
 
 Java package layout mirrors source directories. `platform.ui` contains loader-independent typed UI contracts and reusable lifecycle infrastructure. Feature packages such as `platform.ui.wand` own actions, state projections, codecs and validation policy. Minecraft-specific payload adapters live in `platform.minecraft.ui.wand`; physical client and loader adapters must not leak into common contracts.
 
@@ -18,3 +18,7 @@ No global screen registry, universal widget toolkit, speculative trade implement
 Client session response deadlines are feature-configured in ticks. Timed-out snapshots are unavailable for presentation or submission; a fresh ticket recovers the session without retrying its action. The feature adapter must advance the session once per client tick and validate live context separately from tick advancement.
 
 The ticket gate exposes cooldown-eligible, unspent published scope/context pairs for feature-owned change detection. Features compare authoritative context and coalesce changed snapshots, never refresh unchanged snapshots by polling alone. Retention validates the actual scope, not just the player UUID. Screen lifecycle and close semantics remain feature integration work.
+
+### Visual layout
+
+`platform.ui.layout.UiGridLayout` is a renderer-independent immutable geometry primitive. A feature supplies its own preferred dimensions, item count and viewport; the grid provides cell bounds and scroll limits. `platform.ui.wand.WandUiLayout` is the first concrete consumer and owns the action ordering and sizing policy. The client adapter exposes this projection; actual screens must cache it per snapshot/viewport revision, clip painting and input, and account for localized text. Shared layout contains no wand-specific constants and can be reused for trade offers or colony actions.

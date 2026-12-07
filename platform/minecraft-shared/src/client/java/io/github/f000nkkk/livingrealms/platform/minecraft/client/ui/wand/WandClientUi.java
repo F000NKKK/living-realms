@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import net.minecraft.client.Minecraft;
 
@@ -31,6 +32,11 @@ public final class WandClientUi {
 
     public Option<WandUiState> state() {
         return session.state();
+    }
+
+    /** Project current authoritative actions into a caller-provided scroll viewport. */
+    public Option<WandUiLayout> layout(int viewportWidth, int viewportHeight) {
+        return state().map(snapshot -> new WandUiLayout(snapshot, viewportWidth, viewportHeight));
     }
 
     public boolean awaitingState() {
