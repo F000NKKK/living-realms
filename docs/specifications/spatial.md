@@ -327,3 +327,7 @@ Primary resolves CREATE only for a complete selection, INSPECT for a view target
 ## S4.7.6.14.5.4.3.2.1 — selected overlay layer
 
 HUD scope admits existing typed Layer intents; the server still checks the registered layer catalog and player-local visibility capacity. Cycling the local cursor sends no request. Toggling derives the requested visibility from the authoritative state, with deletion confirmation excluded. Runtime and CI acceptance remain tracked in TODO.
+
+## S4.7.6.14.5.4.3.2.3.3.1 — explicit advanced opening
+
+ADVANCED_OPEN action tag 23 and delivery tag 3 establish a separate screen scope from a live HUD. The opening nonce is not an action ticket; domain admission remains separate and lifecycle messages are excluded by both ordinary action policies. Request v8/state v9 are paired optional channels. Air use retains fallback without a live HUD. Verify delayed/reordered deliveries and all loaders before acceptance.

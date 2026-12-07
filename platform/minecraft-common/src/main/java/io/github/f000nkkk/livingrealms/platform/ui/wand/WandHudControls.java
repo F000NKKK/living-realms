@@ -28,7 +28,7 @@ public final class WandHudControls {
             case WandUiAction.Layer ignored -> true;
             case WandUiAction.Simple simple -> switch (simple) {
                 case CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS -> true;
-                case OPEN, CLOSE, HELLO, RECOVER, HUD_OPEN -> false;
+                case OPEN, CLOSE, HELLO, RECOVER, HUD_OPEN, ADVANCED_OPEN -> false;
             };
             case WandUiAction.Target target -> switch (target.operation()) {
                 case INSPECT, BEGIN_EDIT, CONFIRM_EDIT, CANCEL_EDIT, REFRESH -> true;

@@ -21,7 +21,7 @@ For each development increment, update this file in the same commit, split the a
 - [x] CI #213 (9dfc795, run 47841917437) passed all checks.
 - [x] CI #214 (0729838, run 47857222852) passed all checks.
 - [x] CI #216 (d02852f, run 47862351633) completed successfully, including contextual HUD input and unbound key constant correction.
-- [ ] Verify selected-layer HUD controls increment (CI #217) and binding hints; correct failures without lowering thresholds.
+- [ ] Verify selected-layer HUD controls (CI #217), binding hints (CI #218), and explicit advanced opening; correct failures without lowering thresholds. CI #217 all three platform builds passed; core pending at time of this increment.
 - [ ] S4.7.6.13 Custom Minecraft screen.
   - [x] S4.7.6.13.1 Shared Minecraft renderer: themed panels, buttons, borders, viewport clipping and measured text (implementation).
   - [x] CI #201 (43c337e, run 47801768211) passed core and all loader builds, including existing renderer/screen/network recovery.
@@ -77,8 +77,11 @@ For each development increment, update this file in the same commit, split the a
   - [ ] S4.7.6.14.5.4.3.2.2 Verify CI and physical layer controls, stale snapshots, catalog changes, scope loss, rebinds, narrow GUI and server authorization on all loaders; improve notice lifetime across recovery.
   - [x] S4.7.6.14.5.4.3.2.3.1 Context-sensitive hints using live Minecraft KeyMapping labels, omit unbound and unavailable actions, compact separate panel with vertical row budget, localized English/Russian; implementation only.
   - [ ] S4.7.6.14.5.4.3.2.3.2 Verify CI and in-game hints on rebind, unbind, language switch, small GUI, mouse mappings, pending state and loader parity. Add physical client tests; keyboard alternatives are shown when scroll modifiers are unbound.
-  - [ ] S4.7.6.14.5.4.3.2.3.3 Details/advanced-screen binding and explicit destructive confirmation; verify all contextual actions including edit, selection, stale target and authorization on all loaders. No hidden action retry.
-  - [ ] S4.7.6.14.5.5 Remove automatic full-screen wand menu from primary workflow; all ordinary operations possible in-world. Explicit optional details/advanced controls and destructive confirmation remain isolated, accessible via remappable controls.
+  - [x] S4.7.6.14.5.4.3.2.3.3.1 Remappable advanced-screen request (N), separate correlated opening envelope, live HUD scope gate, bounded pending timeout and no retry of opening, preserve legacy fallback. Existing destructive confirmation remains exclusive to the advanced screen. Codec/policy tests; implementation only.
+  - [ ] S4.7.6.14.5.4.3.2.3.3.2 Verify advanced transition, explicit deletion confirmation, lost/late/duplicate opening, disconnect, unrelated screens, context changes, held item, rate limits, stale HUD subscription, mixed versions and all loaders. Add client/server integration tests. No hidden action retry.
+  - [ ] S4.7.6.14.5.5 HUD-first workflow.
+    - [x] S4.7.6.14.5.5.1 Ordinary air use does not open a screen when live HUD scope exists; remappable advanced shortcut and legacy air-use fallback implemented.
+    - [ ] S4.7.6.14.5.5.2 Verify all ordinary operations possible in-world, initial HUD negotiation and scope expiry fallback, startup and late response races. Complete compact advanced settings and destructive confirmation acceptance.
   - [x] S4.7.6.14.5.6 Creative tab definition with wand icon/item and registration on all three loaders; localized title. Implementation only.
   - [ ] Verify creative tab visibility, search, icon, dedicated-server startup and registry compatibility on all loaders; extend tab when new items arrive.
   - [ ] Shared typed select/dropdown, cycle selector and toggle controls; keyboard navigation, popup focus, outside click/Esc, bounded scrolling, disabled state, theme and tests.

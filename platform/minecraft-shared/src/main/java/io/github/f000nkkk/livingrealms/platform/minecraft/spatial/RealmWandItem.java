@@ -34,13 +34,13 @@ public final class RealmWandItem extends Item {
                 || player.getOffhandItem().getItem() instanceof RealmWandItem;
     }
 
-    /** Air use opens the control panel; sneak-use cycles mode without opening it. */
+    /** Air use falls back to the control panel only without a live HUD; sneak-use cycles mode. */
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
         if (player instanceof ServerPlayer serverPlayer) {
             if (player.isShiftKeyDown()) {
                 zones.cycleMode(serverPlayer);
-            } else {
+            } else if (!zones.hasLiveHud(serverPlayer)) {
                 zones.openWandMenu(serverPlayer);
             }
         }

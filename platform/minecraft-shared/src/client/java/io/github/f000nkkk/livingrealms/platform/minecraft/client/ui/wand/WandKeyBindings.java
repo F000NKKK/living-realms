@@ -34,6 +34,7 @@ public final class WandKeyBindings {
     private final KeyMapping nextLayer;
     private final KeyMapping previousLayer;
     private final KeyMapping toggleLayer;
+    private final KeyMapping advanced;
 
     public WandKeyBindings(WandClientUi ui, KeyMapping.Category category) {
         this.ui = requireNonNull(ui);
@@ -51,6 +52,7 @@ public final class WandKeyBindings {
         nextLayer = key("next_layer", InputConstants.KEY_V, category);
         previousLayer = key("previous_layer", InputConstants.UNKNOWN.getValue(), category);
         toggleLayer = key("toggle_layer", InputConstants.KEY_B, category);
+        advanced = key("advanced", InputConstants.KEY_N, category);
     }
 
     private static KeyMapping key(String name, int defaultKey, KeyMapping.Category category) {
@@ -60,7 +62,7 @@ public final class WandKeyBindings {
     public void register(Consumer<KeyMapping> registrar) {
         requireNonNull(registrar);
         List.of(modeModifier, typeModifier, nextMode, previousMode, nextType, previousType,
-                primary, cancel, refreshTarget, resetLayers, nextLayer, previousLayer, toggleLayer)
+                primary, cancel, refreshTarget, resetLayers, nextLayer, previousLayer, toggleLayer, advanced)
                 .forEach(registrar);
     }
 
@@ -70,6 +72,9 @@ public final class WandKeyBindings {
         var lines = new ArrayList<Component>();
         appendGesture(lines, state, WandHudControls.Gesture.PRIMARY, primary);
         appendGesture(lines, state, WandHudControls.Gesture.CANCEL, cancel);
+        if (!state.deleteConfirmation()) {
+            appendBound(lines, advanced, WandUiText.hintLabel("hud_hint_advanced"));
+        }
         if (WandHudControls.cycleMode(state, true).isSome()) {
             appendCycle(lines, "hud_hint_mode", modeModifier, nextMode, previousMode);
         }
@@ -136,12 +141,15 @@ public final class WandKeyBindings {
         boolean layerNext = drain(nextLayer);
         boolean layerPrevious = drain(previousLayer);
         boolean layerToggle = drain(toggleLayer);
+        boolean advancedClicked = drain(advanced);
         if (!eligible(client) || ui.awaitingState()) {
             return;
         }
         // Opposite clicks cancel. If both families are requested in one tick, mode takes priority.
         if (cancelClicked) {
             gesture(WandHudControls.Gesture.CANCEL);
+        } else if (advancedClicked) {
+            ui.requestAdvanced();
         } else if (primaryClicked) {
             gesture(WandHudControls.Gesture.PRIMARY);
         } else if (refreshClicked) {

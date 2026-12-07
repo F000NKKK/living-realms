@@ -46,6 +46,14 @@ final class WandUiDeliveryCodecTest {
         assertEquals(state.length + 18, hudBytes.length);
         assertEquals(hud, WandUiDeliveryCodec.decode(hudBytes));
         assertTrue(hud.open());
+        var advanced = new WandUiDelivery(WandUiDelivery.Kind.ADVANCED_OPEN, SESSION, STATE, none());
+        var advancedBytes = WandUiDeliveryCodec.encode(advanced);
+        assertEquals(3, advancedBytes[0]);
+        assertEquals(state.length + 18, advancedBytes.length);
+        assertEquals(advanced, WandUiDeliveryCodec.decode(advancedBytes));
+        assertTrue(advanced.open());
+        assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(WandUiDelivery.Kind.ADVANCED_OPEN,
+                SESSION, STATE, some(new UiActionFeedback(SESSION, UiActionFeedback.Outcome.ACCEPTED))));
         assertThrows(NullPointerException.class, () -> new WandUiDelivery(null, SESSION, STATE, none()));
         assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN,
                 SESSION, STATE, some(new UiActionFeedback(SESSION, UiActionFeedback.Outcome.ACCEPTED))));
@@ -85,7 +93,7 @@ final class WandUiDeliveryCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(
                 new byte[WandUiDeliveryCodec.MAX_BYTES + 1]));
         var encoded = WandUiDeliveryCodec.encode(new WandUiDelivery(true, SESSION, STATE));
-        encoded[0] = 3;
+        encoded[0] = 4;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
         encoded[0] = 1;
         encoded[17] = 99;

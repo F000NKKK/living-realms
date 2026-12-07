@@ -25,6 +25,7 @@ public final class WandUiDeliveryCodec {
     private static final int REFRESH = 0;
     private static final int OPEN = 1;
     private static final int HUD_OPEN = 2;
+    private static final int ADVANCED_OPEN = 3;
     public static final int MAX_BYTES = PREFIX_BYTES + TICKET_BYTES + WandUiStateCodec.MAX_BYTES;
 
     private WandUiDeliveryCodec() {}
@@ -37,6 +38,7 @@ public final class WandUiDeliveryCodec {
                     case REFRESH -> REFRESH;
                     case OPEN -> OPEN;
                     case HUD_OPEN -> HUD_OPEN;
+                    case ADVANCED_OPEN -> ADVANCED_OPEN;
                 })
                 .putLong(delivery.session().getMostSignificantBits())
                 .putLong(delivery.session().getLeastSignificantBits());
@@ -67,6 +69,7 @@ public final class WandUiDeliveryCodec {
             case OPEN -> WandUiDelivery.Kind.OPEN;
             case REFRESH -> WandUiDelivery.Kind.REFRESH;
             case HUD_OPEN -> WandUiDelivery.Kind.HUD_OPEN;
+            case ADVANCED_OPEN -> WandUiDelivery.Kind.ADVANCED_OPEN;
             default -> throw new IllegalArgumentException("Invalid wand delivery kind");
         };
         var buffer = ByteBuffer.wrap(bytes);

@@ -45,6 +45,8 @@ public final class WandClientUi {
     private final UiFeedbackTracker feedback = new UiFeedbackTracker();
     private Option<UUID> subscription = none();
     private Option<UUID> pendingHud = none();
+    private Option<UUID> pendingAdvanced = none();
+    private int advancedWaitingTicks;
     private boolean hud;
     private Option<NamespacedId> selectedHudLayer = none();
     private final UiSnapshotRecovery hudOpenRetry = new UiSnapshotRecovery(HUD_OPEN_RETRY_TICKS, HUD_OPEN_RETRY_TICKS);
@@ -96,9 +98,27 @@ public final class WandClientUi {
                 .inspect(this::submitHud));
     }
 
+    /** Explicit non-mutating transition from HUD to a separately authorized screen. */
+    public void requestAdvanced() {
+        if (awaitingState() || hudState().isNone()) {
+            return;
+        }
+        var nonce = UUID.randomUUID();
+        pendingAdvanced = some(nonce);
+        advancedWaitingTicks = 0;
+        try {
+            if (!sender.test(new UiRequest<>(nonce, WandUiAction.Simple.ADVANCED_OPEN))) {
+                pendingAdvanced = none();
+            }
+        } catch (RuntimeException failure) {
+            pendingAdvanced = none();
+            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot open advanced wand screen", failure);
+        }
+    }
+
     public boolean submitHud(WandUiAction action) {
         requireNonNull(action);
-        if (!WandHudControls.allows(action)) {
+        if (awaitingState() || !WandHudControls.allows(action)) {
             return false;
         }
         return hudState().isSomeAnd(snapshot -> submit(snapshot.ticket(), action));
@@ -142,7 +162,7 @@ public final class WandClientUi {
     }
 
     public boolean awaitingState() {
-        return session.awaitingState();
+        return pendingAdvanced.isSome() || session.awaitingState();
     }
 
     public boolean timedOut() {
@@ -183,7 +203,17 @@ public final class WandClientUi {
                 || !readiness.confirm()) {
             return;
         }
+        validateContext(client);
         boolean alreadyOpen = client.gui.screen() instanceof WandScreen && screen.isOpen();
+        if (delivery.kind() == WandUiDelivery.Kind.ADVANCED_OPEN
+                && (!hud || client.gui.screen() != null || client.gui.overlay() != null
+                    || !pendingAdvanced.isSomeAnd(delivery.session()::equals))) {
+            // Do not revoke an already accepted screen on duplicate delivery.
+            if (!subscription.isSomeAnd(delivery.session()::equals)) {
+                notifyClose(delivery.session());
+            }
+            return;
+        }
         if (delivery.kind() == WandUiDelivery.Kind.HUD_OPEN
                 && (alreadyOpen || client.gui.screen() != null || !pendingHud.isSomeAnd(delivery.session()::equals))) {
             return;
@@ -197,6 +227,8 @@ public final class WandClientUi {
         }
         context(client).filter(delivery.state().context()::equals).inspect(dimension -> {
             if (delivery.open()) {
+                pendingAdvanced = none();
+                advancedWaitingTicks = 0;
                 if (!subscription.isSomeAnd(delivery.session()::equals)) {
                     session.clear();
                     selectedHudLayer = none();
@@ -226,11 +258,17 @@ public final class WandClientUi {
         announceReadiness(client);
         validateContext(client);
         session.advanceTick();
-        if (hud || (screen.isOpen() && client.gui.screen() instanceof WandScreen)) {
+        if (pendingAdvanced.isSome() && (client.gui.screen() != null || client.gui.overlay() != null
+                || ++advancedWaitingTicks >= RESPONSE_TIMEOUT_TICKS)) {
+            // The server might have switched scope despite a lost response. Re-establish HUD,
+            // not the advanced request, after returning to gameplay.
+            clear();
+        }
+        if (pendingAdvanced.isNone() && (hud || (screen.isOpen() && client.gui.screen() instanceof WandScreen))) {
             subscription.inspect(id -> recovery.tick(session.awaitingState(), session.state().isNone(),
                     () -> requestRecovery(id)));
         }
-        if (subscription.isNone() && client.gui.screen() == null) {
+        if (subscription.isNone() && client.gui.screen() == null && client.gui.overlay() == null) {
             context(client).inspect(dimension -> {
                 subscriptionDimension = some(dimension);
                 hudOpenRetry.tick(false, true, this::requestHudOpening);
@@ -303,6 +341,8 @@ public final class WandClientUi {
         feedback.clear();
         subscription = none();
         pendingHud = none();
+        pendingAdvanced = none();
+        advancedWaitingTicks = 0;
         hud = false;
         selectedHudLayer = none();
         hudOpenRetry.reset();

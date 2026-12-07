@@ -32,6 +32,7 @@ final class WandUiActionPolicyTest {
             assertFalse(WandUiActionPolicy.allows(mode, WandUiAction.Simple.HELLO));
             assertFalse(WandUiActionPolicy.allows(mode, WandUiAction.Simple.RECOVER));
             assertFalse(WandUiActionPolicy.allows(mode, WandUiAction.Simple.HUD_OPEN));
+            assertFalse(WandUiActionPolicy.allows(mode, WandUiAction.Simple.ADVANCED_OPEN));
             assertTrue(WandUiActionPolicy.allows(mode, WandUiAction.Simple.RESET_LAYERS));
             assertEquals(mode == CREATE, WandUiActionPolicy.allows(mode, WandUiAction.Simple.CREATE));
             assertEquals(mode == CREATE, WandUiActionPolicy.allows(mode, WandUiAction.Simple.CLEAR_SELECTION));

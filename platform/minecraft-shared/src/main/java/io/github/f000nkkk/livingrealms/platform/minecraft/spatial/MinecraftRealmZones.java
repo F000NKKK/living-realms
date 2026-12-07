@@ -366,7 +366,14 @@ public final class MinecraftRealmZones {
                         && isLayerVisible(player, zone)));
     }
 
-    /** Air use alone publishes an opening intent; refreshes cannot reopen a closed screen. */
+    /** Keep native air-use fallback until a compatible HUD is established. */
+    boolean hasLiveHud(ServerPlayer player) {
+        return isAvailable() && uiPeers.ready(player.getUUID(), player.connection)
+                && uiRequests.scope(player.getUUID()).isSomeAnd(scope -> scope.hud()
+                        && scope.player() == player && scope.dimension().equals(dimension(player.level())));
+    }
+
+    /** Legacy air-use opening; refreshes cannot reopen a closed screen. */
     void openWandMenu(ServerPlayer player) {
         if (isAvailable()) {
             deleteConfirmations.cancel(player.getUUID());
@@ -455,6 +462,23 @@ public final class MinecraftRealmZones {
             }
             return 0;
         }
+        if (request.action() == WandUiAction.Simple.ADVANCED_OPEN) {
+            // Only a live HUD may request a transition. The client nonce correlates the
+            // opening; captureUiState still issues a fresh server-owned action ticket.
+            if (!request.ticket().equals(WandUiAction.HELLO_TICKET)
+                    && current.isSomeAnd(scope -> scope.hud() && !scope.sessionId().equals(request.ticket()))
+                    && uiPeers.ready(id, player.connection)) {
+                var advanced = new WandRefreshContext(player, world, request.ticket(), false);
+                if (wandUiTransport.publish(player, () -> captureUiState(advanced).map(state ->
+                        new WandUiDelivery(WandUiDelivery.Kind.ADVANCED_OPEN, advanced.sessionId(), state,
+                                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none())))) {
+                    uiRefresh.cancel(id);
+                    uiFeedback.remove(id);
+                    deleteConfirmations.cancel(id);
+                }
+            }
+            return 0;
+        }
         if (current.isNone()) {
             return uiReject(source, "ui_stale");
         }
@@ -530,7 +554,7 @@ public final class MinecraftRealmZones {
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN -> 1; // Refresh the existing typed session; never open a native dialog.
-                case CLOSE, HELLO, RECOVER, HUD_OPEN -> uiReject(source, "ui_action_unavailable");
+                case CLOSE, HELLO, RECOVER, HUD_OPEN, ADVANCED_OPEN -> uiReject(source, "ui_action_unavailable");
                 case CREATE -> createSelected(source);
                 case CLEAR_SELECTION -> clear(source);
                 case CLEAR_TARGET -> clearTarget(source);

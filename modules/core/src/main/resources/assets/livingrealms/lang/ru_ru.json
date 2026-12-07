@@ -121,5 +121,7 @@
   "gui.livingrealms.realm.hud_hint_visibility": "Видимость",
   "gui.livingrealms.realm.hud_hint_key": "%s · %s",
   "gui.livingrealms.realm.hud_hint_wheel": "%s + колесо",
-  "gui.livingrealms.realm.hud_hint_pair": "%s / %s"
+  "gui.livingrealms.realm.hud_hint_pair": "%s / %s",
+  "key.livingrealms.wand.advanced": "Открыть расширенное управление посохом",
+  "gui.livingrealms.realm.hud_hint_advanced": "Дополнительно"
 }

@@ -12,7 +12,7 @@ import static java.util.Objects.requireNonNull;
 /** An explicit open intent or a refresh of an already open wand screen. */
 public record WandUiDelivery(Kind kind, UUID session, WandUiState state, Option<UiActionFeedback> feedback) {
 
-    public enum Kind { REFRESH, OPEN, HUD_OPEN }
+    public enum Kind { REFRESH, OPEN, HUD_OPEN, ADVANCED_OPEN }
 
     public WandUiDelivery {
         requireNonNull(kind);

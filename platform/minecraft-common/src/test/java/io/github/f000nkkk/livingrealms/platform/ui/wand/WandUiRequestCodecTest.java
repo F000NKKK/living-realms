@@ -49,6 +49,14 @@ final class WandUiRequestCodecTest {
     }
 
     @Test
+    void advancedOpeningCarriesItsOwnNonce() {
+        var request = new UiRequest<WandUiAction>(TICKET, WandUiAction.Simple.ADVANCED_OPEN);
+        assertArrayEquals(ByteBuffer.allocate(18).putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE)
+                .put((byte) 1).put((byte) 23).array(), WandUiRequestCodec.encode(request));
+        assertEquals(request, WandUiRequestCodec.decode(WandUiRequestCodec.encode(request)));
+    }
+
+    @Test
     void rejectsMalformedEnvelopeAndNestedAction() {
         var bytes = WandUiRequestCodec.encode(OPEN);
         assertThrows(IllegalArgumentException.class, () -> WandUiRequestCodec.decode(Arrays.copyOf(bytes, 17)));
