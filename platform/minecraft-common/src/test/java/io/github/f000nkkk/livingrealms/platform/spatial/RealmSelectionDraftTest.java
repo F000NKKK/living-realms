@@ -24,6 +24,28 @@ final class RealmSelectionDraftTest {
     private static final Cuboid ORIGINAL = Cuboid.between(LOW, HIGH);
 
     @Test
+    void repeatedFirstClickPreservesSecondCornerUntilExplicitClearOrDimensionChange() {
+        var selection = new RealmSelection(1);
+        assertTrue(selection.first(OWNER, WORLD, LOW));
+        assertTrue(selection.first(OWNER, WORLD, MOVED));
+        assertTrue(selection.bounds(OWNER, WORLD).isNone());
+        assertTrue(selection.second(OWNER, WORLD, HIGH));
+        assertTrue(selection.first(OWNER, WORLD, LOW));
+        assertTrue(selection.bounds(OWNER, WORLD).isSomeAnd(ORIGINAL::equals));
+        assertTrue(selection.first(OWNER, WORLD, MOVED));
+        assertTrue(selection.bounds(OWNER, WORLD).isSomeAnd(Cuboid.between(MOVED, HIGH)::equals));
+        assertTrue(selection.second(OWNER, WORLD, SECOND));
+        assertTrue(selection.bounds(OWNER, WORLD).isSomeAnd(Cuboid.between(MOVED, SECOND)::equals));
+        assertTrue(selection.first(OWNER, ELSEWHERE, LOW));
+        assertTrue(selection.bounds(OWNER, ELSEWHERE).isNone());
+        assertTrue(selection.preview(OWNER, ELSEWHERE).isSomeAnd(Cuboid.between(LOW, LOW)::equals));
+        assertTrue(selection.second(OWNER, ELSEWHERE, HIGH));
+        selection.clear(OWNER);
+        assertTrue(selection.first(OWNER, ELSEWHERE, MOVED));
+        assertTrue(selection.bounds(OWNER, ELSEWHERE).isNone());
+    }
+
+    @Test
     void initializesCompleteDraftAndPreservesLogicalOppositeCorner() {
         var selection = new RealmSelection(1);
         assertTrue(selection.replace(OWNER, WORLD, ORIGINAL));

@@ -13,6 +13,12 @@ public final class RealmClientOverlay {
     private final RealmClientRenderer renderer = new RealmClientRenderer();
 
     public void accept(ZoneOverlayFrame frame) {
+        var client = Minecraft.getInstance();
+        if (client.level == null || !holdingWand(client)
+                || !frame.dimension().toString().equals(client.level.dimension().identifier().toString())) {
+            clear();
+            return;
+        }
         overlay.accept(frame);
     }
 
@@ -21,15 +27,19 @@ public final class RealmClientOverlay {
         renderer.clear();
     }
 
+    private static boolean holdingWand(Minecraft client) {
+        return client.player != null && (client.player.getMainHandItem().getItem() instanceof RealmWandItem
+                || client.player.getOffhandItem().getItem() instanceof RealmWandItem);
+    }
+
     public void tick(Minecraft client) {
-        if (client.player == null || client.level == null) {
+        if (client.level == null || !holdingWand(client)) {
             clear();
             return;
         }
         var dimension = NamespacedId.parse(client.level.dimension().identifier().toString());
         dimension.match(id -> {
-            overlay.tick(id, client.player.getMainHandItem().getItem() instanceof RealmWandItem
-                    || client.player.getOffhandItem().getItem() instanceof RealmWandItem);
+            overlay.tick(id, true);
             renderer.submit(client, overlay.geometry());
             return true;
         }, error -> {

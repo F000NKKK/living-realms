@@ -5,17 +5,13 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.OverlaySchedule;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlay;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
-import io.github.f000nkkk.livingrealms.platform.spatial.ZoneWireframe;
-import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.server.level.ServerLevel;
 
-/** Bounded private overlay with typed transport and a vanilla particle fallback. */
+/** Bounded private overlay with typed transport and no persistent particle fallback. */
 final class RealmOverlayRenderer {
 
     private static final int RADIUS = 16;
-    private static final float PARTICLE_SCALE = 0.8f;
 
     private final RealmOverlayTransport transport;
     private final OverlaySchedule schedule = new OverlaySchedule();
@@ -43,16 +39,6 @@ final class RealmOverlayRenderer {
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest,
                 zone -> zones.isLayerVisible(player, zone), zones.overlayTarget(player));
-        if (transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay))) {
-            return;
-        }
-        ServerLevel level = player.level();
-        for (var outline : overlay.outlines()) {
-            var dust = new DustParticleOptions(outline.rgb(), PARTICLE_SCALE);
-            for (var point : ZoneWireframe.points(outline.bounds())) {
-                // Only the authorized player is the recipient; no broadcast or chunk loading.
-                level.sendParticles(player, dust, false, false, point.x(), point.y(), point.z(), 1, 0, 0, 0, 0);
-            }
-        }
+        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay));
     }
 }

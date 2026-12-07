@@ -29,7 +29,7 @@ public final class RealmSelection {
         this.capacity = capacity;
     }
 
-    /** First corner replaces the previous selection; full capacity rejects new players. */
+    /** Set the first logical corner, preserving a second corner in the same dimension. */
     public boolean first(UUID player, NamespacedId dimension, BlockPoint point) {
         checkOwner();
         requireNonNull(player);
@@ -38,7 +38,8 @@ public final class RealmSelection {
         if (!selections.containsKey(player) && selections.size() >= capacity) {
             return false;
         }
-        selections.put(player, new Corners(dimension, point, none()));
+        var previous = current(player, dimension);
+        selections.put(player, new Corners(dimension, point, previous == null ? none() : previous.second()));
         return true;
     }
 

@@ -6,6 +6,6 @@ import net.minecraft.server.level.ServerPlayer;
 /** Optional loader-specific private S2C snapshot delivery. */
 @FunctionalInterface
 public interface RealmOverlayTransport {
-    /** True means the client supports the geometry overlay; false requests particle fallback. */
+    /** True means the client supports the geometry overlay; false means no overlay can be delivered. */
     boolean send(ServerPlayer player, ZoneOverlayFrame frame);
 }
