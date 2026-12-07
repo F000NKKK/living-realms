@@ -1,0 +1,79 @@
+package io.github.f000nkkk.livingrealms.platform.ui.layout;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class UiPeripheralHudLayoutTest {
+
+    @Test
+    void keepsCardsAtEdgesAndReservesSpaceAboveHotbar() {
+        var layout = UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8);
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 154, 3), layout.settings());
+        assertEquals(new UiPeripheralHudLayout.Card(436, 48, 154, 5), layout.context());
+        assertEquals(new UiPeripheralHudLayout.Card(10, 74, 154, 8), layout.hints());
+        assertEquals(314, layout.noticeY());
+        assertEquals(52, UiPeripheralHudLayout.cardHeight(3, 12));
+        assertTrue(layout.settings().visible());
+    }
+
+    @Test
+    void shrinksAndClipsRowsInsteadOfDiscardingEntireCards() {
+        var layout = UiPeripheralHudLayout.calculate(300, 180, 12, 3, 5, 8);
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 90, 3), layout.settings());
+        assertEquals(new UiPeripheralHudLayout.Card(200, 48, 90, 1), layout.context());
+        assertFalse(layout.hints().visible());
+        var noSettings = UiPeripheralHudLayout.calculate(300, 400, 12, 0, 0, 1);
+        assertFalse(noSettings.settings().visible());
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 90, 1), noSettings.hints());
+    }
+
+    @Test
+    void suppressesCardsOnExtremelyNarrowOrShortViewports() {
+        var narrow = UiPeripheralHudLayout.calculate(221, 400, 12, 3, 5, 8);
+        assertEquals(new UiPeripheralHudLayout.Card(0, 0, 0, 0), narrow.settings());
+        assertEquals(narrow.settings(), narrow.context());
+        assertEquals(narrow.settings(), narrow.hints());
+        assertEquals(64, UiPeripheralHudLayout.calculate(222, 400, 12, 1, 1, 1).settings().width());
+        var shortView = UiPeripheralHudLayout.calculate(600, 0, 12, 3, 5, 8);
+        assertFalse(shortView.settings().visible());
+        assertFalse(shortView.context().visible());
+        assertFalse(shortView.hints().visible());
+        assertEquals(-86, shortView.noticeY());
+    }
+
+    @Test
+    void checksInvalidInputsAndExactRowBoundary() {
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(-1, 100, 1, 1, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, -1, 1, 1, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 0, 1, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, -1, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, 1, -1, 1));
+        assertThrows(IllegalArgumentException.class, () -> UiPeripheralHudLayout.calculate(100, 100, 1, 1, 1, -1));
+        assertEquals(1, UiPeripheralHudLayout.calculate(300, 136, 12, 2, 0, 0).settings().rows());
+        assertEquals(0, UiPeripheralHudLayout.calculate(300, 135, 12, 2, 0, 0).settings().rows());
+    }
+
+    @Test
+    void geometryNeverIntersectsCentreOrNotificationAcrossViewportSizes() {
+        for (int width = 0; width <= 900; width += 17) {
+            for (int height = 0; height <= 600; height += 13) {
+                var layout = UiPeripheralHudLayout.calculate(width, height, 12, 3, 5, 8);
+                for (var card : java.util.List.of(layout.settings(), layout.context(), layout.hints())) {
+                    if (card.visible()) {
+                        assertTrue(card.x() >= 0);
+                        assertTrue(card.x() + card.width() <= width);
+                        assertTrue(card.y() + UiPeripheralHudLayout.cardHeight(card.rows(), 12)
+                                + UiPeripheralHudLayout.SHADOW_OFFSET <= layout.noticeY() - UiPeripheralHudLayout.MARGIN);
+                    }
+                }
+                if (layout.settings().visible() && layout.context().visible()) {
+                    assertTrue(layout.settings().x() + layout.settings().width() < layout.context().x());
+                }
+            }
+        }
+    }
+}
