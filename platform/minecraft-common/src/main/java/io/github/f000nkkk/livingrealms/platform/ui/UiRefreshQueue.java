@@ -42,7 +42,10 @@ public final class UiRefreshQueue<C> {
         } else if (pending.size() >= capacity) {
             return false;
         }
-        pending.put(player, new Pending<>(context, Math.addExact(tick, delayTicks)));
+        if (tick > Long.MAX_VALUE - delayTicks) {
+            return false;
+        }
+        pending.put(player, new Pending<>(context, tick + delayTicks));
         return true;
     }
 

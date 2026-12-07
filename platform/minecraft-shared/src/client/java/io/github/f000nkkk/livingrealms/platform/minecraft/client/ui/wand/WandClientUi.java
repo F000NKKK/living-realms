@@ -190,18 +190,27 @@ public final class WandClientUi {
             return false;
         }
         try {
-            return session.submit(action, request -> {
+            return session.submitResult(action, request -> {
                 feedback.begin(request.ticket());
                 boolean sent = false;
                 try {
                     sent = sender.test(request);
-                    return sent;
+                    return sent
+                            ? io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok(
+                                    io.github.f000nkkk.livingrealms.foundation.types.Unit.INSTANCE)
+                            : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                                    io.github.f000nkkk.livingrealms.platform.ui.UiError.REQUEST_TRANSPORT);
+                } catch (RuntimeException failure) {
+                    // External transport is the exception boundary; never replay the spent ticket.
+                    org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot submit wand UI action", failure);
+                    return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                            io.github.f000nkkk.livingrealms.platform.ui.UiError.REQUEST_TRANSPORT);
                 } finally {
                     if (!sent) {
                         feedback.clear();
                     }
                 }
-            });
+            }).isOk();
         } finally {
             if (session.awaitingState() || state().isNone()) {
                 screen.suspendInput();

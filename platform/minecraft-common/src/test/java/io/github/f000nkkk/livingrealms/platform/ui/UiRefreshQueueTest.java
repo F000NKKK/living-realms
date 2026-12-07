@@ -67,6 +67,20 @@ final class UiRefreshQueueTest {
     }
 
     @Test
+    void refusesOverflowWithoutReplacingPendingContextAndAcceptsExactLimit() {
+        var queue = new UiRefreshQueue<Integer>(1, 2);
+        var delivered = new ArrayList<Integer>();
+        assertTrue(queue.schedule(FIRST, 1, Long.MAX_VALUE - 2));
+        assertFalse(queue.schedule(FIRST, 2, Long.MAX_VALUE - 1));
+        assertTrue(queue.schedule(FIRST, 1, Long.MAX_VALUE));
+        queue.drain(Long.MAX_VALUE - 1, (player, context) -> delivered.add(context));
+        assertEquals(List.of(), delivered);
+        queue.drain(Long.MAX_VALUE, (player, context) -> delivered.add(context));
+        assertEquals(List.of(1), delivered);
+        assertFalse(queue.schedule(SECOND, 2, Long.MAX_VALUE));
+    }
+
+    @Test
     void removesFailedPublicationAndRejectsInvalidContracts() throws InterruptedException {
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(0, 2));
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(1, 0));
@@ -74,7 +88,7 @@ final class UiRefreshQueueTest {
         assertThrows(NullPointerException.class, () -> queue.schedule(null, 1, 0));
         assertThrows(NullPointerException.class, () -> queue.schedule(FIRST, null, 0));
         assertThrows(IllegalArgumentException.class, () -> queue.schedule(FIRST, 1, -1));
-        assertThrows(ArithmeticException.class, () -> queue.schedule(FIRST, 1, Long.MAX_VALUE));
+        assertFalse(queue.schedule(FIRST, 1, Long.MAX_VALUE));
         assertThrows(IllegalArgumentException.class, () -> queue.drain(-1, (p, c) -> {}));
         assertThrows(NullPointerException.class, () -> queue.drain(0, null));
         assertThrows(NullPointerException.class, () -> queue.cancel(null));

@@ -108,6 +108,23 @@ final class UiRequestGateTest {
     }
 
     @Test
+    void reusesImmutablePublishedProjectionUntilNextIssue() {
+        var gate = gate();
+        var visited = new ArrayList<UiRequestGate.Published<NamespacedId, String>>();
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 0));
+        gate.visitRefreshCandidates(2, (player, snapshot) -> visited.add(snapshot));
+        gate.visitRefreshCandidates(3, (player, snapshot) -> visited.add(snapshot));
+        org.junit.jupiter.api.Assertions.assertSame(visited.get(0), visited.get(1));
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "draft", 3));
+        gate.visitRefreshCandidates(4, (player, snapshot) -> { throw new AssertionError(); });
+        assertTrue(gate.issue(PLAYER, WORLD, NEXT, "new", 4));
+        gate.visitRefreshCandidates(6, (player, snapshot) -> visited.add(snapshot));
+        org.junit.jupiter.api.Assertions.assertNotSame(visited.get(0), visited.get(2));
+        assertEquals("draft", visited.get(0).context());
+        assertEquals("new", visited.get(2).context());
+    }
+
+    @Test
     void closesOnlyMatchingSubscriptionEvenAfterTicketConsumption() {
         var gate = gate();
         assertTrue(gate.scope(PLAYER).isNone());

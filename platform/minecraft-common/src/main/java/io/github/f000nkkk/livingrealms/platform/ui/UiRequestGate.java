@@ -19,7 +19,25 @@ public final class UiRequestGate<S, C> {
     /** Published scope and context, without exposing the ticket. */
     public record Published<S, C>(S scope, C context) {}
 
-    private record Entry<S, C>(S scope, UUID token, C context, long tick, boolean used) {}
+    /** Only the owner thread mutates the spent flag; published scope/context is immutable. */
+    private static final class Entry<S, C> {
+        private final Published<S, C> published;
+        private final UUID token;
+        private final long tick;
+        private boolean used;
+
+        private Entry(S scope, UUID token, C context, long tick) {
+            this.published = new Published<>(scope, context);
+            this.token = token;
+            this.tick = tick;
+        }
+
+        private S scope() { return published.scope(); }
+        private C context() { return published.context(); }
+        private UUID token() { return token; }
+        private long tick() { return tick; }
+        private boolean used() { return used; }
+    }
 
     private final Thread owner = Thread.currentThread();
     private final int capacity;
@@ -54,7 +72,7 @@ public final class UiRequestGate<S, C> {
                 || previous.token().equals(token)) {
             return false;
         }
-        entries.put(player, new Entry<>(scope, token, context, tick, false));
+        entries.put(player, new Entry<>(scope, token, context, tick));
         return true;
     }
 
@@ -70,7 +88,7 @@ public final class UiRequestGate<S, C> {
         if (entry == null || entry.used() || !entry.token().equals(token)) {
             return false;
         }
-        entries.put(player, new Entry<>(entry.scope(), entry.token(), entry.context(), entry.tick(), true));
+        entry.used = true;
         return tick >= entry.tick() && tick - entry.tick() < lifetimeTicks
                 && entry.scope().equals(scope) && entry.context().equals(context);
     }
@@ -98,8 +116,10 @@ public final class UiRequestGate<S, C> {
     /** Retain the issue cooldown while invalidating a screen after a world interaction. */
     public void invalidate(UUID player) {
         checkOwner();
-        entries.computeIfPresent(requireNonNull(player), (id, entry) ->
-                new Entry<>(entry.scope(), entry.token(), entry.context(), entry.tick(), true));
+        var entry = entries.get(requireNonNull(player));
+        if (entry != null) {
+            entry.used = true;
+        }
     }
 
     /** Visit live, unspent snapshots whose issuance cooldown has elapsed. Do not reenter this gate. */
@@ -110,7 +130,7 @@ public final class UiRequestGate<S, C> {
         entries.forEach((player, entry) -> {
             long age = tick - entry.tick();
             if (!entry.used() && age >= minimumIssueIntervalTicks && age < lifetimeTicks) {
-                visitor.accept(player, new Published<>(entry.scope(), entry.context()));
+                visitor.accept(player, entry.published);
             }
         });
     }

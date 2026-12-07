@@ -1,6 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.ui;
 
 import java.util.function.Predicate;
+import java.util.function.Function;
+
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
@@ -32,7 +38,7 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
             clear();
             return;
         }
-        if (state.filter(current -> current.ticket().equals(next.ticket())).isSome()) {
+        if (state.isSomeAnd(current -> current.ticket().equals(next.ticket()))) {
             return;
         }
         state = some(next);
@@ -42,7 +48,7 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
     /** Called on context changes and before screen interaction. */
     public void validateContext(C context, boolean eligible) {
         requireNonNull(context);
-        if (!eligible || state.filter(current -> !current.context().equals(context)).isSome()) {
+        if (!eligible || state.isSomeAnd(current -> !current.context().equals(context))) {
             clear();
         }
     }
@@ -103,13 +109,31 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
                 return sent;
             } finally {
                 if (!sent) {
-                    clear();
+                    expireSnapshot();
                 }
             }
         }, () -> false);
     }
 
-    /** Also used on disconnect, screen close or transport failure; never retry a spent ticket. */
+    /** Expected transport failure is data. Keep the spent ticket until a fresh snapshot or scope close. */
+    public Result<Unit, UiError> submitResult(A action,
+            Function<UiRequest<A>, Result<Unit, UiError>> sender) {
+        requireNonNull(sender);
+        return takeRequest(action).match(request -> {
+            boolean sent = false;
+            try {
+                var outcome = requireNonNull(sender.apply(request));
+                sent = outcome.isOk();
+                return outcome;
+            } finally {
+                if (!sent) {
+                    expireSnapshot();
+                }
+            }
+        }, () -> err(UiError.REQUEST_UNAVAILABLE));
+    }
+
+    /** Also used on disconnect or screen close; never retry a spent ticket in the same scope. */
     public void clear() {
         state = none();
         resetWaiting();

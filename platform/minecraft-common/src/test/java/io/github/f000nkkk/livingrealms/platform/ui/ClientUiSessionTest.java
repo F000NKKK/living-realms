@@ -151,6 +151,39 @@ final class ClientUiSessionTest {
     }
 
     @Test
+    void refusalAndFailureKeepSpentTicketUntilFreshSnapshot() {
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>(3);
+        var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
+        var refreshed = new TradeState(SECOND, 17, List.of(TradeAction.BUY));
+        assertTrue(client.submitResult(TradeAction.BUY, request -> {
+            throw new AssertionError();
+        }).isErrAnd(e -> e == UiError.REQUEST_UNAVAILABLE));
+        client.accept(offer, 17, true);
+        assertTrue(client.submitResult(TradeAction.BUY, request ->
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(UiError.REQUEST_TRANSPORT))
+                .isErrAnd(e -> e == UiError.REQUEST_TRANSPORT));
+        assertTrue(client.timedOut());
+        client.accept(offer, 17, true);
+        assertTrue(client.state().isNone());
+        client.accept(refreshed, 17, true);
+        assertTrue(client.submitResult(TradeAction.BUY, request ->
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok(
+                        io.github.f000nkkk.livingrealms.foundation.types.Unit.INSTANCE)).isOk());
+        assertTrue(client.awaitingState());
+        client.clear();
+        client.accept(offer, 17, true);
+        assertFalse(client.submit(TradeAction.BUY, request -> false));
+        client.accept(offer, 17, true);
+        assertTrue(client.state().isNone());
+        client.accept(refreshed, 17, true);
+        assertThrows(IllegalStateException.class, () -> client.submitResult(TradeAction.BUY, request -> {
+            throw new IllegalStateException();
+        }));
+        client.accept(refreshed, 17, true);
+        assertTrue(client.state().isNone());
+    }
+
+    @Test
     void timesOutAtExactBoundaryAndNeverReusesExpiredTicket() {
         var client = new ClientUiSession<TradeAction, Integer, TradeState>(3);
         var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
