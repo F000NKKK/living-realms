@@ -123,5 +123,11 @@
   "gui.livingrealms.realm.hud_hint_wheel": "%s + wheel",
   "gui.livingrealms.realm.hud_hint_pair": "%s / %s",
   "key.livingrealms.wand.advanced": "Open advanced wand controls",
-  "gui.livingrealms.realm.hud_hint_advanced": "Advanced"
+  "gui.livingrealms.realm.hud_hint_advanced": "Advanced",
+  "gui.livingrealms.realm.hud_key_left_ctrl": "L Ctrl",
+  "gui.livingrealms.realm.hud_key_right_ctrl": "R Ctrl",
+  "gui.livingrealms.realm.hud_key_left_alt": "L Alt",
+  "gui.livingrealms.realm.hud_key_right_alt": "R Alt",
+  "gui.livingrealms.realm.hud_key_left_shift": "L Shift",
+  "gui.livingrealms.realm.hud_key_right_shift": "R Shift"
 }

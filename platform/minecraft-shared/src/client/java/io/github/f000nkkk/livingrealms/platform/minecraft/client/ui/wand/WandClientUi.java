@@ -78,7 +78,13 @@ public final class WandClientUi {
     public Option<WandUiState> hudState() {
         var client = Minecraft.getInstance();
         validateContext(client);
-        return hud && client.gui.screen() == null ? state() : none();
+        return hud && client.gui.screen() == null && client.gui.overlay() == null ? state() : none();
+    }
+
+    /** Current visible HUD subscription, including temporary snapshot recovery. */
+    public Option<UUID> hudScope() {
+        var client = Minecraft.getInstance();
+        return hud && client.gui.screen() == null && client.gui.overlay() == null ? subscription : none();
     }
 
     public Option<WandUiState.Layer> selectedHudLayer(WandUiState snapshot) {

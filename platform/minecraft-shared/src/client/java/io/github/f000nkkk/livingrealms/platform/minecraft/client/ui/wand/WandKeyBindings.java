@@ -98,9 +98,22 @@ public final class WandKeyBindings {
                 appendBound(lines, mapping, WandUiText.action(action)));
     }
 
+    /** Abbreviate actual bound modifier IDs; other keys use vanilla localized names. */
+    private static Component compactKey(KeyMapping mapping) {
+        return switch (mapping.saveString()) {
+            case "key.keyboard.left.control" -> WandUiText.hintLabel("hud_key_left_ctrl");
+            case "key.keyboard.right.control" -> WandUiText.hintLabel("hud_key_right_ctrl");
+            case "key.keyboard.left.alt" -> WandUiText.hintLabel("hud_key_left_alt");
+            case "key.keyboard.right.alt" -> WandUiText.hintLabel("hud_key_right_alt");
+            case "key.keyboard.left.shift" -> WandUiText.hintLabel("hud_key_left_shift");
+            case "key.keyboard.right.shift" -> WandUiText.hintLabel("hud_key_right_shift");
+            default -> mapping.getTranslatedKeyMessage();
+        };
+    }
+
     private static void appendBound(List<Component> lines, KeyMapping mapping, Component label) {
         if (!mapping.isUnbound()) {
-            lines.add(WandUiText.keyHint(mapping.getTranslatedKeyMessage(), label));
+            lines.add(WandUiText.keyHint(compactKey(mapping), label));
         }
     }
 
@@ -108,7 +121,7 @@ public final class WandKeyBindings {
             KeyMapping modifier, KeyMapping next, KeyMapping previous) {
         var label = WandUiText.hintLabel(labelKey);
         if (!modifier.isUnbound()) {
-            lines.add(WandUiText.keyHint(WandUiText.wheelHint(modifier.getTranslatedKeyMessage()), label));
+            lines.add(WandUiText.keyHint(WandUiText.wheelHint(compactKey(modifier)), label));
         } else {
             appendCycleKeys(lines, label, next, previous);
         }
@@ -117,8 +130,7 @@ public final class WandKeyBindings {
     private static void appendCycleKeys(List<Component> lines, Component label,
             KeyMapping next, KeyMapping previous) {
         if (!next.isUnbound() && !previous.isUnbound()) {
-            lines.add(WandUiText.keyHint(WandUiText.pairedKeys(next.getTranslatedKeyMessage(),
-                    previous.getTranslatedKeyMessage()), label));
+            lines.add(WandUiText.keyHint(WandUiText.pairedKeys(compactKey(next), compactKey(previous)), label));
         } else if (!next.isUnbound()) {
             appendBound(lines, next, label);
         } else {

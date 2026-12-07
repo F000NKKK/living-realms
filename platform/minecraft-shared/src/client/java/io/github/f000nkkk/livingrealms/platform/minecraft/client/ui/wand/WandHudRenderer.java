@@ -1,7 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.Minec
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHudLayout;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiNoticeFade;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -38,11 +39,15 @@ public final class WandHudRenderer {
     private static final int SECONDARY = 0xFFB7B7C0;
     private static final int ACCENT = 0xFF93C5FD;
     private static final int WARNING = 0xFFFFC078;
-    private static final long NOTICE_NANOS = TimeUnit.SECONDS.toNanos(2);
+    // Vanilla text rendering may interpret near-zero alpha as an opaque legacy RGB color.
+    private static final int MIN_TEXT_ALPHA = 4;
+    private static final int RGB_MASK = 0x00FFFFFF;
+    private static final int ALPHA_SHIFT = 24;
 
     private final WandClientUi ui;
     private final WandKeyBindings keys;
     private Option<MinecraftUiRenderer> painter = none();
+    private Option<UUID> previousScope = none();
     private Option<WandUiState> previous = none();
     private Option<WandUiState.Layer> previousLayer = none();
     private List<Component> settings = List.of();
@@ -58,8 +63,16 @@ public final class WandHudRenderer {
 
     public void extract(GuiGraphicsExtractor graphics, DeltaTracker delta) {
         var client = Minecraft.getInstance();
-        ui.hudState().match(state -> {
-            update(state);
+        var snapshot = ui.hudState();
+        var scope = ui.hudScope();
+        if (!previousScope.equals(scope)) {
+            previous = none();
+            previousLayer = none();
+            notice = none();
+            previousScope = scope;
+        }
+        snapshot.match(state -> {
+            update(state, System.nanoTime());
             if (!client.gameRenderer.gameRenderState().guiRenderState.isHudHidden) {
                 var pose = graphics.pose();
                 pose.pushMatrix();
@@ -72,14 +85,18 @@ public final class WandHudRenderer {
             }
             return true;
         }, () -> {
-            previous = none();
-            previousLayer = none();
-            notice = none();
+            // Recovery may temporarily hide a snapshot without ending its subscription.
+            // Never paint stale content; retain only the comparison baseline for that scope.
+            if (scope.isNone()) {
+                previous = none();
+                previousLayer = none();
+                notice = none();
+            }
             return false;
         });
     }
 
-    private void update(WandUiState state) {
+    private void update(WandUiState state, long now) {
         var layer = ui.selectedHudLayer(state);
         if (previous.isSomeAnd(old -> old.ticket().equals(state.ticket())) && previousLayer.equals(layer)) {
             return;
@@ -87,11 +104,11 @@ public final class WandHudRenderer {
         previous.inspect(old -> {
             if (old.mode() != state.mode() || !WandHudControls.currentType(old).equals(WandHudControls.currentType(state))) {
                 notice = some(WandUiText.hudNotice(state));
-                noticeStart = System.nanoTime();
+                noticeStart = now;
             } else if (!previousLayer.equals(layer)) {
                 layer.inspect(value -> {
                     notice = some(WandUiText.hudLayer(value));
-                    noticeStart = System.nanoTime();
+                    noticeStart = now;
                 });
             }
         });
@@ -117,15 +134,18 @@ public final class WandHudRenderer {
         card(graphics, renderer, settings, layout.settings(), lineHeight, true);
         card(graphics, renderer, context, layout.context(), lineHeight, false);
         card(graphics, renderer, hints, layout.hints(), lineHeight, false);
-        if (System.nanoTime() - noticeStart >= NOTICE_NANOS) {
+        long elapsed = System.nanoTime() - noticeStart;
+        if (elapsed >= UiNoticeFade.DURATION_NANOS) {
             notice = none();
         }
+        int alpha = UiNoticeFade.alpha(elapsed);
         notice.inspect(text -> {
             int available = screenWidth - 2 * MARGIN;
             int textWidth = Math.min(available, client.font.width(text));
             int y = layout.noticeY();
-            if (textWidth > 0 && y > lineHeight) {
-                renderer.textLine(graphics, text, (screenWidth - textWidth) / 2, y, textWidth, TEXT);
+            if (alpha >= MIN_TEXT_ALPHA && textWidth > 0 && y > lineHeight) {
+                renderer.textLine(graphics, text, (screenWidth - textWidth) / 2, y, textWidth,
+                        (alpha << ALPHA_SHIFT) | (TEXT & RGB_MASK));
             }
         });
     }
