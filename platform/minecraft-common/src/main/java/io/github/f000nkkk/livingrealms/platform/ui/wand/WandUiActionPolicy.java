@@ -25,9 +25,7 @@ public final class WandUiActionPolicy {
             case WandUiAction.Target target -> switch (target.operation()) {
                 case INSPECT -> mode != RealmWandMode.CREATE;
                 case BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT -> mode == RealmWandMode.EDIT;
-                case REFRESH -> mode == RealmWandMode.VIEW;
-                // Not enabled until a single-use server confirmation is available.
-                case REQUEST_DELETE, DELETE -> false;
+                case REFRESH, REQUEST_DELETE, DELETE -> mode == RealmWandMode.VIEW;
             };
         };
     }

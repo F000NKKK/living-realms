@@ -288,3 +288,8 @@ The common UiActionFeedback carries the original action ticket and one explicit 
 ## S4.7.6.14.1 — delete confirmation snapshot contract
 
 WandUiState carries an explicit deleteConfirmation bit, accepted only in VIEW with a target and no draft. State codec v2 reuses the bounded flags byte and rejects old nested versions; optional state v7/request v6 payload identifiers and matching Forge channel names isolate incompatible peers. Existing ordinary snapshots default to false. Tests cover valid confirmation round trips, illegal mode/target/draft combinations and disabled deletion affordances. Server arming, cancellation, expiry, ticket binding and confirmation screen remain outstanding in TODO; no deletion authorization was relaxed. CI pending.
+
+
+## S4.7.6.14.2 — server-owned deletion confirmation
+
+WandDeleteConfirmation binds an owner-thread entry to an authenticated screen scope and exact RealmZoneTargets.Target, with a 300-tick lifetime and bounded capacity. The server captures its active flag in the ticket context; a changed or expired context cannot pass an old ticket. REQUEST_DELETE arms only a live VIEW target without a draft, and DELETE consumes the confirmation before authenticated metadata removal. Mode, target selection, layer changes, close, new opening and other accepted actions cancel it. The gate rejects direct, expired, wrong-scope and replayed confirmation attempts. Common tests cover bounds, expiry, replacement, cancellation, retention, invalid contracts and owner-thread access. Existing client affordances deliberately remain disabled pending the modal. CI and end-to-end verification pending.

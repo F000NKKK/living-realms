@@ -55,3 +55,6 @@ The shared action grid now handles independent scrollbar capture and track click
 ### Delete confirmation snapshot contract
 
 The nested wand state v2 adds a reserved confirmation bit, valid only for a VIEW target without a draft. The target already carries its ID and revision; no redundant target is serialized. Optional state v7 and request v6 channels isolate this protocol from older peers. The bit alone grants no permission: REQUEST_DELETE and DELETE remain prohibited until the server-owned single-use confirmation and explicit modal controls are wired. See TODO S4.7.6.14.
+
+
+The server now owns a bounded WandDeleteConfirmation store keyed by player, live scope and exact zone revision. It requires a consumed authoritative action ticket to arm or confirm. A confirmation expires after 300 server ticks, and other accepted actions dismiss it; OPEN can cancel without changing domain state. The custom UI does not yet expose deletion controls. See TODO for modal and integration acceptance.

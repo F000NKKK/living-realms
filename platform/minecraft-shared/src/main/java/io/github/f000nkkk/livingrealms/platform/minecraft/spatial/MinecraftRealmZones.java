@@ -25,6 +25,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandDeleteConfirmation;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
@@ -67,6 +68,7 @@ public final class MinecraftRealmZones {
     private static final int MAX_SELECTIONS = 256;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
+    private static final long DELETE_CONFIRMATION_TICKS = 300;
 
     private record WandRefreshContext(ServerPlayer player, NamespacedId dimension, UUID sessionId) {}
 
@@ -74,7 +76,7 @@ public final class MinecraftRealmZones {
 
     private record UiContext(RealmWandMode mode, NamespacedId type, Option<Cuboid> selectionPreview,
             Option<Cuboid> selectionBounds, Option<SpatialZone> target, Option<Cuboid> draftBounds,
-            Option<NamespacedId> draftType, Set<NamespacedId> visibleLayers) {}
+            Option<NamespacedId> draftType, Set<NamespacedId> visibleLayers, boolean deleteConfirmation) {}
     private static final NamespacedId INFRASTRUCTURE = id("infrastructure");
     private static final NamespacedId FUNCTIONAL = id("functional");
     private static final NamespacedId DEFAULT_TYPE = id("roadway");
@@ -95,6 +97,7 @@ public final class MinecraftRealmZones {
     private RealmZoneTargets targets;
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
+    private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
     // At most one undelivered result per live ticket scope; owner thread only.
@@ -145,6 +148,7 @@ public final class MinecraftRealmZones {
             targets = new RealmZoneTargets(MAX_SELECTIONS);
             uiRequests = new UiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
             uiIngress = new UiIngress(MAX_SELECTIONS);
+            deleteConfirmations = new WandDeleteConfirmation<>(MAX_SELECTIONS, DELETE_CONFIRMATION_TICKS);
             uiPeers = new UiPeerReadiness<>(MAX_SELECTIONS);
             uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
             uiFeedback.clear();
@@ -168,6 +172,7 @@ public final class MinecraftRealmZones {
                 return player != null && player.connection == connection;
             });
             uiRequests.retain((id, scope) -> liveUiScope(server, id, scope));
+            deleteConfirmations.retain((id, scope) -> uiRequests.scope(id).isSomeAnd(scope::equals));
             uiFeedback.entrySet().removeIf(entry -> !uiRequests.scope(entry.getKey())
                     .isSomeAnd(entry.getValue().scope()::equals));
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -184,7 +189,7 @@ public final class MinecraftRealmZones {
             });
             uiRequests.visitRefreshCandidates(uiTick, (id, published) -> {
                 var scope = published.scope();
-                if (!published.context().equals(uiContext(scope.player()))) {
+                if (!published.context().equals(uiContext(scope))) {
                     uiRefresh.schedule(id, scope, uiTick);
                 }
             });
@@ -219,6 +224,7 @@ public final class MinecraftRealmZones {
         targets = null;
         uiRequests = null;
         uiIngress = null;
+        deleteConfirmations = null;
         uiPeers = null;
         uiRefresh = null;
         uiFeedback.clear();
@@ -275,6 +281,7 @@ public final class MinecraftRealmZones {
     }
 
     boolean setMode(ServerPlayer player, RealmWandMode mode) {
+        deleteConfirmations.cancel(player.getUUID());
         uiRequests.invalidate(player.getUUID());
         return modes.set(player.getUUID(), mode);
     }
@@ -314,6 +321,7 @@ public final class MinecraftRealmZones {
     }
 
     boolean setLayerVisible(ServerPlayer player, NamespacedId layer, boolean visible) {
+        deleteConfirmations.cancel(player.getUUID());
         return layers.set(player.getUUID(), layer, visible);
     }
 
@@ -322,6 +330,7 @@ public final class MinecraftRealmZones {
     }
 
     void resetLayers(ServerPlayer player) {
+        deleteConfirmations.cancel(player.getUUID());
         layers.reset(player.getUUID());
     }
 
@@ -357,6 +366,9 @@ public final class MinecraftRealmZones {
 
     /** Air use alone publishes an opening intent; refreshes cannot reopen a closed screen. */
     void openWandMenu(ServerPlayer player) {
+        if (isAvailable()) {
+            deleteConfirmations.cancel(player.getUUID());
+        }
         var scope = new WandRefreshContext(player, dimension(player.level()), UUID.randomUUID());
         if (wandUiTransport.publish(player, () -> captureUiState(scope)
                 .map(state -> new WandUiDelivery(true, scope.sessionId(), state)))) {
@@ -374,7 +386,7 @@ public final class MinecraftRealmZones {
                 || !uiPeers.ready(player.getUUID(), player.connection)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
-        var context = uiContext(player);
+        var context = uiContext(scope);
         var world = dimension(player.level());
         var token = UUID.randomUUID();
         if (!uiRequests.issue(player.getUUID(), scope, token, context, uiTick)) {
@@ -388,7 +400,7 @@ public final class MinecraftRealmZones {
                 context.draftType().map(type -> new WandUiState.Draft(type, bounds))));
         return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new WandUiState(token, world,
                 context.mode(), context.type(), types, layers, context.selectionPreview(),
-                context.selectionBounds().isSome(), target, draft));
+                context.selectionBounds().isSome(), target, draft, context.deleteConfirmation()));
     }
 
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
@@ -411,6 +423,7 @@ public final class MinecraftRealmZones {
             if (uiRequests.close(id, new WandRefreshContext(player, world, request.ticket()))) {
                 uiRefresh.cancel(id);
                 uiFeedback.remove(id);
+                deleteConfirmations.cancel(id);
             }
             return 0;
         }
@@ -436,11 +449,11 @@ public final class MinecraftRealmZones {
         }
         var outcome = UiActionFeedback.Outcome.FAILED;
         try {
-            if (!uiRequests.consume(id, scope, request.ticket(), uiContext(player), uiTick)) {
+            if (!uiRequests.consume(id, scope, request.ticket(), uiContext(scope), uiTick)) {
                 outcome = UiActionFeedback.Outcome.STALE;
                 return uiReject(source, "ui_stale");
             }
-            int result = handleUiAction(player, request.action());
+            int result = handleUiAction(scope, request.action());
             outcome = result > 0 ? UiActionFeedback.Outcome.ACCEPTED : UiActionFeedback.Outcome.REJECTED;
             return result;
         } finally {
@@ -458,27 +471,39 @@ public final class MinecraftRealmZones {
                 : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
     }
 
-    private UiContext uiContext(ServerPlayer player) {
+    private UiContext uiContext(WandRefreshContext scope) {
+        var player = scope.player();
         var world = dimension(player.level());
         var id = player.getUUID();
         var visible = layerCatalog().stream().filter(layer -> layerVisible(player, layer))
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
-        return new UiContext(mode(player), selectedType(player), selection.preview(id, world),
-                selection.bounds(id, world), currentEditTarget(player), editDraft.bounds(id, world),
-                activeDraftType(player), visible);
+        var mode = mode(player);
+        var target = currentEditTarget(player);
+        var draft = editDraft.bounds(id, world);
+        var eligible = target.filter(zone -> mode == RealmWandMode.VIEW && draft.isNone())
+                .map(zone -> new RealmZoneTargets.Target(zone.id(), world, zone.revision()));
+        boolean confirmation = deleteConfirmations.active(id, scope, eligible, uiTick);
+        return new UiContext(mode, selectedType(player), selection.preview(id, world),
+                selection.bounds(id, world), target, draft, activeDraftType(player), visible, confirmation);
     }
 
     /**
      * Server-thread entry point for typed UI requests. The player must come from the connection.
      * CommandSourceStack is used only for localized feedback, not command parsing or execution.
      */
-    private int handleUiAction(ServerPlayer player, WandUiAction action) throws CommandSyntaxException {
+    private int handleUiAction(WandRefreshContext scope, WandUiAction action) throws CommandSyntaxException {
+        var player = scope.player();
         var source = player.createCommandSourceStack();
         if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
             return uiReject(source, "ui_wand_required");
         }
         if (!WandUiActionPolicy.allows(mode(player), action)) {
             return uiReject(source, "ui_action_unavailable");
+        }
+        // Any accepted non-confirmation action dismisses the pending destructive intent.
+        if (!(action instanceof WandUiAction.Target target
+                && target.operation() == WandUiAction.Operation.DELETE)) {
+            deleteConfirmations.cancel(player.getUUID());
         }
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
@@ -502,7 +527,7 @@ public final class MinecraftRealmZones {
                 yield setLayerVisible(player, layer.id(), layer.visible())
                         ? 1 : uiReject(source, "layer_capacity");
             }
-            case WandUiAction.Target target -> applyUiTarget(player, source, target);
+            case WandUiAction.Target target -> applyUiTarget(scope, source, target);
         };
     }
 
@@ -520,8 +545,9 @@ public final class MinecraftRealmZones {
                 ? 1 : uiReject(source, "target_invalid");
     }
 
-    private int applyUiTarget(ServerPlayer player, CommandSourceStack source, WandUiAction.Target action)
+    private int applyUiTarget(WandRefreshContext scope, CommandSourceStack source, WandUiAction.Target action)
             throws CommandSyntaxException {
+        var player = scope.player();
         var world = dimension(player.level());
         if (!targets.get(player.getUUID(), world).isSomeAnd(target -> WandUiActionPolicy.matches(target, action))
                 || currentEditTarget(player).isNone()) {
@@ -544,7 +570,31 @@ public final class MinecraftRealmZones {
                                 error.name()));
                         return 0;
                     });
-            case REQUEST_DELETE, DELETE -> uiReject(source, "ui_action_unavailable");
+            case REQUEST_DELETE -> {
+                if (editDraft.bounds(player.getUUID(), world).isSome()) {
+                    yield uiReject(source, "ui_action_unavailable");
+                }
+                yield deleteConfirmations.arm(player.getUUID(), scope,
+                        new RealmZoneTargets.Target(action.id(), world, action.expectedRevision()), uiTick)
+                        ? 1 : uiReject(source, "target_capacity");
+            }
+            case DELETE -> {
+                var expected = new RealmZoneTargets.Target(action.id(), world, action.expectedRevision());
+                if (!deleteConfirmations.consume(player.getUUID(), scope, expected, uiTick)) {
+                    yield uiReject(source, "ui_action_unavailable");
+                }
+                yield targets.mutate(player.getUUID(), world, access(player), expected,
+                        zone -> isLayerVisible(player, zone), true).match(zone -> {
+                            editDraft.clear(player.getUUID());
+                            source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.erased",
+                                    zone.id().toString()), false);
+                            return 1;
+                        }, error -> {
+                            source.sendFailure(Component.translatable("message.livingrealms.realm.mutation_rejected",
+                                    error.name()));
+                            return 0;
+                        });
+            }
         };
     }
 
@@ -714,6 +764,7 @@ public final class MinecraftRealmZones {
             player.sendSystemMessage(Component.translatable("message.livingrealms.realm.unavailable"));
             return;
         }
+        deleteConfirmations.cancel(player.getUUID());
         uiRequests.invalidate(player.getUUID());
         if (!mode(player).selectsCorners()) {
             pickTarget(player, point);
@@ -789,6 +840,7 @@ public final class MinecraftRealmZones {
         if (!isAvailable()) {
             return reject(source, "Zone session unavailable");
         }
+        deleteConfirmations.cancel(player.getUUID());
         targets.clear(player.getUUID());
         editDraft.clear(player.getUUID());
         source.sendSuccess(() -> Component.translatable("message.livingrealms.realm.target_cleared"), false);

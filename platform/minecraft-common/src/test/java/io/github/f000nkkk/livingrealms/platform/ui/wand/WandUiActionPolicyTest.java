@@ -43,8 +43,7 @@ final class WandUiActionPolicyTest {
                 boolean allowed = switch (operation) {
                     case INSPECT -> mode != CREATE;
                     case BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT -> mode == EDIT;
-                    case REFRESH -> mode == VIEW;
-                    case REQUEST_DELETE, DELETE -> false;
+                    case REFRESH, REQUEST_DELETE, DELETE -> mode == VIEW;
                 };
                 assertEquals(allowed, WandUiActionPolicy.allows(mode,
                         new WandUiAction.Target(operation, ZONE, REVISION)));
