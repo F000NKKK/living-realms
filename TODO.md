@@ -33,8 +33,10 @@ For each development increment, update this file in the same commit, split the a
   - [x] S4.7.6.13.5.3.3 Rate-bounded HELLO recovery every 100 eligible client ticks until first authoritative state; reset on connection replacement, no mutation retry. Tests added for refusal, lost acknowledgement, cooldown and exceptions.
   - [ ] Verify readiness recovery in-game, including delayed admission and mixed versions. A dedicated capability acknowledgement before first wand use remains a possible optimization; current state delivery is the acknowledgement.
   - [x] Add full HELLO request encoding regression test to cover reserved UUID initialization missed by JaCoCo in CI 47791687306; all three loaders compiled successfully in that run.
-  - [ ] Verify current common coverage and mutation gates after the fix.
-  - [ ] Resolve expired idle ticket recovery and stale/late response behavior; no retry of mutation. Ensure shared connection-level admission budget before adding multiple UI features.
+  - [x] CI 47793210640 at 51231d9: core coverage, mutation and benchmark gates and all three loader builds succeeded.
+  - [x] S4.7.6.13.5.3.4 Session-bound read-only snapshot recovery (RECOVER tag 21), proactive idle renewal and paced timeout/refusal recovery; invalidate displayed ticket until fresh state, retain session dimension independently of snapshot availability. Generic timer and client session regression tests added.
+  - [ ] Verify renewal timing and server/client tick skew, expired/closed scope refusal, response loss and recovery in-game; late explicit opening protection and stale response ordering remain outstanding. If scope is gone, close and reopen using the wand; automatic recovery cannot recreate a closed session.
+  - [ ] Ensure shared connection-level admission budget before adding multiple UI features.
   - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
 - [ ] S4.7.6.14 Safe zone deletion confirmation bound to authoritative target and revision; cancellation, stale target, permissions.
 - [ ] S4.7.6.15 In-game acceptance on all three loaders (client and dedicated server), multiplayer authorization, persistence, GUI scaling, localization, input, overlays, texture, latency, disconnect and lifecycle; record results in development smoke checklist.

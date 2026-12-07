@@ -416,6 +416,13 @@ public final class MinecraftRealmZones {
             return uiReject(source, "ui_stale");
         }
         var scope = current.unwrapOrElse(() -> { throw new IllegalStateException("Missing UI scope"); });
+        if (request.action() == WandUiAction.Simple.RECOVER) {
+            // A read-only recovery uses the stable session ID, never a spent mutation ticket.
+            if (scope.sessionId().equals(request.ticket())) {
+                uiRefresh.schedule(id, scope, uiTick);
+            }
+            return 0;
+        }
         try {
             if (!uiRequests.consume(id, scope, request.ticket(), uiContext(player), uiTick)) {
                 return uiReject(source, "ui_stale");
@@ -452,7 +459,7 @@ public final class MinecraftRealmZones {
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN -> 1; // Refresh the existing typed session; never open a native dialog.
-                case CLOSE, HELLO -> uiReject(source, "ui_action_unavailable");
+                case CLOSE, HELLO, RECOVER -> uiReject(source, "ui_action_unavailable");
                 case CREATE -> createSelected(source);
                 case CLEAR_SELECTION -> clear(source);
                 case CLEAR_TARGET -> clearTarget(source);

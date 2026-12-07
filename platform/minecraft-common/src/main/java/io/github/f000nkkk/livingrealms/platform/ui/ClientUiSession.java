@@ -71,6 +71,13 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
         }
     }
 
+    /** Hide the old ticket during read-only recovery, retaining it to reject duplicate delivery. */
+    public void expireSnapshot() {
+        awaitingState = false;
+        timedOut = true;
+        waitingTicks = 0;
+    }
+
     /** A locally allowed action spends the ticket before transport; server authorization remains mandatory. */
     public Option<UiRequest<A>> takeRequest(A action) {
         requireNonNull(action);

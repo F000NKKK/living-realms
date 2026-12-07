@@ -19,7 +19,7 @@ public sealed interface WandUiAction extends UiAction permits WandUiAction.Simpl
     UUID HELLO_TICKET = new UUID(0, 0);
 
     enum Simple implements WandUiAction {
-        OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS, CLOSE, HELLO
+        OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS, CLOSE, HELLO, RECOVER
     }
 
     record Mode(RealmWandMode mode) implements WandUiAction {

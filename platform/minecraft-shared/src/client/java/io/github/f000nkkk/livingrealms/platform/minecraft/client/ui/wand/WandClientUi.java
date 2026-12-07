@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
 import io.github.f000nkkk.livingrealms.platform.ui.UiReadinessRetry;
+import io.github.f000nkkk.livingrealms.platform.ui.UiSnapshotRecovery;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -28,6 +29,8 @@ public final class WandClientUi {
 
     private static final int RESPONSE_TIMEOUT_TICKS = 100;
     private static final int READINESS_INTERVAL_TICKS = 100;
+    private static final int SNAPSHOT_RENEWAL_TICKS = 1000;
+    private static final int SNAPSHOT_RETRY_TICKS = 100;
 
     private final ClientUiSession<WandUiAction, NamespacedId, WandUiState> session =
             new ClientUiSession<>(RESPONSE_TIMEOUT_TICKS);
@@ -36,6 +39,8 @@ public final class WandClientUi {
             new UiScreenSession<>();
 
     private Option<UUID> subscription = none();
+    private Option<NamespacedId> subscriptionDimension = none();
+    private final UiSnapshotRecovery recovery = new UiSnapshotRecovery(SNAPSHOT_RENEWAL_TICKS, SNAPSHOT_RETRY_TICKS);
     private ClientPacketListener readinessConnection;
     private final UiReadinessRetry readiness = new UiReadinessRetry(READINESS_INTERVAL_TICKS);
     private final Predicate<UiRequest<WandUiAction>> sender;
@@ -126,11 +131,17 @@ public final class WandClientUi {
         }
         context(client).filter(delivery.state().context()::equals).inspect(dimension -> {
             if (delivery.open()) {
+                if (!subscription.isSomeAnd(delivery.session()::equals)) {
+                    session.clear();
+                    recovery.reset();
+                }
                 subscription = some(delivery.session());
+                subscriptionDimension = some(dimension);
             }
             var previous = session.state();
             session.accept(delivery.state(), dimension, true);
             if (!previous.equals(session.state())) {
+                recovery.reset();
                 screen.suspendInput();
             }
             if (!alreadyOpen && session.state().isSome()) {
@@ -143,8 +154,22 @@ public final class WandClientUi {
         announceReadiness(client);
         validateContext(client);
         session.advanceTick();
+        if (screen.isOpen() && client.gui.screen() instanceof WandScreen) {
+            subscription.inspect(id -> recovery.tick(session.awaitingState(), session.state().isNone(),
+                    () -> requestRecovery(id)));
+        }
         if (client.gui.screen() instanceof WandScreen && !screen.isOpen()) {
             client.gui.setScreen(null);
+        }
+    }
+
+    private void requestRecovery(UUID id) {
+        session.expireSnapshot();
+        screen.suspendInput();
+        try {
+            sender.test(new UiRequest<>(id, WandUiAction.Simple.RECOVER));
+        } catch (RuntimeException failure) {
+            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot recover wand UI state", failure);
         }
     }
 
@@ -169,7 +194,7 @@ public final class WandClientUi {
 
     private void validateContext(Minecraft client) {
         context(client).match(dimension -> {
-            if (session.state().isSomeAnd(snapshot -> !snapshot.context().equals(dimension))) {
+            if (subscriptionDimension.isSomeAnd(previous -> !previous.equals(dimension))) {
                 clear();
             } else {
                 session.validateContext(dimension, true);
@@ -185,6 +210,8 @@ public final class WandClientUi {
         screen.close();
         session.clear();
         subscription = none();
+        subscriptionDimension = none();
+        recovery.reset();
     }
 
     private static Option<NamespacedId> context(Minecraft client) {

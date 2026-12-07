@@ -219,6 +219,23 @@ final class ClientUiSessionTest {
     }
 
     @Test
+    void readOnlyRecoveryCannotReuseTheDisplayedTicket() {
+        var client = new ClientUiSession<TradeAction, Integer, TradeState>(3);
+        var offer = new TradeState(FIRST, 17, List.of(TradeAction.BUY));
+        client.accept(offer, 17, true);
+        client.expireSnapshot();
+        assertTrue(client.timedOut());
+        assertFalse(client.awaitingState());
+        assertEquals(none(), client.state());
+        assertEquals(none(), client.takeRequest(TradeAction.BUY));
+        client.accept(offer, 17, true);
+        assertTrue(client.timedOut());
+        client.accept(new TradeState(SECOND, 17, List.of(TradeAction.BUY)), 17, true);
+        assertFalse(client.timedOut());
+        assertEquals(some(new UiRequest<>(SECOND, TradeAction.BUY)), client.takeRequest(TradeAction.BUY));
+    }
+
+    @Test
     void clearResetsPendingRequestAndNullContracts() {
         var client = new ClientUiSession<WandUiAction, NamespacedId, WandUiState>(3);
         var first = snapshot(FIRST, WORLD, RealmWandMode.CREATE);

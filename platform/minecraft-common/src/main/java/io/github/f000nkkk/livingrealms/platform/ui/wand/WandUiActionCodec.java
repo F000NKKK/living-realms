@@ -42,6 +42,7 @@ public final class WandUiActionCodec {
     private static final int DELETE = 18;
     private static final int CLOSE = 19;
     private static final int HELLO = 20;
+    private static final int RECOVER = 21;
 
     private WandUiActionCodec() {}
 
@@ -56,6 +57,7 @@ public final class WandUiActionCodec {
                 case RESET_LAYERS -> RESET_LAYERS;
                 case CLOSE -> CLOSE;
                 case HELLO -> HELLO;
+                case RECOVER -> RECOVER;
             });
             case WandUiAction.Mode mode -> buffer.put((byte) switch (mode.mode()) {
                 case CREATE -> MODE_CREATE;
@@ -105,6 +107,7 @@ public final class WandUiActionCodec {
             case RESET_LAYERS -> WandUiAction.Simple.RESET_LAYERS;
             case CLOSE -> WandUiAction.Simple.CLOSE;
             case HELLO -> WandUiAction.Simple.HELLO;
+            case RECOVER -> WandUiAction.Simple.RECOVER;
             case MODE_CREATE -> new WandUiAction.Mode(RealmWandMode.CREATE);
             case MODE_VIEW -> new WandUiAction.Mode(RealmWandMode.VIEW);
             case MODE_EDIT -> new WandUiAction.Mode(RealmWandMode.EDIT);
