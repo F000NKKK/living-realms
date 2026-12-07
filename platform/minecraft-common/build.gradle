@@ -69,7 +69,7 @@ tasks.register('jmhSmoke', JavaExec) {
     classpath = sourceSets.jmh.runtimeClasspath
     mainClass = 'org.openjdk.jmh.Main'
     args '-f', '1', '-wi', '1', '-w', '100ms', '-i', '1', '-r', '100ms',
-         '-prof', 'gc', '-rf', 'json',
+         '-foe', 'true', '-prof', 'gc', '-rf', 'json',
          '-rff', layout.buildDirectory.file('jmh/smoke.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
