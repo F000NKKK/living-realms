@@ -12,9 +12,9 @@ final class UiPeripheralHudLayoutTest {
     @Test
     void keepsCardsAtEdgesAndReservesSpaceAboveHotbar() {
         var layout = UiPeripheralHudLayout.calculate(600, 400, 12, 3, 5, 8, 0);
-        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 154, 3), layout.settings());
-        assertEquals(new UiPeripheralHudLayout.Card(436, 10, 154, 5), layout.context());
-        assertEquals(new UiPeripheralHudLayout.Card(10, 74, 154, 8), layout.hints());
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 200, 3), layout.settings());
+        assertEquals(new UiPeripheralHudLayout.Card(432, 10, 158, 5), layout.context());
+        assertEquals(new UiPeripheralHudLayout.Card(10, 74, 200, 8), layout.hints());
         assertEquals(314, layout.noticeY());
         assertEquals(52, UiPeripheralHudLayout.cardHeight(3, 12));
         assertTrue(layout.settings().visible());
@@ -23,21 +23,21 @@ final class UiPeripheralHudLayoutTest {
     @Test
     void shrinksAndClipsRowsInsteadOfDiscardingEntireCards() {
         var layout = UiPeripheralHudLayout.calculate(300, 180, 12, 3, 5, 8, 0);
-        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 90, 3), layout.settings());
-        assertEquals(new UiPeripheralHudLayout.Card(200, 10, 90, 4), layout.context());
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 95, 3), layout.settings());
+        assertEquals(new UiPeripheralHudLayout.Card(216, 10, 74, 4), layout.context());
         assertFalse(layout.hints().visible());
         var noSettings = UiPeripheralHudLayout.calculate(300, 400, 12, 0, 0, 1, 0);
         assertFalse(noSettings.settings().visible());
-        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 90, 1), noSettings.hints());
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 95, 1), noSettings.hints());
     }
 
     @Test
     void suppressesCardsOnExtremelyNarrowOrShortViewports() {
-        var narrow = UiPeripheralHudLayout.calculate(221, 400, 12, 3, 5, 8, 0);
+        var narrow = UiPeripheralHudLayout.calculate(264, 400, 12, 3, 5, 8, 0);
         assertEquals(new UiPeripheralHudLayout.Card(0, 0, 0, 0), narrow.settings());
         assertEquals(narrow.settings(), narrow.context());
         assertEquals(narrow.settings(), narrow.hints());
-        assertEquals(64, UiPeripheralHudLayout.calculate(222, 400, 12, 1, 1, 1, 0).settings().width());
+        assertEquals(64, UiPeripheralHudLayout.calculate(265, 400, 12, 1, 1, 1, 0).context().width());
         var shortView = UiPeripheralHudLayout.calculate(600, 0, 12, 3, 5, 8, 0);
         assertFalse(shortView.settings().visible());
         assertFalse(shortView.context().visible());
@@ -74,8 +74,20 @@ final class UiPeripheralHudLayoutTest {
     }
 
     @Test
+    void wideViewportMatchesOwnerRequestedProportionsAndCapsWidths() {
+        var layout = UiPeripheralHudLayout.calculate(1000, 520, 12, 3, 5, 8, 0);
+        assertEquals(new UiPeripheralHudLayout.Card(10, 10, 340, 3), layout.settings());
+        assertEquals(new UiPeripheralHudLayout.Card(720, 10, 270, 5), layout.context());
+        assertEquals(340, layout.hints().width());
+        var large = UiPeripheralHudLayout.calculate(Integer.MAX_VALUE, 520, 12, 3, 5, 8, 0);
+        assertEquals(340, large.settings().width());
+        assertEquals(270, large.context().width());
+        assertEquals(Integer.MAX_VALUE - 280, large.context().x());
+    }
+
+    @Test
     void geometryNeverIntersectsCentreOrNotificationAcrossViewportSizes() {
-        for (int width = 0; width <= 900; width += 17) {
+        for (int width = 0; width <= 1200; width += 17) {
             for (int height = 0; height <= 600; height += 13) {
                 var layout = UiPeripheralHudLayout.calculate(width, height, 12, 3, 5, 8, 0);
                 for (var card : java.util.List.of(layout.settings(), layout.context(), layout.hints())) {
@@ -87,6 +99,8 @@ final class UiPeripheralHudLayoutTest {
                     }
                 }
                 if (layout.settings().visible() && layout.context().visible()) {
+                    assertTrue(layout.settings().x() + layout.settings().width() <= (long) width * 35 / 100);
+                    assertTrue(layout.context().x() >= (long) width * 72 / 100);
                     assertTrue(layout.settings().x() + layout.settings().width() < layout.context().x());
                 }
             }

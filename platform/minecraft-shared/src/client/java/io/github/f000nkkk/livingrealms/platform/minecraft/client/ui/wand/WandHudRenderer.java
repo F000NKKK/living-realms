@@ -33,8 +33,10 @@ public final class WandHudRenderer {
     private static final int NO_RIGHT_INSET = 0;
     private static final int RADIUS = 9;
     private static final int LINE_GAP = 3;
-    private static final int SHADOW = 0x20000000;
-    private static final int SURFACE = 0x60202024;
+    private static final int SHADOW = 0x0C000000;
+    private static final int GLASS_TINT = 0x18FFFFFF;
+    private static final int SURFACE = 0x24202024;
+    private static final int GLASS_EDGE = 1;
     private static final int TEXT = 0xFFF5F5F7;
     private static final int SECONDARY = 0xFFB7B7C0;
     private static final int ACCENT = 0xFF93C5FD;
@@ -168,7 +170,10 @@ public final class WandHudRenderer {
         int height = UiPeripheralHudLayout.cardHeight(card.rows(), lineHeight);
         int rows = Math.min(lines.size(), card.rows() - (status ? 1 : 0));
         MinecraftRoundedSurface.fill(graphics, x, y + SHADOW_OFFSET, width, height, RADIUS, SHADOW);
-        MinecraftRoundedSurface.fill(graphics, x, y, width, height, RADIUS, SURFACE);
+        // A light translucent outer tint and darker inner layer leave a fine glass edge.
+        MinecraftRoundedSurface.fill(graphics, x, y, width, height, RADIUS, GLASS_TINT);
+        MinecraftRoundedSurface.fill(graphics, x + GLASS_EDGE, y + GLASS_EDGE,
+                width - 2 * GLASS_EDGE, height - 2 * GLASS_EDGE, RADIUS - GLASS_EDGE, SURFACE);
         int textWidth = width - 2 * PADDING;
         for (int i = 0; i < rows; i++) {
             renderer.textLine(graphics, lines.get(i), x + PADDING, y + PADDING + i * lineHeight,

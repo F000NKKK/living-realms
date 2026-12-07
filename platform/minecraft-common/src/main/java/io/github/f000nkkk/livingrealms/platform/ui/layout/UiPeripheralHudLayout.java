@@ -7,9 +7,12 @@ public final class UiPeripheralHudLayout {
     public static final int PADDING = 8;
     public static final int SHADOW_OFFSET = 2;
     public static final int HOTBAR_CLEARANCE = 86;
-    private static final int MAX_WIDTH = 154;
+    private static final int MAX_LEFT_WIDTH = 340;
+    private static final int MAX_RIGHT_WIDTH = 270;
     private static final int MIN_WIDTH = 64;
-    private static final int HORIZONTAL_REGIONS = 3;
+    private static final int LEFT_WIDTH_PERCENT = 35;
+    private static final int RIGHT_WIDTH_PERCENT = 28;
+    private static final int PERCENT = 100;
 
     public record Card(int x, int y, int width, int rows) {
         public boolean visible() {
@@ -27,21 +30,26 @@ public final class UiPeripheralHudLayout {
                 || settingsRows < 0 || contextRows < 0 || hintRows < 0 || rightTopInset < 0) {
             throw new IllegalArgumentException("Invalid HUD dimensions");
         }
-        int cardWidth = Math.min(MAX_WIDTH, width / HORIZONTAL_REGIONS - MARGIN);
+        int leftWidth = boundedWidth(width, LEFT_WIDTH_PERCENT, MAX_LEFT_WIDTH);
+        int rightWidth = boundedWidth(width, RIGHT_WIDTH_PERCENT, MAX_RIGHT_WIDTH);
         int noticeY = height - HOTBAR_CLEARANCE;
         int bottom = noticeY - MARGIN;
-        if (cardWidth < MIN_WIDTH) {
+        if (rightWidth < MIN_WIDTH) {
             var empty = new Card(0, 0, 0, 0);
             return new Layout(empty, empty, empty, noticeY);
         }
-        var settings = card(MARGIN, MARGIN, cardWidth, settingsRows, lineHeight, bottom);
-        var context = card(width - MARGIN - cardWidth, Math.max(MARGIN, rightTopInset),
-                cardWidth, contextRows, lineHeight, bottom);
+        var settings = card(MARGIN, MARGIN, leftWidth, settingsRows, lineHeight, bottom);
+        var context = card(width - MARGIN - rightWidth, Math.max(MARGIN, rightTopInset),
+                rightWidth, contextRows, lineHeight, bottom);
         int hintY = settings.visible()
                 ? settings.y() + cardHeight(settings.rows(), lineHeight) + SHADOW_OFFSET + MARGIN
                 : MARGIN;
-        var hints = card(MARGIN, hintY, cardWidth, hintRows, lineHeight, bottom);
+        var hints = card(MARGIN, hintY, leftWidth, hintRows, lineHeight, bottom);
         return new Layout(settings, context, hints, noticeY);
+    }
+
+    private static int boundedWidth(int viewport, int percent, int maximum) {
+        return Math.min(maximum, (int) ((long) viewport * percent / PERCENT) - MARGIN);
     }
 
     private static Card card(int x, int y, int width, int requestedRows, int lineHeight, int bottom) {
