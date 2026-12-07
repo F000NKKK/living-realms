@@ -8,6 +8,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Passive scrollbar geometry in viewport-relative GUI pixels. */
 public record UiScrollThumb(int offset, int height) {
 
+    public static final int MINIMUM_HEIGHT = 8;
+
     /** No indicator for a zero-height viewport or content that already fits. */
     public static Option<UiScrollThumb> calculate(int viewportHeight, int contentHeight,
             int scroll, int minimumHeight) {

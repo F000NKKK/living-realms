@@ -5,6 +5,7 @@ import java.util.List;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiGridLayout;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiScrollThumb;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonState;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -23,6 +24,8 @@ public final class UiActionGrid<A extends UiAction> {
     private int focused = NO_ITEM;
     private int pressed = NO_ITEM;
     private boolean enabled = true;
+    private int scrollbarGrab = NO_ITEM;
+    private int scrollbarTravel;
 
     public UiActionGrid(List<A> actions, UiGridLayout layout) {
         this.actions = List.copyOf(actions);
@@ -46,11 +49,12 @@ public final class UiActionGrid<A extends UiAction> {
 
     /** Coordinates are viewport-relative GUI pixels. */
     public void movePointer(int x, int y) {
-        hovered = enabled ? layout.hit(x, y, scroll) : NO_ITEM;
+        hovered = enabled && scrollbarGrab == NO_ITEM ? layout.hit(x, y, scroll) : NO_ITEM;
     }
 
     /** Capture only a primary-button press; caller maps physical input to this operation. */
     public boolean press(int x, int y) {
+        releaseScrollbar();
         movePointer(x, y);
         pressed = hovered;
         if (pressed == NO_ITEM) {
@@ -77,6 +81,7 @@ public final class UiActionGrid<A extends UiAction> {
         focused = focused == NO_ITEM ? (forward ? 0 : actions.size() - 1)
                 : Math.floorMod(focused + step, actions.size());
         pressed = NO_ITEM;
+        releaseScrollbar();
         var cell = layout.cell(focused, scroll);
         if (cell.y() < 0) {
             scroll = layout.clampScroll(scroll + cell.y());
@@ -92,8 +97,53 @@ public final class UiActionGrid<A extends UiAction> {
         return enabled && focused != NO_ITEM ? some(actions.get(focused)) : none();
     }
 
+    /**
+     * Capture a scrollbar press after the caller has checked its horizontal track bounds.
+     * Clicking the thumb preserves its grab offset; clicking the track centers it at the pointer.
+     */
+    public boolean pressScrollbar(int y) {
+        releaseScrollbar();
+        hovered = NO_ITEM;
+        pressed = NO_ITEM;
+        if (!enabled || y < 0 || y >= layout.viewportHeight()) {
+            return false;
+        }
+        return UiScrollThumb.calculate(layout.viewportHeight(), layout.contentHeight(), scroll,
+                UiScrollThumb.MINIMUM_HEIGHT).isSomeAnd(thumb -> {
+                    scrollbarTravel = layout.viewportHeight() - thumb.height();
+                    if (scrollbarTravel == 0) {
+                        return false;
+                    }
+                    if (y >= thumb.offset() && y < thumb.offset() + thumb.height()) {
+                        scrollbarGrab = y - thumb.offset();
+                    } else {
+                        scrollbarGrab = thumb.height() / 2;
+                        dragScrollbar(y);
+                    }
+                    return true;
+                });
+    }
+
+    /** Continue a captured drag outside the track, clamping to its endpoints. */
+    public boolean dragScrollbar(int y) {
+        if (scrollbarGrab == NO_ITEM) {
+            return false;
+        }
+        long top = Math.clamp((long) y - scrollbarGrab, 0L, (long) scrollbarTravel);
+        scroll = (int) ((top * layout.maxScroll() + scrollbarTravel / 2L) / scrollbarTravel);
+        return true;
+    }
+
+    /** Consume release only when the scrollbar owned the pointer. */
+    public boolean releaseScrollbar() {
+        boolean captured = scrollbarGrab != NO_ITEM;
+        scrollbarGrab = NO_ITEM;
+        return captured;
+    }
+
     /** Scrolling cancels pointer capture so a different row cannot receive the old press. */
     public void scrollBy(int pixels) {
+        releaseScrollbar();
         scroll = (int) Math.clamp((long) scroll + pixels, 0L, (long) layout.maxScroll());
         hovered = NO_ITEM;
         pressed = NO_ITEM;
@@ -102,6 +152,7 @@ public final class UiActionGrid<A extends UiAction> {
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
         if (!enabled) {
+            releaseScrollbar();
             hovered = NO_ITEM;
             pressed = NO_ITEM;
         }

@@ -20,7 +20,8 @@ For each development increment, update this file in the same commit, split the a
   - [ ] Exercise clipped text/buttons in a real screen; measure GUI scaling and add integration tests. Full-label tooltip runtime acceptance remains S4.7.6.13.3.
   - [x] S4.7.6.13.2.1 WandScreen rendering class, status and cached summary, typed action grid, English/Russian initial labels; init/render/removed callbacks implemented, not yet opened by protocol.
   - [x] S4.7.6.13.2.2.1 Passive scroll indicator with bounded shared geometry, full summary via title tooltip, consistent action viewport for paint/hit tests; implementation.
-  - [ ] S4.7.6.13.2.2.2 Verify actual compact screen and tooltip behavior, add keyboard-accessible summary/details and draggable scrollbar, propagate explicit server errors rather than chat alone. Wire/verify remaining input and resize below.
+  - [x] S4.7.6.13.2.2.2 Shared scrollbar thumb capture, track click, drag clamping and release; wired Minecraft mouse events; reuse shared minimum thumb size. Implementation.
+  - [ ] S4.7.6.13.2.2.3 Verify compact screen, tooltips and scrollbar drag in-game (including outside track, resizing, fresh ticket/disable, zero travel, focus loss); add keyboard-accessible summary/details, propagate explicit server errors rather than chat alone. Wire/verify remaining input and resize below.
   - [x] S4.7.6.13.3.1 Full localized hover tooltips for title summary, visible summary rows, action labels and status; update recovery status in English/Russian.
   - [ ] S4.7.6.13.3.2 Verify actual tooltip placement, wrapping and readability across GUI scales/languages/narrow windows; keyboard/narration access and additional integration tests.
   - [x] S4.7.6.13.4.1 Shared WandScreen physical input adapter: pointer move/press/release/drag, scroll, Tab/Shift+Tab and confirmation/Space with held-key repeat suppression; use one panel geometry for painting and hit testing, submit displayed ticket.
@@ -31,7 +32,7 @@ For each development increment, update this file in the same commit, split the a
   - [x] Fix Minecraft 26.3 screen access in 0f35ad6 after CI 47790097447 reported compilation errors on all loaders (Gui.screen()/Gui.setScreen()).
   - [x] Session cleanup b7c437a: Fabric, NeoForge and Forge compile successfully in CI 47790874731.
   - [x] CI #201 completed successfully for the latest recovery increment; existing coverage/mutation thresholds retained.
-  - [ ] Verify CI for scroll indicator and tooltip increment, including new common geometry tests and all three loader builds.
+  - [ ] Verify CI #202 (scroll indicator and tooltip: all three loader builds passed, final core checks pending) and current interactive scrollbar CI, including common coverage/mutations.
   - [x] S4.7.6.13.5.3.1 Explicit connection readiness HELLO over request v3 plus existing state v4 receiver negotiation; shared bounded peer store and unit tests. Native fallback until both directions are confirmed.
   - [ ] S4.7.6.13.5.3.2 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders; test HELLO timing/admission, capacity exhaustion and mixed versions. No runtime acceptance yet.
   - [x] S4.7.6.13.5.3.3 Rate-bounded HELLO recovery every 100 eligible client ticks until first authoritative state; reset on connection replacement, no mutation retry. Tests added for refusal, lost acknowledgement, cooldown and exceptions.
@@ -68,3 +69,7 @@ For each development increment, update this file in the same commit, split the a
 ## Backlog maintenance
 
 Before ending a development increment, reconcile known limitations in changed code, specifications, test reports and user feedback with this list. Link detailed acceptance checklists for larger subsystems. This file records known outstanding work, not a claim that every historical source has already been audited.
+
+## Reference implementations
+
+For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader and its mods (Yog-Modlist, HexMod-Yog, Yog-VLSI, Yog-Pipes) as references. Do not introduce a Yog dependency or assume API parity. For scrollbar capture, see Yog-Mod-Loader `rust/crates/yog-ui/src/interaction/scroll.rs` and the Minecraft 26.2 `YogUIScreen` event bridge; Living Realms retains typed Java actions and its own snapshot lifecycle.

@@ -100,6 +100,64 @@ final class UiActionGridTest {
     }
 
     @Test
+    void scrollbarThumbAndTrackCaptureNeverActivateContent() {
+        var grid = new UiActionGrid<>(List.of(Action.BUY, Action.SELL, Action.INSPECT),
+                new UiGridLayout(10, 20, 3, 10, 20, 0));
+        assertTrue(grid.press(0, 0));
+        assertTrue(grid.pressScrollbar(3));
+        assertEquals(0, grid.scroll());
+        grid.movePointer(0, 0);
+        assertEquals(UiButtonState.FOCUSED, grid.visualState(0));
+        assertEquals(none(), grid.release(0, 0));
+        assertTrue(grid.dragScrollbar(9));
+        assertEquals(20, grid.scroll());
+        assertTrue(grid.dragScrollbar(Integer.MAX_VALUE));
+        assertEquals(40, grid.scroll());
+        assertTrue(grid.dragScrollbar(Integer.MIN_VALUE));
+        assertEquals(0, grid.scroll());
+        assertTrue(grid.releaseScrollbar());
+        assertFalse(grid.releaseScrollbar());
+        assertFalse(grid.dragScrollbar(10));
+
+        assertTrue(grid.pressScrollbar(19));
+        assertEquals(40, grid.scroll());
+        assertTrue(grid.dragScrollbar(4));
+        assertEquals(0, grid.scroll());
+        assertTrue(grid.releaseScrollbar());
+    }
+
+    @Test
+    void rejectsUnusableTracksAndCancelsCaptureOnOtherInput() {
+        var grid = new UiActionGrid<>(List.of(Action.BUY, Action.SELL, Action.INSPECT),
+                new UiGridLayout(10, 20, 3, 10, 20, 0));
+        assertFalse(grid.pressScrollbar(-1));
+        assertFalse(grid.pressScrollbar(20));
+        grid.setEnabled(false);
+        assertFalse(grid.pressScrollbar(0));
+        grid.setEnabled(true);
+        assertTrue(grid.pressScrollbar(0));
+        grid.setEnabled(false);
+        assertFalse(grid.dragScrollbar(19));
+        grid.setEnabled(true);
+        assertTrue(grid.pressScrollbar(0));
+        grid.scrollBy(5);
+        assertFalse(grid.releaseScrollbar());
+        assertTrue(grid.pressScrollbar(2));
+        assertTrue(grid.moveFocus(true));
+        assertFalse(grid.dragScrollbar(19));
+        assertTrue(grid.pressScrollbar(0));
+        assertTrue(grid.press(0, 0));
+        assertFalse(grid.releaseScrollbar());
+        assertEquals(some(Action.BUY), grid.release(0, 0));
+
+        var fitting = new UiActionGrid<>(List.of(Action.BUY), new UiGridLayout(10, 20, 1, 10, 20, 0));
+        assertFalse(fitting.pressScrollbar(0));
+        var tiny = new UiActionGrid<>(List.of(Action.BUY, Action.SELL),
+                new UiGridLayout(10, 5, 2, 10, 20, 0));
+        assertFalse(tiny.pressScrollbar(0));
+    }
+
+    @Test
     void validatesProjectionAndHandlesEmptyOrInvisibleViewports() {
         var empty = new UiActionGrid<Action>(List.of(), new UiGridLayout(10, 10, 0, 10, 10, 0));
         assertFalse(empty.moveFocus(true));

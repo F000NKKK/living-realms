@@ -36,6 +36,12 @@ public final class WandScreen extends Screen {
                     && y >= actionY && y < (long) actionY + actionHeight;
         }
 
+        boolean containsScrollbar(double x, double y) {
+            return x >= (long) contentX + contentWidth - indicatorWidth
+                    && x < (long) contentX + contentWidth
+                    && y >= actionY && y < (long) actionY + actionHeight;
+        }
+
         boolean containsLine(int mouseX, int mouseY, int rowY) {
             return mouseX >= contentX && mouseX < (long) contentX + contentWidth
                     && mouseY >= rowY && mouseY < (long) rowY + lineHeight;
@@ -160,8 +166,12 @@ public final class WandScreen extends Screen {
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
-                    view.input().press(layout.relativeX(event.x()), layout.relativeY(event.y()))));
+            return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view -> {
+                if (layout.containsScrollbar(event.x(), event.y())) {
+                    return view.input().pressScrollbar(layout.relativeY(event.y()));
+                }
+                return view.input().press(layout.relativeX(event.x()), layout.relativeY(event.y()));
+            }));
         }
         return super.mouseClicked(event, doubleClick);
     }
@@ -170,8 +180,9 @@ public final class WandScreen extends Screen {
     public boolean mouseReleased(MouseButtonEvent event) {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             return panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
-                    view.input().release(layout.relativeX(event.x()), layout.relativeY(event.y()))
-                            .isSomeAnd(action -> ui.submit(view.ticket(), action))));
+                    view.input().releaseScrollbar()
+                            || view.input().release(layout.relativeX(event.x()), layout.relativeY(event.y()))
+                                    .isSomeAnd(action -> ui.submit(view.ticket(), action))));
         }
         return super.mouseReleased(event);
     }
@@ -179,7 +190,10 @@ public final class WandScreen extends Screen {
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            mouseMoved(event.x(), event.y());
+            if (!panel().isSomeAnd(layout -> projection(layout).isSomeAnd(view ->
+                    view.input().dragScrollbar(layout.relativeY(event.y()))))) {
+                mouseMoved(event.x(), event.y());
+            }
             return true;
         }
         return super.mouseDragged(event, dx, dy);
@@ -190,7 +204,7 @@ public final class WandScreen extends Screen {
         if (scrollY == 0) {
             return super.mouseScrolled(x, y, scrollX, scrollY);
         }
-        return panel().filter(layout -> layout.containsAction(x, y)).isSomeAnd(layout ->
+        return panel().filter(layout -> layout.containsAction(x, y) || layout.containsScrollbar(x, y)).isSomeAnd(layout ->
                 projection(layout).isSomeAnd(view -> {
                     var metrics = ui.theme().metrics();
                     int step = metrics.actionHeight() + metrics.gap();

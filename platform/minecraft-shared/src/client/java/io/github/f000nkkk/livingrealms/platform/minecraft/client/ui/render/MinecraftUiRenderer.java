@@ -22,7 +22,6 @@ import static java.util.Objects.requireNonNull;
 /** Shared client-only GUI extraction; the feature supplies localized labels and input state. */
 public final class MinecraftUiRenderer {
 
-    private static final int MINIMUM_THUMB_HEIGHT = 8;
     private static final String ELLIPSIS = "\u2026";
 
     private final Font font;
@@ -70,7 +69,7 @@ public final class MinecraftUiRenderer {
         }
     }
 
-    /** Draw a passive scroll track outside the interactive action viewport. */
+    /** Draw the scroll track outside the action viewport using the shared thumb geometry. */
     public void scrollIndicator(GuiGraphicsExtractor graphics, int x, int y, int width,
             UiActionGrid<?> input) {
         requireNonNull(graphics);
@@ -80,7 +79,7 @@ public final class MinecraftUiRenderer {
         }
         var layout = input.layout();
         UiScrollThumb.calculate(layout.viewportHeight(), layout.contentHeight(), input.scroll(),
-                MINIMUM_THUMB_HEIGHT).inspect(thumb -> {
+                UiScrollThumb.MINIMUM_HEIGHT).inspect(thumb -> {
                     int right = Math.addExact(x, width);
                     graphics.fill(x, y, right, Math.addExact(y, layout.viewportHeight()), theme.panelBorder());
                     int top = Math.addExact(y, thumb.offset());

@@ -42,3 +42,5 @@ The ticket gate exposes cooldown-eligible, unspent published scope/context pairs
 WandScreen is the first concrete client-only Screen consumer; WandUiText owns feature labels and snapshot summaries. The common renderer exposes measured left-aligned text in addition to action cells. Screen event and protocol integration remain incomplete; see TODO.
 
 `UiScrollThumb` supplies shared passive scrollbar geometry. The Minecraft renderer draws it outside the action viewport and offers full-text component tooltips. WandScreen uses the same action width for rendering and input, exposes hidden summary rows via the title tooltip, and retains localized labels. Interactive scrollbar dragging, keyboard details and in-game acceptance are tracked in TODO.
+
+The shared action grid now handles independent scrollbar capture and track clicks using the same thumb geometry as the renderer. Screens route scrollbar release before content release, and cancel capture when projection state is disabled or replaced. The scrollbar does not execute domain actions. The owner’s Yog scroll controller is a behavioral reference, not a dependency.
