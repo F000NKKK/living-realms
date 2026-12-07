@@ -25,17 +25,25 @@ public final class UiRequestGate<S, C> {
     /** Published scope and context, without exposing the ticket. */
     public record Published<S, C>(S scope, C context) {}
 
-    /** Only the owner thread mutates the spent flag; published scope/context is immutable. */
+    /** Owner-confined reusable record; each publication remains immutable and independent. */
     private static final class Entry<S, C> {
-        private final Published<S, C> published;
-        private final UUID token;
-        private final long tick;
+        private Published<S, C> published;
+        private UUID token;
+        private long tick;
         private boolean used;
 
-        private Entry(S scope, UUID token, C context, long tick) {
+        private void assign(S scope, UUID token, C context, long tick) {
             this.published = new Published<>(scope, context);
             this.token = token;
             this.tick = tick;
+            this.used = false;
+        }
+
+        private void reset() {
+            published = null;
+            token = null;
+            tick = 0L;
+            used = false;
         }
 
         private S scope() { return published.scope(); }
@@ -50,6 +58,7 @@ public final class UiRequestGate<S, C> {
     private final long lifetimeTicks;
     private final long minimumIssueIntervalTicks;
     private final Map<UUID, Entry<S, C>> entries = new HashMap<>();
+    private final UiEntryPool<Entry<S, C>> pool = new UiEntryPool<>(Entry::new);
 
     public UiRequestGate(int capacity, long lifetimeTicks, long minimumIssueIntervalTicks) {
         if (capacity <= 0 || lifetimeTicks <= 0 || minimumIssueIntervalTicks <= 0
@@ -74,11 +83,16 @@ public final class UiRequestGate<S, C> {
             if (entries.size() >= capacity) {
                 return false;
             }
-        } else if (tick < previous.tick() || tick - previous.tick() < minimumIssueIntervalTicks
-                || previous.token().equals(token)) {
-            return false;
+            var entry = pool.acquire();
+            entry.assign(scope, token, context, tick);
+            entries.put(player, entry);
+        } else {
+            if (tick < previous.tick() || tick - previous.tick() < minimumIssueIntervalTicks
+                    || previous.token().equals(token)) {
+                return false;
+            }
+            previous.assign(scope, token, context, tick);
         }
-        entries.put(player, new Entry<>(scope, token, context, tick));
         return true;
     }
 
@@ -137,6 +151,7 @@ public final class UiRequestGate<S, C> {
             return false;
         }
         entries.remove(player);
+        recycle(entry);
         return true;
     }
 
@@ -166,7 +181,20 @@ public final class UiRequestGate<S, C> {
     public void retain(BiPredicate<UUID, S> connected) {
         checkOwner();
         requireNonNull(connected);
-        entries.entrySet().removeIf(entry -> !connected.test(entry.getKey(), entry.getValue().scope()));
+        var iterator = entries.entrySet().iterator();
+        while (iterator.hasNext()) {
+            var entry = iterator.next();
+            var value = entry.getValue();
+            if (!connected.test(entry.getKey(), value.scope())) {
+                iterator.remove();
+                recycle(value);
+            }
+        }
+    }
+
+    private void recycle(Entry<S, C> entry) {
+        entry.reset();
+        pool.release(entry);
     }
 
     private static void checkTick(long tick) {

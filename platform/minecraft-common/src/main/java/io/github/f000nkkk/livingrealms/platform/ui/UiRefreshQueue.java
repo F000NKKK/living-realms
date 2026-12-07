@@ -1,6 +1,5 @@
 package io.github.f000nkkk.livingrealms.platform.ui;
 
-import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -27,7 +26,7 @@ public final class UiRefreshQueue<C> {
     private final int capacity;
     private final long delayTicks;
     private final Map<UUID, Pending<C>> pending = new LinkedHashMap<>();
-    private final ArrayDeque<Pending<C>> free = new ArrayDeque<>();
+    private final UiEntryPool<Pending<C>> pool = new UiEntryPool<>(Pending::new);
 
     public UiRefreshQueue(int capacity, long delayTicks) {
         if (capacity <= 0 || delayTicks <= 0) {
@@ -60,10 +59,7 @@ public final class UiRefreshQueue<C> {
         if (previous != null) {
             previous.assign(context, tick + delayTicks);
         } else {
-            var entry = free.pollFirst();
-            if (entry == null) {
-                entry = new Pending<>();
-            }
+            var entry = pool.acquire();
             entry.assign(context, tick + delayTicks);
             pending.put(player, entry);
         }
@@ -119,7 +115,7 @@ public final class UiRefreshQueue<C> {
         // Internal free slot: clear the strong reference instead of allocating an Option wrapper.
         entry.context = null;
         entry.dueTick = 0L;
-        free.addFirst(entry);
+        pool.release(entry);
     }
 
     private static void checkTick(long tick) {

@@ -186,6 +186,42 @@ final class UiRequestGateTest {
     }
 
     @Test
+    void recycledTicketsNeverRetainOldScopeTokenContextOrSpentFlag() {
+        var gate = gate();
+        var published = new ArrayList<UiRequestGate.Published<NamespacedId, String>>();
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "old", 100));
+        gate.visitRefreshCandidates(102, (player, snapshot) -> published.add(snapshot));
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "old", 102));
+        assertTrue(gate.close(PLAYER, WORLD));
+        assertTrue(gate.issue(OTHER, ELSEWHERE, NEXT, "new", 0));
+        assertFalse(gate.hasScope(PLAYER, WORLD));
+        assertFalse(gate.consume(OTHER, ELSEWHERE, TOKEN, "new", 0));
+        assertTrue(gate.consume(OTHER, ELSEWHERE, NEXT, "new", 0));
+        gate.retain((player, scope) -> false);
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "third", 1));
+        gate.visitRefreshCandidates(3, (player, snapshot) -> published.add(snapshot));
+        assertEquals(List.of(new UiRequestGate.Published<>(WORLD, "old"),
+                new UiRequestGate.Published<>(WORLD, "third")), published);
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "third", 3));
+    }
+
+    @Test
+    void failedReissueDoesNotModifyExistingTicketOrPublishedSnapshot() {
+        var gate = gate();
+        var published = new ArrayList<UiRequestGate.Published<NamespacedId, String>>();
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "old", 4));
+        assertFalse(gate.issue(PLAYER, ELSEWHERE, NEXT, "new", 5));
+        assertFalse(gate.issue(PLAYER, ELSEWHERE, TOKEN, "new", 6));
+        gate.visitRefreshCandidates(6, (player, snapshot) -> published.add(snapshot));
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "old", 6));
+        assertTrue(gate.issue(PLAYER, ELSEWHERE, NEXT, "new", 7));
+        gate.visitRefreshCandidates(9, (player, snapshot) -> published.add(snapshot));
+        assertEquals(List.of(new UiRequestGate.Published<>(WORLD, "old"),
+                new UiRequestGate.Published<>(ELSEWHERE, "new")), published);
+        assertTrue(gate.consume(PLAYER, ELSEWHERE, NEXT, "new", 9));
+    }
+
+    @Test
     void invalidateDoesNotReleaseCooldownOrCreateState() {
         var gate = gate();
         gate.invalidate(OTHER);
