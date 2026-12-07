@@ -52,39 +52,51 @@ public record ZoneOverlay(List<Outline> outlines) {
             result.add(new Outline(bounds, SELECTION_COLOR));
         }
         var origin = OverlayDistance.center(interest);
-        var nearest = new ArrayList<RankedZone>(MAX_ZONES);
-        for (var zone : access.intersecting(interest)) {
+        var nearest = new Nearest();
+        access.visitIntersecting(interest, zone -> {
             if (visible.test(zone)) {
                 boolean selected = target.isSomeAnd(value -> value.id().equals(zone.id())
                         && value.dimension().equals(zone.definition().dimension())
                         && value.revision().equals(zone.revision()));
                 long distance = selected ? TARGET_PRIORITY : OverlayDistance.toBounds(origin, zone.definition().bounds());
-                insertNearest(nearest, zone, distance);
+                nearest.insert(zone, distance);
             }
-        }
-        for (var ranked : nearest) {
-            var definition = ranked.zone().definition();
-            int color = ranked.distance() == TARGET_PRIORITY ? TARGET_COLOR
+        });
+        for (int i = 0; i < nearest.size; i++) {
+            var definition = nearest.zones[i].definition();
+            int color = nearest.distances[i] == TARGET_PRIORITY ? TARGET_COLOR
                     : COLORS.getOrDefault(definition.type(), DEFAULT_COLOR);
             result.add(new Outline(definition.bounds(), color));
         }
         return new ZoneOverlay(result);
     }
 
-    private record RankedZone(SpatialZone zone, long distance) {}
+    /** Fixed top-K buffer: no allocation per accepted/replaced candidate. */
+    private static final class Nearest {
+        private final SpatialZone[] zones = new SpatialZone[MAX_ZONES];
+        private final long[] distances = new long[MAX_ZONES];
+        private int size;
 
-    /** Keep at most MAX_ZONES entries; equal distances retain registry UUID order. */
-    private static void insertNearest(List<RankedZone> nearest, SpatialZone zone, long distance) {
-        int position = 0;
-        while (position < nearest.size() && nearest.get(position).distance() <= distance) {
-            position++;
+        private void insert(SpatialZone zone, long distance) {
+            int position = 0;
+            while (position < size && compare(position, zone, distance) < 0) {
+                position++;
+            }
+            if (position == MAX_ZONES) {
+                return;
+            }
+            int newSize = Math.min(size + 1, MAX_ZONES);
+            int shift = newSize - position - 1;
+            System.arraycopy(zones, position, zones, position + 1, shift);
+            System.arraycopy(distances, position, distances, position + 1, shift);
+            zones[position] = zone;
+            distances[position] = distance;
+            size = newSize;
         }
-        if (position == MAX_ZONES) {
-            return;
+
+        private int compare(int index, SpatialZone zone, long distance) {
+            int order = Long.compare(distances[index], distance);
+            return order != 0 ? order : zones[index].id().compareTo(zone.id());
         }
-        if (nearest.size() == MAX_ZONES) {
-            nearest.removeLast();
-        }
-        nearest.add(position, new RankedZone(zone, distance));
     }
 }

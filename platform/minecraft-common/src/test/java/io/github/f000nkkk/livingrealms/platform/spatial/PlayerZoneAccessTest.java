@@ -61,6 +61,14 @@ final class PlayerZoneAccessTest {
         assertEquals(List.of(a), owner.intersecting(SMALL));
         assertEquals(List.of(b), stranger.intersecting(SMALL));
         assertEquals(List.of(c), other.intersecting(SMALL));
+        var visited = new java.util.ArrayList<SpatialZone>();
+        owner.visitIntersecting(SMALL, visited::add);
+        assertEquals(List.of(a), visited);
+        visited.clear();
+        stranger.visitIntersecting(SMALL, visited::add);
+        assertEquals(List.of(b), visited);
+        org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class,
+                () -> owner.visitIntersecting(SMALL, null));
         hidden(stranger, A, a.revision());
         hidden(other, A, a.revision());
         hidden(owner, C, c.revision());

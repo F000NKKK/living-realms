@@ -219,6 +219,34 @@ final class SpatialZoneRegistryTest {
     }
 
     @Test
+    void visitorReturnsUniqueExactMatchesAndRestoresGuardAfterFailure() {
+        var wide = box(-4096, -64, -4096, 4096, 319, 4096);
+        try (var registry = new SpatialZoneRegistry(Map.of(WORLD, wide, OTHER, wide), TYPES, 5, 100000)) {
+            var a = value(registry.create(OWNER, A, def(WORLD, ROAD, box(-16, 0, -16, 16, 0, 16))));
+            var b = value(registry.create(OWNER, B, def(WORLD, CURB, SELECTED)));
+            value(registry.create(OWNER, C, def(OTHER, ROAD, SELECTED)));
+            value(registry.create(OWNER, D, def(WORLD, ROAD, box(0, 10, 0, 0, 10, 0))));
+            for (var bounds : List.of(SELECTED, box(-4096, 0, -4096, 4096, 0, 4096))) {
+                var visited = new java.util.HashSet<SpatialZone>();
+                registry.visitIntersecting(WORLD, bounds, zone -> assertTrue(visited.add(zone)));
+                assertEquals(java.util.Set.of(a, b), visited);
+            }
+            registry.visitIntersecting(id("missing"), wide, zone -> { throw new AssertionError(); });
+            registry.visitIntersecting(WORLD, SELECTED, zone -> {
+                assertThrows(IllegalStateException.class, registry::snapshot);
+                assertThrows(IllegalStateException.class, registry::close);
+                assertThrows(IllegalStateException.class, () -> registry.visitIntersecting(WORLD, SELECTED, ignored -> {}));
+            });
+            assertThrows(IllegalArgumentException.class, () -> registry.visitIntersecting(WORLD, SELECTED,
+                    zone -> { throw new IllegalArgumentException("visitor"); }));
+            assertEquals(List.of(a, b), registry.intersecting(WORLD, SELECTED));
+            assertThrows(NullPointerException.class, () -> registry.visitIntersecting(null, SELECTED, zone -> {}));
+            assertThrows(NullPointerException.class, () -> registry.visitIntersecting(WORLD, null, zone -> {}));
+            assertThrows(NullPointerException.class, () -> registry.visitIntersecting(WORLD, SELECTED, null));
+        }
+    }
+
+    @Test
     void registryAccessIsOwnerConfined() throws Exception {
         var registry = registry();
         var task = new FutureTask<>(() -> assertThrows(IllegalStateException.class, registry::snapshot));

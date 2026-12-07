@@ -260,7 +260,12 @@ final class ChunkZoneIndexTest {
         }, () -> { throw new AssertionError(); }));
         assertEquals(1, calls.get());
         assertTrue(index.anyCandidate(WORLD, small, FIRST::equals, () -> { throw new AssertionError(); }));
-        assertFalse(index.anyCandidate(WORLD, small, id -> false, () -> { throw new AssertionError(); }));
+        var seen = new java.util.HashSet<UUID>();
+        assertFalse(index.anyCandidate(WORLD, small, id -> {
+            assertTrue(seen.add(id), "Repeated candidate");
+            return false;
+        }, () -> { throw new AssertionError(); }));
+        assertEquals(java.util.Set.of(FIRST, SECOND), seen);
         assertFalse(index.anyCandidate(OTHER, small, id -> { throw new AssertionError(); },
                 () -> { throw new AssertionError(); }));
         assertTrue(index.anyCandidate(WORLD, wideQuery, id -> { throw new AssertionError(); }, () -> true));

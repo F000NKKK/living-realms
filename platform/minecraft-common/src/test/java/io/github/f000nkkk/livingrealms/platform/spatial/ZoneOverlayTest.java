@@ -112,6 +112,27 @@ final class ZoneOverlayTest {
     }
 
     @Test
+    void unorderedTraversalKeepsTopFourWithSignedUuidTiesAndVisitsEachVisibleZoneOnce() {
+        try (var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS),
+                Map.of(ROAD, new ZoneType(ROAD, false)), 12, 1000)) {
+            var access = new PlayerZoneAccess(registry, OWNER, WORLD);
+            var expected = new java.util.TreeMap<UUID, Cuboid>();
+            for (int i = 0; i < 8; i++) {
+                var id = new UUID(i % 2 == 0 ? Long.MAX_VALUE : Long.MIN_VALUE, 8 - i);
+                var bounds = box(-1, -1, -1, i, 1, 1);
+                assertTrue(access.create(id, ROAD, bounds).isOk());
+                expected.put(id, bounds);
+            }
+            var seen = new HashSet<UUID>();
+            var result = ZoneOverlay.capture(access, Prelude.none(), INTEREST,
+                    zone -> { assertTrue(seen.add(zone.id())); return true; });
+            assertEquals(expected.keySet(), seen);
+            assertEquals(expected.values().stream().limit(ZoneOverlay.MAX_ZONES).toList(),
+                    result.outlines().stream().map(ZoneOverlay.Outline::bounds).toList());
+        }
+    }
+
+    @Test
     void currentTargetGetsPriorityWithoutExpandingBudgetOrBypassingVisibility() {
         var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS),
                 Map.of(ROAD, new ZoneType(ROAD, false)), 12, 1000);

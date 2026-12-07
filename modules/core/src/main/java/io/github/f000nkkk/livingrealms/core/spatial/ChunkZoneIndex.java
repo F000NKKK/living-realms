@@ -174,7 +174,7 @@ final class ChunkZoneIndex implements AutoCloseable {
 
     /**
      * Existence-only broad phase: no ordered candidate set or result list.
-     * Predicate must be side-effect free: a zone spanning multiple cells can be visited repeatedly.
+     * Each candidate is tested at most once. Callbacks must not reenter or mutate the index.
      */
     boolean anyCandidate(NamespacedId dimension, Cuboid bounds, Predicate<UUID> predicate,
             BooleanSupplier scan) {
@@ -182,6 +182,11 @@ final class ChunkZoneIndex implements AutoCloseable {
         if (span.cells() > MAX_QUERY_CELLS) {
             return scan.getAsBoolean();
         }
+        return anyCandidate(dimension, span, predicate);
+    }
+
+    private boolean anyCandidate(NamespacedId dimension, ChunkSpan span, Predicate<UUID> predicate) {
+        scratch.begin();
         if (anyMember(largeZones.get(dimension), predicate)) {
             return true;
         }
@@ -191,7 +196,8 @@ final class ChunkZoneIndex implements AutoCloseable {
     private boolean anyMember(Bucket bucket, Predicate<UUID> predicate) {
         if (bucket != null) {
             for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
-                if (predicate.test(ids[SpatialMemberships.slot(row)])) {
+                int slot = SpatialMemberships.slot(row);
+                if (scratch.firstVisit(slot) && predicate.test(ids[slot])) {
                     return true;
                 }
             }
@@ -205,23 +211,13 @@ final class ChunkZoneIndex implements AutoCloseable {
         if (span.cells() > MAX_QUERY_CELLS) {
             return none();
         }
-        scratch.begin();
         var ordered = new ArrayList<UUID>();
-        collect(largeZones.get(dimension), ordered);
-        span.forEach(key -> collect(bucket(dimension, key), ordered));
+        anyCandidate(dimension, span, id -> {
+            ordered.add(id);
+            return false;
+        });
         ordered.sort(UUID::compareTo);
         return some(List.copyOf(ordered));
-    }
-
-    private void collect(Bucket bucket, List<UUID> ordered) {
-        if (bucket != null) {
-            for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
-                int slot = SpatialMemberships.slot(row);
-                if (scratch.firstVisit(slot)) {
-                    ordered.add(ids[slot]);
-                }
-            }
-        }
     }
 
     @Override

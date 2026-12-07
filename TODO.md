@@ -135,7 +135,8 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.3.2 Shared world budget: typed budget-aware spatial create/restore, world session open overload, parent with child ceilings for ingress and spatial scratch, release on failed restore and shutdown; tests for competing registries, child refusal and save/reopen with ingress. CI pending.
 - [x] R5.3.3 Primitive chunk memberships: shared fixed LRMS row arena, intrusive per-bucket lists, UUID references resolved through private zone slots, row reuse across movement/removal, staged allocation rollback and maximum occupancy tests. CI pending.
 - [x] R5.3.4 Fixed per-slot row addresses and intrusive doubly linked buckets: O(1) unlink per membership, stable slot on edit, unchanged 524 bytes/zone LRMS ceiling, dense-bucket regression and JMH direct index churn. CI #244 passed all jobs; new CI and measurements pending.
-- [ ] R5.4 Optimize spatial query traversal, exact filtering and overlay candidate selection; measure heap footprint and benchmark latency.
+- [x] R5.4.1 Deduplicated unordered spatial visitor with exact filtering and owner reentry guard, shared LRMS traversal, authorization before overlay callback, fixed top-four ranking arrays with explicit UUID tie ordering. Regression tests added; CI pending.
+- [ ] R5.4.2 Measure heap footprint and query/overlay latency; audit remaining projection allocations.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

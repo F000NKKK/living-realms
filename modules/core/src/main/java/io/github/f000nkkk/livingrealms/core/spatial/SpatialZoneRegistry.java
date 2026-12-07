@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -36,6 +37,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
     private final TreeMap<UUID, SpatialZone> zones = new TreeMap<>();
     private final ChunkZoneIndex index;
     private boolean closed;
+    private boolean visiting;
     private Revision revision;
 
     public SpatialZoneRegistry(Map<NamespacedId, Cuboid> dimensions,
@@ -178,6 +180,39 @@ public final class SpatialZoneRegistry implements AutoCloseable {
                 .toList();
     }
 
+    /**
+     * Unordered, unique exact matches without materializing a candidate/result list.
+     * Owner-thread visitor must not call this registry again while traversal is active.
+     */
+    public void visitIntersecting(NamespacedId dimension, Cuboid bounds, Consumer<SpatialZone> visitor) {
+        checkOwner();
+        requireNonNull(dimension);
+        requireNonNull(bounds);
+        requireNonNull(visitor);
+        visiting = true;
+        try {
+            index.anyCandidate(dimension, bounds, id -> {
+                visitMatch(dimension, bounds, visitor, zones.get(id));
+                return false;
+            }, () -> {
+                for (var zone : zones.values()) {
+                    visitMatch(dimension, bounds, visitor, zone);
+                }
+                return false;
+            });
+        } finally {
+            visiting = false;
+        }
+    }
+
+    private static void visitMatch(NamespacedId dimension, Cuboid bounds, Consumer<SpatialZone> visitor,
+            SpatialZone zone) {
+        var definition = zone.definition();
+        if (definition.dimension().equals(dimension) && definition.bounds().intersects(bounds)) {
+            visitor.accept(zone);
+        }
+    }
+
     public List<SpatialZone> snapshot() {
         checkOwner();
         return List.copyOf(zones.values());
@@ -307,6 +342,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
     @Override
     public void close() {
         checkThread();
+        checkNotVisiting();
         index.close();
         zones.clear();
         closed = true;
@@ -314,8 +350,15 @@ public final class SpatialZoneRegistry implements AutoCloseable {
 
     private void checkOwner() {
         checkThread();
+        checkNotVisiting();
         if (closed) {
             throw new IllegalStateException("Spatial zone registry is closed");
+        }
+    }
+
+    private void checkNotVisiting() {
+        if (visiting) {
+            throw new IllegalStateException("Spatial query visitor cannot reenter its registry");
         }
     }
 

@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
@@ -39,6 +40,16 @@ public final class PlayerZoneAccess {
 
     public List<SpatialZone> intersecting(Cuboid bounds) {
         return registry.intersecting(dimension, bounds).stream().filter(this::visible).toList();
+    }
+
+    /** Unordered exact traversal; ownership is enforced before invoking the caller. */
+    public void visitIntersecting(Cuboid bounds, Consumer<SpatialZone> visitor) {
+        requireNonNull(visitor);
+        registry.visitIntersecting(dimension, bounds, zone -> {
+            if (visible(zone)) {
+                visitor.accept(zone);
+            }
+        });
     }
 
     public Result<SpatialZone, ZoneMutationError> create(UUID id, NamespacedId type, Cuboid bounds) {
