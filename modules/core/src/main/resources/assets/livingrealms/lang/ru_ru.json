@@ -13,5 +13,10 @@
   "message.livingrealms.realm.invalid_layer": "Неизвестный слой. Используйте livingrealms:infrastructure или livingrealms:functional.",
   "message.livingrealms.realm.layer_shown": "Слой %s отображается.",
   "message.livingrealms.realm.layer_hidden": "Слой %s скрыт.",
-  "message.livingrealms.realm.layers_reset": "Все семантические слои отображаются."
+  "message.livingrealms.realm.layers_reset": "Все семантические слои отображаются.",
+  "mode.livingrealms.realm.create": "Создание",
+  "mode.livingrealms.realm.view": "Просмотр",
+  "mode.livingrealms.realm.edit": "Редактирование",
+  "message.livingrealms.realm.mode_current": "Режим посоха владений: %s",
+  "message.livingrealms.realm.mode_capacity": "Слишком много активных настроек режимов. Попробуйте позже."
 }

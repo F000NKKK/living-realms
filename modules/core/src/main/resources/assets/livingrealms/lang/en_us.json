@@ -13,5 +13,10 @@
   "message.livingrealms.realm.invalid_layer": "Unknown semantic layer. Use livingrealms:infrastructure or livingrealms:functional.",
   "message.livingrealms.realm.layer_shown": "Showing layer %s.",
   "message.livingrealms.realm.layer_hidden": "Hiding layer %s.",
-  "message.livingrealms.realm.layers_reset": "All semantic layers are visible."
+  "message.livingrealms.realm.layers_reset": "All semantic layers are visible.",
+  "mode.livingrealms.realm.create": "Create",
+  "mode.livingrealms.realm.view": "View",
+  "mode.livingrealms.realm.edit": "Edit",
+  "message.livingrealms.realm.mode_current": "Realm Wand mode: %s",
+  "message.livingrealms.realm.mode_capacity": "Too many active wand mode overrides. Try again later."
 }

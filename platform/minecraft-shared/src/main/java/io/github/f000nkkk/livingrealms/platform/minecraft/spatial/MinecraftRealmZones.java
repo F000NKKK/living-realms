@@ -18,6 +18,8 @@ import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
@@ -54,6 +56,7 @@ public final class MinecraftRealmZones {
     private final Map<UUID, Set<NamespacedId>> hiddenLayers = new HashMap<>();
     private WorldZoneSession session;
     private RealmSelection selection;
+    private RealmWandModes modes;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
 
@@ -89,6 +92,7 @@ public final class MinecraftRealmZones {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
             selection = new RealmSelection(MAX_SELECTIONS);
+            modes = new RealmWandModes(MAX_SELECTIONS);
             overlay = new RealmOverlayRenderer(transport);
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
         } catch (IOException failure) {
@@ -99,6 +103,7 @@ public final class MinecraftRealmZones {
     public void tick(MinecraftServer server) {
         if (selection != null) {
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
+            modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             hiddenLayers.keySet().removeIf(player -> server.getPlayerList().getPlayer(player) == null);
             overlay.tick(server, this);
             try {
@@ -120,6 +125,7 @@ public final class MinecraftRealmZones {
         }
         session = null;
         selection = null;
+        modes = null;
         overlay = null;
         autosave = null;
         hiddenLayers.clear();
@@ -127,17 +133,25 @@ public final class MinecraftRealmZones {
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        dispatcher.register(RealmZoneCommands.attach(RealmLayerCommands.attach(Commands.literal(COMMAND)
+        dispatcher.register(RealmZoneCommands.attach(RealmLayerCommands.attach(RealmModeCommands.attach(Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())))
                 .then(Commands.literal("create").then(Commands.argument(TYPE_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> create(context.getSource(),
-                                StringArgumentType.getString(context, TYPE_ARGUMENT))))), this), this));
+                                StringArgumentType.getString(context, TYPE_ARGUMENT))))), this), this), this));
     }
 
     boolean isAvailable() {
         return session != null && selection != null;
+    }
+
+    RealmWandMode mode(ServerPlayer player) {
+        return modes.get(player.getUUID());
+    }
+
+    boolean setMode(ServerPlayer player, RealmWandMode mode) {
+        return modes.set(player.getUUID(), mode);
     }
 
     PlayerZoneAccess access(ServerPlayer player) {
@@ -177,7 +191,8 @@ public final class MinecraftRealmZones {
     }
 
     Option<Cuboid> selectionPreview(ServerPlayer player) {
-        return selection.preview(player.getUUID(), dimension(player.level()));
+        return mode(player).selectsCorners() ? selection.preview(player.getUUID(), dimension(player.level()))
+                : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
     }
 
     void clearSelection(ServerPlayer player) {
@@ -188,6 +203,11 @@ public final class MinecraftRealmZones {
     public void selectBlock(ServerPlayer player, BlockPoint point, boolean first) {
         if (selection == null) {
             player.sendSystemMessage(Component.translatable("message.livingrealms.realm.unavailable"));
+            return;
+        }
+        if (!mode(player).selectsCorners()) {
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.mode_current",
+                    RealmModeCommands.label(mode(player))));
             return;
         }
         var dimension = dimension(player.level());
