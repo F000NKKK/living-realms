@@ -31,6 +31,18 @@ public record Cuboid(BlockPoint min, BlockPoint max) {
                 && min.z() <= other.max.z() && max.z() >= other.min.z();
     }
 
+    /** Inclusive volume admission without overflow or exceptions, even at int coordinate extremes. */
+    public boolean fitsVolume(long limit) {
+        if (limit <= 0) {
+            return false;
+        }
+        long width = (long) max.x() - min.x() + 1;
+        long height = (long) max.y() - min.y() + 1;
+        long depth = (long) max.z() - min.z() + 1;
+        return width <= limit / height / depth;
+    }
+
+    /** Trusted exact-volume accessor; use fitsVolume for expected admission failures. */
     public long volume() {
         long width = (long) max.x() - min.x() + 1;
         long height = (long) max.y() - min.y() + 1;

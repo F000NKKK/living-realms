@@ -331,3 +331,7 @@ HUD scope admits existing typed Layer intents; the server still checks the regis
 ## S4.7.6.14.5.4.3.2.3.3.1 — explicit advanced opening
 
 ADVANCED_OPEN action tag 23 and delivery tag 3 establish a separate screen scope from a live HUD. The opening nonce is not an action ticket; domain admission remains separate and lifecycle messages are excluded by both ordinary action policies. Request v8/state v9 are paired optional channels. Air use retains fallback without a live HUD. Verify delayed/reordered deliveries and all loaders before acceptance.
+
+## R5.1 — spatial quality audit
+
+Zone admission uses Cuboid.fitsVolume(limit): positive inclusive dimensions and chained integer division avoid multiplication overflow and exception-based validation. The exact trusted volume accessor retains its existing contract. Overlap validation uses an existence-only broad phase with an early exit, no sorted candidate or result list; large queries fall back to a bounded registry scan. The predicate is side-effect-free, so repeated bucket membership is safe. Public intersecting queries still return immutable UUID-ordered exact results. Index updates skip equivalent horizontal spans in the same dimension and updates between large-zone memberships in the same dimension. Type and vertical-only edits do not rebuild chunk buckets. Tests cover coordinate extremes against BigInteger, short-circuit/fallback and membership transitions. LRMS index/scratch migration and measured speedup remain open; no SIMD added without evidence.

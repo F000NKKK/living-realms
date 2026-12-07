@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.spatial;
 
 import java.util.function.LongConsumer;
+import java.util.function.LongPredicate;
 
 /** Inclusive horizontal chunk rectangle, derived without enumerating blocks. */
 record ChunkSpan(int minX, int maxX, int minZ, int maxZ) {
@@ -17,6 +18,18 @@ record ChunkSpan(int minX, int maxX, int minZ, int maxZ) {
     /** Int block coordinates imply at most 2^28 chunks per axis. */
     long cells() {
         return ((long) maxX - minX + 1) * ((long) maxZ - minZ + 1);
+    }
+
+    /** Short-circuit cell search; call only after checking the enumeration limit. */
+    boolean anyMatch(LongPredicate predicate) {
+        for (int x = minX; x <= maxX; x++) {
+            for (int z = minZ; z <= maxZ; z++) {
+                if (predicate.test(((long) x << Integer.SIZE) | Integer.toUnsignedLong(z))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Call only after checking the caller's enumeration limit. */

@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -189,23 +190,34 @@ public final class SpatialZoneRegistry {
         if (!world.contains(definition.bounds().min()) || !world.contains(definition.bounds().max())) {
             return err(ZoneMutationError.OUT_OF_BOUNDS);
         }
-        try {
-            if (definition.bounds().volume() > maxVolume) {
-                return err(ZoneMutationError.VOLUME_EXCEEDED);
-            }
-        } catch (ArithmeticException overflow) {
+        if (!definition.bounds().fitsVolume(maxVolume)) {
             return err(ZoneMutationError.VOLUME_EXCEEDED);
         }
-        for (var existing : intersecting(definition.dimension(), definition.bounds())) {
-            if (existing.id().equals(id)) {
-                continue;
-            }
-            var other = types.get(existing.definition().type());
-            if (type.layer().equals(other.layer()) && (type.exclusive() || other.exclusive())) {
-                return err(ZoneMutationError.OVERLAP);
-            }
+        Predicate<SpatialZone> conflicts = existing -> conflicts(id, definition, type, existing);
+        if (index.anyCandidate(definition.dimension(), definition.bounds(),
+                candidate -> conflicts.test(zones.get(candidate)), () -> anyConflict(conflicts))) {
+            return err(ZoneMutationError.OVERLAP);
         }
         return ok(definition);
+    }
+
+    private boolean anyConflict(Predicate<SpatialZone> conflicts) {
+        for (var existing : zones.values()) {
+            if (conflicts.test(existing)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean conflicts(UUID id, ZoneDefinition definition, ZoneType type, SpatialZone existing) {
+        var other = existing.definition();
+        if (existing.id().equals(id) || !other.dimension().equals(definition.dimension())
+                || !other.bounds().intersects(definition.bounds())) {
+            return false;
+        }
+        var otherType = types.get(other.type());
+        return type.layer().equals(otherType.layer()) && (type.exclusive() || otherType.exclusive());
     }
 
     private Result<Revision, ZoneMutationError> nextRevision() {
@@ -219,8 +231,7 @@ public final class SpatialZoneRegistry {
             if (previous == null) {
                 index.add(zone);
             } else if (!previous.definition().equals(zone.definition())) {
-                index.remove(previous);
-                index.add(zone);
+                index.update(previous, zone);
             }
             zones.put(zone.id(), zone);
             revision = next;

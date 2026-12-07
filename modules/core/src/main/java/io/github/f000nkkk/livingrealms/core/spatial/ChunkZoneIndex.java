@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -43,6 +45,49 @@ final class ChunkZoneIndex {
         } else {
             span.forEach(key -> removeMembership(buckets, new ChunkKey(definition.dimension(), key), zone.id()));
         }
+    }
+
+    /** Membership depends only on dimension and horizontal chunk span, never on type or Y. */
+    void update(SpatialZone previous, SpatialZone next) {
+        var before = previous.definition();
+        var after = next.definition();
+        if (before.dimension().equals(after.dimension())) {
+            var oldSpan = ChunkSpan.of(before.bounds());
+            var newSpan = ChunkSpan.of(after.bounds());
+            if (oldSpan.equals(newSpan)
+                    || (oldSpan.cells() > MAX_ZONE_CELLS && newSpan.cells() > MAX_ZONE_CELLS)) {
+                return;
+            }
+        }
+        remove(previous);
+        add(next);
+    }
+
+    /**
+     * Existence-only broad phase: no ordered candidate set or result list.
+     * Predicate must be side-effect free: a zone spanning multiple cells can be visited repeatedly.
+     */
+    boolean anyCandidate(NamespacedId dimension, Cuboid bounds, Predicate<UUID> predicate,
+            BooleanSupplier scan) {
+        var span = ChunkSpan.of(bounds);
+        if (span.cells() > MAX_QUERY_CELLS) {
+            return scan.getAsBoolean();
+        }
+        if (anyMember(largeZones.get(dimension), predicate)) {
+            return true;
+        }
+        return span.anyMatch(key -> anyMember(buckets.get(new ChunkKey(dimension, key)), predicate));
+    }
+
+    private static boolean anyMember(Set<UUID> members, Predicate<UUID> predicate) {
+        if (members != null) {
+            for (var id : members) {
+                if (predicate.test(id)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** None requests a bounded registry scan; Some contains deduplicated ordered candidates. */

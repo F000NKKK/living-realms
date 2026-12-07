@@ -96,6 +96,56 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
+    void existenceSearchShortCircuitsAndUsesFallbackOnlyBeyondCellLimit() {
+        var index = new ChunkZoneIndex();
+        var small = box(0, 0, 0, 31, 0, 0);
+        var large = box(0, 0, 0, 2047, 0, 0);
+        var wideQuery = box(0, 0, 0, 8191, 0, 0);
+        index.add(zone(FIRST, WORLD, small));
+        index.add(zone(SECOND, WORLD, large));
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        assertTrue(index.anyCandidate(WORLD, small, id -> {
+            calls.incrementAndGet();
+            return id.equals(SECOND);
+        }, () -> { throw new AssertionError(); }));
+        assertEquals(1, calls.get());
+        assertTrue(index.anyCandidate(WORLD, small, FIRST::equals, () -> { throw new AssertionError(); }));
+        assertFalse(index.anyCandidate(WORLD, small, id -> false, () -> { throw new AssertionError(); }));
+        assertFalse(index.anyCandidate(OTHER, small, id -> { throw new AssertionError(); },
+                () -> { throw new AssertionError(); }));
+        assertTrue(index.anyCandidate(WORLD, wideQuery, id -> { throw new AssertionError(); }, () -> true));
+        assertFalse(index.anyCandidate(WORLD, wideQuery, id -> { throw new AssertionError(); }, () -> false));
+    }
+
+    @Test
+    void updatePreservesMembershipForEquivalentSpansAndMovesChangedMembership() {
+        var index = new ChunkZoneIndex();
+        var first = zone(FIRST, WORLD, box(0, 0, 0, 15, 0, 15));
+        var same = zone(FIRST, WORLD, box(2, 1, 2, 10, 5, 10));
+        var second = zone(FIRST, WORLD, box(32, 0, 0, 47, 0, 15));
+        var large = zone(FIRST, WORLD, box(0, 0, 0, 2047, 0, 0));
+        var larger = zone(FIRST, WORLD, box(0, 0, 0, 4095, 0, 0));
+        var other = zone(FIRST, OTHER, larger.definition().bounds());
+        index.add(first);
+        index.update(first, same);
+        assertEquals(1, index.bucketCount());
+        assertEquals(List.of(FIRST), candidates(index, WORLD, first.definition().bounds()));
+        index.update(same, second);
+        assertEquals(List.of(), candidates(index, WORLD, first.definition().bounds()));
+        assertEquals(List.of(FIRST), candidates(index, WORLD, second.definition().bounds()));
+        index.update(second, large);
+        assertEquals(0, index.bucketCount());
+        assertEquals(1, index.largeDimensionCount());
+        index.update(large, larger);
+        assertEquals(1, index.largeDimensionCount());
+        index.update(larger, other);
+        assertEquals(List.of(), candidates(index, WORLD, first.definition().bounds()));
+        assertEquals(List.of(FIRST), candidates(index, OTHER, first.definition().bounds()));
+        index.remove(other);
+        assertEquals(0, index.largeDimensionCount());
+    }
+
+    @Test
     void registryFiltersYAndMovesBetweenNormalLargeAndDimensionMembership() {
         var world = box(-4096, -64, -4096, 4096, 319, 4096);
         var registry = new SpatialZoneRegistry(Map.of(WORLD, world, OTHER, world),
