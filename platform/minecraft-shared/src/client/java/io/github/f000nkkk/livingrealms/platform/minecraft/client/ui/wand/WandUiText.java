@@ -43,7 +43,7 @@ final class WandUiText {
                     label(LAYER_KEY, layer.id()));
             case WandUiAction.Simple simple -> message(switch (simple) {
                 case OPEN -> "screen_reload";
-                case CLOSE -> "screen_close";
+                case CLOSE, HELLO -> "screen_close";
                 case CREATE -> "create";
                 case CLEAR_SELECTION -> "clear_selection";
                 case CLEAR_TARGET -> "clear_target";

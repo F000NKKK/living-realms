@@ -26,8 +26,11 @@ For each development increment, update this file in the same commit, split the a
   - [x] S4.7.6.13.5.2 Stable session UUID in delivery v3, typed close through request v2, matching-scope ticket revocation and pending publication cancellation; client refreshes require the displayed session ID. Implementation only.
   - [ ] Verify explicit close while a mutation/refresh is pending, old-session close against a newer opening, close transport refusal, late opening races, expiry/idle recovery and same-connection lifecycle; add end-to-end integration tests.
   - [x] Fix Minecraft 26.3 screen access in 0f35ad6 after CI 47790097447 reported compilation errors on all loaders (Gui.screen()/Gui.setScreen()).
-  - [ ] Verify fix and new session lifecycle CI; do not lower coverage or mutation gates.
-  - [ ] S4.7.6.13.5.3 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders. Ensure both channel directions are negotiated before choosing custom UI.
+  - [x] Session cleanup b7c437a: Fabric, NeoForge and Forge compile successfully in CI 47790874731.
+  - [ ] Verify core gates and readiness increment CI; do not lower coverage or mutation gates.
+  - [x] S4.7.6.13.5.3.1 Explicit connection readiness HELLO over request v3 plus existing state v4 receiver negotiation; shared bounded peer store and unit tests. Native fallback until both directions are confirmed.
+  - [ ] S4.7.6.13.5.3.2 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders; test HELLO timing/admission, capacity exhaustion and mixed versions. No runtime acceptance yet.
+  - [ ] Add bounded readiness recovery for a refused/dropped HELLO or later channel availability; do not retry mutations.
   - [ ] Resolve expired idle ticket recovery and stale/late response behavior; no retry of mutation. Ensure shared connection-level admission budget before adding multiple UI features.
   - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
 - [ ] S4.7.6.14 Safe zone deletion confirmation bound to authoritative target and revision; cancellation, stale target, permissions.

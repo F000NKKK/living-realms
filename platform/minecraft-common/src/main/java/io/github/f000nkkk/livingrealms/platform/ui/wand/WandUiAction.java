@@ -15,8 +15,11 @@ import static java.util.Objects.requireNonNull;
 public sealed interface WandUiAction extends UiAction permits WandUiAction.Simple, WandUiAction.Mode,
         WandUiAction.Type, WandUiAction.Layer, WandUiAction.Target {
 
+    /** Reserved UUID field for the connection-level capability announcement. */
+    UUID HELLO_TICKET = new UUID(0, 0);
+
     enum Simple implements WandUiAction {
-        OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS, CLOSE
+        OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS, CLOSE, HELLO
     }
 
     record Mode(RealmWandMode mode) implements WandUiAction {

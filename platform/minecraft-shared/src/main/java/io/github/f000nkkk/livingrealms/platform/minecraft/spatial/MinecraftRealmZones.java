@@ -27,6 +27,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequestGate;
 import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
+import io.github.f000nkkk.livingrealms.platform.ui.UiPeerReadiness;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRefreshQueue;
 import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
@@ -45,6 +46,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -90,6 +92,7 @@ public final class MinecraftRealmZones {
     private RealmZoneTargets targets;
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
+    private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
     private long uiTick;
     private RealmOverlayRenderer overlay;
@@ -137,6 +140,7 @@ public final class MinecraftRealmZones {
             targets = new RealmZoneTargets(MAX_SELECTIONS);
             uiRequests = new UiRequestGate<>(MAX_SELECTIONS, UI_TICKET_LIFETIME_TICKS, UI_ISSUE_INTERVAL_TICKS);
             uiIngress = new UiIngress(MAX_SELECTIONS);
+            uiPeers = new UiPeerReadiness<>(MAX_SELECTIONS);
             uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
             uiTick = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
@@ -153,6 +157,10 @@ public final class MinecraftRealmZones {
         if (selection != null) {
             uiTick++;
             uiIngress.nextTick();
+            uiPeers.retain((id, connection) -> {
+                var player = server.getPlayerList().getPlayer(id);
+                return player != null && player.connection == connection;
+            });
             uiRequests.retain((id, scope) -> liveUiScope(server, id, scope));
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             editDraft.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -203,6 +211,7 @@ public final class MinecraftRealmZones {
         targets = null;
         uiRequests = null;
         uiIngress = null;
+        uiPeers = null;
         uiRefresh = null;
         selectedTypes = null;
         overlay = null;
@@ -351,7 +360,8 @@ public final class MinecraftRealmZones {
     /** Capture the displayed state and issue its ticket as one server-owner-thread operation. */
     private Option<WandUiState> captureUiState(WandRefreshContext scope) {
         var player = scope.player();
-        if (!isAvailable() || !RealmWandItem.holdingWand(player)) {
+        if (!isAvailable() || !RealmWandItem.holdingWand(player)
+                || !uiPeers.ready(player.getUUID(), player.connection)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
         var context = uiContext(player);
@@ -378,6 +388,13 @@ public final class MinecraftRealmZones {
             return 0;
         }
         var id = player.getUUID();
+        if (request.action() == WandUiAction.Simple.HELLO) {
+            // Capability only: no ticket, world access or domain mutation is granted.
+            if (request.ticket().equals(WandUiAction.HELLO_TICKET) && uiIngress.admit(id)) {
+                uiPeers.mark(id, player.connection);
+            }
+            return 0;
+        }
         var world = dimension(player.level());
         if (request.action() == WandUiAction.Simple.CLOSE) {
             // CLOSE carries the stable subscription ID, not a single-use action ticket.
@@ -435,7 +452,7 @@ public final class MinecraftRealmZones {
         return switch (action) {
             case WandUiAction.Simple simple -> switch (simple) {
                 case OPEN -> 1; // Refresh the existing typed session; never open a native dialog.
-                case CLOSE -> uiReject(source, "ui_action_unavailable");
+                case CLOSE, HELLO -> uiReject(source, "ui_action_unavailable");
                 case CREATE -> createSelected(source);
                 case CLEAR_SELECTION -> clear(source);
                 case CLEAR_TARGET -> clearTarget(source);

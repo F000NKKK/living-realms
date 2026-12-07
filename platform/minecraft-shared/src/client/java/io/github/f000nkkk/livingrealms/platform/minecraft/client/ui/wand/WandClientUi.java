@@ -17,6 +17,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -33,6 +34,7 @@ public final class WandClientUi {
             new UiScreenSession<>();
 
     private Option<UUID> subscription = none();
+    private ClientPacketListener announcedConnection;
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
 
@@ -107,6 +109,9 @@ public final class WandClientUi {
 
     public void accept(WandUiDelivery delivery) {
         var client = Minecraft.getInstance();
+        if (announcedConnection == null || announcedConnection != client.getConnection()) {
+            return;
+        }
         boolean alreadyOpen = client.gui.screen() instanceof WandScreen && screen.isOpen();
         if (!delivery.open() && (!alreadyOpen || !subscription.isSomeAnd(delivery.session()::equals))) {
             return;
@@ -131,10 +136,29 @@ public final class WandClientUi {
     }
 
     public void tick(Minecraft client) {
+        announceReadiness(client);
         validateContext(client);
         session.advanceTick();
         if (client.gui.screen() instanceof WandScreen && !screen.isOpen()) {
             client.gui.setScreen(null);
+        }
+    }
+
+    /** Announce once per play connection, independently of item possession or UI state. */
+    private void announceReadiness(Minecraft client) {
+        var connection = client.getConnection();
+        if (connection == null) {
+            announcedConnection = null;
+            return;
+        }
+        if (client.player != null && announcedConnection != connection) {
+            try {
+                if (sender.test(new UiRequest<>(WandUiAction.HELLO_TICKET, WandUiAction.Simple.HELLO))) {
+                    announcedConnection = connection;
+                }
+            } catch (RuntimeException failure) {
+                org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot announce wand UI readiness", failure);
+            }
         }
     }
 
