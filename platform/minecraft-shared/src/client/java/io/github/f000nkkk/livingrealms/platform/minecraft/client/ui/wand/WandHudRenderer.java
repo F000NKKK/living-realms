@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.Minec
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHudLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiNoticeFade;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -27,15 +28,14 @@ import static io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHud
 /** Non-interactive HUD with separate peripheral cards and a short hotbar notification. */
 public final class WandHudRenderer {
     public static final Identifier ID = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, "wand_hud");
-    private static final float HUD_SCALE = 0.5f;
     // Vanilla status icons occupy up to two rows at the upper-right in GUI pixels.
     private static final int EFFECT_ICON_CLEARANCE_GUI = 54;
     private static final int NO_RIGHT_INSET = 0;
     private static final int RADIUS = 9;
     private static final int LINE_GAP = 3;
-    private static final int SHADOW = 0x0C000000;
-    private static final int GLASS_TINT = 0x18FFFFFF;
-    private static final int SURFACE = 0x24202024;
+    private static final int SHADOW_RGB = 0x000000;
+    private static final int GLASS_TINT_RGB = 0xFFFFFF;
+    private static final int SURFACE_RGB = 0x202024;
     private static final int GLASS_EDGE = 1;
     private static final int TEXT = 0xFFF5F5F7;
     private static final int SECONDARY = 0xFFB7B7C0;
@@ -49,6 +49,7 @@ public final class WandHudRenderer {
     private final WandClientUi ui;
     private final WandKeyBindings keys;
     private Option<MinecraftUiRenderer> painter = none();
+    private Option<UiHudPreferences> preferences = none();
     private Option<UUID> previousScope = none();
     private Option<WandUiState> previous = none();
     private Option<WandUiState.Layer> previousLayer = none();
@@ -76,11 +77,16 @@ public final class WandHudRenderer {
         snapshot.match(state -> {
             update(state, System.nanoTime());
             if (!client.gameRenderer.gameRenderState().guiRenderState.isHudHidden) {
+                var display = preferences.unwrapOrElse(() -> {
+                    var loaded = WandHudConfig.load(client.gameDirectory.toPath());
+                    preferences = some(loaded);
+                    return loaded;
+                });
                 var pose = graphics.pose();
                 pose.pushMatrix();
                 try {
-                    pose.scale(HUD_SCALE, HUD_SCALE);
-                    paint(graphics, client);
+                    pose.scale(display.scale(), display.scale());
+                    paint(graphics, client, display);
                 } finally {
                     pose.popMatrix();
                 }
@@ -121,10 +127,10 @@ public final class WandHudRenderer {
         previousLayer = layer;
     }
 
-    private void paint(GuiGraphicsExtractor graphics, Minecraft client) {
+    private void paint(GuiGraphicsExtractor graphics, Minecraft client, UiHudPreferences display) {
         // Layout uses the HUD's logical coordinate system; the rest of Minecraft keeps its GUI scale.
-        int screenWidth = (int) (graphics.guiWidth() / HUD_SCALE);
-        int screenHeight = (int) (graphics.guiHeight() / HUD_SCALE);
+        int screenWidth = (int) (graphics.guiWidth() / display.scale());
+        int screenHeight = (int) (graphics.guiHeight() / display.scale());
         int lineHeight = client.font.lineHeight + LINE_GAP;
         var renderer = painter.unwrapOrElse(() -> {
             var next = new MinecraftUiRenderer(client.font, ui.theme());
@@ -132,10 +138,10 @@ public final class WandHudRenderer {
             return next;
         });
         var layout = UiPeripheralHudLayout.calculate(screenWidth, screenHeight, lineHeight,
-                settings.size() + 1, context.size(), ui.awaitingState() ? 0 : hints.size(), rightTopInset(client));
-        card(graphics, renderer, settings, layout.settings(), lineHeight, true);
-        card(graphics, renderer, context, layout.context(), lineHeight, false);
-        card(graphics, renderer, hints, layout.hints(), lineHeight, false);
+                settings.size() + 1, context.size(), ui.awaitingState() ? 0 : hints.size(), rightTopInset(client, display));
+        card(graphics, renderer, settings, layout.settings(), lineHeight, true, display);
+        card(graphics, renderer, context, layout.context(), lineHeight, false, display);
+        card(graphics, renderer, hints, layout.hints(), lineHeight, false, display);
         long elapsed = System.nanoTime() - noticeStart;
         if (elapsed >= UiNoticeFade.DURATION_NANOS) {
             notice = none();
@@ -152,15 +158,19 @@ public final class WandHudRenderer {
         });
     }
 
-    private static int rightTopInset(Minecraft client) {
+    private static int rightTopInset(Minecraft client, UiHudPreferences display) {
         if (client.player == null || client.player.getActiveEffects().stream().noneMatch(effect -> effect.showIcon())) {
             return NO_RIGHT_INSET;
         }
-        return (int) Math.ceil(EFFECT_ICON_CLEARANCE_GUI / HUD_SCALE);
+        return (int) Math.ceil(EFFECT_ICON_CLEARANCE_GUI / display.scale());
+    }
+
+    private static int color(int alpha, int rgb) {
+        return (alpha << ALPHA_SHIFT) | rgb;
     }
 
     private void card(GuiGraphicsExtractor graphics, MinecraftUiRenderer renderer, List<Component> lines,
-            UiPeripheralHudLayout.Card card, int lineHeight, boolean status) {
+            UiPeripheralHudLayout.Card card, int lineHeight, boolean status, UiHudPreferences display) {
         if (!card.visible()) {
             return;
         }
@@ -169,11 +179,14 @@ public final class WandHudRenderer {
         int width = card.width();
         int height = UiPeripheralHudLayout.cardHeight(card.rows(), lineHeight);
         int rows = Math.min(lines.size(), card.rows() - (status ? 1 : 0));
-        MinecraftRoundedSurface.fill(graphics, x, y + SHADOW_OFFSET, width, height, RADIUS, SHADOW);
+        MinecraftRoundedSurface.fill(graphics, x, y + SHADOW_OFFSET, width, height, RADIUS,
+                color(display.shadowAlpha(), SHADOW_RGB));
         // A light translucent outer tint and darker inner layer leave a fine glass edge.
-        MinecraftRoundedSurface.fill(graphics, x, y, width, height, RADIUS, GLASS_TINT);
+        MinecraftRoundedSurface.fill(graphics, x, y, width, height, RADIUS,
+                color(display.tintAlpha(), GLASS_TINT_RGB));
         MinecraftRoundedSurface.fill(graphics, x + GLASS_EDGE, y + GLASS_EDGE,
-                width - 2 * GLASS_EDGE, height - 2 * GLASS_EDGE, RADIUS - GLASS_EDGE, SURFACE);
+                width - 2 * GLASS_EDGE, height - 2 * GLASS_EDGE, RADIUS - GLASS_EDGE,
+                color(display.surfaceAlpha(), SURFACE_RGB));
         int textWidth = width - 2 * PADDING;
         for (int i = 0; i < rows; i++) {
             renderer.textLine(graphics, lines.get(i), x + PADDING, y + PADDING + i * lineHeight,

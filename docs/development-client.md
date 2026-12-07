@@ -52,3 +52,14 @@ Check the approved B texture. With the wand held, right-click a block, then snea
 Expect a cyan owned-zone outline and translucent fill on each supported loader (verify in game). Keep the zone within the local 16-block interest cube. Test clearing the hand, changing dimension, selecting negative coordinates, and /realm clear. Use /realm inspect with the UUID printed by create, /realm edit <uuid> <revision> <type> after selecting two new corners, /realm update <uuid> <revision>, and /realm erase <uuid> <revision>. Inspect again after each edit to obtain the fresh revision. Erase deletes metadata only. Look into the air and sneak-right-click the wand to cycle Create → View → Edit → Create. In View, block clicks must not change the stored corners; return to Create to see the same preview. Sneak-right-click on a block must still select the second corner in Create/Edit rather than cycle the mode. Confirm each mode message and test both hands. The graphical mode selector is not implemented yet.
 
 Verify normal save and quit/reopen in the same world, and autosave after 1200 running server ticks (~60 seconds at 20 TPS). The archive should be in the actual world root as livingrealms-zones.lrzn. Test with a throwaway world, not a valuable save; do not corrupt a real save. The usual run directory is platform/<loader>/run; logs/latest.log is useful for client startup failures. Record exact commit, loader, JDK, GPU, logs, screenshots and unexpected behavior. Do not claim a visual/runtime pass merely because Gradle build succeeded.
+
+## Wand HUD appearance
+
+After the first visible wand HUD, edit `config/livingrealms-hud.properties` inside the active game directory (for development, usually `platform/<loader>/run`). Example:
+
+```properties
+hud.scale=0.5
+hud.panelOpacity=0.22
+```
+
+Scale range: 0.25–1.0; panel opacity range: 0.0–1.0 (0 hides background, not text). Restart the client after editing. Delete the file while the client is closed to regenerate defaults. Verify each loader, invalid values and unchanged world/server data. The in-game appearance settings screen is not implemented yet.
