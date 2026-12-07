@@ -395,3 +395,7 @@ The derived chunk index stores one reference to the current immutable SpatialZon
 ## R5.4.2.2.3.3.2.3 — chunk key distribution
 
 The old Long.hashCode folds packed X and Z by XOR; a signed 32x32 grid yields only 32 distinct hashes and its main diagonal yields one. Foundation HashMix extracts the existing primitive long-map finalizer without changing that map's home-slot computation. Chunk keys mix all 64 coordinate bits before narrowing; the fixed signed grid fixture yields 1024 distinct hashes and 32 diagonal hashes. Stored/probe symmetry, true mixed-hash collisions across distinct cells, dimension separation and the existing random scan oracle remain tested. This is a deterministic hash distribution check, not a latency or hash-table collision-free guarantee. No persistent IDs, protocol, logical LRMS reservation or key equality changes. CI #249 passed all jobs; #250–254 remained in progress at inspection. Controlled benchmarks remain outstanding.
+
+## R5.4 evidence update / Knowledge boundary
+
+CI #250 and #251 passed all jobs. Five-outline changed-frame smoke allocation was 264.122 and 264.102 B/op respectively versus 712.015 B/op in #248; partial-frame was 192.060 and 192.049 B/op. #251 synthetic native projection was 112.002/184.004 B/op at 1/5 outlines. Timings on shared runners vary and are not a controlled latency claim. Controlled host and in-game acceptance remain open; the independent knowledge core can proceed without claiming those gates have passed.
