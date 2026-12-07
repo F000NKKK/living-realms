@@ -1,0 +1,134 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import net.minecraft.core.Holder;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.dialog.ActionButton;
+import net.minecraft.server.dialog.CommonButtonData;
+import net.minecraft.server.dialog.CommonDialogData;
+import net.minecraft.server.dialog.DialogAction;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.StaticAction;
+import net.minecraft.server.dialog.body.DialogBody;
+import net.minecraft.server.dialog.body.PlainMessage;
+import net.minecraft.server.level.ServerPlayer;
+
+/** Native server-owned control panel. Buttons reuse the authenticated command adapter. */
+final class RealmWandMenu {
+
+    private static final String KEY = "gui.livingrealms.realm.";
+    private static final String COMMAND = "/realm ";
+    private static final String MODE = "mode ";
+    private static final String TYPE = "type ";
+    private static final String DRAFT_TYPE = "target type ";
+    private static final String LAYER_TOGGLE = "layers toggle ";
+    private static final int COLUMNS = 2;
+    private static final int BUTTON_WIDTH = 150;
+    private static final int BODY_WIDTH = 300;
+
+    private RealmWandMenu() {}
+
+    static void open(ServerPlayer player, MinecraftRealmZones zones) {
+        if (!zones.isAvailable()) {
+            player.sendSystemMessage(Component.translatable("message.livingrealms.realm.unavailable"));
+            return;
+        }
+        var mode = zones.mode(player);
+        var body = new ArrayList<DialogBody>();
+        var actions = new ArrayList<ActionButton>();
+        body.add(message(Component.translatable(KEY + "current_mode", RealmModeCommands.label(mode))));
+        for (var candidate : RealmWandMode.values()) {
+            if (candidate != mode) {
+                actions.add(button(RealmModeCommands.label(candidate), MODE + candidate.name().toLowerCase(Locale.ROOT)));
+            }
+        }
+        switch (mode) {
+            case CREATE -> creation(player, zones, body, actions);
+            case VIEW -> viewing(player, zones, body, actions);
+            case EDIT -> editing(player, zones, body, actions);
+        }
+        for (var layer : zones.layerCatalog().stream().sorted(Comparator.comparing(NamespacedId::toString)).toList()) {
+            var key = zones.layerVisible(player, layer) ? "hide_layer" : "show_layer";
+            actions.add(button(Component.translatable(KEY + key, layer.toString()), LAYER_TOGGLE + layer));
+        }
+        actions.add(button(Component.translatable(KEY + "reset_layers"), "layers reset"));
+        var common = new CommonDialogData(Component.translatable(KEY + "title"), Optional.empty(), true,
+                false, DialogAction.CLOSE, List.copyOf(body), List.of());
+        var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), BUTTON_WIDTH),
+                Optional.empty());
+        player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions), Optional.of(close), COLUMNS)));
+    }
+
+    private static void creation(ServerPlayer player, MinecraftRealmZones zones,
+            List<DialogBody> body, List<ActionButton> actions) {
+        var type = zones.selectedType(player);
+        body.add(message(Component.translatable(KEY + "create_hint")));
+        body.add(message(Component.translatable(KEY + "current_type", type.toString())));
+        addTypes(zones, actions, type, TYPE);
+        if (zones.selectionBounds(player).isSome()) {
+            actions.add(button(Component.translatable(KEY + "create"), "create"));
+        }
+        actions.add(button(Component.translatable(KEY + "clear_selection"), "clear"));
+    }
+
+    private static void viewing(ServerPlayer player, MinecraftRealmZones zones,
+            List<DialogBody> body, List<ActionButton> actions) {
+        body.add(message(Component.translatable(KEY + "view_hint")));
+        addTarget(player, zones, body, actions);
+    }
+
+    private static void editing(ServerPlayer player, MinecraftRealmZones zones,
+            List<DialogBody> body, List<ActionButton> actions) {
+        addTarget(player, zones, body, actions);
+        if (zones.hasEditDraft(player)) {
+            body.add(message(Component.translatable(KEY + "edit_hint")));
+            zones.activeDraftType(player).inspect(type -> {
+                body.add(message(Component.translatable(KEY + "current_type", type.toString())));
+                addTypes(zones, actions, type, DRAFT_TYPE);
+            });
+            actions.add(button(Component.translatable(KEY + "confirm"), "target confirm"));
+            actions.add(button(Component.translatable(KEY + "cancel"), "target cancel"));
+        } else if (zones.currentEditTarget(player).isSome()) {
+            actions.add(button(Component.translatable(KEY + "begin"), "target begin"));
+        } else {
+            body.add(message(Component.translatable(KEY + "view_hint")));
+        }
+    }
+
+    private static void addTarget(ServerPlayer player, MinecraftRealmZones zones,
+            List<DialogBody> body, List<ActionButton> actions) {
+        zones.currentEditTarget(player).inspect(zone -> {
+            body.add(message(Component.translatable(KEY + "target", zone.definition().type().toString(),
+                    zone.revision().value(), zone.definition().bounds().min().toString(),
+                    zone.definition().bounds().max().toString())));
+            actions.add(button(Component.translatable(KEY + "inspect"), "inspect"));
+        });
+        actions.add(button(Component.translatable(KEY + "clear_target"), "target clear"));
+    }
+
+    private static void addTypes(MinecraftRealmZones zones, List<ActionButton> actions,
+            NamespacedId current, String command) {
+        for (var type : zones.zoneTypes().stream().sorted(Comparator.comparing(NamespacedId::toString)).toList()) {
+            if (!type.equals(current)) {
+                actions.add(button(Component.translatable(KEY + "choose_type", type.toString()), command + type));
+            }
+        }
+    }
+
+    private static PlainMessage message(Component text) {
+        return new PlainMessage(text, BODY_WIDTH);
+    }
+
+    private static ActionButton button(Component label, String action) {
+        return new ActionButton(new CommonButtonData(label, BUTTON_WIDTH),
+                Optional.of(new StaticAction(new ClickEvent.RunCommand(COMMAND + action))));
+    }
+}

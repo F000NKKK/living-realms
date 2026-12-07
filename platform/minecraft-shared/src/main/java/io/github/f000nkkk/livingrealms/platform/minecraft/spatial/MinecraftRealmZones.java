@@ -294,10 +294,14 @@ public final class MinecraftRealmZones {
         });
     }
 
-    private boolean hasEditDraft(ServerPlayer player) {
+    boolean hasEditDraft(ServerPlayer player) {
         return mode(player) == RealmWandMode.EDIT
                 && currentEditTarget(player).isSome()
                 && editDraft.bounds(player.getUUID(), dimension(player.level())).isSome();
+    }
+
+    Option<NamespacedId> activeDraftType(ServerPlayer player) {
+        return targets.draftType(player.getUUID(), dimension(player.level()));
     }
 
     private int draftType(CommandSourceStack source) throws CommandSyntaxException {

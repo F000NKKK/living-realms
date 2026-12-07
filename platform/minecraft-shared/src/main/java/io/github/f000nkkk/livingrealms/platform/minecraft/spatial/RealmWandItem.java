@@ -29,14 +29,15 @@ public final class RealmWandItem extends Item {
         this.zones = requireNonNull(zones);
     }
 
-    /** Sneak-use in air cycles the mode; block use keeps its existing corner semantics. */
+    /** Air use opens the control panel; sneak-use cycles mode without opening it. */
     @Override
     public InteractionResult use(Level level, Player player, InteractionHand hand) {
-        if (!player.isShiftKeyDown()) {
-            return InteractionResult.PASS;
-        }
         if (player instanceof ServerPlayer serverPlayer) {
-            zones.cycleMode(serverPlayer);
+            if (player.isShiftKeyDown()) {
+                zones.cycleMode(serverPlayer);
+            } else {
+                RealmWandMenu.open(serverPlayer, zones);
+            }
         }
         return InteractionResult.SUCCESS;
     }
