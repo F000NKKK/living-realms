@@ -72,37 +72,44 @@ public record RealmUiState(UUID ticket, NamespacedId dimension, RealmWandMode mo
                 actions.add(new RealmUiAction.Mode(candidate));
             }
         }
-        switch (mode) {
-            case CREATE -> {
-                addTypes(actions, selectedType, false);
-                if (selectionComplete) {
-                    actions.add(RealmUiAction.Simple.CREATE);
-                }
-                if (selectionPreview.isSome()) {
-                    actions.add(RealmUiAction.Simple.CLEAR_SELECTION);
-                }
-            }
-            case VIEW -> target.inspect(zone -> {
-                actions.add(zone.action(RealmUiAction.Operation.INSPECT));
-                actions.add(zone.action(RealmUiAction.Operation.REFRESH));
-                actions.add(RealmUiAction.Simple.CLEAR_TARGET);
-            });
-            case EDIT -> target.inspect(zone -> {
-                actions.add(zone.action(RealmUiAction.Operation.INSPECT));
-                draft.match(value -> {
-                    addTypes(actions, value.type(), true);
-                    actions.add(zone.action(RealmUiAction.Operation.CONFIRM_EDIT));
-                    actions.add(zone.action(RealmUiAction.Operation.CANCEL_EDIT));
-                    return true;
-                }, () -> actions.add(zone.action(RealmUiAction.Operation.BEGIN_EDIT)));
-                actions.add(RealmUiAction.Simple.CLEAR_TARGET);
-            });
-        }
+        actions.addAll(switch (mode) {
+            case CREATE -> creationActions();
+            case VIEW -> target.match(zone -> List.of(zone.action(RealmUiAction.Operation.INSPECT),
+                    zone.action(RealmUiAction.Operation.REFRESH), RealmUiAction.Simple.CLEAR_TARGET), List::of);
+            case EDIT -> editingActions();
+        });
         for (var layer : layers) {
             actions.add(new RealmUiAction.Layer(layer.id(), !layer.visible()));
         }
         actions.add(RealmUiAction.Simple.RESET_LAYERS);
         return List.copyOf(actions);
+    }
+
+    private List<RealmUiAction> creationActions() {
+        var actions = new ArrayList<RealmUiAction>();
+        addTypes(actions, selectedType, false);
+        if (selectionComplete) {
+            actions.add(RealmUiAction.Simple.CREATE);
+        }
+        if (selectionPreview.isSome()) {
+            actions.add(RealmUiAction.Simple.CLEAR_SELECTION);
+        }
+        return actions;
+    }
+
+    private List<RealmUiAction> editingActions() {
+        var actions = new ArrayList<RealmUiAction>();
+        target.inspect(zone -> {
+            actions.add(zone.action(RealmUiAction.Operation.INSPECT));
+            draft.match(value -> {
+                addTypes(actions, value.type(), true);
+                actions.add(zone.action(RealmUiAction.Operation.CONFIRM_EDIT));
+                actions.add(zone.action(RealmUiAction.Operation.CANCEL_EDIT));
+                return true;
+            }, () -> actions.add(zone.action(RealmUiAction.Operation.BEGIN_EDIT)));
+            actions.add(RealmUiAction.Simple.CLEAR_TARGET);
+        });
+        return actions;
     }
 
     private void addTypes(List<RealmUiAction> actions, NamespacedId current, boolean editing) {
