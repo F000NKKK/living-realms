@@ -20,6 +20,13 @@ record ChunkSpan(int minX, int maxX, int minZ, int maxZ) {
         return ((long) maxX - minX + 1) * ((long) maxZ - minZ + 1);
     }
 
+    /** Ordinal of a member cell in forEach order; only used for bounded normal-zone spans. */
+    int ordinal(long key) {
+        int x = (int) (key >> Integer.SIZE);
+        int z = (int) key;
+        return (x - minX) * (maxZ - minZ + 1) + z - minZ;
+    }
+
     /** Short-circuit cell search; call only after checking the enumeration limit. */
     boolean anyMatch(LongPredicate predicate) {
         for (int x = minX; x <= maxX; x++) {

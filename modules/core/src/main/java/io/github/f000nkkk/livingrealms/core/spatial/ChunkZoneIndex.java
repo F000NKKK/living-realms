@@ -75,16 +75,7 @@ final class ChunkZoneIndex implements AutoCloseable {
         private int head = SpatialMemberships.EMPTY;
     }
 
-    private static final class Slot {
-        private final int index;
-        private int memberships = 1;
-
-        Slot(int index) {
-            this.index = index;
-        }
-    }
-
-    private final Map<UUID, Slot> slots = new HashMap<>();
+    private final Map<UUID, Integer> slots = new HashMap<>();
     private final SpatialQueryScratch scratch;
     private final SpatialMemberships memberships;
     private final UUID[] ids;
@@ -126,42 +117,41 @@ final class ChunkZoneIndex implements AutoCloseable {
     }
 
     void add(SpatialZone zone) {
-        var slot = slots.get(zone.id());
-        if (slot == null) {
-            slot = new Slot(scratch.acquire());
-            slots.put(zone.id(), slot);
-            ids[slot.index] = zone.id();
-        } else {
-            // The broad phase also supports a repeated ID in another dimension.
-            slot.memberships++;
-        }
-        var definition = zone.definition();
+        // The authoritative registry guarantees globally unique zone IDs.
+        int slot = scratch.acquire();
+        slots.put(zone.id(), slot);
+        ids[slot] = zone.id();
+        addMemberships(zone.definition(), slot);
+    }
+
+    private void addMemberships(ZoneDefinition definition, int slot) {
         var span = ChunkSpan.of(definition.bounds());
-        int index = slot.index;
         if (span.cells() > MAX_ZONE_CELLS) {
-            addMembership(largeZones.computeIfAbsent(definition.dimension(), ignored -> new Bucket()), index);
+            addMembership(largeZones.computeIfAbsent(definition.dimension(), ignored -> new Bucket()),
+                    SpatialMemberships.row(slot, 0));
         } else {
-            span.forEach(key -> addBucket(definition.dimension(), key, index));
+            span.forEach(key -> addBucket(definition.dimension(), key,
+                    SpatialMemberships.row(slot, span.ordinal(key))));
         }
     }
 
     void remove(SpatialZone zone) {
-        var definition = zone.definition();
+        int slot = slots.remove(zone.id());
+        removeMemberships(zone.definition(), slot);
+        ids[slot] = null;
+        scratch.release(slot);
+    }
+
+    private void removeMemberships(ZoneDefinition definition, int slot) {
         var span = ChunkSpan.of(definition.bounds());
-        var slot = slots.get(zone.id());
-        int index = slot.index;
         if (span.cells() > MAX_ZONE_CELLS) {
             var bucket = largeZones.get(definition.dimension());
-            if (removeMembership(bucket, index)) {
+            if (removeMembership(bucket, SpatialMemberships.row(slot, 0))) {
                 largeZones.remove(definition.dimension());
             }
         } else {
-            span.forEach(key -> removeBucket(definition.dimension(), key, index));
-        }
-        if (--slot.memberships == 0) {
-            slots.remove(zone.id());
-            ids[index] = null;
-            scratch.release(index);
+            span.forEach(key -> removeBucket(definition.dimension(), key,
+                    SpatialMemberships.row(slot, span.ordinal(key))));
         }
     }
 
@@ -177,8 +167,9 @@ final class ChunkZoneIndex implements AutoCloseable {
                 return;
             }
         }
-        remove(previous);
-        add(next);
+        int slot = slots.get(previous.id());
+        removeMemberships(before, slot);
+        addMemberships(after, slot);
     }
 
     /**
@@ -200,7 +191,7 @@ final class ChunkZoneIndex implements AutoCloseable {
     private boolean anyMember(Bucket bucket, Predicate<UUID> predicate) {
         if (bucket != null) {
             for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
-                if (predicate.test(ids[memberships.slot(row)])) {
+                if (predicate.test(ids[SpatialMemberships.slot(row)])) {
                     return true;
                 }
             }
@@ -225,7 +216,7 @@ final class ChunkZoneIndex implements AutoCloseable {
     private void collect(Bucket bucket, List<UUID> ordered) {
         if (bucket != null) {
             for (int row = bucket.head; row != SpatialMemberships.EMPTY; row = memberships.next(row)) {
-                int slot = memberships.slot(row);
+                int slot = SpatialMemberships.slot(row);
                 if (scratch.firstVisit(slot)) {
                     ordered.add(ids[slot]);
                 }
@@ -251,28 +242,28 @@ final class ChunkZoneIndex implements AutoCloseable {
         return buckets.get(probe);
     }
 
-    private void addBucket(NamespacedId dimension, long coordinates, int slot) {
+    private void addBucket(NamespacedId dimension, long coordinates, int row) {
         var bucket = bucket(dimension, coordinates);
         if (bucket == null) {
             bucket = new Bucket();
             buckets.put(new StoredKey(dimension, coordinates), bucket);
         }
-        addMembership(bucket, slot);
+        addMembership(bucket, row);
     }
 
-    private void removeBucket(NamespacedId dimension, long coordinates, int slot) {
-        if (removeMembership(bucket(dimension, coordinates), slot)) {
+    private void removeBucket(NamespacedId dimension, long coordinates, int row) {
+        if (removeMembership(bucket(dimension, coordinates), row)) {
             buckets.remove(probe);
         }
     }
 
-    private void addMembership(Bucket bucket, int slot) {
-        bucket.head = memberships.add(bucket.head, slot);
+    private void addMembership(Bucket bucket, int row) {
+        bucket.head = memberships.add(bucket.head, row);
     }
 
     /** Called only for live index membership; empty buckets must not accumulate under churn. */
-    private boolean removeMembership(Bucket bucket, int slot) {
-        bucket.head = memberships.remove(bucket.head, slot);
+    private boolean removeMembership(Bucket bucket, int row) {
+        bucket.head = memberships.remove(bucket.head, row);
         return bucket.head == SpatialMemberships.EMPTY;
     }
 

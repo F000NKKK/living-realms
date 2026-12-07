@@ -9,7 +9,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static java.util.Objects.requireNonNull;
 
-/** Owner-confined arena of intrusive membership rows. Bucket heads are owned by the index. */
+/** Fixed per-zone rows in intrusive doubly linked buckets. Row addresses never escape the index. */
 final class SpatialMemberships implements AutoCloseable {
 
     static final int EMPTY = -1;
@@ -17,14 +17,12 @@ final class SpatialMemberships implements AutoCloseable {
     static final int MAX_ZONE_CAPACITY = Integer.MAX_VALUE / ROW_BYTES / ChunkZoneIndex.MAX_ZONE_CELLS;
 
     private final MemoryScope scope;
-    private final IntColumn slots;
+    private final IntColumn previous;
     private final IntColumn next;
-    private int free = EMPTY;
-    private int used;
 
-    private SpatialMemberships(MemoryScope scope, IntColumn slots, IntColumn next) {
+    private SpatialMemberships(MemoryScope scope, IntColumn previous, IntColumn next) {
         this.scope = scope;
-        this.slots = slots;
+        this.previous = previous;
         this.next = next;
     }
 
@@ -45,9 +43,9 @@ final class SpatialMemberships implements AutoCloseable {
                     .mapErr(error -> ZoneMutationError.CAPACITY_EXCEEDED)
                     .andThen(arena -> arena.allocateIntColumn(rows)
                             .mapErr(error -> ZoneMutationError.CAPACITY_EXCEEDED)
-                            .andThen(slots -> arena.allocateIntColumn(rows)
+                            .andThen(previous -> arena.allocateIntColumn(rows)
                                     .mapErr(error -> ZoneMutationError.CAPACITY_EXCEEDED)
-                                    .map(next -> new SpatialMemberships(scope, slots, next))));
+                                    .map(next -> new SpatialMemberships(scope, previous, next))));
             retained = result.isOk();
             return result;
         } finally {
@@ -57,41 +55,38 @@ final class SpatialMemberships implements AutoCloseable {
         }
     }
 
-    /** Caller admits at most capacity zones, with at most MAX_ZONE_CELLS rows per zone. */
-    int add(int head, int slot) {
-        int row;
-        if (free == EMPTY) {
-            row = used++;
-        } else {
-            row = free;
-            free = next.get(row);
-        }
-        slots.set(row, slot);
+    /** The registry admits unique zone slots; each slot owns MAX_ZONE_CELLS rows. */
+    static int row(int slot, int ordinal) {
+        return slot * ChunkZoneIndex.MAX_ZONE_CELLS + ordinal;
+    }
+
+    /** Link a currently inactive row at the bucket head. */
+    int add(int head, int row) {
+        previous.set(row, EMPTY);
         next.set(row, head);
+        if (head != EMPTY) {
+            previous.set(head, row);
+        }
         return row;
     }
 
-    /** Remove an existing membership and recycle its row. No allocation or list copying. */
-    int remove(int head, int slot) {
-        int previous = EMPTY;
-        int row = head;
-        while (slots.get(row) != slot) {
-            previous = row;
-            row = next.get(row);
-        }
-        int following = next.get(row);
-        if (previous == EMPTY) {
-            head = following;
+    /** Unlink a known live row in constant time, independently of bucket occupancy. */
+    int remove(int head, int row) {
+        int before = previous.get(row);
+        int after = next.get(row);
+        if (before == EMPTY) {
+            head = after;
         } else {
-            next.set(previous, following);
+            next.set(before, after);
         }
-        next.set(row, free);
-        free = row;
+        if (after != EMPTY) {
+            previous.set(after, before);
+        }
         return head;
     }
 
-    int slot(int row) {
-        return slots.get(row);
+    static int slot(int row) {
+        return row / ChunkZoneIndex.MAX_ZONE_CELLS;
     }
 
     int next(int row) {

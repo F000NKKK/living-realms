@@ -23,6 +23,8 @@ final class ChunkZoneIndexTest {
     private static final UUID OWNER = new UUID(0, 100);
     private static final UUID FIRST = new UUID(0, 1);
     private static final UUID SECOND = new UUID(0, 2);
+    private static final UUID THIRD = new UUID(0, 3);
+    private static final UUID FOURTH = new UUID(0, 4);
     private static final int LIMIT = 80;
     private static final int ROUNDS = 2_000;
     private static final long SEED = 20261207L;
@@ -53,6 +55,9 @@ final class ChunkZoneIndexTest {
         span.forEach(keys::add);
         assertEquals(List.of(0xfffffffeffffffffL, 0xfffffffe00000000L,
                 0xffffffffffffffffL, 0xffffffff00000000L, 0x00000000ffffffffL, 0L), keys);
+        for (int i = 0; i < keys.size(); i++) {
+            assertEquals(i, span.ordinal(keys.get(i)));
+        }
         var extreme = ChunkSpan.of(box(Integer.MIN_VALUE, 0, Integer.MIN_VALUE,
                 Integer.MAX_VALUE, 0, Integer.MAX_VALUE));
         assertEquals(1L << 56, extreme.cells());
@@ -67,8 +72,8 @@ final class ChunkZoneIndexTest {
         var wide = box(0, 0, 0, ChunkZoneIndex.MAX_ZONE_CELLS * 16, 0, 0);
         var a = zone(FIRST, WORLD, exact);
         var b = zone(SECOND, WORLD, exact);
-        var c = zone(FIRST, OTHER, wide);
-        var d = zone(SECOND, OTHER, wide);
+        var c = zone(THIRD, OTHER, wide);
+        var d = zone(FOURTH, OTHER, wide);
         index.add(b);
         index.add(a);
         index.add(c);
@@ -76,7 +81,7 @@ final class ChunkZoneIndexTest {
         assertEquals(ChunkZoneIndex.MAX_ZONE_CELLS, index.bucketCount());
         assertEquals(1, index.largeDimensionCount());
         assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, exact));
-        assertEquals(List.of(FIRST, SECOND), candidates(index, OTHER, box(-1, 0, -1, -1, 0, -1)));
+        assertEquals(List.of(THIRD, FOURTH), candidates(index, OTHER, box(-1, 0, -1, -1, 0, -1)));
         assertEquals(List.of(), candidates(index, WORLD, box(-1, 0, -1, -1, 0, -1)));
         var queryLimit = box(0, 0, 0, ChunkZoneIndex.MAX_QUERY_CELLS * 16 - 1, 0, 0);
         assertEquals(List.of(FIRST, SECOND), candidates(index, WORLD, queryLimit));
@@ -86,7 +91,7 @@ final class ChunkZoneIndexTest {
         assertEquals(ChunkZoneIndex.MAX_ZONE_CELLS, index.bucketCount());
         assertEquals(1, index.largeDimensionCount());
         assertEquals(List.of(SECOND), candidates(index, WORLD, exact));
-        assertEquals(List.of(SECOND), candidates(index, OTHER, exact));
+        assertEquals(List.of(FOURTH), candidates(index, OTHER, exact));
         index.remove(b);
         index.remove(d);
         assertEquals(0, index.bucketCount());
@@ -141,6 +146,39 @@ final class ChunkZoneIndexTest {
     }
 
     @Test
+    void denseBucketUnlinksOldestMiddleAndNewestWithoutCorruptingOtherCells() {
+        int count = 1024;
+        var bounds = box(-16, 0, -16, 15, 0, 15);
+        var moved = box(32, 0, 32, 47, 0, 47);
+        try (var index = new ChunkZoneIndex(count)) {
+            var zones = new ArrayList<SpatialZone>(count);
+            var expected = new java.util.TreeSet<UUID>();
+            for (int i = 0; i < count; i++) {
+                var zone = zone(new UUID(0, i), WORLD, bounds);
+                zones.add(zone);
+                expected.add(zone.id());
+                index.add(zone);
+            }
+            for (int position : new int[]{0, count / 2, count - 1}) {
+                var original = zones.get(position);
+                var relocated = zone(original.id(), WORLD, moved);
+                index.update(original, relocated);
+                expected.remove(original.id());
+                assertEquals(List.copyOf(expected), candidates(index, WORLD, bounds));
+                assertEquals(List.of(original.id()), candidates(index, WORLD, moved));
+                index.update(relocated, original);
+                expected.add(original.id());
+                assertEquals(List.copyOf(expected), candidates(index, WORLD, bounds));
+            }
+            for (var zone : zones) {
+                index.remove(zone);
+            }
+            assertEquals(0, index.bucketCount());
+            assertEquals(List.of(), candidates(index, WORLD, bounds));
+        }
+    }
+
+    @Test
     void slotReuseAtCapacityNeverSuppressesNewCandidates() {
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
                 () -> new ChunkZoneIndex(SpatialQueryScratch.MAX_CAPACITY + 1));
@@ -168,20 +206,20 @@ final class ChunkZoneIndexTest {
         var diagonal = box(16, 0, 16, 31, 0, 31);
         var a = zone(FIRST, WORLD, origin);
         var b = zone(SECOND, WORLD, diagonal);
-        var c = zone(FIRST, OTHER, diagonal);
+        var c = zone(THIRD, OTHER, diagonal);
         index.add(a);
         index.add(b);
         index.add(c);
         for (int query = 0; query < 1000; query++) {
             assertEquals(List.of(FIRST), candidates(index, WORLD, origin));
             assertEquals(List.of(SECOND), candidates(index, WORLD, diagonal));
-            assertEquals(List.of(FIRST), candidates(index, OTHER, diagonal));
+            assertEquals(List.of(THIRD), candidates(index, OTHER, diagonal));
             assertEquals(List.of(), candidates(index, OTHER, origin));
         }
         index.remove(a);
         assertEquals(2, index.bucketCount());
         assertEquals(List.of(SECOND), candidates(index, WORLD, diagonal));
-        assertEquals(List.of(FIRST), candidates(index, OTHER, diagonal));
+        assertEquals(List.of(THIRD), candidates(index, OTHER, diagonal));
         index.remove(b);
         index.remove(c);
         assertEquals(0, index.bucketCount());
