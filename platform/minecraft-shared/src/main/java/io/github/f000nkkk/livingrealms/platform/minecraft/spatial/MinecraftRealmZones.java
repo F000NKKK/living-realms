@@ -18,6 +18,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -73,6 +74,8 @@ public final class MinecraftRealmZones {
     private static final long MAX_ZONE_VOLUME = 16_777_216L;
     private static final int MAX_SELECTIONS = 256;
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
+    private static final long SPATIAL_QUERY_MEMORY_BYTES = SpatialZoneRegistry.queryMemoryBytes(MAX_ZONES);
+    private static final long WORLD_PRIMITIVE_MEMORY_BYTES = UI_INGRESS_MEMORY_BYTES + SPATIAL_QUERY_MEMORY_BYTES;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
@@ -144,7 +147,8 @@ public final class MinecraftRealmZones {
             dimensions.put(dimension(level), new Cuboid(new BlockPoint(-WORLD_LIMIT, minY, -WORLD_LIMIT),
                     new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
         }
-        var admission = UiIngress.create(MAX_SELECTIONS, new MemoryBudget(UI_INGRESS_MEMORY_BYTES));
+        var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES);
+        var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
             return;
@@ -153,7 +157,7 @@ public final class MinecraftRealmZones {
         boolean started = false;
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
-                    dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME);
+                    dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_QUERY_MEMORY_BYTES));
             selection = new RealmSelection(MAX_SELECTIONS);
             editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);

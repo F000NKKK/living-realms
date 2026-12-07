@@ -11,8 +11,11 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 
 import static java.util.Objects.requireNonNull;
@@ -32,19 +35,33 @@ public final class WorldZoneSession implements AutoCloseable {
 
     public static WorldZoneSession open(Path path, Map<NamespacedId, Cuboid> dimensions,
             Map<NamespacedId, ZoneType> types, int capacity, long maxVolume) throws IOException {
+        return open(path, dimensions, types, capacity, maxVolume,
+                new MemoryBudget(SpatialZoneRegistry.queryMemoryBytes(capacity)));
+    }
+
+    /** Shares logical storage accounting with other world-owned subsystems. */
+    public static WorldZoneSession open(Path path, Map<NamespacedId, Cuboid> dimensions,
+            Map<NamespacedId, ZoneType> types, int capacity, long maxVolume,
+            MemoryBudget budget) throws IOException {
         requireNonNull(path);
+        requireNonNull(budget);
         ZoneArchive archive;
         try {
             archive = ZoneArchiveFile.load(path);
         } catch (NoSuchFileException missing) {
-            return new WorldZoneSession(path,
-                    new SpatialZoneRegistry(dimensions, types, capacity, maxVolume), Revision.INITIAL);
+            return fromRegistry(path, SpatialZoneRegistry.create(dimensions, types, capacity, maxVolume, budget),
+                    Revision.INITIAL);
         }
-        var restored = SpatialZoneRegistry.restore(archive, dimensions, types, capacity, maxVolume);
-        return switch (restored) {
+        return fromRegistry(path, SpatialZoneRegistry.restore(archive, dimensions, types, capacity, maxVolume, budget),
+                archive.revision());
+    }
+
+    private static WorldZoneSession fromRegistry(Path path, Result<SpatialZoneRegistry, ZoneMutationError> result,
+            Revision revision) throws IOException {
+        return switch (result) {
             case io.github.f000nkkk.livingrealms.foundation.types.Ok(var registry) ->
-                    new WorldZoneSession(path, registry, archive.revision());
-            case Err(var error) -> throw new IOException("Saved zones rejected: " + error);
+                    new WorldZoneSession(path, registry, revision);
+            case Err(var error) -> throw new IOException("World zone registry rejected: " + error);
         };
     }
 

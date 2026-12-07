@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import org.junit.jupiter.api.Test;
 
@@ -152,6 +153,52 @@ final class SpatialZoneRegistryTest {
         rejected(ZoneMutationError.REVISION_EXHAUSTED, exhausted.remove(OWNER, A, last.revision()));
         assertEquals(List.of(last), exhausted.snapshot());
         assertEquals(new Revision(Long.MAX_VALUE), exhausted.revision());
+    }
+
+    @Test
+    void sharedBudgetRejectsCompetingRegistryAndRecoversAfterClose() {
+        long bytes = SpatialZoneRegistry.queryMemoryBytes(5);
+        assertEquals(60L, bytes);
+        var parent = new MemoryBudget(bytes);
+        var child = parent.child(bytes);
+        assertTrue(SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, parent.child(bytes - 1))
+                .isErrAnd(error -> error == ZoneMutationError.CAPACITY_EXCEEDED));
+        assertEquals(0L, parent.reservedBytes());
+        try (var first = SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, child).ok().toOptional().orElseThrow()) {
+            assertEquals(bytes, parent.reservedBytes());
+            assertEquals(1L, parent.snapshot().activeReservations());
+            assertTrue(SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, parent.child(bytes))
+                    .isErrAnd(error -> error == ZoneMutationError.CAPACITY_EXCEEDED));
+            assertEquals(bytes, parent.reservedBytes());
+            assertTrue(first.create(OWNER, A, def(WORLD, ROAD, SELECTED)).isOk());
+        }
+        assertEquals(0L, parent.reservedBytes());
+        try (var second = SpatialZoneRegistry.create(DIMENSIONS, TYPES, 5, 1000, child).ok().toOptional().orElseThrow()) {
+            assertEquals(List.of(), second.snapshot());
+        }
+        assertEquals(0L, child.reservedBytes());
+    }
+
+    @Test
+    void failedBudgetedRestoreReleasesStagedStorage() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.queryMemoryBytes(5));
+        ZoneArchive archive;
+        try (var original = registry()) {
+            value(original.create(OWNER, A, def(WORLD, ROAD, SELECTED)));
+            archive = original.archive();
+        }
+        assertTrue(SpatialZoneRegistry.restore(archive, DIMENSIONS, Map.of(), 5, 1000, budget)
+                .isErrAnd(error -> error == ZoneMutationError.UNKNOWN_TYPE));
+        assertEquals(0L, budget.reservedBytes());
+        assertTrue(SpatialZoneRegistry.restore(archive, DIMENSIONS, TYPES, 5, 1000,
+                budget.child(budget.capacityBytes() - 1)).isErrAnd(error -> error == ZoneMutationError.CAPACITY_EXCEEDED));
+        try (var restored = SpatialZoneRegistry.restore(archive, DIMENSIONS, TYPES, 5, 1000, budget)
+                .ok().toOptional().orElseThrow()) {
+            assertEquals(archive.zones(), restored.snapshot());
+            assertEquals(budget.capacityBytes(), budget.reservedBytes());
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, budget.snapshot().activeReservations());
     }
 
     @Test

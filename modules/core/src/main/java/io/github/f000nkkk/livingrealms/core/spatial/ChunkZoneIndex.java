@@ -13,6 +13,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -85,9 +86,17 @@ final class ChunkZoneIndex implements AutoCloseable {
     private final SpatialQueryScratch scratch;
 
     ChunkZoneIndex(int capacity) {
-        this.scratch = SpatialQueryScratch.create(capacity,
-                new MemoryBudget((long) capacity * SpatialQueryScratch.BYTES_PER_ZONE))
-                .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid trusted spatial index capacity"); });
+        this(SpatialQueryScratch.create(capacity,
+                new MemoryBudget(SpatialZoneRegistry.queryMemoryBytes(capacity)))
+                .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid trusted spatial index capacity"); }));
+    }
+
+    private ChunkZoneIndex(SpatialQueryScratch scratch) {
+        this.scratch = scratch;
+    }
+
+    static Result<ChunkZoneIndex, ZoneMutationError> create(int capacity, MemoryBudget budget) {
+        return SpatialQueryScratch.create(capacity, budget).map(ChunkZoneIndex::new);
     }
 
     void add(SpatialZone zone) {

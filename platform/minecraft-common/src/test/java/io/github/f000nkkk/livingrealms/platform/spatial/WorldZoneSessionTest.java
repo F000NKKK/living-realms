@@ -10,6 +10,9 @@ import java.util.concurrent.TimeUnit;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.platform.ui.UiIngress;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import org.junit.jupiter.api.Test;
@@ -163,6 +166,40 @@ final class WorldZoneSessionTest {
         assertTrue(loaded.access(PLAYER, WORLD).inspect(ZONE).isSomeAnd(edited::equals));
         assertEquals(alternative, edited.definition().type());
         assertEquals(editedBounds, edited.definition().bounds());
+    }
+
+    @Test
+    void worldAndIngressShareParentBudgetAcrossOpenSaveAndShutdown() throws IOException {
+        long spatialBytes = SpatialZoneRegistry.queryMemoryBytes(8);
+        var root = new MemoryBudget(spatialBytes + 4096);
+        var spatial = root.child(spatialBytes);
+        var network = root.child(4096);
+        var path = directory.resolve("shared-budget.bin");
+        try (var ingress = UiIngress.create(4, network).ok().toOptional().orElseThrow()) {
+            long networkBytes = network.reservedBytes();
+            assertTrue(networkBytes > 0);
+            assertThrows(IOException.class, () -> WorldZoneSession.open(path, DIMENSIONS, TYPES, 8, 10000,
+                    root.child(spatialBytes - 1)));
+            assertEquals(networkBytes, root.reservedBytes());
+            try (var session = WorldZoneSession.open(path, DIMENSIONS, TYPES, 8, 10000, spatial)) {
+                assertEquals(networkBytes + spatialBytes, root.reservedBytes());
+                assertEquals(2L, root.snapshot().activeReservations());
+                assertTrue(session.access(PLAYER, WORLD).create(ZONE, ROAD, BOUNDS).isOk());
+                assertTrue(ingress.admit(PLAYER));
+                session.save();
+            }
+            assertEquals(networkBytes, root.reservedBytes());
+            assertThrows(IOException.class, () -> WorldZoneSession.open(path, DIMENSIONS, Map.of(), 8, 10000, spatial));
+            assertEquals(networkBytes, root.reservedBytes());
+            try (var reopened = WorldZoneSession.open(path, DIMENSIONS, TYPES, 8, 10000, spatial)) {
+                assertTrue(reopened.access(PLAYER, WORLD).inspect(ZONE).isSome());
+                assertEquals(networkBytes + spatialBytes, root.reservedBytes());
+            }
+            assertEquals(networkBytes, root.reservedBytes());
+        }
+        assertEquals(0L, root.reservedBytes());
+        assertEquals(0L, root.snapshot().activeReservations());
+        assertThrows(NullPointerException.class, () -> WorldZoneSession.open(path, DIMENSIONS, TYPES, 8, 10000, null));
     }
 
     @Test

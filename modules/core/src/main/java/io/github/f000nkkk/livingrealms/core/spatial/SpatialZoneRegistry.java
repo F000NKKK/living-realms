@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -44,32 +45,75 @@ public final class SpatialZoneRegistry implements AutoCloseable {
 
     SpatialZoneRegistry(Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
             int capacity, long maxVolume, Revision revision) {
-        this.dimensions = Map.copyOf(dimensions);
-        this.types = Map.copyOf(types);
-        if (capacity <= 0 || maxVolume <= 0) {
-            throw new IllegalArgumentException("Invalid trusted zone limits");
+        this(new Limits(dimensions, types, capacity, maxVolume), requireNonNull(revision),
+                new ChunkZoneIndex(capacity));
+    }
+
+    private record Limits(Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
+            int capacity, long maxVolume) {
+        private Limits {
+            dimensions = Map.copyOf(dimensions);
+            types = Map.copyOf(types);
+            if (capacity <= 0 || maxVolume <= 0) {
+                throw new IllegalArgumentException("Invalid trusted zone limits");
+            }
         }
-        this.capacity = capacity;
-        this.maxVolume = maxVolume;
-        this.revision = requireNonNull(revision);
-        this.index = new ChunkZoneIndex(capacity);
+    }
+
+    private SpatialZoneRegistry(Limits limits, Revision revision, ChunkZoneIndex index) {
+        this.dimensions = limits.dimensions();
+        this.types = limits.types();
+        this.capacity = limits.capacity();
+        this.maxVolume = limits.maxVolume();
+        this.revision = revision;
+        this.index = index;
+    }
+
+    /** Logical primitive scratch bytes only, excluding reference-bearing registry/index metadata. */
+    public static long queryMemoryBytes(int capacity) {
+        return (long) capacity * SpatialQueryScratch.BYTES_PER_ZONE;
+    }
+
+    /** Budget refusal is a typed capacity failure, not a partially initialized registry. */
+    public static Result<SpatialZoneRegistry, ZoneMutationError> create(
+            Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
+            int capacity, long maxVolume, MemoryBudget budget) {
+        return createWithRevision(dimensions, types, capacity, maxVolume, Revision.INITIAL, budget);
+    }
+
+    private static Result<SpatialZoneRegistry, ZoneMutationError> createWithRevision(
+            Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
+            int capacity, long maxVolume, Revision revision, MemoryBudget budget) {
+        var limits = new Limits(dimensions, types, capacity, maxVolume);
+        requireNonNull(revision);
+        return ChunkZoneIndex.create(capacity, budget)
+                .map(index -> new SpatialZoneRegistry(limits, revision, index));
     }
 
     /** Stage and validate a complete replacement before handing it to the caller. */
     public static Result<SpatialZoneRegistry, ZoneMutationError> restore(ZoneArchive archive,
             Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
             int capacity, long maxVolume) {
-        var staged = new SpatialZoneRegistry(dimensions, types, capacity, maxVolume, archive.revision());
-        boolean retained = false;
-        try {
-            var restored = staged.restoreZones(archive);
-            retained = restored.isOk();
-            return restored;
-        } finally {
-            if (!retained) {
-                staged.close();
-            }
-        }
+        return restore(archive, dimensions, types, capacity, maxVolume,
+                new MemoryBudget(queryMemoryBytes(capacity)));
+    }
+
+    public static Result<SpatialZoneRegistry, ZoneMutationError> restore(ZoneArchive archive,
+            Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
+            int capacity, long maxVolume, MemoryBudget budget) {
+        return createWithRevision(dimensions, types, capacity, maxVolume, archive.revision(), budget)
+                .andThen(staged -> {
+                    boolean retained = false;
+                    try {
+                        var restored = staged.restoreZones(archive);
+                        retained = restored.isOk();
+                        return restored;
+                    } finally {
+                        if (!retained) {
+                            staged.close();
+                        }
+                    }
+                });
     }
 
     private Result<SpatialZoneRegistry, ZoneMutationError> restoreZones(ZoneArchive archive) {
