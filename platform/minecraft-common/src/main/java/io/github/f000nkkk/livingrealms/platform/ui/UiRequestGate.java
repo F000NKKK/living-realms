@@ -6,6 +6,11 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+
 import static java.util.Objects.requireNonNull;
 
 /** Owner-thread store of one single-use UI ticket per player and immutable screen context. */
@@ -68,6 +73,26 @@ public final class UiRequestGate<S, C> {
         entries.put(player, new Entry<>(entry.scope(), entry.token(), entry.context(), entry.tick(), true));
         return tick >= entry.tick() && tick - entry.tick() < lifetimeTicks
                 && entry.scope().equals(scope) && entry.context().equals(context);
+    }
+
+    /** Current subscription scope remains available even after its action ticket was spent. */
+    public Option<S> scope(UUID player) {
+        checkOwner();
+        var entry = entries.get(requireNonNull(player));
+        return entry == null ? none() : some(entry.scope());
+    }
+
+    /** Revoke only the matching subscription, not a newer screen belonging to the same player. */
+    public boolean close(UUID player, S scope) {
+        checkOwner();
+        requireNonNull(player);
+        requireNonNull(scope);
+        var entry = entries.get(player);
+        if (entry == null || !entry.scope().equals(scope)) {
+            return false;
+        }
+        entries.remove(player);
+        return true;
     }
 
     /** Retain the issue cooldown while invalidating a screen after a world interaction. */

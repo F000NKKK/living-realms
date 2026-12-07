@@ -16,7 +16,7 @@ public sealed interface WandUiAction extends UiAction permits WandUiAction.Simpl
         WandUiAction.Type, WandUiAction.Layer, WandUiAction.Target {
 
     enum Simple implements WandUiAction {
-        OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS
+        OPEN, CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS, CLOSE
     }
 
     record Mode(RealmWandMode mode) implements WandUiAction {

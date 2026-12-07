@@ -32,6 +32,7 @@ public final class WandClientUi {
     private final UiScreenSession<WandUiAction, NamespacedId, WandUiState> screen =
             new UiScreenSession<>();
 
+    private Option<UUID> subscription = none();
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
 
@@ -57,7 +58,19 @@ public final class WandClientUi {
     }
 
     public void closeScreen() {
+        var closing = subscription;
         clear();
+        // Closing is independent of the pending action ticket, and is never retried.
+        closing.inspect(this::notifyClose);
+    }
+
+    private void notifyClose(UUID id) {
+        try {
+            sender.test(new UiRequest<>(id, WandUiAction.Simple.CLOSE));
+        } catch (RuntimeException failure) {
+            // Local removal must succeed even if the connection vanished.
+            org.slf4j.LoggerFactory.getLogger(WandClientUi.class).debug("Cannot notify wand UI close", failure);
+        }
     }
 
     /** Synchronize before rendering or handling input; never recreate a controller every frame. */
@@ -95,10 +108,17 @@ public final class WandClientUi {
     public void accept(WandUiDelivery delivery) {
         var client = Minecraft.getInstance();
         boolean alreadyOpen = client.gui.screen() instanceof WandScreen && screen.isOpen();
-        if (!alreadyOpen && (!delivery.open() || client.gui.screen() != null)) {
+        if (!delivery.open() && (!alreadyOpen || !subscription.isSomeAnd(delivery.session()::equals))) {
+            return;
+        }
+        if (delivery.open() && !alreadyOpen && client.gui.screen() != null) {
+            notifyClose(delivery.session());
             return;
         }
         context(client).filter(delivery.state().context()::equals).inspect(dimension -> {
+            if (delivery.open()) {
+                subscription = some(delivery.session());
+            }
             var previous = session.state();
             session.accept(delivery.state(), dimension, true);
             if (!previous.equals(session.state())) {
@@ -135,6 +155,7 @@ public final class WandClientUi {
     public void clear() {
         screen.close();
         session.clear();
+        subscription = none();
     }
 
     private static Option<NamespacedId> context(Minecraft client) {

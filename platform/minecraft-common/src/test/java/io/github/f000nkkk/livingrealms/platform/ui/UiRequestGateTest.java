@@ -108,6 +108,26 @@ final class UiRequestGateTest {
     }
 
     @Test
+    void closesOnlyMatchingSubscriptionEvenAfterTicketConsumption() {
+        var gate = gate();
+        assertTrue(gate.scope(PLAYER).isNone());
+        assertFalse(gate.close(PLAYER, WORLD));
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 0));
+        assertTrue(gate.scope(PLAYER).isSomeAnd(WORLD::equals));
+        assertFalse(gate.close(PLAYER, ELSEWHERE));
+        assertFalse(gate.close(OTHER, WORLD));
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "draft", 0));
+        assertTrue(gate.scope(PLAYER).isSomeAnd(WORLD::equals));
+        assertTrue(gate.close(PLAYER, WORLD));
+        assertTrue(gate.scope(PLAYER).isNone());
+        assertFalse(gate.consume(PLAYER, WORLD, TOKEN, "draft", 0));
+        assertTrue(gate.issue(PLAYER, ELSEWHERE, NEXT, "new", 1));
+        assertFalse(gate.close(PLAYER, WORLD));
+        assertTrue(gate.consume(PLAYER, ELSEWHERE, NEXT, "new", 1));
+        assertTrue(gate.close(PLAYER, ELSEWHERE));
+    }
+
+    @Test
     void invalidateDoesNotReleaseCooldownOrCreateState() {
         var gate = gate();
         gate.invalidate(OTHER);
@@ -139,6 +159,11 @@ final class UiRequestGateTest {
         assertThrows(NullPointerException.class, () -> gate.consume(PLAYER, null, TOKEN, "draft", 0));
         assertThrows(NullPointerException.class, () -> gate.consume(PLAYER, WORLD, null, "draft", 0));
         assertThrows(NullPointerException.class, () -> gate.consume(PLAYER, WORLD, TOKEN, null, 0));
+        assertThrows(NullPointerException.class, () -> gate.scope(null));
+        assertThrows(NullPointerException.class, () -> gate.close(null, WORLD));
+        assertThrows(NullPointerException.class, () -> gate.close(PLAYER, null));
+        assertWrongThread(() -> gate.scope(PLAYER));
+        assertWrongThread(() -> gate.close(PLAYER, WORLD));
         assertThrows(NullPointerException.class, () -> gate.invalidate(null));
         assertThrows(NullPointerException.class, () -> gate.retain(null));
         assertThrows(NullPointerException.class, () -> gate.visitRefreshCandidates(0, null));

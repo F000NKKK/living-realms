@@ -22,8 +22,11 @@ For each development increment, update this file in the same commit, split the a
   - [ ] S4.7.6.13.3 Localize labels, tooltips and status (English/Russian); measure localized text, truncate safely, expose full labels, verify GUI scales and narrow windows.
   - [x] S4.7.6.13.4.1 Shared WandScreen physical input adapter: pointer move/press/release/drag, scroll, Tab/Shift+Tab and confirmation/Space with held-key repeat suppression; use one panel geometry for painting and hit testing, submit displayed ticket.
   - [ ] S4.7.6.13.4.2 Verify actual mouse/keyboard/resize/Esc/removal behavior on all loaders; test capture cancellation after state/viewport change, lost key release/window focus, double clicks, fractional scrolling and send failure; add integration tests. No per-loader UI duplication.
-  - [x] S4.7.6.13.5.1 Explicit v2 opening/refresh delivery envelope, shared client screen opening, refresh-only updates while open; native fallback when custom delivery is refused (implementation, runtime unverified).
-  - [ ] S4.7.6.13.5.2 Explicit close/cancel server subscription, revoke ticket and pending publication; bind close to the matching screen session and prevent stale opening races.
+  - [x] S4.7.6.13.5.1 Explicit opening/refresh delivery envelope (initial v2, superseded by v3), shared client screen opening, refresh-only updates while open; native fallback when custom delivery is refused (implementation, runtime unverified).
+  - [x] S4.7.6.13.5.2 Stable session UUID in delivery v3, typed close through request v2, matching-scope ticket revocation and pending publication cancellation; client refreshes require the displayed session ID. Implementation only.
+  - [ ] Verify explicit close while a mutation/refresh is pending, old-session close against a newer opening, close transport refusal, late opening races, expiry/idle recovery and same-connection lifecycle; add end-to-end integration tests.
+  - [x] Fix Minecraft 26.3 screen access in 0f35ad6 after CI 47790097447 reported compilation errors on all loaders (Gui.screen()/Gui.setScreen()).
+  - [ ] Verify fix and new session lifecycle CI; do not lower coverage or mutation gates.
   - [ ] S4.7.6.13.5.3 Verify custom screen opening and fallback, refresh after Esc, disconnect, respawn, dimension/item change, races, unsupported channels on all loaders. Ensure both channel directions are negotiated before choosing custom UI.
   - [ ] Resolve expired idle ticket recovery and stale/late response behavior; no retry of mutation. Ensure shared connection-level admission budget before adding multiple UI features.
   - [ ] Wire all intended gameplay actions to UI without requiring diagnostic commands; preserve independent corners, wand-only overlays, approved texture B.
