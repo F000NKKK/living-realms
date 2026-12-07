@@ -3,12 +3,16 @@ package io.github.f000nkkk.livingrealms.platform.ui;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Predicate;
+import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 
 import static java.util.Objects.requireNonNull;
 
 /** Owner-thread store of one single-use UI ticket per player and immutable screen context. */
 public final class UiRequestGate<S, C> {
+
+    /** Published scope and context, without exposing the ticket. */
+    public record Published<S, C>(S scope, C context) {}
 
     private record Entry<S, C>(S scope, UUID token, C context, long tick, boolean used) {}
 
@@ -73,9 +77,24 @@ public final class UiRequestGate<S, C> {
                 new Entry<>(entry.scope(), entry.token(), entry.context(), entry.tick(), true));
     }
 
-    public void retain(Predicate<UUID> connected) {
+    /** Visit live, unspent snapshots whose issuance cooldown has elapsed. Do not reenter this gate. */
+    public void visitRefreshCandidates(long tick, BiConsumer<UUID, Published<S, C>> visitor) {
         checkOwner();
-        entries.keySet().removeIf(requireNonNull(connected).negate());
+        checkTick(tick);
+        requireNonNull(visitor);
+        entries.forEach((player, entry) -> {
+            long age = tick - entry.tick();
+            if (!entry.used() && age >= minimumIssueIntervalTicks && age < lifetimeTicks) {
+                visitor.accept(player, new Published<>(entry.scope(), entry.context()));
+            }
+        });
+    }
+
+    /** Retain only scopes still owned by the current connection and feature context. */
+    public void retain(BiPredicate<UUID, S> connected) {
+        checkOwner();
+        requireNonNull(connected);
+        entries.entrySet().removeIf(entry -> !connected.test(entry.getKey(), entry.getValue().scope()));
     }
 
     private static void checkTick(long tick) {

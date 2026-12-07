@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -7,6 +9,7 @@ import java.util.concurrent.FutureTask;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -41,9 +44,9 @@ final class UiRequestGateTest {
         assertFalse(gate.issue(PLAYER, WORLD, TOKEN, "draft", 1));
         assertFalse(gate.consume(PLAYER, WORLD, TOKEN, "draft", 2));
         assertTrue(gate.consume(PLAYER, WORLD, NEXT, "draft", 11));
-        gate.retain(OTHER::equals);
+        gate.retain((player, scope) -> OTHER.equals(player));
         assertTrue(gate.issue(OTHER, WORLD, TOKEN, "draft", 12));
-        gate.retain(OTHER::equals);
+        gate.retain((player, scope) -> OTHER.equals(player));
         assertTrue(gate.consume(OTHER, WORLD, TOKEN, "draft", 12));
     }
 
@@ -74,6 +77,37 @@ final class UiRequestGateTest {
     }
 
     @Test
+    void visitsOnlyLiveUnspentSnapshotsAfterCooldown() {
+        var gate = new UiRequestGate<Integer, String>(2, 10, 2);
+        var visited = new ArrayList<UiRequestGate.Published<Integer, String>>();
+        assertTrue(gate.issue(PLAYER, 42, TOKEN, "offer-a", 5));
+        assertTrue(gate.issue(OTHER, 43, NEXT, "offer-b", 6));
+        gate.visitRefreshCandidates(4, (player, snapshot) -> { throw new AssertionError(); });
+        gate.visitRefreshCandidates(6, (player, snapshot) -> { throw new AssertionError(); });
+        gate.visitRefreshCandidates(7, (player, snapshot) -> {
+            assertEquals(PLAYER, player);
+            visited.add(snapshot);
+        });
+        assertEquals(List.of(new UiRequestGate.Published<>(42, "offer-a")), visited);
+        assertTrue(gate.consume(PLAYER, 42, TOKEN, "offer-a", 7));
+        visited.clear();
+        gate.visitRefreshCandidates(8, (player, snapshot) -> {
+            assertEquals(OTHER, player);
+            visited.add(snapshot);
+        });
+        assertEquals(List.of(new UiRequestGate.Published<>(43, "offer-b")), visited);
+        gate.visitRefreshCandidates(15, (player, snapshot) -> assertEquals(OTHER, player));
+        gate.visitRefreshCandidates(16, (player, snapshot) -> { throw new AssertionError(); });
+        gate.retain((player, scope) -> scope == 42);
+        assertFalse(gate.consume(OTHER, 43, NEXT, "offer-b", 8));
+        assertTrue(gate.issue(OTHER, 44, TOKEN, "offer-c", 16));
+        gate.visitRefreshCandidates(18, (player, snapshot) -> {
+            assertEquals(OTHER, player);
+            assertEquals(new UiRequestGate.Published<>(44, "offer-c"), snapshot);
+        });
+    }
+
+    @Test
     void invalidateDoesNotReleaseCooldownOrCreateState() {
         var gate = gate();
         gate.invalidate(OTHER);
@@ -83,7 +117,7 @@ final class UiRequestGateTest {
         assertFalse(gate.issue(PLAYER, WORLD, NEXT, "draft", 1));
         assertTrue(gate.issue(PLAYER, WORLD, NEXT, "draft", 2));
         assertTrue(gate.consume(PLAYER, WORLD, NEXT, "draft", 2));
-        gate.retain(player -> false);
+        gate.retain((player, scope) -> false);
         assertTrue(gate.issue(OTHER, WORLD, TOKEN, "draft", 3));
     }
 
@@ -107,10 +141,13 @@ final class UiRequestGateTest {
         assertThrows(NullPointerException.class, () -> gate.consume(PLAYER, WORLD, TOKEN, null, 0));
         assertThrows(NullPointerException.class, () -> gate.invalidate(null));
         assertThrows(NullPointerException.class, () -> gate.retain(null));
+        assertThrows(NullPointerException.class, () -> gate.visitRefreshCandidates(0, null));
+        assertThrows(IllegalArgumentException.class, () -> gate.visitRefreshCandidates(-1, (p, s) -> {}));
         assertWrongThread(() -> gate.issue(PLAYER, WORLD, TOKEN, "draft", 0));
         assertWrongThread(() -> gate.consume(PLAYER, WORLD, TOKEN, "draft", 0));
         assertWrongThread(() -> gate.invalidate(PLAYER));
-        assertWrongThread(() -> gate.retain(player -> false));
+        assertWrongThread(() -> gate.retain((player, scope) -> false));
+        assertWrongThread(() -> gate.visitRefreshCandidates(0, (p, s) -> {}));
     }
 
     private static void assertWrongThread(Runnable action) throws InterruptedException {

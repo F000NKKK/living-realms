@@ -87,7 +87,7 @@ public final class MinecraftRealmZones {
     private RealmWandModes modes;
     private RealmZoneTypes selectedTypes;
     private RealmZoneTargets targets;
-    private UiRequestGate<NamespacedId, UiContext> uiRequests;
+    private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
     private long uiTick;
@@ -152,10 +152,7 @@ public final class MinecraftRealmZones {
         if (selection != null) {
             uiTick++;
             uiIngress.nextTick();
-            uiRequests.retain(id -> {
-                var player = server.getPlayerList().getPlayer(id);
-                return player != null && RealmWandItem.holdingWand(player);
-            });
+            uiRequests.retain((id, scope) -> liveUiScope(server, id, scope));
             selection.retain(player -> server.getPlayerList().getPlayer(player) != null);
             editDraft.retain(player -> server.getPlayerList().getPlayer(player) != null);
             modes.retain(player -> server.getPlayerList().getPlayer(player) != null);
@@ -163,10 +160,14 @@ public final class MinecraftRealmZones {
             selectedTypes.retain(player -> server.getPlayerList().getPlayer(player) != null);
             layers.retain(player -> server.getPlayerList().getPlayer(player) != null);
             uiRefresh.drain(uiTick, (id, context) -> {
-                var player = server.getPlayerList().getPlayer(id);
-                if (player == context.player() && RealmWandItem.holdingWand(player)
-                        && dimension(player.level()).equals(context.dimension())) {
-                    wandUiTransport.publish(player, () -> captureUiState(player));
+                if (liveUiScope(server, id, context)) {
+                    wandUiTransport.publish(context.player(), () -> captureUiState(context.player()));
+                }
+            });
+            uiRequests.visitRefreshCandidates(uiTick, (id, published) -> {
+                var scope = published.scope();
+                if (!published.context().equals(uiContext(scope.player()))) {
+                    uiRefresh.schedule(id, scope, uiTick);
                 }
             });
             overlay.tick(server, this);
@@ -176,6 +177,12 @@ public final class MinecraftRealmZones {
                 LOGGER.error("Living Realms zone autosave failed; changes remain dirty", failure);
             }
         }
+    }
+
+    private static boolean liveUiScope(MinecraftServer server, UUID id, WandRefreshContext scope) {
+        var player = server.getPlayerList().getPlayer(id);
+        return player == scope.player() && RealmWandItem.holdingWand(player)
+                && dimension(player.level()).equals(scope.dimension());
     }
 
     public void stop() {
@@ -344,7 +351,7 @@ public final class MinecraftRealmZones {
         var context = uiContext(player);
         var world = dimension(player.level());
         var token = UUID.randomUUID();
-        if (!uiRequests.issue(player.getUUID(), world, token, context, uiTick)) {
+        if (!uiRequests.issue(player.getUUID(), new WandRefreshContext(player, world), token, context, uiTick)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
         var types = zoneTypes().stream().sorted().toList();
@@ -370,7 +377,8 @@ public final class MinecraftRealmZones {
         }
         var world = dimension(player.level());
         try {
-            if (!uiRequests.consume(player.getUUID(), world, request.ticket(), uiContext(player), uiTick)) {
+            if (!uiRequests.consume(player.getUUID(), new WandRefreshContext(player, world),
+                    request.ticket(), uiContext(player), uiTick)) {
                 return uiReject(source, "ui_stale");
             }
             return handleUiAction(player, request.action());
