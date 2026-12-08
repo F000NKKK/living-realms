@@ -17,6 +17,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientPacketScope;
+import io.github.f000nkkk.livingrealms.platform.ui.ClientDeliveryWatermark;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.UiFeedbackTracker;
 import io.github.f000nkkk.livingrealms.platform.ui.UiReadinessRetry;
@@ -69,6 +70,7 @@ public final class WandClientUi {
     private Option<NamespacedId> subscriptionDimension = none();
     private final UiSnapshotRecovery recovery = new UiSnapshotRecovery(SNAPSHOT_RENEWAL_TICKS, SNAPSHOT_RETRY_TICKS);
     private ClientPacketListener readinessConnection;
+    private final ClientDeliveryWatermark deliveryWatermark = new ClientDeliveryWatermark();
     private final UiReadinessRetry readiness = new UiReadinessRetry(READINESS_INTERVAL_TICKS);
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
@@ -239,7 +241,7 @@ public final class WandClientUi {
     public void accept(WandUiDelivery delivery) {
         var client = Minecraft.getInstance();
         if (!ClientPacketScope.matches(readinessConnection, client.getConnection())
-                || !readiness.confirm()) {
+                || !readiness.confirm() || !deliveryWatermark.accept(delivery.sequence())) {
             return;
         }
         validateContext(client);
@@ -364,6 +366,7 @@ public final class WandClientUi {
         if (readinessConnection != connection) {
             clear();
             readiness.reset();
+            deliveryWatermark.reset();
             readinessConnection = connection;
         }
         if (connection == null || client.player == null) {
@@ -414,6 +417,7 @@ public final class WandClientUi {
         clear();
         readinessConnection = null;
         readiness.reset();
+        deliveryWatermark.reset();
     }
 
     public void clear() {

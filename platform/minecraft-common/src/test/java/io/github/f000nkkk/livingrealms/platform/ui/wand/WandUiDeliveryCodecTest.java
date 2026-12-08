@@ -32,25 +32,25 @@ final class WandUiDeliveryCodecTest {
         for (boolean open : new boolean[]{true, false}) {
             var delivery = new WandUiDelivery(open, SESSION, STATE);
             var bytes = WandUiDeliveryCodec.encode(delivery);
-            assertEquals(state.length + 18, bytes.length);
+            assertEquals(state.length + 26, bytes.length);
             assertEquals(open ? 1 : 0, bytes[0]);
             assertArrayEquals(ByteBuffer.allocate(16).putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).array(),
                     Arrays.copyOfRange(bytes, 1, 17));
             assertEquals(0, bytes[17]);
-            assertArrayEquals(state, Arrays.copyOfRange(bytes, 18, bytes.length));
+            assertArrayEquals(state, Arrays.copyOfRange(bytes, 26, bytes.length));
             assertEquals(delivery, WandUiDeliveryCodec.decode(bytes));
             assertEquals(open, delivery.open());
         }
         var hud = new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN, SESSION, STATE, none());
         var hudBytes = WandUiDeliveryCodec.encode(hud);
         assertEquals(2, hudBytes[0]);
-        assertEquals(state.length + 18, hudBytes.length);
+        assertEquals(state.length + 26, hudBytes.length);
         assertEquals(hud, WandUiDeliveryCodec.decode(hudBytes));
         assertTrue(hud.open());
         var advanced = new WandUiDelivery(WandUiDelivery.Kind.ADVANCED_OPEN, SESSION, STATE, none());
         var advancedBytes = WandUiDeliveryCodec.encode(advanced);
         assertEquals(3, advancedBytes[0]);
-        assertEquals(state.length + 18, advancedBytes.length);
+        assertEquals(state.length + 26, advancedBytes.length);
         assertEquals(advanced, WandUiDeliveryCodec.decode(advancedBytes));
         assertTrue(advanced.open());
         assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(WandUiDelivery.Kind.ADVANCED_OPEN,
@@ -58,7 +58,7 @@ final class WandUiDeliveryCodecTest {
         assertThrows(NullPointerException.class, () -> new WandUiDelivery(null, SESSION, STATE, none()));
         assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN,
                 SESSION, STATE, some(new UiActionFeedback(SESSION, UiActionFeedback.Outcome.ACCEPTED))));
-        assertEquals(WandUiStateCodec.MAX_BYTES + 34, WandUiDeliveryCodec.MAX_BYTES);
+        assertEquals(WandUiStateCodec.MAX_BYTES + 42, WandUiDeliveryCodec.MAX_BYTES);
     }
 
     @Test
@@ -71,11 +71,11 @@ final class WandUiDeliveryCodecTest {
             var result = some(new UiActionFeedback(request, outcomes[i]));
             var delivery = new WandUiDelivery(false, SESSION, STATE, result);
             var bytes = WandUiDeliveryCodec.encode(delivery);
-            assertEquals(state.length + 34, bytes.length);
+            assertEquals(state.length + 42, bytes.length);
             assertEquals(i + 1, bytes[17]);
             assertArrayEquals(ByteBuffer.allocate(16).putLong(33).putLong(44).array(),
                     Arrays.copyOfRange(bytes, 18, 34));
-            assertArrayEquals(state, Arrays.copyOfRange(bytes, 34, bytes.length));
+            assertArrayEquals(state, Arrays.copyOfRange(bytes, 42, bytes.length));
             assertEquals(delivery, WandUiDeliveryCodec.decode(bytes));
             assertThrows(IllegalArgumentException.class, () -> new WandUiDelivery(true, SESSION, STATE, result));
             bytes[0] = 1;
@@ -99,10 +99,27 @@ final class WandUiDeliveryCodecTest {
         invalid[17] = 99;
         assertTrue(WandUiDeliveryCodec.decodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_TAG));
         invalid[17] = 1;
-        invalid[34] = 99;
+        invalid[42] = 99;
         assertTrue(WandUiDeliveryCodec.decodeResult(invalid).isErrAnd(e -> e == UiError.PACKET_VERSION));
         for (int length = 0; length < bytes.length; length++) {
             assertTrue(WandUiDeliveryCodec.decodeResult(Arrays.copyOf(bytes, length)).isErr());
+        }
+    }
+
+    @Test
+    void sequenceRoundTripsAndInvalidValuesAreTypedErrors() {
+        for (long sequence : new long[]{1, 2, Long.MAX_VALUE}) {
+            var delivery = new WandUiDelivery(true, SESSION, STATE, none(), sequence);
+            var bytes = WandUiDeliveryCodec.encode(delivery);
+            assertEquals(sequence, ByteBuffer.wrap(bytes).getLong(18));
+            assertEquals(delivery, WandUiDeliveryCodec.decode(bytes));
+        }
+        for (long invalid : new long[]{0, -1, Long.MIN_VALUE}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WandUiDelivery(true, SESSION, STATE, none(), invalid));
+            var bytes = WandUiDeliveryCodec.encode(new WandUiDelivery(true, SESSION, STATE));
+            ByteBuffer.wrap(bytes).putLong(18, invalid);
+            assertTrue(WandUiDeliveryCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_FLAGS));
         }
     }
 
@@ -138,7 +155,7 @@ final class WandUiDeliveryCodecTest {
         encoded[17] = 1;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(Arrays.copyOf(encoded, 34)));
         encoded[17] = 0;
-        encoded[18] = 1;
+        encoded[26] = 1;
         assertThrows(IllegalArgumentException.class, () -> WandUiDeliveryCodec.decode(encoded));
         assertThrows(NullPointerException.class, () -> new WandUiDelivery(false, SESSION, STATE, null));
     }

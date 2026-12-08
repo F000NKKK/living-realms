@@ -17,7 +17,7 @@ import static java.util.Objects.requireNonNull;
 /** A distinct delivery envelope; the nested state uses the explicitly versioned state codec. */
 public final class WandUiDeliveryCodec {
 
-    private static final int PREFIX_BYTES = 2 + 2 * Long.BYTES;
+    private static final int PREFIX_BYTES = 2 + 3 * Long.BYTES;
     private static final int TICKET_BYTES = 2 * Long.BYTES;
     private static final int NO_FEEDBACK = 0;
     private static final int ACCEPTED = 1;
@@ -71,6 +71,7 @@ public final class WandUiDeliveryCodec {
             buffer.put((byte) NO_FEEDBACK);
             return false;
         });
+        buffer.putLong(delivery.sequence());
         WandUiStateCodec.write(buffer, delivery.state());
     }
 
@@ -113,7 +114,7 @@ public final class WandUiDeliveryCodec {
             if (outcome.isNone()) {
                 return err(UiError.PACKET_TAG);
             }
-            if (buffer.remaining() <= TICKET_BYTES) {
+            if (buffer.remaining() <= TICKET_BYTES + Long.BYTES) {
                 return err(UiError.PACKET_LENGTH);
             }
             if (deliveryKind != WandUiDelivery.Kind.REFRESH) {
@@ -122,8 +123,12 @@ public final class WandUiDeliveryCodec {
             feedback = some(new UiActionFeedback(new UUID(buffer.getLong(), buffer.getLong()),
                     outcome.unwrapOr(UiActionFeedback.Outcome.REJECTED)));
         }
+        long sequence = buffer.getLong();
+        if (sequence < WandUiDelivery.FIRST_SEQUENCE) {
+            return err(UiError.PACKET_FLAGS);
+        }
         var resultFeedback = feedback;
         return WandUiStateCodec.decodeResult(bytes, buffer.position()).map(state ->
-                new WandUiDelivery(deliveryKind, session, state, resultFeedback));
+                new WandUiDelivery(deliveryKind, session, state, resultFeedback, sequence));
     }
 }

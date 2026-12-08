@@ -128,6 +128,7 @@ public final class MinecraftRealmZones {
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private long uiTick;
+    private long uiDeliverySequence;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
 
@@ -192,6 +193,7 @@ public final class MinecraftRealmZones {
             uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
             uiFeedback = new UiPendingFeedback<>(MAX_SELECTIONS);
             uiTick = 0;
+            uiDeliverySequence = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
@@ -232,7 +234,7 @@ public final class MinecraftRealmZones {
                 if (liveUiScope(server, id, context) && uiRequests.hasScope(id, context)) {
                     var feedback = uiFeedback.peek(id, context);
                     if (wandUiTransport.publish(context.player(), () -> captureUiState(context)
-                            .map(state -> new WandUiDelivery(false, context.sessionId(), state, feedback)))) {
+                            .map(state -> new WandUiDelivery(false, context.sessionId(), state, feedback, ++uiDeliverySequence)))) {
                         feedback.inspect(value -> uiFeedback.acknowledge(id, context, value));
                     }
                 }
@@ -463,7 +465,8 @@ public final class MinecraftRealmZones {
         }
         var scope = new WandRefreshContext(player, dimension(player.level()), UUID.randomUUID(), false);
         if (wandUiTransport.publish(player, () -> captureUiState(scope)
-                .map(state -> new WandUiDelivery(true, scope.sessionId(), state)))) {
+                .map(state -> new WandUiDelivery(true, scope.sessionId(), state,
+                        io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(), ++uiDeliverySequence)))) {
             uiRefresh.cancel(player.getUUID());
             uiFeedback.cancel(player.getUUID());
             return;
@@ -548,7 +551,7 @@ public final class MinecraftRealmZones {
                 var hud = new WandRefreshContext(player, world, request.ticket(), true);
                 if (wandUiTransport.publish(player, () -> captureUiState(hud).map(state ->
                         new WandUiDelivery(WandUiDelivery.Kind.HUD_OPEN, hud.sessionId(), state,
-                                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none())))) {
+                                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(), ++uiDeliverySequence)))) {
                     uiRefresh.cancel(id);
                     uiFeedback.cancel(id);
                     deleteConfirmations.cancel(id);
@@ -565,7 +568,7 @@ public final class MinecraftRealmZones {
                 var advanced = new WandRefreshContext(player, world, request.ticket(), false);
                 if (wandUiTransport.publish(player, () -> captureUiState(advanced).map(state ->
                         new WandUiDelivery(WandUiDelivery.Kind.ADVANCED_OPEN, advanced.sessionId(), state,
-                                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none())))) {
+                                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(), ++uiDeliverySequence)))) {
                     uiRefresh.cancel(id);
                     uiFeedback.cancel(id);
                     deleteConfirmations.cancel(id);
