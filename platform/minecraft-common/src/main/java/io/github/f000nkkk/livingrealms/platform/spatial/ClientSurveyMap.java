@@ -114,7 +114,12 @@ public final class ClientSurveyMap implements AutoCloseable {
         if (index < 0 || index >= cells.length()) {
             throw new IndexOutOfBoundsException(index);
         }
-        return index < committed ? some(CATEGORIES[cells.get(index)]) : none();
+        return index < committed ? some(committedObservationAt(index)) : none();
+    }
+
+    /** Package-local projection hot path; caller has already bounded the committed prefix. */
+    Observation committedObservationAt(int index) {
+        return CATEGORIES[cells.get(index)];
     }
 
     @Override

@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan.Observation;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -98,6 +99,13 @@ public final class ClientSurveySession implements AutoCloseable {
     public Option<Observation> observationAt(int index) {
         checkOwner();
         return active.andThen(entry -> entry.map().observationAt(index));
+    }
+
+    /** Project only current owned evidence; caller validates live context before rendering. */
+    public Result<SurveyProjection.Batch, SurveyProjection.Error> project(int start, Cuboid visible) {
+        checkOwner();
+        return active.okOr(SurveyProjection.Error.NO_ACTIVE_SURVEY)
+                .andThen(entry -> SurveyProjection.project(entry.map(), entry.context().scope(), start, visible));
     }
 
     public void clear() {
