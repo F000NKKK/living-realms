@@ -40,6 +40,8 @@ public class WandCoordinatePreviewBenchmark {
     private WandCornerMarkers markers;
     private WandAxisGuides guides;
     private WandAxisHover hover;
+    private WandPanelPlacement placement;
+    private io.github.f000nkkk.livingrealms.foundation.types.Option<WandPanelLayout.Panel> panel;
     private static final io.github.f000nkkk.livingrealms.foundation.types.Option<SpatialAxisManipulator.Ray> HOVER_RAY = some(WORLD_START);
     private int direction;
 
@@ -51,6 +53,14 @@ public class WandCoordinatePreviewBenchmark {
         markers = new WandCornerMarkers();
         guides = new WandAxisGuides();
         hover = new WandAxisHover();
+        placement = new WandPanelPlacement();
+        panel = new WandPanelLayout().resolve(new WandPanelLayout.Input(800, 400, 9, 100, 75, 0, 0,
+                WandPanelLayout.Mode.FORM, io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes.DEFAULT.metrics()));
+        panel.inspect(value -> {
+            placement.begin(value, value.contentX(), value.contentY());
+            placement.move(value.contentX() + 100, value.contentY() + 20, 800, 400);
+            placement.end(true);
+        });
         direction = 1;
         if (cachedPreview().boxes().size() != 1) {
             throw new AssertionError("Invalid benchmark preview fixture");
@@ -110,6 +120,11 @@ public class WandCoordinatePreviewBenchmark {
     public ZoneRenderGeometry cachedAxisGuides() {
         return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),
                 editor.action(), editor.focus());
+    }
+
+    @Benchmark
+    public Object cachedPanelPlacement() {
+        return placement.resolve(panel, 800, 400);
     }
 
     @Benchmark
