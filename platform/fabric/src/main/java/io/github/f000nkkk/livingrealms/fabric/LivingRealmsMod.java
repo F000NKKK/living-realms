@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.fabric;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.SurveyPageRequestHandler;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 
@@ -35,6 +38,8 @@ public final class LivingRealmsMod implements ModInitializer {
         var lifecycle = new ServerSimulationLifecycle();
         PayloadTypeRegistry.clientboundPlay().register(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(SurveyPageDeliveryPayload.TYPE, SurveyPageDeliveryPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(SurveyPageRequestPayload.TYPE, SurveyPageRequestPayload.CODEC);
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (ServerPlayNetworking.canSend(player, RealmOverlayPayload.TYPE)) {
                 ServerPlayNetworking.send(player, new RealmOverlayPayload(frame));
@@ -46,9 +51,17 @@ public final class LivingRealmsMod implements ModInitializer {
         var requests = new WandUiRequestHandler<ServerGamePacketListenerImpl>(zones,
                 player -> player.connection, ServerGamePacketListenerImpl::isAcceptingMessages);
         PayloadTypeRegistry.serverboundPlay().register(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC);
+        var surveyRequests = new SurveyPageRequestHandler<ServerGamePacketListenerImpl>(zones,
+                player -> player.connection, ServerGamePacketListenerImpl::isAcceptingMessages, (player, page) -> {
+                    if (ServerPlayNetworking.canSend(player, SurveyPageDeliveryPayload.TYPE)) {
+                        ServerPlayNetworking.send(player, new SurveyPageDeliveryPayload(page));
+                    }
+                });
         ServerPlayConnectionEvents.INIT.register((listener, server) -> {
             ServerPlayNetworking.registerReceiver(listener, WandUiRequestPayload.TYPE,
                     (packet, context) -> requests.accept(context.player(), listener, packet.request()));
+            ServerPlayNetworking.registerReceiver(listener, SurveyPageRequestPayload.TYPE,
+                    (packet, context) -> surveyRequests.accept(context.player(), listener, packet.request()));
         });
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, RealmCreativeTab.KEY,

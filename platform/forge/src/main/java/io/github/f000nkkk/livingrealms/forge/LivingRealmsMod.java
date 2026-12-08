@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.forge;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.SurveyPageRequestHandler;
+import io.github.f000nkkk.livingrealms.forge.network.ForgeSurveyNetwork;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
@@ -36,11 +38,16 @@ public final class LivingRealmsMod {
                 ? LivingRealmsClient.register() : (frame, connection) -> {});
         var wandNetwork = new ForgeWandUiNetwork(FMLEnvironment.dist == Dist.CLIENT
                 ? LivingRealmsClient::acceptWandUi : (state, connection) -> {});
+        var surveyNetwork = new ForgeSurveyNetwork(FMLEnvironment.dist == Dist.CLIENT
+                ? LivingRealmsClient::acceptSurvey : (page, connection) -> {});
         var zones = new MinecraftRealmZones(network,
                 new UiStateTransport<>(wandNetwork::supports, wandNetwork::send));
         var wandRequests = ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler<Connection>(zones,
                 player -> player.connection.getConnection(), Connection::isConnected));
+        var surveyRequests = ForgeSurveyNetwork.registerRequests(new SurveyPageRequestHandler<Connection>(zones,
+                player -> player.connection.getConnection(), Connection::isConnected, surveyNetwork::send));
         if (FMLEnvironment.dist == Dist.CLIENT) {
+            LivingRealmsClient.registerSurvey(surveyRequests);
             LivingRealmsClient.registerWandUi(wandRequests);
         }
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);

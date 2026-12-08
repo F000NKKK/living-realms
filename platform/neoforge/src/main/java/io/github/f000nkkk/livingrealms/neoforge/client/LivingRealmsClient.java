@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.neoforge.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientSurveyChannel;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
@@ -27,6 +30,15 @@ import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlers
 /** Physically client-only event registration; payload callbacks run on the client main thread. */
 @EventBusSubscriber(modid = LivingRealmsCore.MOD_ID, value = Dist.CLIENT)
 public final class LivingRealmsClient {
+
+    private static final RealmClientSurveyChannel SURVEY = new RealmClientSurveyChannel(request -> {
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection == null || !connection.hasChannel(SurveyPageRequestPayload.TYPE)) {
+            return false;
+        }
+        ClientPacketDistributor.sendToServer(new SurveyPageRequestPayload(request));
+        return true;
+    });
 
     private static final RealmClientOverlay OVERLAY = new RealmClientOverlay();
     private static final WandClientUi WAND_UI = new WandClientUi(request -> {
@@ -64,6 +76,8 @@ public final class LivingRealmsClient {
 
     @SubscribeEvent
     public static void registerPayloads(RegisterClientPayloadHandlersEvent event) {
+        event.register(SurveyPageDeliveryPayload.TYPE,
+                (payload, context) -> SURVEY.accept(payload.delivery(), context.connection()));
         event.register(RealmOverlayPayload.TYPE, (payload, context) -> {
             if (MinecraftClientPacketScope.accepts(context.connection())) {
                 OVERLAY.accept(payload.frame());
@@ -85,6 +99,7 @@ public final class LivingRealmsClient {
 
     @SubscribeEvent
     public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
+        SURVEY.clear();
         OVERLAY.clear();
         WAND_UI.disconnect();
     }

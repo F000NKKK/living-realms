@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.fabric.client;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientSurveyChannel;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
@@ -20,6 +23,14 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
 public final class LivingRealmsClient implements ClientModInitializer {
+
+    private final RealmClientSurveyChannel survey = new RealmClientSurveyChannel(request -> {
+        if (!ClientPlayNetworking.canSend(SurveyPageRequestPayload.TYPE)) {
+            return false;
+        }
+        ClientPlayNetworking.send(new SurveyPageRequestPayload(request));
+        return true;
+    });
 
     private final RealmClientOverlay overlay = new RealmClientOverlay();
     private final WandClientUi wandUi = new WandClientUi(request -> {
@@ -50,7 +61,10 @@ public final class LivingRealmsClient implements ClientModInitializer {
                         wandUi.accept(payload.delivery());
                     }
                 });
+        ClientPlayNetworking.registerGlobalReceiver(SurveyPageDeliveryPayload.TYPE,
+                (payload, context) -> survey.accept(payload.delivery(), context.player().connection.getConnection()));
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            survey.clear();
             overlay.clear();
             wandUi.disconnect();
         });

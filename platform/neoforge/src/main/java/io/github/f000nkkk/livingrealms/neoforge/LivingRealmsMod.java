@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.neoforge;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.SurveyPageRequestHandler;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 import net.minecraft.server.level.ServerPlayer;
@@ -47,10 +50,22 @@ public final class LivingRealmsMod {
                 (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))));
         var requests = new WandUiRequestHandler<Connection>(zones,
                 player -> player.connection.getConnection(), Connection::isConnected);
+        var surveyRequests = new SurveyPageRequestHandler<Connection>(zones,
+                player -> player.connection.getConnection(), Connection::isConnected, (player, page) -> {
+                    if (player.connection.hasChannel(SurveyPageDeliveryPayload.TYPE)) {
+                        PacketDistributor.sendToPlayer(player, new SurveyPageDeliveryPayload(page));
+                    }
+                });
         modBus.addListener((RegisterPayloadHandlersEvent event) ->
                 event.registrar(PLAY_PROTOCOL_VERSION).optional().executesOn(HandlerThread.MAIN)
                         .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC)
                         .playToClient(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC)
+                        .playToClient(SurveyPageDeliveryPayload.TYPE, SurveyPageDeliveryPayload.CODEC)
+                        .playToServer(SurveyPageRequestPayload.TYPE, SurveyPageRequestPayload.CODEC, (packet, context) -> {
+                            if (context.player() instanceof ServerPlayer player) {
+                                surveyRequests.accept(player, context.connection(), packet.request());
+                            }
+                        })
                         .playToServer(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC, (packet, context) -> {
                             if (context.player() instanceof ServerPlayer player) {
                                 requests.accept(player, context.connection(), packet.request());
