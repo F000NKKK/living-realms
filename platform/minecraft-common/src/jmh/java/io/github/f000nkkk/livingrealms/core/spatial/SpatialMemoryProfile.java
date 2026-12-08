@@ -14,7 +14,7 @@ import io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmMemorySnapshot;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 
-/** Local, opt-in profiling process; never part of a game tick, loader artifact or CI smoke. */
+/** Headless lifecycle diagnostics; never part of a game tick or loader artifact. */
 public final class SpatialMemoryProfile {
 
     private static final NamespacedId WORLD = new NamespacedId("profile", "world");
@@ -31,15 +31,17 @@ public final class SpatialMemoryProfile {
     private final int zones;
     private final int pauseSeconds;
     private final Path dumpDirectory;
+    private final SpatialNativeProfile nativeProfile;
     private final Cuboid world;
     private final MemoryBudget budget;
     private long checksum;
     private final Consumer<SpatialZone> visitor = this::accumulate;
 
-    private SpatialMemoryProfile(int zones, int pauseSeconds, Path dumpDirectory) {
+    private SpatialMemoryProfile(int zones, int pauseSeconds, Path dumpDirectory, SpatialNativeProfile nativeProfile) {
         this.zones = zones;
         this.pauseSeconds = pauseSeconds;
         this.dumpDirectory = dumpDirectory;
+        this.nativeProfile = nativeProfile;
         int height = (zones + GRID_WIDTH - 1) / GRID_WIDTH;
         world = new Cuboid(new BlockPoint(0, 0, 0),
                 new BlockPoint(GRID_WIDTH * CELL_SIZE - 1, 0, height * CELL_SIZE - 1));
@@ -58,7 +60,9 @@ public final class SpatialMemoryProfile {
             throw new IllegalArgumentException("Profile arguments outside trusted bounds");
         }
         Path dumps = args.length == 4 ? Files.createDirectories(Path.of(args[3]).toAbsolutePath()) : null;
-        var profile = new SpatialMemoryProfile(zones, pause, dumps);
+        var nativeDirectory = System.getProperty(SpatialNativeProfile.DIRECTORY_PROPERTY);
+        var nativeProfile = nativeDirectory == null ? null : new SpatialNativeProfile(Path.of(nativeDirectory));
+        var profile = new SpatialMemoryProfile(zones, pause, dumps, nativeProfile);
         System.out.printf("pid=%d java=%s zones=%d cycles=%d%n", ProcessHandle.current().pid(),
                 System.getProperty("java.version"), zones, cycles);
         profile.checkpoint(0, "baseline");
@@ -136,6 +140,9 @@ public final class SpatialMemoryProfile {
                 cycle, phase, logical.reservedBytes(), logical.activeReservations(), logical.peakBytes(),
                 memory.heap().getUsed(), memory.heap().getCommitted(), memory.nonHeap().getUsed());
         System.out.flush();
+        if (nativeProfile != null) {
+            nativeProfile.capture(cycle, phase);
+        }
         if (pauseSeconds > 0) {
             Thread.sleep(Duration.ofSeconds(pauseSeconds));
         }

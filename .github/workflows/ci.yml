@@ -30,6 +30,15 @@ jobs:
           mkdir -p platform/minecraft-common/build/jmh
           ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=128 -PspatialProfileCycles=3 | tee platform/minecraft-common/build/jmh/spatial-profile-smoke.log
           python3 tools/analyze_spatial_profile.py platform/minecraft-common/build/jmh/spatial-profile-smoke.log --zones 128 --cycles 3
+      - name: Exercise phase-aligned native memory capture (Linux smoke)
+        run: |
+          set -o pipefail
+          profile_dir="$PWD/platform/minecraft-common/build/jmh/native-profile-smoke"
+          ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=16 -PspatialProfileCycles=1 -PspatialProfileNative="$profile_dir" | tee platform/minecraft-common/build/jmh/native-profile-smoke.log
+          python3 tools/analyze_spatial_profile.py platform/minecraft-common/build/jmh/native-profile-smoke.log --zones 16 --cycles 1
+          python3 tools/verify_native_profile.py "$profile_dir" --cycles 1
+      - name: Validate native profile evidence verifier
+        run: python3 -m unittest discover -s tools -p 'test_native_profile.py'
       - name: Summarize SIMD benchmark smoke metrics
         run: python3 tools/analyze_vector_jmh.py modules/core/build/jmh/vector-smoke.json modules/core/build/jmh/vector-smoke.md --require-complete
       - name: Verify ordinary core and optional vector artifact isolation

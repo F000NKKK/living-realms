@@ -60,3 +60,14 @@ python3 tools/analyze_spatial_profile.py spatial-profile.log --zones 128 --cycle
 ```
 
 Use Bash for the pipeline and match the actual workload arguments. Released heap-used values are observations, not retained heap or a pass threshold. The analyzer cannot establish that the log came from a particular binary or that the process exited successfully; retain exit status and exact revision. Synthetic parser tests and the small actual registry smoke do not close controlled-host JFR/NMT/RSS, native/VRAM, Minecraft or 100,000-citizen acceptance.
+
+### Phase-aligned native memory capture (Linux)
+
+For a separate diagnostic run, pass an absolute nonexistent output directory whose parent exists:
+
+```sh
+./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=10000 -PspatialProfileCycles=3 -PspatialProfileNative="$PWD/native-spatial-run"
+python3 tools/verify_native_profile.py native-spatial-run --cycles 3
+```
+
+The option enables HotSpot NMT summary. The profiling JVM captures its own /proc/PID/smaps_rollup and invokes its JDK's jcmd at each existing checkpoint, with 30-second command timeout, fresh output directory, raw baseline/summary/diff files and no manual timing. Missing Linux procfs/JDK attach support, failed commands and missing reports are errors. The verifier checks the expected complete phase file set and valid RSS/PSS/NMT totals and prints observations without a leak verdict. The samples are sequential, not atomic; jcmd/NMT themselves perturb memory, and JFR is a separate optional diagnostic flag. CI exercises only a tiny 16-zone one-cycle native smoke; controlled-host repeated measurements, JFR analysis and physical leak attribution remain outstanding.

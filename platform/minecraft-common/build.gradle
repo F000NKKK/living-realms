@@ -165,7 +165,11 @@ tasks.register('profileSpatialMemory', JavaExec) {
     if (providers.gradleProperty('spatialProfileHeapDumps').isPresent()) {
         args providers.gradleProperty('spatialProfileHeapDumps').get()
     }
-    if (providers.gradleProperty('spatialProfileNmt').orElse('false').get().toBoolean()) {
+    if (providers.gradleProperty('spatialProfileNative').isPresent()) {
+        systemProperty 'livingrealms.profile.nativeDirectory', providers.gradleProperty('spatialProfileNative').get()
+    }
+    if (providers.gradleProperty('spatialProfileNative').isPresent()
+            || providers.gradleProperty('spatialProfileNmt').orElse('false').get().toBoolean()) {
         jvmArgs '-XX:NativeMemoryTracking=summary'
     }
     if (providers.gradleProperty('spatialProfileJfr').isPresent()) {

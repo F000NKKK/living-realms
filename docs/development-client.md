@@ -168,3 +168,5 @@ python3 tools/backdrop_matrix.py /path/to/manifest.json --commit "$(git rev-pars
 ```
 
 The report requires five balanced cycles in each log and rejects incomplete matrices, wrong declared commits, duplicate paths/content and failed logical evidence. SHA-256 identifies the exact bytes analyzed; it does not authenticate the commit, loader or GPU backend. Record independent launch/driver information, visual and multiplayer scenario results, and physical VRAM measurements separately. If a backend is unavailable, the matrix remains incomplete; do not relabel an OpenGL run as Vulkan. A passing JSON report is not full S4 acceptance.
+
+Owner Vulkan feedback (2026-12-08): functional rendering reported working. Preserve this positive observation separately from the six-case logical evidence matrix and physical GPU profiling; tested loader/revision and detailed scenarios remain unspecified.
