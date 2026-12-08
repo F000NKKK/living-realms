@@ -68,9 +68,10 @@ public final class LivingRealmsClient implements ClientModInitializer {
             overlay.clear();
             wandUi.disconnect();
         });
-        ClientTickEvents.END_CLIENT_TICK.register(survey::tick);
-        ClientTickEvents.END_CLIENT_TICK.register(overlay::tick);
-        ClientTickEvents.END_CLIENT_TICK.register(wandUi::tick);
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            wandUi.tick(client);
+            overlay.tick(client, wandUi, survey);
+        });
         ClientTickEvents.END_CLIENT_TICK.register(keys::tick);
     }
 }

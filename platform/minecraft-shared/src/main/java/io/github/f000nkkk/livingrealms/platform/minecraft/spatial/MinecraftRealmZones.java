@@ -507,7 +507,8 @@ public final class MinecraftRealmZones {
 
     /** Read-only survey request, after independent loader-origin authentication. */
     Option<SurveyPageDelivery> surveyPage(ServerPlayer player, SurveyPageRequest request) {
-        if (!experimental || !isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)) {
+        if (!experimental || !isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || mode(player) != RealmWandMode.VIEW) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
         var id = player.getUUID();
@@ -516,7 +517,7 @@ public final class MinecraftRealmZones {
         }
         var world = dimension(player.level());
         var current = uiRequests.scope(id).filter(scope ->
-                scope.player() == player && scope.dimension().equals(world)).map(WandRefreshContext::sessionId);
+                scope.player() == player && scope.hud() && scope.dimension().equals(world)).map(WandRefreshContext::sessionId);
         return SurveyPageRequestGate.read(request, current, () ->
                 overlayTarget(player).andThen(source -> sampleCapture.completedPage(id, world, source,
                         zone -> isLayerVisible(player, zone), request.surveyId(), request.start(),

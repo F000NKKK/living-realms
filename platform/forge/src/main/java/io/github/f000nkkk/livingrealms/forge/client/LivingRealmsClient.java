@@ -33,6 +33,7 @@ public final class LivingRealmsClient {
 
     private static WandClientUi wandUi;
     private static RealmClientSurveyChannel survey;
+    private static RealmClientOverlay overlay;
 
     public static void registerSurvey(Channel<CustomPacketPayload> requests) {
         survey = new RealmClientSurveyChannel(request -> {
@@ -43,7 +44,6 @@ public final class LivingRealmsClient {
             requests.send(new SurveyPageRequestPayload(request), listener.getConnection());
             return true;
         });
-        TickEvent.ClientTickEvent.Post.BUS.addListener(event -> survey.tick(Minecraft.getInstance()));
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> survey.clear());
     }
 
@@ -71,8 +71,10 @@ public final class LivingRealmsClient {
         AddGuiOverlayLayersEvent.BUS.addListener(event ->
                 event.getLayeredDraw().add(WandHudRenderer.ID, hud::extract));
         TickEvent.ClientTickEvent.Post.BUS.addListener(event -> {
-            wandUi.tick(Minecraft.getInstance());
-            keys.tick(Minecraft.getInstance());
+            var client = Minecraft.getInstance();
+            wandUi.tick(client);
+            overlay.tick(client, wandUi, survey);
+            keys.tick(client);
         });
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> wandUi.disconnect());
     }
@@ -84,8 +86,7 @@ public final class LivingRealmsClient {
     }
 
     public static BiConsumer<ZoneOverlayFrame, Connection> register() {
-        var overlay = new RealmClientOverlay();
-        TickEvent.ClientTickEvent.Post.BUS.addListener(event -> overlay.tick(Minecraft.getInstance()));
+        overlay = new RealmClientOverlay();
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> overlay.clear());
         return (frame, connection) -> {
             if (MinecraftClientPacketScope.accepts(connection)) {

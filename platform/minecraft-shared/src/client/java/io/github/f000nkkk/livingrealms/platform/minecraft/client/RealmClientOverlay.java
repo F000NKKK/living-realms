@@ -7,6 +7,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.Connection;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandScreen;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
 
 /** Client-thread overlay lifecycle shared by loader adapters. */
@@ -15,6 +16,7 @@ public final class RealmClientOverlay {
     private final ClientZoneOverlay overlay = new ClientZoneOverlay();
     private final RealmClientRenderer renderer = new RealmClientRenderer();
     private Connection connection;
+    private RealmClientSurveyFeature survey;
 
     public void accept(ZoneOverlayFrame frame) {
         var client = Minecraft.getInstance();
@@ -36,12 +38,20 @@ public final class RealmClientOverlay {
     public void clear() {
         connection = null;
         overlay.clear();
+        clearSurvey();
         renderer.clear();
     }
 
     private void suspend() {
         overlay.suspend();
+        clearSurvey();
         renderer.clear();
+    }
+
+    private void clearSurvey() {
+        if (survey != null) {
+            survey.clear();
+        }
     }
 
     private boolean synchronizeConnection(Minecraft client) {
@@ -60,6 +70,7 @@ public final class RealmClientOverlay {
 
     private void enterWorld(Minecraft client) {
         if (overlay.enterWorld(client.level)) {
+            clearSurvey();
             renderer.clear();
         }
     }
@@ -68,7 +79,10 @@ public final class RealmClientOverlay {
         return client.player != null && RealmWandItem.holdingWand(client.player);
     }
 
-    public void tick(Minecraft client) {
+    public void tick(Minecraft client, WandClientUi ui, RealmClientSurveyChannel channel) {
+        if (survey == null) {
+            survey = new RealmClientSurveyFeature(channel);
+        }
         if (!synchronizeConnection(client)) {
             return;
         }
@@ -82,7 +96,8 @@ public final class RealmClientOverlay {
             overlay.tick(id, true);
             var preview = client.gui.screen() instanceof WandScreen screen && client.gui.overlay() == null
                     ? screen.coordinatePreview(id) : WandCoordinatePreview.EMPTY;
-            renderer.submit(client, overlay.geometry(), preview);
+            survey.tick(client, ui, overlay);
+            renderer.submit(client, overlay.geometry(), preview, survey);
             return true;
         }, error -> {
             suspend();

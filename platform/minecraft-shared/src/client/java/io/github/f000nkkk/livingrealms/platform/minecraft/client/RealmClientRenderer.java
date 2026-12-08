@@ -1,7 +1,5 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
-import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveySession;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyNativeProjection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
@@ -37,11 +35,11 @@ final class RealmClientRenderer {
 
     /** Survey caller owns live connection/world/feature validation. */
     void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview,
-            ClientSurveySession survey, Cuboid visible) {
+            RealmClientSurveyFeature survey) {
         if (client.level == null || !client.level.tickRateManager().runsNormally()) {
             surveyCache.clear();
         } else {
-            surveyCache.prepare(survey, visible);
+            survey.prepare(client, surveyCache);
         }
         submitPrepared(client, geometry, preview);
     }

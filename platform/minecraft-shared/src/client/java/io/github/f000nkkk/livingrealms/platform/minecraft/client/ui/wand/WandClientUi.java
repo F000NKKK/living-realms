@@ -16,6 +16,9 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
+import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveyDownload;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientPacketScope;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientDeliveryWatermark;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
@@ -136,6 +139,21 @@ public final class WandClientUi {
         var client = Minecraft.getInstance();
         validateContext(client);
         return hud && client.gui.screen() == null && client.gui.overlay() == null ? subscription : none();
+    }
+
+    /** Independent current HUD target, never inferred from survey packets. */
+    public Option<ClientSurveyDownload.Context> surveyContext(Minecraft client) {
+        validateContext(client);
+        var listener = client.getConnection();
+        if (listener == null || client.level == null || !hud || client.gui.screen() != null
+                || client.gui.overlay() != null || awaitingState()) {
+            return none();
+        }
+        return subscription.andThen(id -> state()
+                .filter(snapshot -> snapshot.mode() == RealmWandMode.VIEW && !snapshot.deleteConfirmation())
+                .andThen(snapshot -> snapshot.target().map(target -> new ClientSurveyDownload.Context(
+                        listener.getConnection(), client.level, id,
+                        new RealmZoneTargets.Target(target.id(), snapshot.dimension(), target.revision())))));
     }
 
     public Option<WandUiState.Layer> selectedHudLayer(WandUiState snapshot) {

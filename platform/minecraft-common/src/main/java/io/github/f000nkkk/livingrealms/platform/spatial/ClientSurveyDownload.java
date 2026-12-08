@@ -48,17 +48,18 @@ public final class ClientSurveyDownload implements AutoCloseable {
     }
 
     /** Identical context preserves state, including terminal failure; no automatic restart loop. */
-    public void synchronize(Option<Context> current) {
+    public boolean synchronize(Option<Context> current) {
         checkOwner();
         requireNonNull(current);
         if (context.isSomeAnd(previous -> current.isSomeAnd(previous::matches))) {
-            return;
+            return false;
         }
         clear();
         current.inspect(value -> {
             context = some(value);
             state = State.READY;
         });
+        return true;
     }
 
     /** Explicit refresh only, using an independently obtained eligible context. */
