@@ -119,6 +119,15 @@ sys.stdout.flush()
         with self.assertRaisesRegex(TimeoutError, "startup"):
             self.exercise_fixture("import time; time.sleep(60)", startup_timeout=0.2)
 
+    def test_command_exit_status_is_not_supervisor_status(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with isolated_process([sys.executable, "-c", "raise SystemExit(23)"],
+                                  cwd=Path(directory), stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL) as process:
+                self.assertEqual(23, process.wait(timeout=10))
+                self.assertEqual(23, process.poll())
+                self.assertEqual(23, process.returncode)
+
     def test_cleanup_includes_descendant_after_parent_exits(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

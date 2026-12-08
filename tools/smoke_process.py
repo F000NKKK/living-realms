@@ -12,32 +12,63 @@ TERMINATE_SECONDS = 5
 GATE_SECONDS = 30
 
 
-def _cleanup_posix(process):
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+class _PosixCommand:
+    """Expose the command exit status without reaping its process-group leader."""
+
+    def __init__(self, supervisor, status, command):
+        self._supervisor = supervisor
+        self._status = status
+        self._command = command
+        self.stdin = supervisor.stdin
+        self.returncode = None
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        if self._supervisor.poll() is not None:
+            raise RuntimeError("POSIX supervisor exited before group cleanup")
         try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            break
-        if sig == signal.SIGTERM:
-            try:
-                process.wait(timeout=TERMINATE_SECONDS)
-            except subprocess.TimeoutExpired:
-                continue
-            try:
-                os.killpg(process.pid, 0)
-            except ProcessLookupError:
-                break
-    process.wait(timeout=TERMINATE_SECONDS)
+            self.returncode = int(self._status.read_text(encoding="ascii"))
+        except FileNotFoundError:
+            pass
+        return self.returncode
+
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                raise subprocess.TimeoutExpired(self._command, timeout)
+            time.sleep(0.025)
+        return self.returncode
+
+
+@contextlib.contextmanager
+def _isolated_posix(command, **kwargs):
+    # Keep the group leader alive even after the command exits. In particular,
+    # do not target a reaped leader's potentially recycled PID on macOS.
+    with tempfile.TemporaryDirectory(prefix="lr-smoke-status-") as directory:
+        status = Path(directory) / "exit"
+        launcher = [sys.executable, "-u", str(Path(__file__).resolve()),
+                    "--posix-supervisor", str(status), *command]
+        supervisor = subprocess.Popen(launcher, start_new_session=True, **kwargs)
+        process = _PosixCommand(supervisor, status, command)
+        try:
+            yield process
+        finally:
+            # The normal server path has already sent save and stop and checked
+            # the command status. On failures discard the disposable process
+            # tree immediately; never signal an already-reaped leader's PID.
+            if supervisor.poll() is not None:
+                raise RuntimeError("POSIX supervisor exited before group cleanup")
+            os.killpg(supervisor.pid, signal.SIGKILL)
+            supervisor.wait(timeout=TERMINATE_SECONDS)
 
 
 @contextlib.contextmanager
 def isolated_process(command, **kwargs):
     if os.name == "posix":
-        process = subprocess.Popen(command, start_new_session=True, **kwargs)
-        try:
+        with _isolated_posix(command, **kwargs) as process:
             yield process
-        finally:
-            _cleanup_posix(process)
         return
     if os.name != "nt":
         raise RuntimeError("Unsupported subprocess isolation host")
@@ -72,5 +103,24 @@ def _launch(gate, command):
     return subprocess.call(command)
 
 
+def _supervise_posix(status, command):
+    # Atomic publication ensures poll() cannot observe a partial exit code.
+    path = Path(status)
+    temporary = path.with_suffix(".tmp")
+    try:
+        result = subprocess.call(command)
+    except OSError as error:
+        print(f"Cannot launch smoke command: {error}", file=sys.stderr, flush=True)
+        result = 127
+    temporary.write_text(str(result), encoding="ascii")
+    temporary.replace(path)
+    # Remain the session/group leader until the harness terminates the group.
+    while True:
+        signal.pause()
+
+
 if __name__ == "__main__":
-    sys.exit(_launch(sys.argv[1], sys.argv[2:]))
+    if sys.argv[1] == "--posix-supervisor":
+        _supervise_posix(sys.argv[2], sys.argv[3:])
+    else:
+        sys.exit(_launch(sys.argv[1], sys.argv[2:]))
