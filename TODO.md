@@ -216,3 +216,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Show admitted XYZ inclusive dimensions and block volume in the existing preview status, full localized text on hover; cache dimensions with preview and clear on invalid/incomplete input. Regression tests for asymmetric/reversed, singleton, maximum-volume and int-extreme bounds; no wire format changes. CI pending.
 
 - [x] Reusable UiTextSelection range model and shared graphical text-field extraction. Real caret and selection highlight replace marker strings; Shift+arrows/Home/End and left-button drag select ranges, typing/deletion operate on the selected range, copy uses selection or existing whole-axis fallback. Preserve whole-axis and multi-coordinate paste semantics. Added selection and signed-range tests; physical Minecraft acceptance and CI pending.
+
+- [x] CI 289 loader compile regression: dimension label map inferred MutableComponent while fallback returned Component; explicitly widen the Foundation Option mapping to Component. CI re-verification pending.

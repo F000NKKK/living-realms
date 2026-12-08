@@ -290,7 +290,7 @@ public final class WandScreen extends Screen {
             var status = ui.awaitingState() ? WandUiText.status(ui)
                     : coordinateEditRejected ? label("coordinates_edit_rejected")
                     : coordinatePreview.admission().match(result -> switch (result) {
-                        case VALID -> coordinatePreview.dimensions().map(size -> Component.translatable(
+                        case VALID -> coordinatePreview.dimensions().<Component>map(size -> Component.translatable(
                                 KEY + "coordinates_dimensions", size.x(), size.y(), size.z(), size.volume()))
                                 .unwrapOrElse(() -> label("coordinates_preview"));
                         case HORIZONTAL -> label("coordinates_horizontal");
