@@ -222,6 +222,36 @@ public final class WandCoordinateEditor {
         return true;
     }
 
+    /**
+     * Change the inclusive extent of the focused axis, holding the opposite corner fixed.
+     * Positive delta grows away from the anchor; negative delta shrinks without crossing it.
+     * A singleton grows toward negative coordinates for point one and positive for point two.
+     */
+    public boolean resize(int delta) {
+        if (delta == 0) {
+            return true;
+        }
+        int opposite = (focus + AXES) % FIELDS;
+        if (!(parse(values[focus]) instanceof Some<Integer>(var active))
+                || !(parse(values[opposite]) instanceof Some<Integer>(var anchor))) {
+            return false;
+        }
+        long difference = (long) active - anchor;
+        long distance = Math.abs(difference) + delta;
+        if (distance < 0) {
+            return false;
+        }
+        boolean positive = difference > 0 || (difference == 0 && focus >= AXES);
+        long next = positive ? (long) anchor + distance : (long) anchor - distance;
+        if (next < Integer.MIN_VALUE || next > Integer.MAX_VALUE) {
+            return false;
+        }
+        String text = Long.toString(next);
+        edit(text, text.length());
+        selectAll();
+        return true;
+    }
+
     private static Option<Integer> shifted(String text, int delta) {
         return parse(text).andThen(number -> {
             long next = (long) number + delta;

@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateStep;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout.Panel;
@@ -37,8 +38,7 @@ import static java.util.Objects.requireNonNull;
 /** Custom wand presentation and physical input; server state remains authoritative. */
 public final class WandScreen extends Screen {
 
-    private static final int NORMAL_NUDGE = 1;
-    private static final int FAST_NUDGE = 10;
+    private WandCoordinateStep coordinateStep = WandCoordinateStep.ONE;
     private static final String[] AXES = {"X", "Y", "Z"};
     private static final String KEY = "gui.livingrealms.realm.";
     private final WandPanelLayout panelLayout = new WandPanelLayout();
@@ -299,14 +299,17 @@ public final class WandScreen extends Screen {
                     }, () -> label("coordinates_incomplete"));
             formText(graphics, painter, panel, form.status(), status,
                     valid && !coordinateEditRejected ? theme.accent() : theme.warning());
-            formText(graphics, painter, panel, form.hint(), label("coordinates_nudge"), theme.mutedText());
+            formText(graphics, painter, panel, form.hint(), Component.translatable(
+                    KEY + "coordinates_step", coordinateStep.blocks()), theme.mutedText());
             int px = mouseX - panel.contentX();
             int py = mouseY - panel.contentY();
             if (form.status().contains(px, py)) {
                 painter.tooltip(graphics, valid && !coordinateEditRejected
                         ? List.of(status, label("coordinates_preview")) : List.of(status), mouseX, mouseY);
             } else if (form.hint().contains(px, py)) {
-                painter.tooltip(graphics, List.of(label("coordinates_relative_help"),
+                painter.tooltip(graphics, List.of(
+                        Component.translatable(KEY + "coordinates_step_help", coordinateStep.blocks(), coordinateStep.amount(true)),
+                        label("coordinates_resize_help"), label("coordinates_relative_help"),
                         label("coordinates_translate_help")), mouseX, mouseY);
             }
             formControl(graphics, painter, panel, form.button(0), label("coordinates_back"),
@@ -346,7 +349,10 @@ public final class WandScreen extends Screen {
                     return;
                 }
             }
-            if (form.button(0).contains(px, py)) {
+            if (form.hint().contains(px, py)) {
+                coordinateStep = coordinateStep.cycle(true);
+                coordinateEditRejected = false;
+            } else if (form.button(0).contains(px, py)) {
                 closeCoordinates();
             } else if (form.button(1).contains(px, py)) {
                 applyCoordinates();
@@ -371,10 +377,18 @@ public final class WandScreen extends Screen {
                 closeCoordinates();
             }
         } else if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
-            int step = event.hasControlDown() ? FAST_NUDGE : NORMAL_NUDGE;
+            int step = coordinateStep.amount(event.hasControlDown());
             coordinateEditRejected = !editor.nudge(key == InputConstants.KEY_UP ? step : -step, event.hasShiftDown());
         } else if (event.hasControlDown()) {
-            if (heldKeys.add(key)) {
+            if (key == InputConstants.KEY_HOME || key == InputConstants.KEY_END) {
+                coordinateEditRejected = !editor.resize(key == InputConstants.KEY_END
+                        ? coordinateStep.blocks() : -coordinateStep.blocks());
+            } else if (heldKeys.add(key)) {
+                if (key == InputConstants.KEY_LEFT || key == InputConstants.KEY_RIGHT) {
+                    coordinateStep = coordinateStep.cycle(key == InputConstants.KEY_RIGHT);
+                    coordinateEditRejected = false;
+                    return true;
+                }
                 if (key == InputConstants.KEY_V) {
                     String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
                     coordinateEditRejected = !(event.hasShiftDown() ? editor.pasteTranslation(clipboard) : editor.paste(clipboard));

@@ -262,6 +262,92 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void resizeUsesInclusiveExtentAndAnchorsOppositeLogicalCorner() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
+        var original = input.action();
+        assertTrue(input.resize(0));
+        assertSame(original, input.action());
+        assertTrue(input.resize(5));
+        assertEquals("15", input.value(0));
+        assertEquals("-40", input.value(3));
+        assertTrue(input.resize(-55));
+        assertEquals("-40", input.value(0));
+        var singleton = input.action();
+        assertFalse(input.resize(-1));
+        assertSame(singleton, input.action());
+        assertTrue(input.resize(1));
+        assertEquals("-41", input.value(0));
+        assertEquals("-40", input.value(3));
+        input.focus(3);
+        assertTrue(input.resize(-1));
+        assertEquals("-41", input.value(3));
+        assertTrue(input.resize(1));
+        assertEquals("-40", input.value(3));
+        input.focus(1);
+        assertTrue(input.resize(5));
+        assertEquals("-25", input.value(1));
+        assertEquals("50", input.value(4));
+        input.focus(4);
+        assertTrue(input.resize(5));
+        assertEquals("55", input.value(4));
+        input.focus(2);
+        input.erase();
+        var incomplete = input.action();
+        assertFalse(input.resize(1));
+        input.focus(5);
+        assertFalse(input.resize(1));
+        assertSame(incomplete, input.action());
+    }
+
+    @Test
+    void resizingRejectsOverflowAndHandlesFullSignedDistance() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(Integer.MIN_VALUE, 0, 0)),
+                some(new BlockPoint(Integer.MAX_VALUE, 0, 0)));
+        var before = input.action();
+        assertFalse(input.resize(1));
+        input.focus(3);
+        assertFalse(input.resize(1));
+        assertSame(before, input.action());
+        assertTrue(input.resize(-1));
+        assertEquals("2147483646", input.value(3));
+        input.focus(0);
+        assertTrue(input.resize(-1));
+        assertEquals("-2147483647", input.value(0));
+        assertTrue(input.resize(1));
+        assertEquals("-2147483648", input.value(0));
+        input.focus(3);
+        assertTrue(input.resize(1));
+        assertEquals("2147483647", input.value(3));
+        assertEquals(before, input.action());
+    }
+
+    @Test
+    void randomizedResizePreservesOtherAxesAndReversesWithoutCrossing() {
+        var random = new java.util.Random(91273L);
+        for (int i = 0; i < 512; i++) {
+            int[] first = {random.nextInt(2001)-1000, random.nextInt(2001)-1000, random.nextInt(2001)-1000};
+            int[] second = {random.nextInt(2001)-1000, random.nextInt(2001)-1000, random.nextInt(2001)-1000};
+            var input = new WandCoordinateEditor(some(new BlockPoint(first[0], first[1], first[2])),
+                    some(new BlockPoint(second[0], second[1], second[2])));
+            var original = input.action();
+            int focus = random.nextInt(WandCoordinateEditor.FIELDS);
+            int axis = focus % WandCoordinateEditor.AXES;
+            int[] moving = focus < WandCoordinateEditor.AXES ? first : second;
+            int[] fixed = focus < WandCoordinateEditor.AXES ? second : first;
+            int direction = moving[axis] > fixed[axis] || (moving[axis] == fixed[axis]
+                    && focus >= WandCoordinateEditor.AXES) ? 1 : -1;
+            int growth = random.nextInt(64) + 1;
+            input.focus(focus);
+            assertTrue(input.resize(growth));
+            moving[axis] += direction * growth;
+            assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(first[0], first[1], first[2]),
+                    new BlockPoint(second[0], second[1], second[2]))), input.action());
+            assertTrue(input.resize(-growth));
+            assertEquals(original, input.action());
+        }
+    }
+
+    @Test
     void seededTranslationsKeepExtentAndLogicalOppositeCorner() {
         var random = new java.util.Random(6283L);
         for (int i = 0; i < 512; i++) {

@@ -218,3 +218,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Reusable UiTextSelection range model and shared graphical text-field extraction. Real caret and selection highlight replace marker strings; Shift+arrows/Home/End and left-button drag select ranges, typing/deletion operate on the selected range, copy uses selection or existing whole-axis fallback. Preserve whole-axis and multi-coordinate paste semantics. Added selection and signed-range tests; physical Minecraft acceptance and CI pending.
 
 - [x] CI 289 loader compile regression: dimension label map inferred MutableComponent while fallback returned Component; explicitly widen the Foundation Option mapping to Component. CI re-verification pending.
+
+- [x] Session-local configurable coordinate steps (1/5/10/16/32/64, Ctrl acceleration), clickable hint and Ctrl+Left/Right traversal, localized help. Ctrl+Home/End resize focused axis around fixed opposite point, inclusive singleton and no crossing or overflow. Exact step tests, signed extreme and 512 seeded resize round trips; no wire/persistence changes. CI/runtime acceptance pending.
