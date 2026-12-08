@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
@@ -262,6 +263,42 @@ final class ZoneOverlayTest {
                     ignored -> true, target, Prelude.some(project)).outlines().size());
             assertThrows(NullPointerException.class, () -> ZoneOverlay.capture(access, selection, INTEREST,
                     ignored -> true, target, null));
+        }
+    }
+
+    @Test
+    void projectMarkersStayWithinInterestAndFrameBudget() {
+        try (var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS),
+                Map.of(ROAD, new ZoneType(ROAD, false)), 8, 1000)) {
+            var access = new PlayerZoneAccess(registry, OWNER, WORLD);
+            for (int i = 1; i <= ZoneOverlay.MAX_ZONES; i++) {
+                assertTrue(access.create(new UUID(0, i), ROAD, box(i, 0, 0, i, 0, 0)).isOk());
+            }
+            var selected = access.create(new UUID(0, 5), ROAD, box(8, 0, 0, 8, 0, 0))
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var target = Prelude.some(new RealmZoneTargets.Target(selected.id(), WORLD, selected.revision()));
+            var project = box(-10, 0, 0, -4, 1, 1);
+            var placement = new BlockPoint(-8, 0, 0);
+            var conflict = new BlockPoint(-4, 1, 1);
+            var markers = new StraightSamplePlan.Markers(Prelude.some(placement), Prelude.some(conflict));
+            var selection = Prelude.some(SELECTED);
+            var preview = ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target,
+                    Prelude.some(project), markers);
+            assertEquals(List.of(
+                    new ZoneOverlay.Outline(SELECTED, ZoneOverlay.SELECTION_COLOR),
+                    new ZoneOverlay.Outline(project, ZoneOverlay.PROJECT_COLOR),
+                    new ZoneOverlay.Outline(new Cuboid(placement, placement), ZoneOverlay.PLACEMENT_COLOR),
+                    new ZoneOverlay.Outline(new Cuboid(conflict, conflict), ZoneOverlay.CONFLICT_COLOR),
+                    new ZoneOverlay.Outline(selected.definition().bounds(), ZoneOverlay.TARGET_COLOR)), preview.outlines());
+            assertEquals(preview, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(new ZoneOverlayFrame(WORLD, preview))).overlay());
+            var noMarkers = ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target, Prelude.some(project));
+            assertEquals(noMarkers, ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target,
+                    Prelude.some(project), new StraightSamplePlan.Markers(Prelude.some(new BlockPoint(-10, 0, 0)),
+                            Prelude.some(new BlockPoint(0, 0, 0)))));
+            assertEquals(ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target),
+                    ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target, Prelude.none(), markers));
+            assertThrows(NullPointerException.class, () -> ZoneOverlay.capture(access, selection, INTEREST,
+                    ignored -> true, target, Prelude.some(project), null));
         }
     }
 }

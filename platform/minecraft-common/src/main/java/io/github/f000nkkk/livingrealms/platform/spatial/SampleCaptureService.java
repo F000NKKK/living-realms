@@ -86,7 +86,7 @@ public final class SampleCaptureService implements AutoCloseable {
 
     /** Detached metadata only, not an approved blueprint or current world snapshot. */
     public record CompletedSurvey(SpatialZone source, SpatialZone destination, Cuboid bounds,
-            SampleRepeat.Axis axis, int length, Survey survey) {}
+            SampleRepeat.Axis axis, int length, Survey survey, StraightSamplePlan.Markers markers) {}
 
     /** Read-only, bounded result; does not retain the owned motif or any live world reference. */
     public record Preview(SpatialZone source, Cuboid bounds, int period, int width, int height,
@@ -313,7 +313,8 @@ public final class SampleCaptureService implements AutoCloseable {
             keep = result.isOk() && !active.session().isComplete();
             if (!keep) {
                 result.inspect(value -> completedSurvey = some(new CompletedEntry(new CompletedSurvey(active.plan().source(),
-                        active.destination(), active.plan().bounds(), active.axis(), active.length(), value), active.world())));
+                        active.destination(), active.plan().bounds(), active.axis(), active.length(), value,
+                        active.session().markers()), active.world())));
             }
             return result;
         } finally {

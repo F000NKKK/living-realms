@@ -623,6 +623,7 @@ final class PersistentKnowledgeTest {
             assertEquals(new SampleCaptureService.Survey(2,
                     new StraightSamplePlan.Inspection(0, 2, 1, 0, 0, 0, 1)), completed.survey());
             assertEquals(observation, completed.survey());
+            assertEquals(StraightSamplePlan.Markers.EMPTY, completed.markers());
             assertEquals(8, budget.reservedBytes());
             assertEquals(1, budget.snapshot().activeReservations());
             assertTrue(service.completedSurvey(new UUID(0, 99), WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
@@ -642,6 +643,42 @@ final class PersistentKnowledgeTest {
                     .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_CHANGED::equals));
             assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
             assertEquals(8, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void completedSurveyKeepsFirstPlacementAndConflictAcrossBatches() throws IOException {
+        var siteId = new UUID(0, 2);
+        var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(609, 0, 0));
+        var worldBounds = new Cuboid(BOUNDS.min(), site.max());
+        var budget = new MemoryBudget(16);
+        var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+        var conflict = new SampleBlockState(new NamespacedId("test", "other"), Map.of());
+        try (var zones = WorldZoneSession.open(directory.resolve("markers.lrzn"), Map.of(WORLD, worldBounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 600);
+                var service = open(directory.resolve("markers.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var targetZone = access.create(siteId, ROAD, site).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = target(original);
+            capture(service, access, original);
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, target(targetZone), ignored -> true,
+                    SampleRepeat.Axis.X, 600).isOk());
+            service.nextTick();
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true,
+                    (x, y, z) -> x < 12 ? some(air) : some(STONE), air::equals).isOk());
+            service.nextTick();
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true,
+                    (x, y, z) -> x == 522 ? some(air) : some(conflict), air::equals).isOk());
+            var completed = service.completedSurvey(OWNER, WORLD, source, ignored -> true)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new StraightSamplePlan.Markers(some(new BlockPoint(10, 0, 0)),
+                    some(new BlockPoint(523, 0, 0))), completed.markers());
+            assertEquals(new StraightSamplePlan.Inspection(0, 600, 510, 3, 0, 87, 0),
+                    completed.survey().observation());
+            assertEquals(8, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
         }
         assertEquals(0, budget.reservedBytes());
     }

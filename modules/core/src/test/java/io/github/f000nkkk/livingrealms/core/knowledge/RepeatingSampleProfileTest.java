@@ -359,13 +359,17 @@ final class RepeatingSampleProfileTest {
                 };
                 java.util.function.Predicate<SampleBlockState> isAir =
                         value -> value.equals(air) || value.equals(caveAir);
-                var first = plan.inspect(0, 4, reader, isAir)
+                var firstDetail = plan.inspectDetailed(0, 4, reader, isAir)
                         .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var first = firstDetail.observation();
+                assertEquals(new StraightSamplePlan.Markers(some(plan.cellAt(2).position()), some(plan.cellAt(1).position())),
+                        firstDetail.markers());
                 assertEquals(new StraightSamplePlan.Inspection(0, 4, 1, 1, 1, 0, 1), first);
                 assertEquals(4, visited.size());
-                var last = plan.inspect(first.next(), Integer.MAX_VALUE, reader, isAir)
+                var lastDetail = plan.inspectDetailed(first.next(), Integer.MAX_VALUE, reader, isAir)
                         .unwrapOrElse(error -> { throw new AssertionError(error); });
-                assertEquals(new StraightSamplePlan.Inspection(4, 8, 1, 0, 0, 2, 1), last);
+                assertEquals(new StraightSamplePlan.Markers(none(), some(plan.cellAt(4).position())), lastDetail.markers());
+                assertEquals(new StraightSamplePlan.Inspection(4, 8, 1, 0, 0, 2, 1), lastDetail.observation());
                 assertEquals(8, visited.size());
                 for (int i = 0; i < length; i++) {
                     assertEquals(plan.cellAt(i).position(), visited.get(i));
@@ -400,6 +404,7 @@ final class RepeatingSampleProfileTest {
             var session = new PlanInspectionSession(plan);
             var zero = new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0);
             assertEquals(zero, session.progress());
+            assertEquals(StraightSamplePlan.Markers.EMPTY, session.markers());
             assertTrue(!session.isComplete());
             var reads = new java.util.concurrent.atomic.AtomicInteger();
             var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
@@ -421,6 +426,7 @@ final class RepeatingSampleProfileTest {
                             .unwrapOrElse(error -> { throw new AssertionError(error); }));
             assertTrue(session.isComplete());
             assertEquals(54, reads.get());
+            assertEquals(new StraightSamplePlan.Markers(some(plan.cellAt(1).position()), none()), session.markers());
             assertTrue(session.advance(1, reader, isAir).isErrAnd(PlanInspectionSession.Error.COMPLETE::equals));
             assertEquals(54, reads.get());
             assertEquals(SOURCE_BYTES + MOTIF_BYTES, memory.reservedBytes());
@@ -432,6 +438,7 @@ final class RepeatingSampleProfileTest {
             assertEquals(54, reads.get());
             profile.close();
             assertThrows(IllegalStateException.class, session::progress);
+            assertThrows(IllegalStateException.class, session::markers);
             assertThrows(IllegalStateException.class, session::isComplete);
             assertThrows(IllegalStateException.class, session::cancel);
             assertThrows(IllegalStateException.class, () -> new PlanInspectionSession(plan));

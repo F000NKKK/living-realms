@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -21,6 +23,8 @@ public record ZoneOverlay(List<Outline> outlines) {
     public static final int SELECTION_COLOR = 0xffd34d;
     public static final int TARGET_COLOR = 0xffffff;
     public static final int PROJECT_COLOR = 0x37e0d1;
+    public static final int PLACEMENT_COLOR = 0x70ff36;
+    public static final int CONFLICT_COLOR = 0xff4040;
     private static final long TARGET_PRIORITY = -1L;
     private static final int DEFAULT_COLOR = 0xb69bff;
     private static final Map<NamespacedId, Integer> COLORS = Map.of(
@@ -59,16 +63,27 @@ public record ZoneOverlay(List<Outline> outlines) {
      */
     public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
             Predicate<SpatialZone> visible, Option<RealmZoneTargets.Target> target, Option<Cuboid> project) {
+        return capture(access, selection, interest, visible, target, project, StraightSamplePlan.Markers.EMPTY);
+    }
+
+    /** Bounded historical examples share the existing project and committed zone budget. */
+    public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
+            Predicate<SpatialZone> visible, Option<RealmZoneTargets.Target> target, Option<Cuboid> project,
+            StraightSamplePlan.Markers markers) {
         requireNonNull(target);
         requireNonNull(project);
+        requireNonNull(markers);
         var result = new ArrayList<Outline>(MAX_ZONES + 1);
         if (selection instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
             result.add(new Outline(bounds, SELECTION_COLOR));
         }
         int zoneLimit = MAX_ZONES;
         if (project instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
+            int before = result.size();
             result.add(new Outline(bounds, PROJECT_COLOR));
-            zoneLimit--;
+            addMarker(result, markers.placement(), bounds, interest, PLACEMENT_COLOR);
+            addMarker(result, markers.conflict(), bounds, interest, CONFLICT_COLOR);
+            zoneLimit -= result.size() - before;
         }
         var origin = OverlayDistance.center(interest);
         var nearest = new Nearest();
@@ -89,6 +104,12 @@ public record ZoneOverlay(List<Outline> outlines) {
             result.add(new Outline(definition.bounds(), color));
         }
         return new ZoneOverlay(result);
+    }
+
+    private static void addMarker(List<Outline> outlines, Option<BlockPoint> marker,
+            Cuboid project, Cuboid interest, int color) {
+        marker.filter(project::contains).filter(interest::contains)
+                .inspect(point -> outlines.add(new Outline(new Cuboid(point, point), color)));
     }
 
     /** Fixed top-K buffer: no allocation per accepted/replaced candidate. */

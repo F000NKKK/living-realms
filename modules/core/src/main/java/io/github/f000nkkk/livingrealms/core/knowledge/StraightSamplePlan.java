@@ -9,9 +9,12 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
@@ -34,6 +37,22 @@ public final class StraightSamplePlan {
      */
     public record Inspection(int start, int next, int matching, int placementCandidates,
             int clearanceConflicts, int otherMismatches, int unavailable) {}
+
+    /** At most one historical example of each actionable mismatch category. */
+    public record Markers(Option<BlockPoint> placement, Option<BlockPoint> conflict) {
+        public static final Markers EMPTY = new Markers(none(), none());
+
+        public Markers {
+            requireNonNull(placement);
+            requireNonNull(conflict);
+        }
+
+        Markers followedBy(Markers later) {
+            return new Markers(placement.orElse(later::placement), conflict.orElse(later::conflict));
+        }
+    }
+
+    public record InspectionDetail(Inspection observation, Markers markers) {}
 
     private final RepeatingSampleProfile profile;
     private final Cuboid bounds;
@@ -109,6 +128,12 @@ public final class StraightSamplePlan {
      */
     public Result<Inspection, InspectionError> inspect(int start, int maxReads,
             BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        return inspectDetailed(start, maxReads, reader, isAir).map(InspectionDetail::observation);
+    }
+
+    /** Same single-pass observation, with two bounded example positions. */
+    public Result<InspectionDetail, InspectionError> inspectDetailed(int start, int maxReads,
+            BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
         profile.checkOpen();
         requireNonNull(reader);
         requireNonNull(isAir);
@@ -124,6 +149,8 @@ public final class StraightSamplePlan {
         int clearance = 0;
         int other = 0;
         int unavailable = 0;
+        Option<BlockPoint> firstPlacement = none();
+        Option<BlockPoint> firstConflict = none();
         for (int index = start; index < next; index++) {
             var cell = cellAt(index);
             var position = cell.position();
@@ -135,18 +162,27 @@ public final class StraightSamplePlan {
             } else {
                 boolean desiredAir = isAir.test(cell.state());
                 boolean actualAir = isAir.test(actual);
-                if (desiredAir == actualAir) {
-                    other++;
-                } else if (actualAir) {
+                if (!desiredAir && actualAir) {
                     placement++;
+                    if (firstPlacement.isNone()) {
+                        firstPlacement = some(position);
+                    }
                 } else {
-                    clearance++;
+                    if (desiredAir == actualAir) {
+                        other++;
+                    } else {
+                        clearance++;
+                    }
+                    if (firstConflict.isNone()) {
+                        firstConflict = some(position);
+                    }
                 }
             }
         }
         // A trusted callback must not retire the borrowed profile mid-inspection.
         profile.checkOpen();
-        return ok(new Inspection(start, next, matching, placement, clearance, other, unavailable));
+        return ok(new InspectionDetail(new Inspection(start, next, matching, placement, clearance, other, unavailable),
+                new Markers(firstPlacement, firstConflict)));
     }
 
     void checkOpen() {

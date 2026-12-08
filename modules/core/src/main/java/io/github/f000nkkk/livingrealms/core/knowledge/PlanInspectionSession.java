@@ -10,7 +10,7 @@ import static java.util.Objects.requireNonNull;
 
 /**
  * Owner-confined sequential survey of a borrowed straight plan.
- * Keeps only aggregate counters; no world references or per-cell storage.
+ * Keeps aggregate counters and two example positions; no world references or per-cell storage.
  * The caller must retire this session before closing its profile.
  */
 public final class PlanInspectionSession {
@@ -19,6 +19,7 @@ public final class PlanInspectionSession {
 
     private final StraightSamplePlan plan;
     private StraightSamplePlan.Inspection progress = new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0);
+    private StraightSamplePlan.Markers markers = StraightSamplePlan.Markers.EMPTY;
     private boolean cancelled;
     private boolean inspecting;
 
@@ -31,6 +32,11 @@ public final class PlanInspectionSession {
     public StraightSamplePlan.Inspection progress() {
         plan.checkOpen();
         return progress;
+    }
+
+    public StraightSamplePlan.Markers markers() {
+        plan.checkOpen();
+        return markers;
     }
 
     public boolean isComplete() {
@@ -65,8 +71,10 @@ public final class PlanInspectionSession {
         }
         inspecting = true;
         try {
-            var batch = plan.inspect(progress.next(), maxReads, reader, isAir)
+            var detail = plan.inspectDetailed(progress.next(), maxReads, reader, isAir)
                     .unwrapOrElse(error -> { throw new IllegalStateException("Invalid internal inspection cursor"); });
+            var batch = detail.observation();
+            markers = markers.followedBy(detail.markers());
             progress = new StraightSamplePlan.Inspection(0, batch.next(),
                     progress.matching() + batch.matching(),
                     progress.placementCandidates() + batch.placementCandidates(),

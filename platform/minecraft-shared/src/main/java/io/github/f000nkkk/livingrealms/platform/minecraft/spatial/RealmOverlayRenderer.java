@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.OverlaySchedule;
@@ -38,9 +39,11 @@ final class RealmOverlayRenderer {
         var pos = player.blockPosition();
         var interest = new Cuboid(new BlockPoint(pos.getX() - RADIUS, pos.getY() - RADIUS, pos.getZ() - RADIUS),
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
+        var completed = zones.completedSurvey(player).ok();
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest,
                 zone -> zones.isLayerVisible(player, zone), zones.overlayTarget(player),
-                zones.completedSurvey(player).ok().map(value -> value.bounds()));
+                completed.map(value -> value.bounds()),
+                completed.map(value -> value.markers()).unwrapOr(StraightSamplePlan.Markers.EMPTY));
         transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay, ++sequence));
     }
 }
