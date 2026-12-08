@@ -163,7 +163,8 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.2.2 Single-sample LRKS v1 frame, CRC32C before decode, stable shared provenance, sorted properties and unsigned byte palette indices; bounded typed decode/restore and corruption regression tests. CI pending.
     - [x] K1.3.2.2a Fix CI #265 private identifier-limit reference: move the existing 255-character constant into SpatialZoneRecordCodec. No format change; CI pending.
     - [x] K1.3.2.3 LRKR v1 repository envelope: 256 frames/32 MiB bounds, deterministic UUID ordering, nested LRKS and outer CRC, typed refusals, transactional staged restoration and duplicate ID rollback tests. CI pending.
-    - [ ] K1.3.3 Atomic file persistence, transactional repository restoration and world lifecycle.
+    - [x] K1.3.3.1 Shared Foundation AtomicFile, forced temporary sibling and atomic replacement for zone/knowledge archives; bounded file read, missing vs corrupt typed errors, rollback and file lifecycle regression tests. CI pending.
+    - [ ] K1.3.3.2 Validate staged provenance against authoritative zones, integrate world startup/save/shutdown and explicit failure handling; account temporary heap and profile file I/O.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.
