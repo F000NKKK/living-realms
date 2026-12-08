@@ -42,6 +42,15 @@ public final class UiBackdropTargets<T extends AutoCloseable> implements AutoClo
         this.initializer = requireNonNull(initializer);
     }
 
+    /**
+     * Render-owner preflight before starting a new generation, including on a replacement
+     * renderer. A previous generation's uncertain charge is not reclaimed by object GC.
+     * The actual allocation still reserves against a child of this same LRMS budget.
+     */
+    public static boolean generationAvailable(MemoryBudget clientBudget) {
+        return requireNonNull(clientBudget).reservedBytes() == 0;
+    }
+
     /** The caller must retire all deferred GPU references before changing dimensions. */
     public Result<Targets<T>, MemoryError> prepare(UiBackdropPlan plan) {
         checkOwner();

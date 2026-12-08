@@ -20,6 +20,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropOptions;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropResourceGate;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropRetirement;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropTargets;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.PostChain;
@@ -44,7 +45,9 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
     private static final NamespacedId CATEGORY = new NamespacedId(LivingRealmsCore.MOD_ID, "ui/backdrop");
     private static final Logger LOGGER = new Slf4jLoggerFactory().get(CATEGORY);
 
-    private final MemoryBudget budget = new MemoryBudget(UiBackdropPlan.MAX_BYTES);
+    // A replacement renderer does not get a fresh allowance while old GPU work is uncertain.
+    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget(UiBackdropPlan.MAX_BYTES);
+    private final MemoryBudget budget = CLIENT_BUDGET.child(UiBackdropPlan.MAX_BYTES);
     private final UiBackdropResourceGate resourceGate = new UiBackdropResourceGate();
     private MinecraftBackdropCapture capture;
     private UiBackdropPlan plan;
@@ -123,11 +126,14 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
                 }
                 validated = new WeakReference<>(chain);
             }
+            boolean firstCapture = budget.reservedBytes() == 0;
+            if (firstCapture && !UiBackdropTargets.generationAvailable(CLIENT_BUDGET)) {
+                return;
+            }
             if (capture == null) {
                 capture = new MinecraftBackdropCapture(budget);
                 plan = selected;
             }
-            boolean firstCapture = budget.reservedBytes() == 0;
             capture.filter(source, selected, chain).ok().andThen(value -> value).inspect(surface -> {
                 if (firstCapture) {
                     reportBudget("Backdrop targets allocated");
@@ -238,11 +244,12 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
 
     private void reportBudget(String message) {
         LOGGER.log(LogLevel.INFO, () -> {
-            var snapshot = budget.snapshot();
+            var snapshot = CLIENT_BUDGET.snapshot();
             return new LogEvent(CATEGORY, message, Map.of(
                     "reservedBytes", Long.toString(snapshot.reservedBytes()),
                     "peakBytes", Long.toString(snapshot.peakBytes()),
-                    "activeReservations", Long.toString(snapshot.activeReservations())),
+                    "activeReservations", Long.toString(snapshot.activeReservations()),
+                    "rendererReservedBytes", Long.toString(budget.reservedBytes())),
                     none(), none());
         });
     }

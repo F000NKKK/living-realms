@@ -166,6 +166,57 @@ final class UiBackdropTargetsTest {
     }
 
     @Test
+    void replacementRendererWaitsForPreviousGenerationEvenWithSpareCapacity() {
+        var root = new MemoryBudget(UiBackdropPlan.MAX_BYTES);
+        var oldBudget = root.child(UiBackdropPlan.MAX_BYTES);
+        var replacementBudget = root.child(UiBackdropPlan.MAX_BYTES);
+        var closed = new ArrayList<Integer>();
+        int[] counter = {0};
+        UiBackdropTargets.Factory<Fake> factory =
+                (w,h) -> new Fake(++counter[0],w,h,closed,false);
+        var old = new UiBackdropTargets<>(oldBudget.child(UiBackdropPlan.MAX_BYTES), factory,
+                UiBackdropTargetsTest::initialize);
+        var replacement = new UiBackdropTargets<>(replacementBudget.child(UiBackdropPlan.MAX_BYTES),
+                factory, UiBackdropTargetsTest::initialize);
+        var plan = new UiBackdropPlan(3,5);
+        assertTrue(UiBackdropTargets.generationAvailable(root));
+        assertTrue(old.prepare(plan).isOk());
+        assertEquals(plan.bytes(), oldBudget.reservedBytes());
+        assertEquals(0, replacementBudget.reservedBytes());
+        assertTrue(root.availableBytes() > plan.bytes());
+        assertFalse(UiBackdropTargets.generationAvailable(root));
+        assertEquals(3,counter[0]);
+
+        assertFalse(UiBackdropRetirement.finish(() -> false, () -> fail("fence"), old::close));
+        assertFalse(UiBackdropTargets.generationAvailable(root));
+        assertTrue(UiBackdropRetirement.finish(() -> true, () -> {}, old::close));
+        assertTrue(UiBackdropTargets.generationAvailable(root));
+        assertEquals(0, oldBudget.reservedBytes());
+        assertTrue(replacement.prepare(plan).isOk());
+        assertEquals(plan.bytes(), root.reservedBytes());
+        replacement.close();
+        assertEquals(0, root.reservedBytes());
+        assertEquals(plan.bytes(), root.peakBytes());
+        assertEquals(List.of(3,2,1,6,5,4),closed);
+    }
+
+    @Test
+    void uncertainCleanupRetainsSharedChargeAndBlocksFreshRenderer() {
+        var root = new MemoryBudget(UiBackdropPlan.MAX_BYTES);
+        var old = new UiBackdropTargets<>(root.child(UiBackdropPlan.MAX_BYTES),
+                (w,h) -> new Fake(1,w,h,new ArrayList<>(),true), UiBackdropTargetsTest::initialize);
+        var plan = new UiBackdropPlan(3,5);
+        assertTrue(old.prepare(plan).isOk());
+        assertThrows(RuntimeException.class, old::close);
+        var freshBudget = root.child(UiBackdropPlan.MAX_BYTES);
+        assertEquals(0, freshBudget.reservedBytes());
+        assertEquals(plan.bytes(), root.reservedBytes());
+        assertEquals(1, root.snapshot().activeReservations());
+        assertFalse(UiBackdropTargets.generationAvailable(root));
+        assertThrows(NullPointerException.class, () -> UiBackdropTargets.generationAvailable(null));
+    }
+
+    @Test
     void ownerAndNullContracts() throws InterruptedException {
         var budget = new MemoryBudget(108);
         UiBackdropTargets.Factory<Fake> factory = (w,h) -> new Fake(1,w,h,new ArrayList<>(),false);
