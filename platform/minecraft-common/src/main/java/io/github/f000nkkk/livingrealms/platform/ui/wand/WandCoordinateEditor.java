@@ -12,6 +12,7 @@ public final class WandCoordinateEditor {
     public static final int AXES = 3;
     public static final int FIELDS = 2 * AXES;
     private static final int MAX_CHARS = 11;
+    private static final int MAX_PASTE_CHARS = 256;
     private final String[] values = new String[FIELDS];
     private int focus;
     private boolean replace = true;
@@ -58,6 +59,35 @@ public final class WandCoordinateEditor {
         replace = false;
     }
 
+    /**
+     * Replace the focused axis, focused point (XYZ), or both points (XYZ XYZ).
+     * Validate the entire bounded clipboard payload before changing any field.
+     */
+    public boolean paste(String clipboard) {
+        if (clipboard == null || clipboard.length() > MAX_PASTE_CHARS) {
+            return false;
+        }
+        var tokens = clipboard.strip().split("[\\s,;]+", -1);
+        int start = switch (tokens.length) {
+            case 1 -> focus;
+            case AXES -> focus / AXES * AXES;
+            case FIELDS -> 0;
+            default -> -1;
+        };
+        if (start < 0) {
+            return false;
+        }
+        for (var token : tokens) {
+            if (token.length() > MAX_CHARS || parse(token).isNone()) {
+                return false;
+            }
+        }
+        System.arraycopy(tokens, 0, values, start, tokens.length);
+        changed = true;
+        replace = true;
+        return true;
+    }
+
     public void erase() {
         var current = values[focus];
         if (replace || current.isEmpty()) {
@@ -99,7 +129,11 @@ public final class WandCoordinateEditor {
         long magnitude = 0;
         long limit = negative ? -(long) Integer.MIN_VALUE : Integer.MAX_VALUE;
         for (int i = negative ? 1 : 0; i < value.length(); i++) {
-            magnitude = magnitude * 10 + value.charAt(i) - '0';
+            char digit = value.charAt(i);
+            if (digit < '0' || digit > '9') {
+                return none();
+            }
+            magnitude = magnitude * 10 + digit - '0';
             if (magnitude > limit) {
                 return none();
             }

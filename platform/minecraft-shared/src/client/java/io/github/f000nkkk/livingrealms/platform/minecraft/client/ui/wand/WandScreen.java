@@ -11,6 +11,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftTextReader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -246,6 +247,7 @@ public final class WandScreen extends Screen {
                 ui.state().isSomeAnd(current -> current.coordinatesAvailable()
                         && source.dimension().equals(current.dimension())
                         && source.mode() == current.mode()
+                        && source.selectedType().equals(current.selectedType())
                         && source.target().equals(current.target())
                         && source.draft().equals(current.draft())
                         && source.selectionPreview().equals(current.selectionPreview())
@@ -324,11 +326,13 @@ public final class WandScreen extends Screen {
             }
         }
         int top = panel.contentY() + 5 * panel.lineHeight();
-        if (y >= top && y < top + panel.lineHeight() && x >= panel.contentX()
-                && x < panel.contentX() + panel.contentWidth()) {
-            if (x < panel.contentX() + panel.contentWidth() / 2) {
+        if (y >= top && y < top + panel.lineHeight()) {
+            int gap = ui.theme().metrics().gap();
+            int half = (panel.contentWidth() - gap) / 2;
+            int applyX = panel.contentX() + half + gap;
+            if (x >= panel.contentX() && x < panel.contentX() + half) {
                 closeCoordinates();
-            } else {
+            } else if (x >= applyX && x < applyX + half) {
                 applyCoordinates();
             }
         }
@@ -340,6 +344,11 @@ public final class WandScreen extends Screen {
         if (key == InputConstants.KEY_ESCAPE) {
             if (heldKeys.add(key)) {
                 closeCoordinates();
+            }
+        } else if (key == GLFW.GLFW_KEY_V
+                && (event.modifiers() & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0) {
+            if (heldKeys.add(key)) {
+                editor.paste(Minecraft.getInstance().keyboardHandler.getClipboard());
             }
         } else if (event.isCycleFocus()) {
             if (heldKeys.add(key)) {

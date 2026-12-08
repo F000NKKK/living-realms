@@ -39,6 +39,30 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void clipboardReplacesAxisPointOrBothAtomically() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(1, 2, 3)), some(new BlockPoint(4, 5, 6)));
+        input.focus(4);
+        assertTrue(input.paste("-8"));
+        assertEquals("-8", input.value(4));
+        assertTrue(input.paste("10, -20, 30"));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(1, 2, 3), new BlockPoint(10, -20, 30))), input.action());
+        assertTrue(input.paste("-2147483648 0 2147483647\n4;5;6"));
+        var before = input.action();
+        for (String invalid : new String[] {"", "-", "1 2", "1 2 3 4", "1 2 3 4 5 2147483648",
+                "1 2 x", "1,2,3,", "1.5", "+1", "9".repeat(257)}) {
+            assertFalse(input.paste(invalid), invalid);
+            assertSame(before, input.action());
+        }
+        assertFalse(input.paste(null));
+        assertSame(before, input.action());
+        assertTrue(input.paste("7 8 9"));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(Integer.MIN_VALUE, 0, Integer.MAX_VALUE),
+                new BlockPoint(7, 8, 9))), input.action());
+        input.type('2');
+        assertEquals("2", input.value(4));
+    }
+
+    @Test
     void prefillsAndRejectsOverflowIncludingNegativeLimit() {
         var first = new BlockPoint(Integer.MIN_VALUE, 0, Integer.MAX_VALUE);
         var second = new BlockPoint(3, 4, 5);
