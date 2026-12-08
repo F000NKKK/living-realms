@@ -144,6 +144,7 @@
   "gui.livingrealms.realm.coordinates_small": "Увеличьте доступную область интерфейса",
   "gui.livingrealms.realm.coordinates_incomplete": "Введите обе точки XYZ полностью",
   "gui.livingrealms.realm.coordinates_preview": "Голубой контур · предпросмотр",
+  "gui.livingrealms.realm.coordinates_markers": "Бирюзовый: точка 1 · розовый: точка 2 · крупнее: активная",
   "gui.livingrealms.realm.coordinates_dimensions": "%s × %s × %s · %s блоков",
   "gui.livingrealms.realm.coordinates_invalid": "За границами мира или превышен объём",
   "gui.livingrealms.realm.coordinates_nudge": "↑↓: ±1 · Ctrl: ±10 · Shift: обе · ещё…",

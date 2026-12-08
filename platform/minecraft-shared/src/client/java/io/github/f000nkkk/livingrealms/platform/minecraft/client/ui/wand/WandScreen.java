@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout.Panel;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiGlassControls;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCornerMarkers;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 
@@ -60,6 +61,7 @@ public final class WandScreen extends Screen {
     private Option<WandCoordinateEditor> coordinates = none();
     private Option<WandUiState> coordinateSource = none();
     private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
+    private final WandCornerMarkers cornerMarkers = new WandCornerMarkers();
     private boolean coordinateEditRejected;
     private static final int NO_DRAG_FIELD = -1;
     private int dragField = NO_DRAG_FIELD;
@@ -217,6 +219,7 @@ public final class WandScreen extends Screen {
         coordinates = none();
         coordinateSource = none();
         coordinatePreview = new WandCoordinatePreview();
+        cornerMarkers.clear();
         coordinateEditRejected = false;
         dragField = NO_DRAG_FIELD;
         paintedView = none();
@@ -268,7 +271,8 @@ public final class WandScreen extends Screen {
         if (!coordinateSource.isSomeAnd(state -> state.dimension().equals(dimension))) {
             return WandCoordinatePreview.EMPTY;
         }
-        return coordinates.map(this::preview).unwrapOr(WandCoordinatePreview.EMPTY);
+        return coordinates.map(editor -> cornerMarkers.update(preview(editor), editor.action(), editor.focus()))
+                .unwrapOr(WandCoordinatePreview.EMPTY);
     }
 
     private void paintCoordinates(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
@@ -286,7 +290,8 @@ public final class WandScreen extends Screen {
             for (int index = 0; index < WandCoordinateEditor.FIELDS; index++) {
                 String axis = AXES[index % WandCoordinateEditor.AXES];
                 var name = Component.literal((index / WandCoordinateEditor.AXES + 1) + " · " + axis);
-                formText(graphics, painter, panel, form.label(index), name, theme.mutedText());
+                int pointColor = index < WandCoordinateEditor.AXES ? WandCornerMarkers.FIRST_COLOR : WandCornerMarkers.SECOND_COLOR;
+                formText(graphics, painter, panel, form.label(index), name, pointColor);
                 var field = form.field(index);
                 boolean focused = editor.focus() == index;
                 painter.textField(graphics, measurements(editor, index), panel.contentX() + field.x(),
@@ -312,7 +317,7 @@ public final class WandScreen extends Screen {
             int py = mouseY - panel.contentY();
             if (form.status().contains(px, py)) {
                 painter.tooltip(graphics, valid && !coordinateEditRejected
-                        ? List.of(status, label("coordinates_preview")) : List.of(status), mouseX, mouseY);
+                        ? List.of(status, label("coordinates_preview"), label("coordinates_markers")) : List.of(status), mouseX, mouseY);
             } else if (form.hint().contains(px, py)) {
                 painter.tooltip(graphics, List.of(
                         Component.translatable(KEY + "coordinates_step_help", coordinateStep.blocks(), coordinateStep.amount(true)),
@@ -346,6 +351,12 @@ public final class WandScreen extends Screen {
             double py = y - panel.contentY();
             for (int index = 0; index < WandCoordinateEditor.FIELDS; index++) {
                 var field = form.field(index);
+                if (form.label(index).contains(px, py)) {
+                    editor.focus(index);
+                    coordinateEditRejected = false;
+                    dragField = NO_DRAG_FIELD;
+                    return;
+                }
                 if (field.contains(px, py)) {
                     coordinateEditRejected = false;
                     editor.focus(index);
