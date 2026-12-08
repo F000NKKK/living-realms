@@ -210,3 +210,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Owner runtime regression (digits absent, minus/arrows work): use Minecraft 26.3 CharacterEvent codepoints and explicit screen input capture; remove physical digit/minus key mapping to avoid duplicate insertion. Unicode narrowing regression test; remove full-world screen blur/dim so live geometry stays visible. Runtime keyboard/NumLock acceptance pending.
 
 - [x] Cache immutable advanced panel/form geometry by measured viewport, font, content and mode; share all hit rectangles, suppress incomplete action rows in short windows. Exhaustive bounded viewport/mode matrix and cache identity tests. Runtime and CI acceptance pending.
+
+- [x] CI 287: Common PIT 1859/1969 killed (94%, required 95%); strengthen exact panel coordinate, sizing, clipping and admission-boundary assertions plus theme hover and compact height regressions. Threshold unchanged; CI re-verification pending.

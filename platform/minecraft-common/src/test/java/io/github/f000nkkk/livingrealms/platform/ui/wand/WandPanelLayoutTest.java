@@ -36,6 +36,67 @@ final class WandPanelLayoutTest {
     }
 
     @Test
+    void exactGeometryForContentSizedMenuAndActionGrid() {
+        var cache = new WandPanelLayout();
+        var menu = cache.resolve(input(420, 260, 9, 220, 75, 2, 0, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(new WandPanelLayout.Panel(88, 90, 244, 79, 96, 98, 228, 13, 20, 63,
+                2, 148, 0, 228, 0, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), menu);
+        var actions = cache.resolve(input(420, 260, 9, 290, 75, 2, 3, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(new WandPanelLayout.Panel(53, 66, 314, 127, 61, 74, 298, 13, 20, 111,
+                2, 124, 44, 290, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), actions);
+        var scroll = cache.resolve(input(420, 260, 9, 120, 75, 3, 8, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(new WandPanelLayout.Panel(88, 26, 244, 208, 96, 34, 228, 13, 20, 192,
+                3, 97, 112, 220, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), scroll);
+    }
+
+    @Test
+    void exactReaderAndConfirmationLayoutsKeepActionSpaceSeparate() {
+        var cache = new WandPanelLayout();
+        var details = cache.resolve(input(420, 260, 9, 120, 75, 5, 2, WandPanelLayout.Mode.DETAILS))
+                .toOptional().orElseThrow();
+        assertEquals(new WandPanelLayout.Panel(50, 26, 320, 208, 58, 34, 304, 13, 13, 192,
+                3, 86, 0, 304, 0, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), details);
+        var confirmation = cache.resolve(input(420, 260, 9, 120, 75, 5, 2, WandPanelLayout.Mode.CONFIRMATION))
+                .toOptional().orElseThrow();
+        assertEquals(new WandPanelLayout.Panel(50, 26, 320, 208, 58, 34, 304, 13, 13, 192,
+                10, 177, 32, 296, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), confirmation);
+    }
+
+    @Test
+    void exactAdmissionBoundariesForHeaderContentAndActionRow() {
+        var cache = new WandPanelLayout();
+        assertTrue(cache.resolve(input(32, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isNone());
+        assertTrue(cache.resolve(input(33, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isSome());
+        assertTrue(cache.resolve(input(420, 68, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isNone());
+        var header = cache.resolve(input(420, 69, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(37, header.innerHeight());
+        assertEquals(53, header.height());
+        assertEquals(0, header.summaryRows());
+        assertEquals(0, header.actionHeight());
+        var before = cache.resolve(input(420, 92, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(0, before.actionHeight());
+        var first = cache.resolve(input(420, 93, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(20, first.actionHeight());
+        assertEquals(0, first.summaryRows());
+        assertEquals(4, first.indicatorWidth());
+        var narrow = cache.resolve(input(40, 260, 9, 120, 75, 0, 1, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(8, narrow.contentWidth());
+        assertEquals(0, narrow.indicatorWidth());
+        var wider = cache.resolve(input(41, 260, 9, 120, 75, 0, 1, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(9, wider.contentWidth());
+        assertEquals(4, wider.indicatorWidth());
+        assertEquals(1, wider.actionWidth());
+    }
+
+    @Test
     void actionAndHeaderHitsUseDisjointHalfOpenBounds() {
         var p = new WandPanelLayout().resolve(input(420, 260, 9, 120, 75, 3, 8,
                 WandPanelLayout.Mode.MENU)).toOptional().orElseThrow();

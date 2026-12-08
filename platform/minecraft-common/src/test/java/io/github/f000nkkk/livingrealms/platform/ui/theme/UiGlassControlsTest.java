@@ -6,6 +6,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class UiGlassControlsTest {
     @Test
+    void exactPrimaryAndSecondaryRolesDoNotInvertHover() {
+        assertEquals(0x405F646C, UiGlassControls.secondary(false).background());
+        assertEquals(0x705F646C, UiGlassControls.secondary(true).background());
+        assertEquals(0xD993C5FD, UiGlassControls.primary(true, false).background());
+        assertEquals(0xFFB4D8FF, UiGlassControls.primary(true, true).background());
+    }
+
+    @Test
     void distinguishesInputFocusFromActionPriorityAndDisabledState() {
         var field = UiGlassControls.field(false);
         var focused = UiGlassControls.field(true);

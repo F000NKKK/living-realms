@@ -50,6 +50,17 @@ final class WandCoordinateLayoutTest {
                 .toOptional().orElseThrow().field(0).height());
     }
 
+    @Test
+    void normalAndCompactHeightBoundariesAreInclusive() {
+        assertEquals(20, WandCoordinateLayout.fit(304, 149, 9, 75, METRICS)
+                .toOptional().orElseThrow().field(0).height());
+        assertEquals(13, WandCoordinateLayout.fit(304, 148, 9, 75, METRICS)
+                .toOptional().orElseThrow().field(0).height());
+        var compact = WandCoordinateLayout.fit(304, 106, 9, 75, METRICS).toOptional().orElseThrow();
+        assertEquals(106, compact.height());
+        assertTrue(WandCoordinateLayout.fit(304, 105, 9, 75, METRICS).isNone());
+    }
+
     private static void assertGeometry(WandCoordinateLayout layout, int width, int height) {
         assertTrue(layout.height() <= height);
         var rectangles = new ArrayList<>(List.of(layout.title(), layout.status(), layout.hint(),
