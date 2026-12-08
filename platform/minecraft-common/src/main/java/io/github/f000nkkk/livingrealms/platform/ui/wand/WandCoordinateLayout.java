@@ -83,4 +83,14 @@ public final class WandCoordinateLayout {
     public Rect label(int index) { return labels[index]; }
     public Rect field(int index) { return fields[index]; }
     public Rect button(int index) { return actions[index]; }
+
+    /** Shared half-open hit test: labels, gaps, status and buttons never count as numeric fields. */
+    public Option<Integer> fieldAt(double x, double y) {
+        for (int index = 0; index < fields.length; index++) {
+            if (fields[index].contains(x, y)) {
+                return some(index);
+            }
+        }
+        return none();
+    }
 }

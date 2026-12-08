@@ -312,6 +312,70 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void captureUpdatesExactlyOneCornerAndSupportsIncompleteDrafts() {
+        var input = new WandCoordinateEditor(none(), none());
+        assertFalse(input.capture(none(), -64, 319));
+        assertFalse(input.capture(some(new BlockPoint(0, -65, 0)), -64, 319));
+        assertFalse(input.capture(some(new BlockPoint(29_999_985, 0, 0)), -64, 319));
+        assertFalse(input.undo());
+        var first = new BlockPoint(-20, 64, 30);
+        var second = new BlockPoint(40, 100, -60);
+        input.focus(1);
+        assertTrue(input.capture(some(first), -64, 319));
+        assertEquals("-20", input.value(0));
+        assertEquals("64", input.value(1));
+        assertEquals("30", input.value(2));
+        assertEquals("", input.value(3));
+        assertTrue(input.action().isNone());
+        input.focus(5);
+        assertTrue(input.capture(some(second), -64, 319));
+        assertEquals(some(new WandUiAction.Coordinates(first, second)), input.action());
+        assertTrue(input.selectedAll());
+        var cached = input.action();
+        assertTrue(input.capture(some(second), -64, 319));
+        assertSame(cached, input.action());
+        assertTrue(input.undo());
+        assertEquals("", input.value(3));
+        assertEquals("-20", input.value(0));
+        assertTrue(input.redo());
+        assertEquals(cached, input.action());
+    }
+
+    @Test
+    void wheelMovesHoveredAxisWithBoundedSignedStepsAndAtomicUndo() {
+        var first = new BlockPoint(1, 2, 3);
+        var second = new BlockPoint(4, 5, 6);
+        var input = new WandCoordinateEditor(some(first), some(second));
+        var original = input.action();
+        for (int field : new int[]{-1, 6, Integer.MAX_VALUE}) {
+            assertFalse(input.scrollAxis(field, 1, WandCoordinateStep.TEN, false, false));
+        }
+        for (double vertical : new double[]{0, -0.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            assertFalse(input.scrollAxis(1, vertical, WandCoordinateStep.TEN, false, false));
+        }
+        assertSame(original, input.action());
+        assertEquals(0, input.focus());
+        assertFalse(input.undo());
+        assertTrue(input.scrollAxis(4, 0.1, WandCoordinateStep.FIVE, false, false));
+        assertEquals(4, input.focus());
+        assertEquals("10", input.value(4));
+        assertEquals("2", input.value(1));
+        assertTrue(input.scrollAxis(4, -Double.MAX_VALUE, WandCoordinateStep.CHUNK, true, true));
+        assertEquals("-150", input.value(4));
+        assertEquals("-158", input.value(1));
+        assertTrue(input.undo());
+        assertEquals("10", input.value(4));
+        assertEquals("2", input.value(1));
+        assertTrue(input.undo());
+        assertEquals(original, input.action());
+        input.focus(0);
+        assertTrue(input.paste("2147483647"));
+        var extreme = input.action();
+        assertFalse(input.scrollAxis(0, 1, WandCoordinateStep.ONE, false, true));
+        assertSame(extreme, input.action());
+    }
+
+    @Test
     void resizeUsesInclusiveExtentAndAnchorsOppositeLogicalCorner() {
         var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
         var original = input.action();

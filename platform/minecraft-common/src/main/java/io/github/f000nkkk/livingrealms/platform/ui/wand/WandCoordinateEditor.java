@@ -226,6 +226,28 @@ public final class WandCoordinateEditor {
         return true;
     }
 
+    /** Set all three axes of the selected logical corner as one history operation. */
+    public boolean capture(Option<BlockPoint> target, int minY, int maxY) {
+        if (!(target instanceof Some<BlockPoint>(var point))
+                || !WandCoordinateLimits.allows(Cuboid.between(point, point), minY, maxY)) {
+            return false;
+        }
+        setPoint(focus / AXES * AXES, point);
+        recordEdit();
+        selectAll();
+        return true;
+    }
+
+    /** One wheel event moves by one chosen increment, regardless of device event magnitude. */
+    public boolean scrollAxis(int field, double vertical, WandCoordinateStep step, boolean fast, boolean both) {
+        if (field < 0 || field >= FIELDS || !Double.isFinite(vertical) || vertical == 0) {
+            return false;
+        }
+        focus(field);
+        int delta = step.amount(fast);
+        return nudge(vertical > 0 ? delta : -delta, both);
+    }
+
     /** Shift the active axis of one or both corners, atomically and without signed overflow. */
     public boolean nudge(int delta, boolean both) {
         if (delta == 0) {

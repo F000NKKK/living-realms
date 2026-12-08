@@ -158,6 +158,8 @@
   "gui.livingrealms.realm.coordinates_step_help": "↑↓: ±%s · Ctrl: ±%s · Shift: обе · Ctrl+←/→: шаг",
   "gui.livingrealms.realm.coordinates_resize_help": "Ctrl+Home/End: уменьшить/увеличить ось, вторая точка неподвижна",
   "gui.livingrealms.realm.coordinates_history_help": "Ctrl+Z: отмена · Ctrl+Y / Ctrl+Shift+Z: повтор",
+  "gui.livingrealms.realm.coordinates_wheel_help": "Колесо над осью: смещение · Ctrl: быстрее · Shift: обе · над шагом: выбор",
+  "gui.livingrealms.realm.coordinates_capture_help": "Ctrl+P: блок под прицелом · Ctrl+Shift+P: позиция игрока",
   "gui.livingrealms.realm.coordinates_back": "Назад",
   "gui.livingrealms.realm.coordinates_apply": "Применить · Enter",
   "message.livingrealms.realm.coordinates_bounds": "Координаты выходят за границы измерения или допустимый объём",

@@ -32,6 +32,9 @@ import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -323,7 +326,8 @@ public final class WandScreen extends Screen {
                 painter.tooltip(graphics, List.of(
                         Component.translatable(KEY + "coordinates_step_help", coordinateStep.blocks(), coordinateStep.amount(true)),
                         label("coordinates_resize_help"), label("coordinates_relative_help"),
-                        label("coordinates_translate_help"), label("coordinates_history_help")), mouseX, mouseY);
+                        label("coordinates_translate_help"), label("coordinates_history_help"),
+                        label("coordinates_wheel_help"), label("coordinates_capture_help")), mouseX, mouseY);
             }
             formControl(graphics, painter, panel, form.button(0), label("coordinates_back"),
                     UiGlassControls.secondary(form.button(0).contains(px, py)));
@@ -392,6 +396,22 @@ public final class WandScreen extends Screen {
         editor.placeCaret(measured.nearest(px - measured.left(field.x(), field.width())), extend);
     }
 
+    /** Read vanilla's current block target or the player's own block position, never mutate world data. */
+    private boolean capturePoint(WandCoordinateEditor editor, boolean playerPosition) {
+        var client = Minecraft.getInstance();
+        if (client.level == null || client.player == null || ui.awaitingState()) {
+            return false;
+        }
+        var position = playerPosition ? client.player.blockPosition()
+                : client.hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                        ? hit.getBlockPos() : null;
+        if (position == null) {
+            return false;
+        }
+        return editor.capture(some(new BlockPoint(position.getX(), position.getY(), position.getZ())),
+                client.level.getMinY(), client.level.getMinY() + client.level.getHeight() - 1);
+    }
+
     private boolean coordinateKey(KeyEvent event, WandCoordinateEditor editor) {
         int key = event.key();
         if (key == InputConstants.KEY_ESCAPE) {
@@ -414,6 +434,8 @@ public final class WandScreen extends Screen {
                 if (key == InputConstants.KEY_V) {
                     String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
                     coordinateEditRejected = !(event.hasShiftDown() ? editor.pasteTranslation(clipboard) : editor.paste(clipboard));
+                } else if (key == InputConstants.KEY_P) {
+                    coordinateEditRejected = !capturePoint(editor, event.hasShiftDown());
                 } else if (key == InputConstants.KEY_A) {
                     editor.selectAll();
                 } else if (key == InputConstants.KEY_C) {
@@ -621,7 +643,25 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        validateCoordinates();
         if (coordinates.isSome()) {
+            if (Double.isFinite(scrollY) && scrollY != 0 && !ui.awaitingState()) {
+                var client = Minecraft.getInstance();
+                panel().inspect(layout -> layout.form().inspect(form -> {
+                    double px = x - layout.contentX();
+                    double py = y - layout.contentY();
+                    if (form.hint().contains(px, py)) {
+                        coordinateStep = coordinateStep.cycle(scrollY > 0);
+                        coordinateEditRejected = false;
+                    } else {
+                        form.fieldAt(px, py).inspect(field -> coordinates.inspect(editor -> {
+                            dragField = NO_DRAG_FIELD;
+                            coordinateEditRejected = !editor.scrollAxis(field, scrollY, coordinateStep,
+                                    client.hasControlDown(), client.hasShiftDown());
+                        }));
+                    }
+                }));
+            }
             return true;
         }
         if (detailsOpen && !confirming()) {

@@ -61,6 +61,24 @@ final class WandCoordinateLayoutTest {
         assertTrue(WandCoordinateLayout.fit(304, 105, 9, 75, METRICS).isNone());
     }
 
+    @Test
+    void wheelHitTestingRejectsLabelsGapsAndExclusiveEdges() {
+        var layout = WandCoordinateLayout.fit(304, 220, 9, 75, METRICS).toOptional().orElseThrow();
+        for (int i = 0; i < WandCoordinateEditor.FIELDS; i++) {
+            var field = layout.field(i);
+            assertEquals(i, layout.fieldAt(field.x(), field.y()).toOptional().orElseThrow());
+            assertEquals(i, layout.fieldAt(field.x() + field.width() - 0.01,
+                    field.y() + field.height() - 0.01).toOptional().orElseThrow());
+            assertTrue(layout.fieldAt(field.x()+field.width(), field.y()).isNone());
+            assertTrue(layout.fieldAt(field.x(), field.y()+field.height()).isNone());
+            assertTrue(layout.fieldAt(layout.label(i).x(), layout.label(i).y()).isNone());
+        }
+        assertTrue(layout.fieldAt(layout.hint().x(), layout.hint().y()).isNone());
+        assertTrue(layout.fieldAt(layout.button(0).x(), layout.button(0).y()).isNone());
+        assertTrue(layout.fieldAt(Double.NaN, 0).isNone());
+        assertTrue(layout.fieldAt(-1, -1).isNone());
+    }
+
     private static void assertGeometry(WandCoordinateLayout layout, int width, int height) {
         assertTrue(layout.height() <= height);
         var rectangles = new ArrayList<>(List.of(layout.title(), layout.status(), layout.hint(),
