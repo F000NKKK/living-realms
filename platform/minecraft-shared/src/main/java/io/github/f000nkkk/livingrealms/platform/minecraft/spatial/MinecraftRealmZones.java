@@ -272,36 +272,32 @@ public final class MinecraftRealmZones {
     }
 
     private void releaseServerState() {
-        try {
-            if (sampleCapture != null) {
-                sampleCapture.close();
-            }
+        // Java resource boundary: reverse declaration order, retain suppressed close failures.
+        // Partial startup may leave any of these references null; try-with-resources handles that.
+        try (var ingress = uiIngress; var world = session; var samples = sampleCapture) {
+            // Release in the order sample capture -> world session -> LRMS ingress.
         } finally {
-            try {
-                if (session != null) {
-                    session.close();
-                }
-            } finally {
-                uiIngress.close();
-            }
+            // Never retain a half-closed world or its queues after a failed shutdown.
+            session = null;
+            selection = null;
+            editDraft = null;
+            modes = null;
+            targets = null;
+            uiRequests = null;
+            uiIngress = null;
+            sampleCapture = null;
+            checkpoint = null;
+            deleteConfirmations = null;
+            uiPeers = null;
+            uiRefresh = null;
+            uiFeedback = null;
+            selectedTypes = null;
+            overlay = null;
+            autosave = null;
+            layers = null;
+            uiTick = 0;
+            uiDeliverySequence = 0;
         }
-        session = null;
-        selection = null;
-        editDraft = null;
-        modes = null;
-        targets = null;
-        uiRequests = null;
-        uiIngress = null;
-        sampleCapture = null;
-        checkpoint = null;
-        deleteConfirmations = null;
-        uiPeers = null;
-        uiRefresh = null;
-        uiFeedback = null;
-        selectedTypes = null;
-        overlay = null;
-        autosave = null;
-        layers = null;
     }
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */

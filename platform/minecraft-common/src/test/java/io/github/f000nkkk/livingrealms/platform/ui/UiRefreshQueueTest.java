@@ -118,6 +118,47 @@ final class UiRefreshQueueTest {
     }
 
     @Test
+    void deadlineFastPathHandlesReplacementCancellationAndEarlierInsertion() {
+        var queue = new UiRefreshQueue<String>(3, 5);
+        var delivered = new ArrayList<String>();
+        assertTrue(queue.schedule(FIRST, "late", 20));
+        assertTrue(queue.schedule(SECOND, "early", 0));
+        queue.cancel(SECOND);
+        queue.drain(5, (p, c) -> delivered.add(c));
+        assertEquals(List.of(), delivered);
+        assertTrue(queue.schedule(THIRD, "earlier", 5));
+        assertTrue(queue.schedule(FIRST, "later", 30));
+        for (int tick = 6; tick < 10; tick++) {
+            queue.drain(tick, (p, c) -> { throw new AssertionError(); });
+        }
+        queue.drain(10, (p, c) -> delivered.add(c));
+        assertEquals(List.of("earlier"), delivered);
+        queue.retain((p, c) -> false);
+        assertTrue(queue.schedule(SECOND, "new", 40));
+        queue.drain(44, (p, c) -> { throw new AssertionError(); });
+        queue.drain(45, (p, c) -> delivered.add(c));
+        assertEquals(List.of("earlier", "new"), delivered);
+    }
+
+    @Test
+    void failedConsumerDoesNotLoseOtherDueEntriesOrPostponeThem() {
+        var queue = new UiRefreshQueue<String>(3, 2);
+        var delivered = new ArrayList<String>();
+        assertTrue(queue.schedule(FIRST, "failure", 0));
+        assertTrue(queue.schedule(SECOND, "due", 0));
+        assertTrue(queue.schedule(THIRD, "future", 10));
+        assertThrows(IllegalStateException.class, () -> queue.drain(2, (p, c) -> {
+            assertEquals(FIRST, p);
+            throw new IllegalStateException("fixture");
+        }));
+        queue.drain(2, (p, c) -> delivered.add(c));
+        assertEquals(List.of("due"), delivered);
+        queue.drain(11, (p, c) -> { throw new AssertionError(); });
+        queue.drain(12, (p, c) -> delivered.add(c));
+        assertEquals(List.of("due", "future"), delivered);
+    }
+
+    @Test
     void removesFailedPublicationAndRejectsInvalidContracts() throws InterruptedException {
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(0, 2));
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(1, 0));

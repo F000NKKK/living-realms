@@ -25,6 +25,8 @@ public final class UiRefreshQueue<C> {
     private final Thread owner = Thread.currentThread();
     private final int capacity;
     private final long delayTicks;
+    // Conservative lower bound: cancel/replacement can leave an earlier bound, never a later one.
+    private long nextDueTick = Long.MAX_VALUE;
     private final Map<UUID, Pending<C>> pending = new LinkedHashMap<>();
     private final UiEntryPool<Pending<C>> pool = new UiEntryPool<>(Pending::new);
 
@@ -56,11 +58,13 @@ public final class UiRefreshQueue<C> {
         if (tick > Long.MAX_VALUE - delayTicks) {
             return false;
         }
+        long dueTick = tick + delayTicks;
+        nextDueTick = Math.min(nextDueTick, dueTick);
         if (previous != null) {
-            previous.assign(context, tick + delayTicks);
+            previous.assign(context, dueTick);
         } else {
             var entry = pool.acquire();
-            entry.assign(context, tick + delayTicks);
+            entry.assign(context, dueTick);
             pending.put(player, entry);
         }
         return true;
@@ -74,6 +78,10 @@ public final class UiRefreshQueue<C> {
         checkOwner();
         checkTick(tick);
         requireNonNull(publish);
+        if (pending.isEmpty() || tick < nextDueTick) {
+            return;
+        }
+        long earliestRemaining = Long.MAX_VALUE;
         var iterator = pending.entrySet().iterator();
         while (iterator.hasNext()) {
             var entry = iterator.next();
@@ -84,8 +92,12 @@ public final class UiRefreshQueue<C> {
                 iterator.remove();
                 recycle(value);
                 publish.accept(player, context);
+            } else {
+                earliestRemaining = Math.min(earliestRemaining, value.dueTick);
             }
         }
+        // If a consumer throws, the old conservative bound remains safe for the next drain.
+        nextDueTick = earliestRemaining;
     }
 
     public void cancel(UUID player) {

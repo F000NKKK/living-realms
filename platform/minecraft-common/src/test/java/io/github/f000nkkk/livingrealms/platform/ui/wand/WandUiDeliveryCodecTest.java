@@ -124,6 +124,16 @@ final class WandUiDeliveryCodecTest {
     }
 
     @Test
+    void sequencedBooleanConstructorPreservesBothDeliveryKinds() {
+        for (boolean open : new boolean[]{true, false}) {
+            var delivery = new WandUiDelivery(open, SESSION, STATE, none(), 7);
+            assertEquals(open ? WandUiDelivery.Kind.OPEN : WandUiDelivery.Kind.REFRESH, delivery.kind());
+            assertEquals(7, delivery.sequence());
+            assertEquals(delivery, WandUiDeliveryCodec.decode(WandUiDeliveryCodec.encode(delivery)));
+        }
+    }
+
+    @Test
     void typedDeliveryEncodingPreservesNestedErrors() {
         var delivery = new WandUiDelivery(true, SESSION, STATE);
         assertTrue(WandUiDeliveryCodec.encodeResult(delivery).isOkAnd(bytes ->
