@@ -145,7 +145,7 @@ For each development increment, update this file in the same commit, split the a
 - [x] R5.4.2.2.3.3.2.1 Release closed registry index reference (including retained HashMap tables and UUID array), preserve idempotent owner close and published snapshots; repeated full-capacity shared-budget regression and opt-in spatial memory lifecycle profiler with live heap dumps, JFR/NMT flags and phase pauses. New CI pending.
 - [x] R5.4.2.2.3.3.2.2 Direct immutable spatial records in LRMS-indexed reference slots remove per-candidate TreeMap lookup; every successful edit/refresh publishes the current record even when membership is unchanged. Identity, revision and slot-reuse regression tests. New CI pending.
 - [x] R5.4.2.2.3.3.2.3 Extract shared Foundation 64-bit hash mixer from primitive map; use it for packed chunk coordinates to avoid grid/diagonal XOR collisions. Signed grid distribution and genuine collision regressions; no LRMS or persisted format change. CI #249 passed all jobs; new CI pending.
-- [ ] R5.4.2.2.3.3.2.4 CI #250–258 passed all jobs; verify #259–261 and subsequent runs, execute controlled-host spatial JMH and memory profiler, analyze JFR/NMT/RSS and live heap dominators; validate native renderer and trusted target visibility callback in game.
+- [ ] R5.4.2.2.3.3.2.4 CI #250–260 and #263–264 passed all jobs; #261–262 request fixture regression repaired; verify subsequent runs, execute controlled-host spatial JMH and memory profiler, analyze JFR/NMT/RSS and live heap dominators; validate native renderer and trusted target visibility callback in game.
 - [ ] Complete spatial/Realm Wand acceptance above; see [spatial specification](docs/specifications/spatial.md).
 - [ ] Knowledge: explicit sample capture and local style storage.
   - [x] K1.1 Bounded owner-confined block sample with immutable source provenance, stable block/state palette, LRMS cell column, deterministic coordinate order, typed capture failure and rollback. Core coverage/PIT targets and regression tests; CI pending.
@@ -159,7 +159,9 @@ For each development increment, update this file in the same commit, split the a
   - [ ] K1.2.2.2.2.3.2 Review knowledge JMH results and runtime capture acceptance across loaders: actual loaded/unloaded chunks, token replay, refresh/recapture, owner isolation, shutdown budget and profiling.
   - [ ] K1.3 Bounded local sample repository, schema/versioned persistence, lifecycle and restore; style extraction and explicit correction.
     - [x] K1.3.1 Validated palette/index restoration into an owned LRMS column, shared capture/restore allocation rollback, immutable palette access and regression tests; CI pending.
-    - [ ] K1.3.2 Versioned bounded archive codec, shared spatial provenance serialization, checksum and corruption tests.
+    - [x] K1.3.2.1 Extract shared SpatialZoneRecordCodec without changing LRZN v1 wire layout; existing archive tests remain active. CI pending.
+    - [x] K1.3.2.2 Single-sample LRKS v1 frame, CRC32C before decode, stable shared provenance, sorted properties and unsigned byte palette indices; bounded typed decode/restore and corruption regression tests. CI pending.
+    - [ ] K1.3.2.3 Multi-sample repository archive with total byte/count bounds, transactional staging, deterministic order and duplicate provenance validation.
     - [ ] K1.3.3 Atomic file persistence, transactional repository restoration and world lifecycle.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

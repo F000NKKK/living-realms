@@ -407,3 +407,7 @@ All five completed runs reported 42/42 platform spatial cases. At 1024 visible c
 ## CI #258 spatial evidence
 
 CI #258 completed all jobs with 42/42 platform spatial cases. Targeted overlay (1024 candidates) 156086.530 ns/op, 675.003 B/op; local visitor (1024 zones) 336.154 ns/op, 87.849 B/op; broad visitor (1024 zones) 13985.786 ns/op, 89.018 B/op. Compare #256 69362.591 ns/op targeted overlay and 668.892 B/op: timing varies substantially while allocation is similar. No dedicated-host regression conclusion or retained heap measurement.
+
+## CI #264 spatial evidence
+
+All 42 platform spatial cases passed. Targeted overlay (1024 candidates) 120882.900 ns/op and 672.511 B/op; local visitor (1024 zones) 269.705 ns/op and 80.381 B/op. Shared-runner timing remains diagnostic, not a controlled comparison.
