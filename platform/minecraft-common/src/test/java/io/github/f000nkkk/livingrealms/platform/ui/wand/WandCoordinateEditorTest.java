@@ -515,6 +515,34 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void screenAndWorldGestureUnitsNeverMix() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
+        var original = input.action();
+        var start = worldRay(1.5, 0.5, 5, 0, 0, -1);
+        var move = worldRay(3.5, 0.5, 5, 0, 0, -1);
+        assertFalse(input.draggingWorld());
+        assertTrue(input.beginAxisDrag(100, WandCoordinateStep.ONE, false, false));
+        assertFalse(input.draggingWorld());
+        assertFalse(input.dragWorld(move));
+        assertTrue(input.dragAxis(112));
+        assertEquals("2", input.value(0));
+        assertTrue(input.endAxisDrag(false));
+        assertEquals(original, input.action());
+        assertTrue(input.beginWorldDrag(start, WandCoordinateStep.ONE, false, false));
+        assertTrue(input.draggingWorld());
+        assertFalse(input.dragAxis(112));
+        assertEquals(original, input.action());
+        assertTrue(input.dragWorld(move));
+        assertEquals("2", input.value(0));
+        assertTrue(input.endAxisDrag(false));
+        assertFalse(input.draggingWorld());
+        assertFalse(input.draggingAxis());
+        assertEquals(original, input.action());
+        assertFalse(input.dragWorld(move));
+        assertFalse(input.dragAxis(112));
+    }
+
+    @Test
     void worldRaySelectsAxisOnSecondPointAndCancelsExactly() {
         var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
         input.focus(3);

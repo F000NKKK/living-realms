@@ -290,14 +290,17 @@ public final class WandCoordinateEditor {
         }
         focus((second ? AXES : 0) + hit.axis().ordinal());
         int amount = step.amount(fast);
+        if (!beginDrag(hit.coordinate(), amount, amount, both)) {
+            return false;
+        }
         worldDrag = some(new WorldDrag(anchor, hit.axis()));
-        return beginDrag(hit.coordinate(), amount, amount, both);
+        return true;
     }
 
     /** World-space movement is snapped to the configured increment, not to screen pixels. */
     public boolean dragWorld(SpatialAxisManipulator.Ray ray) {
         return worldDrag.isSomeAnd(drag -> SpatialAxisManipulator.project(ray, drag.anchor(), drag.axis())
-                .isSomeAnd(this::dragAxis));
+                .isSomeAnd(this::updateDrag));
     }
 
     private boolean beginDrag(double pointerX, double unitsPerStep, int amount, boolean both) {
@@ -321,6 +324,10 @@ public final class WandCoordinateEditor {
 
     /** Preview from the original values, not accumulated rounding; no history allocation per event. */
     public boolean dragAxis(double pointerX) {
+        return worldDrag.isNone() && updateDrag(pointerX);
+    }
+
+    private boolean updateDrag(double pointerX) {
         var drag = axisDrag;
         if (drag == null || !Double.isFinite(pointerX)) {
             return false;
@@ -352,6 +359,10 @@ public final class WandCoordinateEditor {
 
     public boolean draggingAxis() {
         return axisDrag != null;
+    }
+
+    public boolean draggingWorld() {
+        return worldDrag.isSome();
     }
 
     /** Release commits one history entry; cancelling restores exact original text, including leading zeroes. */

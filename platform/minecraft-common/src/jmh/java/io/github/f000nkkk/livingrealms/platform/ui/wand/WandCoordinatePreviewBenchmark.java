@@ -4,6 +4,7 @@ import java.util.concurrent.TimeUnit;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialViewportRay;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Mode;
@@ -27,6 +28,12 @@ public class WandCoordinatePreviewBenchmark {
         return new SpatialAxisManipulator.Ray(new SpatialAxisManipulator.Vector(x, 64.5, 210),
                 new SpatialAxisManipulator.Vector(0, 0, -1));
     }
+
+    private static final SpatialViewportRay.Frame VIEW = new SpatialViewportRay.Frame(
+            WORLD_START.origin(), new SpatialViewportRay.ClipRow(2, 0, 0, 0),
+            new SpatialViewportRay.ClipRow(0, 1, 0, 0),
+            new SpatialViewportRay.ClipRow(0, 0, 0, -1),
+            new SpatialViewportRay.ClipRow(0, 0, 1, 0.5));
 
     private WandCoordinateEditor editor;
     private WandCoordinatePreview preview;
@@ -110,6 +117,11 @@ public class WandCoordinatePreviewBenchmark {
         var frame = cachedAxisGuides();
         editor.endAxisDrag(false);
         return frame;
+    }
+
+    @Benchmark
+    public Object viewportRay() {
+        return SpatialViewportRay.ray(VIEW, 650, 310, 1280, 720);
     }
 
     @Benchmark
