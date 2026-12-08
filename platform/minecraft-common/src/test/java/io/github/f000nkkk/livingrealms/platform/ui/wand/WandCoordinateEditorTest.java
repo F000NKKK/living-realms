@@ -262,6 +262,56 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void undoAndRedoRestoreBothCornersAndInvalidateDerivedGeometryOnlyForEdits() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
+        var original = input.action();
+        assertFalse(input.undo());
+        assertFalse(input.redo());
+        assertTrue(input.paste("1 2 3 4 5 6"));
+        var pasted = input.action();
+        assertTrue(input.nudge(10, true));
+        var nudged = input.action();
+        assertTrue(input.translate(1, -2, 3));
+        var translated = input.action();
+        assertTrue(input.resize(5));
+        var resized = input.action();
+        assertTrue(input.undo());
+        assertEquals(translated, input.action());
+        assertTrue(input.undo());
+        assertEquals(nudged, input.action());
+        assertTrue(input.undo());
+        assertEquals(pasted, input.action());
+        assertTrue(input.undo());
+        assertEquals(original, input.action());
+        assertFalse(input.undo());
+        assertTrue(input.redo());
+        assertEquals(pasted, input.action());
+        var cached = input.action();
+        assertTrue(input.paste("1 2 3 4 5 6"));
+        assertSame(cached, input.action());
+        assertFalse(input.paste("invalid"));
+        input.moveToBoundary(false);
+        assertSame(cached, input.action());
+        assertTrue(input.redo());
+        assertEquals(nudged, input.action());
+        assertTrue(input.redo());
+        assertEquals(translated, input.action());
+        assertTrue(input.redo());
+        assertEquals(resized, input.action());
+        assertFalse(input.redo());
+        assertTrue(input.undo());
+        input.focus(0);
+        input.type('-');
+        assertTrue(input.action().isNone());
+        assertFalse(input.redo());
+        assertTrue(input.undo());
+        assertEquals(translated, input.action());
+        assertTrue(input.redo());
+        assertTrue(input.action().isNone());
+        assertTrue(input.selectedAll());
+    }
+
+    @Test
     void resizeUsesInclusiveExtentAndAnchorsOppositeLogicalCorner() {
         var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
         var original = input.action();

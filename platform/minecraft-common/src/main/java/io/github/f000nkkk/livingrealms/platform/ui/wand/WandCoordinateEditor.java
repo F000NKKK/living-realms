@@ -5,6 +5,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextSelection;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextHistory;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -19,6 +20,7 @@ public final class WandCoordinateEditor {
     private final String[] values = new String[FIELDS];
     private int focus;
     private final UiTextSelection selection = new UiTextSelection();
+    private final UiTextHistory history;
     private Option<WandUiAction.Coordinates> cached = none();
     private Option<Cuboid> cachedBounds = none();
     private boolean changed = true;
@@ -27,6 +29,7 @@ public final class WandCoordinateEditor {
         java.util.Arrays.fill(values, "");
         requireNonNull(first).inspect(point -> setPoint(0, point));
         requireNonNull(second).inspect(point -> setPoint(AXES, point));
+        history = new UiTextHistory(values);
         selectAll();
     }
 
@@ -81,7 +84,31 @@ public final class WandCoordinateEditor {
     private void edit(String next, int nextCaret) {
         values[focus] = next;
         selection.place(nextCaret, next.length(), false);
+        recordEdit();
+    }
+
+    private void recordEdit() {
+        if (history.record(values)) {
+            changed = true;
+        }
+    }
+
+    public boolean undo() {
+        if (!history.undo(values)) {
+            return false;
+        }
         changed = true;
+        selectAll();
+        return true;
+    }
+
+    public boolean redo() {
+        if (!history.redo(values)) {
+            return false;
+        }
+        changed = true;
+        selectAll();
+        return true;
     }
 
     public void focus(int index) {
@@ -143,7 +170,7 @@ public final class WandCoordinateEditor {
             tokens[i] = value;
         }
         System.arraycopy(tokens, 0, values, start, tokens.length);
-        changed = true;
+        recordEdit();
         selectAll();
         return true;
     }
@@ -194,7 +221,7 @@ public final class WandCoordinateEditor {
             return true;
         }
         System.arraycopy(translated, 0, values, 0, FIELDS);
-        changed = true;
+        recordEdit();
         selectAll();
         return true;
     }

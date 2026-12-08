@@ -310,7 +310,7 @@ public final class WandScreen extends Screen {
                 painter.tooltip(graphics, List.of(
                         Component.translatable(KEY + "coordinates_step_help", coordinateStep.blocks(), coordinateStep.amount(true)),
                         label("coordinates_resize_help"), label("coordinates_relative_help"),
-                        label("coordinates_translate_help")), mouseX, mouseY);
+                        label("coordinates_translate_help"), label("coordinates_history_help")), mouseX, mouseY);
             }
             formControl(graphics, painter, panel, form.button(0), label("coordinates_back"),
                     UiGlassControls.secondary(form.button(0).contains(px, py)));
@@ -396,6 +396,16 @@ public final class WandScreen extends Screen {
                     editor.selectAll();
                 } else if (key == InputConstants.KEY_C) {
                     Minecraft.getInstance().keyboardHandler.setClipboard(editor.copyText());
+                } else if (key == InputConstants.KEY_Z) {
+                    if (event.hasShiftDown()) {
+                        editor.redo();
+                    } else {
+                        editor.undo();
+                    }
+                    coordinateEditRejected = false;
+                } else if (key == InputConstants.KEY_Y) {
+                    editor.redo();
+                    coordinateEditRejected = false;
                 }
             }
         } else if (event.isCycleFocus()) {
