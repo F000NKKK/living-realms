@@ -149,6 +149,10 @@ public final class StraightSamplePlan {
         return ok(new Inspection(start, next, matching, placement, clearance, other, unavailable));
     }
 
+    void checkOpen() {
+        profile.checkOpen();
+    }
+
     /** Longitudinal varies fastest, then transverse, then vertical. No bulk cell list is allocated. */
     public Cell cellAt(int index) {
         if (index < 0 || index >= cellCount) {

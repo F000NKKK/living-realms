@@ -386,4 +386,100 @@ final class RepeatingSampleProfileTest {
             assertEquals(0, memory.reservedBytes());
         }
     }
+
+    @Test
+    void accumulatesSequentialInspectionAndRejectsTerminalAdvance() {
+        var anchor = new BlockPoint(0, 0, 0);
+        var allowed = new Cuboid(anchor, new BlockPoint(8, 1, 2));
+        var memory = new MemoryBudget(SOURCE_BYTES + MOTIF_BYTES);
+        try (var sample = sample(SampleRepeat.Axis.X, false, memory);
+                var profile = RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, memory)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            var plan = StraightSamplePlan.create(profile, anchor, 9, allowed, 54)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var session = new PlanInspectionSession(plan);
+            var zero = new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0);
+            assertEquals(zero, session.progress());
+            assertTrue(!session.isComplete());
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+            BlockSample.Reader reader = (x, y, z) -> {
+                int index = reads.getAndIncrement();
+                assertEquals(plan.cellAt(index).position(), new BlockPoint(x, y, z));
+                return switch (index % 3) {
+                    case 0 -> some(plan.cellAt(index).state());
+                    case 1 -> some(air);
+                    default -> none();
+                };
+            };
+            java.util.function.Predicate<SampleBlockState> isAir = air::equals;
+            assertEquals(new StraightSamplePlan.Inspection(0, 10, 4, 3, 0, 0, 3),
+                    session.advance(10, reader, isAir).unwrapOrElse(error -> { throw new AssertionError(error); }));
+            assertEquals(10, reads.get());
+            assertEquals(new StraightSamplePlan.Inspection(0, 54, 18, 18, 0, 0, 18),
+                    session.advance(Integer.MAX_VALUE, reader, isAir)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+            assertTrue(session.isComplete());
+            assertEquals(54, reads.get());
+            assertTrue(session.advance(1, reader, isAir).isErrAnd(PlanInspectionSession.Error.COMPLETE::equals));
+            assertEquals(54, reads.get());
+            assertEquals(SOURCE_BYTES + MOTIF_BYTES, memory.reservedBytes());
+            var cancelled = new PlanInspectionSession(plan);
+            cancelled.cancel();
+            assertTrue(cancelled.advance(1, reader, isAir)
+                    .isErrAnd(PlanInspectionSession.Error.CANCELLED::equals));
+            assertEquals(zero, cancelled.progress());
+            assertEquals(54, reads.get());
+            profile.close();
+            assertThrows(IllegalStateException.class, session::progress);
+            assertThrows(IllegalStateException.class, session::isComplete);
+            assertThrows(IllegalStateException.class, session::cancel);
+            assertThrows(IllegalStateException.class, () -> new PlanInspectionSession(plan));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void surveyFailureDoesNotPublishPartialProgressAndReentryIsRejected() {
+        var origin = new BlockPoint(0, 0, 0);
+        var memory = new MemoryBudget(SOURCE_BYTES + MOTIF_BYTES);
+        try (var sample = sample(SampleRepeat.Axis.X, false, memory);
+                var profile = RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, memory)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            var plan = StraightSamplePlan.create(profile, origin, 9,
+                    new Cuboid(origin, new BlockPoint(8, 1, 2)), 54)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var session = new PlanInspectionSession(plan);
+            var zero = session.progress();
+            BlockSample.Reader unavailable = (x, y, z) -> none();
+            java.util.function.Predicate<SampleBlockState> isAir = value -> false;
+            assertThrows(NullPointerException.class, () -> new PlanInspectionSession(null));
+            assertThrows(NullPointerException.class, () -> session.advance(1, null, isAir));
+            assertThrows(NullPointerException.class, () -> session.advance(1, unavailable, null));
+            assertThrows(IllegalArgumentException.class, () -> session.advance(0, unavailable, isAir));
+            assertThrows(IllegalStateException.class, () -> session.advance(3, (x, y, z) -> {
+                if (x == 1) {
+                    throw new IllegalStateException("fixture");
+                }
+                return none();
+            }, isAir));
+            assertEquals(zero, session.progress());
+            assertThrows(IllegalStateException.class, () -> session.advance(1, (x, y, z) -> {
+                session.advance(1, unavailable, isAir);
+                return none();
+            }, isAir));
+            assertThrows(IllegalStateException.class, () -> session.advance(1, (x, y, z) -> {
+                session.cancel();
+                return none();
+            }, isAir));
+            assertEquals(zero, session.progress());
+            assertEquals(new StraightSamplePlan.Inspection(0, 2, 0, 0, 0, 0, 2),
+                    session.advance(2, unavailable, isAir).unwrapOrElse(error -> { throw new AssertionError(error); }));
+            session.cancel();
+            assertEquals(2, session.progress().next());
+            assertTrue(session.advance(2, unavailable, isAir)
+                    .isErrAnd(PlanInspectionSession.Error.CANCELLED::equals));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
 }
