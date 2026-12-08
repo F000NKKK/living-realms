@@ -1,0 +1,146 @@
+package io.github.f000nkkk.livingrealms.core.knowledge;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneDefinition;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class RepeatingSampleProfileTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("test", "world");
+    private static final NamespacedId ROAD = new NamespacedId("livingrealms", "roadway");
+    private static final NamespacedId BLOCK = new NamespacedId("test", "stone");
+    private static final int LENGTH = 6;
+    private static final int WIDTH = 3;
+    private static final int HEIGHT = 2;
+    private static final int PERIOD = 2;
+    private static final int ORIGIN = -5;
+    private static final long SOURCE_BYTES = LENGTH * WIDTH * HEIGHT * Integer.BYTES;
+    private static final long MOTIF_BYTES = PERIOD * WIDTH * HEIGHT * Integer.BYTES;
+
+    private static SampleBlockState state(int longitudinal, int transverse, int vertical) {
+        return new SampleBlockState(BLOCK, Map.of("variant",
+                longitudinal % PERIOD + ":" + transverse + ":" + vertical));
+    }
+
+    private static BlockSample sample(SampleRepeat.Axis axis, boolean irregular, MemoryBudget memory) {
+        boolean x = axis == SampleRepeat.Axis.X;
+        int width = x ? LENGTH : WIDTH;
+        int depth = x ? WIDTH : LENGTH;
+        var source = new SpatialZone(new UUID(0, 1), new UUID(0, 2),
+                new ZoneDefinition(WORLD, ROAD, new Cuboid(new BlockPoint(ORIGIN, ORIGIN, ORIGIN),
+                        new BlockPoint(ORIGIN + width - 1, ORIGIN + HEIGHT - 1, ORIGIN + depth - 1))),
+                new Revision(2), new Revision(1), new Revision(2));
+        return BlockSample.capture(source, (bx, by, bz) -> {
+            int l = (x ? bx : bz) - ORIGIN;
+            int t = (x ? bz : bx) - ORIGIN;
+            int v = by - ORIGIN;
+            return some(irregular && l == LENGTH - 1 && t == 0 && v == 0
+                    ? new SampleBlockState(BLOCK, Map.of("variant", "irregular")) : state(l, t, v));
+        }, LENGTH * WIDTH * HEIGHT, 32, memory)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+    }
+
+    @Test
+    void extractsOwnedMotifAndRepeatsAfterSourceCloseOnBothAxes() {
+        for (var axis : SampleRepeat.Axis.values()) {
+            var sourceMemory = new MemoryBudget(SOURCE_BYTES);
+            var profileMemory = new MemoryBudget(MOTIF_BYTES);
+            var sample = sample(axis, false, sourceMemory);
+            var profile = RepeatingSampleProfile.extract(sample, axis, profileMemory)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            try (sample; profile) {
+                assertSame(sample.source(), profile.source());
+                assertEquals(axis, profile.axis());
+                assertEquals(PERIOD, profile.period());
+                assertEquals(WIDTH, profile.width());
+                assertEquals(HEIGHT, profile.height());
+                assertEquals(MOTIF_BYTES, profileMemory.reservedBytes());
+                assertEquals(1, profileMemory.snapshot().activeReservations());
+                assertEquals(MOTIF_BYTES, profileMemory.snapshot().peakBytes());
+                assertEquals(SOURCE_BYTES, sourceMemory.reservedBytes());
+                sample.close();
+                assertEquals(0, sourceMemory.reservedBytes());
+                for (int l = 0; l < 17; l++) {
+                    for (int t = 0; t < WIDTH; t++) {
+                        for (int v = 0; v < HEIGHT; v++) {
+                            assertEquals(state(l, t, v), profile.stateAt(l, t, v));
+                        }
+                    }
+                }
+                assertEquals(state(Integer.MAX_VALUE, 2, 1), profile.stateAt(Integer.MAX_VALUE, 2, 1));
+                assertThrows(IndexOutOfBoundsException.class, () -> profile.stateAt(-1, 0, 0));
+                assertThrows(IndexOutOfBoundsException.class, () -> profile.stateAt(0, -1, 0));
+                assertThrows(IndexOutOfBoundsException.class, () -> profile.stateAt(0, WIDTH, 0));
+                assertThrows(IndexOutOfBoundsException.class, () -> profile.stateAt(0, 0, -1));
+                assertThrows(IndexOutOfBoundsException.class, () -> profile.stateAt(0, 0, HEIGHT));
+            }
+            profile.close();
+            assertEquals(0, profileMemory.reservedBytes());
+            assertEquals(0, profileMemory.snapshot().activeReservations());
+            assertThrows(IllegalStateException.class, () -> profile.stateAt(0, 0, 0));
+        }
+    }
+
+    @Test
+    void refusesInvalidPatternOrBudgetWithoutTransferringSource() {
+        var sourceMemory = new MemoryBudget(SOURCE_BYTES);
+        var scratchOnly = new MemoryBudget(LENGTH * Integer.BYTES);
+        try (var sample = sample(SampleRepeat.Axis.X, false, sourceMemory)) {
+            var insufficient = new MemoryBudget(LENGTH * Integer.BYTES - 1);
+            assertTrue(RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, insufficient)
+                    .isErrAnd(SampleRepeat.Error.MEMORY_CAPACITY::equals));
+            assertTrue(RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, scratchOnly)
+                    .isErrAnd(SampleRepeat.Error.MEMORY_CAPACITY::equals));
+            assertEquals(0, insufficient.reservedBytes());
+            assertEquals(0, scratchOnly.reservedBytes());
+            assertEquals(LENGTH * Integer.BYTES, scratchOnly.snapshot().peakBytes());
+            assertEquals(SOURCE_BYTES, sourceMemory.reservedBytes());
+            assertEquals(state(0, 0, 0), sample.stateAt(0));
+        }
+        try (var sample = sample(SampleRepeat.Axis.Z, true, sourceMemory)) {
+            assertTrue(RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.Z, scratchOnly)
+                    .isErrAnd(SampleRepeat.Error.NO_COMPLETE_REPEAT::equals));
+            assertEquals(0, scratchOnly.reservedBytes());
+            assertEquals(SOURCE_BYTES, sourceMemory.reservedBytes());
+        }
+        assertEquals(0, sourceMemory.reservedBytes());
+    }
+
+    @Test
+    void accessAndReleaseRemainOwnerConfined() throws InterruptedException {
+        var sourceMemory = new MemoryBudget(SOURCE_BYTES);
+        var profileMemory = new MemoryBudget(MOTIF_BYTES);
+        try (var sample = sample(SampleRepeat.Axis.X, false, sourceMemory);
+                var profile = RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, profileMemory)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            var failure = new AtomicReference<Throwable>();
+            var thread = Thread.ofPlatform().start(() -> {
+                try {
+                    profile.stateAt(0, 0, 0);
+                } catch (RuntimeException error) {
+                    failure.set(error);
+                }
+            });
+            thread.join();
+            assertInstanceOf(IllegalStateException.class, failure.get());
+            assertEquals(MOTIF_BYTES, profileMemory.reservedBytes());
+        }
+        assertEquals(0, profileMemory.reservedBytes());
+    }
+}
