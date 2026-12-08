@@ -7,6 +7,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiScrollThumb;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -24,7 +25,7 @@ public final class MinecraftUiRenderer {
 
     private static final int CONTROL_RADIUS = 6;
     private static final io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences SCREEN_GLASS =
-            new io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences(1.0f, 0.82f);
+            new io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences(1.0f, 0.48f);
     private static final String ELLIPSIS = "\u2026";
 
     private final Font font;
@@ -105,8 +106,6 @@ public final class MinecraftUiRenderer {
         if (width <= 0 || height <= 0) {
             return;
         }
-        int right = Math.addExact(x, width);
-        int bottom = Math.addExact(y, height);
         int inset = theme.metrics().borderWidth();
         MinecraftRoundedSurface.fill(graphics, x, y, width, height, CONTROL_RADIUS, border);
         if (2L * inset < width && 2L * inset < height) {
@@ -124,8 +123,15 @@ public final class MinecraftUiRenderer {
     /** Shared rounded control used by parameter forms as well as action grids. */
     public void control(GuiGraphicsExtractor graphics, Component label, int x, int y, int width,
             int height, boolean active) {
-        framed(graphics, x, y, width, height, theme.panelBackground(), active ? theme.accent() : theme.panelBorder());
-        centeredLabel(graphics, label, x, y, width, height, active ? theme.accent() : theme.text());
+        styledControl(graphics, label, x, y, width, height,
+                io.github.f000nkkk.livingrealms.platform.ui.theme.UiGlassControls.field(active));
+    }
+
+    /** Explicit visual role for parameter controls, rather than a boolean that conflates focus and enablement. */
+    public void styledControl(GuiGraphicsExtractor graphics, Component label, int x, int y, int width,
+            int height, UiButtonStyle style) {
+        framed(graphics, x, y, width, height, style.background(), style.border());
+        centeredLabel(graphics, label, x, y, width, height, style.text());
     }
 
     private void centeredLabel(GuiGraphicsExtractor graphics, Component label, int x, int y,

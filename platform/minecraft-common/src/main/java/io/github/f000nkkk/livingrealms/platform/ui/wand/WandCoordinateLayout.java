@@ -15,34 +15,38 @@ public final class WandCoordinateLayout {
         }
     }
 
-    private final int width;
-    private final int textHeight;
-    private final int gap;
-    private final int controlHeight;
-    private final int groupPitch;
-    private final int firstLabelY;
-    private final int statusY;
-    private final int hintY;
-    private final int buttonY;
     private final int height;
-    private final UiGridLayout columns;
-    private final UiGridLayout buttons;
+    private final Rect title;
+    private final Rect status;
+    private final Rect hint;
+    private final Rect[] labels = new Rect[WandCoordinateEditor.FIELDS];
+    private final Rect[] fields = new Rect[WandCoordinateEditor.FIELDS];
+    private final Rect[] actions = new Rect[2];
 
     private WandCoordinateLayout(int width, int textHeight, int gap, int controlHeight, int fieldGap) {
-        this.width = width;
-        this.textHeight = textHeight;
-        this.gap = gap;
-        this.controlHeight = controlHeight;
-        firstLabelY = textHeight + 2 * gap;
-        groupPitch = textHeight + gap + controlHeight + 2 * gap;
-        statusY = firstLabelY + 2 * groupPitch;
-        hintY = statusY + textHeight + gap;
-        buttonY = hintY + textHeight + 2 * gap;
+        int firstLabelY = textHeight + 2 * gap;
+        int groupPitch = textHeight + gap + controlHeight + 2 * gap;
+        int statusY = firstLabelY + 2 * groupPitch;
+        int hintY = statusY + textHeight + gap;
+        int buttonY = hintY + textHeight + 2 * gap;
         height = buttonY + controlHeight;
         int cellWidth = (width - 2 * fieldGap) / WandCoordinateEditor.AXES;
-        columns = new UiGridLayout(width, controlHeight, WandCoordinateEditor.AXES,
+        var columns = new UiGridLayout(width, controlHeight, WandCoordinateEditor.AXES,
                 cellWidth, controlHeight, fieldGap);
-        buttons = new UiGridLayout(width, controlHeight, 2, (width - fieldGap) / 2, controlHeight, fieldGap);
+        var buttons = new UiGridLayout(width, controlHeight, 2, (width - fieldGap) / 2, controlHeight, fieldGap);
+        title = new Rect(0, 0, width, textHeight);
+        status = new Rect(0, statusY, width, textHeight);
+        hint = new Rect(0, hintY, width, textHeight);
+        for (int i = 0; i < fields.length; i++) {
+            var cell = columns.cell(i % WandCoordinateEditor.AXES, 0);
+            int y = firstLabelY + (i / WandCoordinateEditor.AXES) * groupPitch;
+            labels[i] = new Rect(cell.x(), y, cell.width(), textHeight);
+            fields[i] = new Rect(cell.x(), y + textHeight + gap, cell.width(), controlHeight);
+        }
+        for (int i = 0; i < actions.length; i++) {
+            var cell = buttons.cell(i, 0);
+            actions[i] = new Rect(cell.x(), buttonY, cell.width(), controlHeight);
+        }
     }
 
     /** Choose normal spacing when it fits, otherwise a smaller but still non-overlapping form. */
@@ -73,23 +77,10 @@ public final class WandCoordinateLayout {
     }
 
     public int height() { return height; }
-    public Rect title() { return new Rect(0, 0, width, textHeight); }
-    public Rect status() { return new Rect(0, statusY, width, textHeight); }
-    public Rect hint() { return new Rect(0, hintY, width, textHeight); }
-
-    public Rect label(int index) {
-        var field = field(index);
-        return new Rect(field.x(), field.y() - textHeight - gap, field.width(), textHeight);
-    }
-
-    public Rect field(int index) {
-        var cell = columns.cell(index % WandCoordinateEditor.AXES, 0);
-        int y = firstLabelY + (index / WandCoordinateEditor.AXES) * groupPitch + textHeight + gap;
-        return new Rect(cell.x(), y, cell.width(), controlHeight);
-    }
-
-    public Rect button(int index) {
-        var cell = buttons.cell(index, 0);
-        return new Rect(cell.x(), buttonY, cell.width(), controlHeight);
-    }
+    public Rect title() { return title; }
+    public Rect status() { return status; }
+    public Rect hint() { return hint; }
+    public Rect label(int index) { return labels[index]; }
+    public Rect field(int index) { return fields[index]; }
+    public Rect button(int index) { return actions[index]; }
 }

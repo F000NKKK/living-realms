@@ -7,6 +7,8 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiGridLayout;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiGlassControls;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -34,6 +36,7 @@ import static java.util.Objects.requireNonNull;
 public final class WandScreen extends Screen {
 
     private static final int MAX_PANEL_WIDTH = 320;
+    private static final int MIN_MENU_WIDTH = 184;
     private static final int MAX_PANEL_HEIGHT = 208;
     private static final int MAX_SUMMARY_ROWS = 3;
     private static final int NORMAL_NUDGE = 1;
@@ -45,7 +48,7 @@ public final class WandScreen extends Screen {
     private static final int SCROLL_INDICATOR_WIDTH = 4;
 
     private record Panel(int x, int y, int width, int height, int contentX, int contentY,
-            int contentWidth, int lineHeight, int innerHeight, int summaryRows, int actionY, int actionHeight,
+            int contentWidth, int lineHeight, int headerHeight, int innerHeight, int summaryRows, int actionY, int actionHeight,
             int actionWidth, int indicatorWidth, Option<WandCoordinateLayout> form) {
 
         boolean containsAction(double x, double y) {
@@ -119,7 +122,21 @@ public final class WandScreen extends Screen {
         updateSummary();
         var metrics = ui.theme().metrics();
         int padding = metrics.panelPadding();
-        int panelWidth = Math.min(MAX_PANEL_WIDTH, width - 2 * padding);
+        boolean confirmation = confirming();
+        boolean formOpen = coordinates.isSome() && !confirmation;
+        boolean ordinary = !confirmation && !detailsOpen && !formOpen;
+        int desiredWidth = MAX_PANEL_WIDTH;
+        if (ordinary) {
+            int widest = font.width(coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle());
+            for (var line : summary) {
+                widest = Math.max(widest, font.width(line));
+            }
+            widest = Math.max(widest, font.width(WandUiText.status(ui)));
+            int minimum = advancedActionCount > 0 ? 2 * metrics.minimumActionWidth() + metrics.gap() + 2 * padding
+                    : MIN_MENU_WIDTH;
+            desiredWidth = Math.min(MAX_PANEL_WIDTH, Math.max(minimum, widest + 2 * padding + 2 * metrics.textPadding()));
+        }
+        int panelWidth = Math.min(desiredWidth, width - 2 * padding);
         int contentWidth = panelWidth - 2 * padding;
         int availableHeight = height - 4 * padding;
         int lineHeight = font.lineHeight + metrics.gap();
@@ -127,8 +144,8 @@ public final class WandScreen extends Screen {
             ui.screenProjection(1, 0);
             return none();
         }
-        boolean confirmation = confirming();
-        boolean formOpen = coordinates.isSome() && !confirmation;
+        int headerHeight = ordinary ? Math.max(lineHeight, metrics.actionHeight()) : lineHeight;
+        int headerSpace = headerHeight + (ordinary ? metrics.gap() : 0);
         int indicatorWidth = advancedActionCount > 0
                 && (long) contentWidth > SCROLL_INDICATOR_WIDTH + (long) metrics.gap()
                 ? SCROLL_INDICATOR_WIDTH : 0;
@@ -142,7 +159,7 @@ public final class WandScreen extends Screen {
         int actionSpace = actionContent == 0 ? 0 : actionContent + metrics.gap();
         int preferredInner = confirmation || detailsOpen ? MAX_PANEL_HEIGHT - 2 * padding
                 : formOpen ? form.map(WandCoordinateLayout::height).unwrapOr(2 * lineHeight)
-                : Math.min(MAX_PANEL_HEIGHT - 2 * padding, (summaryCount + 2) * lineHeight + actionSpace);
+                : Math.min(MAX_PANEL_HEIGHT - 2 * padding, headerSpace + (summaryCount + 1) * lineHeight + actionSpace);
         int innerHeight = Math.min(preferredInner, availableHeight);
         int panelHeight = innerHeight + 2 * padding;
         int panelX = (width - panelWidth) / 2;
@@ -150,13 +167,13 @@ public final class WandScreen extends Screen {
         int contentX = panelX + padding;
         int contentY = panelY + padding;
         int reservedAction = advancedActionCount > 0 ? metrics.actionHeight() + metrics.gap() : 0;
-        int maxSummaryRows = Math.max(0, (innerHeight - 2 * lineHeight - reservedAction) / lineHeight);
+        int maxSummaryRows = Math.max(0, (innerHeight - headerSpace - lineHeight - reservedAction) / lineHeight);
         int reservedRows = confirmation ? maxSummaryRows : Math.min(maxSummaryRows, summaryCount);
-        int actionY = contentY + (reservedRows + 1) * lineHeight;
+        int actionY = contentY + headerSpace + reservedRows * lineHeight;
         int actionHeight = advancedActionCount == 0 ? 0
                 : Math.max(0, contentY + innerHeight - lineHeight - metrics.gap() - actionY);
         return some(new Panel(panelX, panelY, panelWidth, panelHeight, contentX, contentY,
-                contentWidth, lineHeight, innerHeight, reservedRows, actionY, actionHeight,
+                contentWidth, lineHeight, headerHeight, innerHeight, reservedRows, actionY, actionHeight,
                 actionWidth, indicatorWidth, form));
     }
 
@@ -192,21 +209,24 @@ public final class WandScreen extends Screen {
             return;
         }
         if (coordinates.isSome()) {
-            coordinates.inspect(editor -> paintCoordinates(graphics, painter, panel, editor));
+            coordinates.inspect(editor -> paintCoordinates(graphics, painter, panel, editor, mouseX, mouseY));
             return;
         }
         if (detailsOpen) {
             paintDetails(graphics, painter, panel);
             return;
         }
-        painter.textLine(graphics, coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle(), panel.contentX(), panel.contentY(),
-                panel.contentWidth(), theme.accent());
+        boolean headerHover = mouseX >= panel.contentX() && mouseX < panel.contentX() + panel.contentWidth()
+                && mouseY >= panel.contentY() && mouseY < panel.contentY() + panel.headerHeight();
+        painter.styledControl(graphics, coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle(),
+                panel.contentX(), panel.contentY(), panel.contentWidth(), panel.headerHeight(),
+                UiGlassControls.secondary(headerHover));
         if (!coordinatesAvailable() && panel.containsLine(mouseX, mouseY, panel.contentY())) {
             painter.tooltip(graphics, summary.isEmpty() ? List.of(title, WandUiText.status(ui)) : summary,
                     mouseX, mouseY);
         }
         for (int row = 0; row < Math.min(summary.size(), panel.summaryRows()); row++) {
-            int rowY = panel.contentY() + (row + 1) * panel.lineHeight();
+            int rowY = panel.contentY() + panel.headerHeight() + theme.metrics().gap() + row * panel.lineHeight();
             var line = summary.get(row);
             painter.textLine(graphics, line, panel.contentX(), rowY, panel.contentWidth(), theme.text());
             if (panel.containsLine(mouseX, mouseY, rowY)) {
@@ -286,9 +306,9 @@ public final class WandScreen extends Screen {
     }
 
     private static void formControl(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
-            WandCoordinateLayout.Rect rect, Component text, boolean active) {
-        painter.control(graphics, text, panel.contentX() + rect.x(), panel.contentY() + rect.y(),
-                rect.width(), rect.height(), active);
+            WandCoordinateLayout.Rect rect, Component text, UiButtonStyle style) {
+        painter.styledControl(graphics, text, panel.contentX() + rect.x(), panel.contentY() + rect.y(),
+                rect.width(), rect.height(), style);
     }
 
     private ZoneRenderGeometry preview(WandCoordinateEditor editor) {
@@ -309,7 +329,7 @@ public final class WandScreen extends Screen {
     }
 
     private void paintCoordinates(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
-            WandCoordinateEditor editor) {
+            WandCoordinateEditor editor, int mouseX, int mouseY) {
         var theme = ui.theme();
         if (panel.form().isNone()) {
             painter.textLine(graphics, label("coordinates_title"), panel.contentX(), panel.contentY(),
@@ -326,7 +346,7 @@ public final class WandScreen extends Screen {
                 formText(graphics, painter, panel, form.label(index), name, theme.mutedText());
                 var display = editor.displayValue(index);
                 var value = Component.literal(display.isEmpty() ? "—" : display);
-                formControl(graphics, painter, panel, form.field(index), value, editor.focus() == index);
+                formControl(graphics, painter, panel, form.field(index), value, UiGlassControls.field(editor.focus() == index));
             }
             boolean valid = !preview(editor).boxes().isEmpty();
             var status = ui.awaitingState() ? WandUiText.status(ui)
@@ -334,8 +354,12 @@ public final class WandScreen extends Screen {
                     : valid ? label("coordinates_preview") : label("coordinates_invalid");
             formText(graphics, painter, panel, form.status(), status, valid ? theme.accent() : theme.warning());
             formText(graphics, painter, panel, form.hint(), label("coordinates_nudge"), theme.mutedText());
-            formControl(graphics, painter, panel, form.button(0), label("coordinates_back"), false);
-            formControl(graphics, painter, panel, form.button(1), label("coordinates_apply"), valid);
+            int px = mouseX - panel.contentX();
+            int py = mouseY - panel.contentY();
+            formControl(graphics, painter, panel, form.button(0), label("coordinates_back"),
+                    UiGlassControls.secondary(form.button(0).contains(px, py)));
+            formControl(graphics, painter, panel, form.button(1), label("coordinates_apply"),
+                    UiGlassControls.primary(valid, form.button(1).contains(px, py)));
         });
     }
 
@@ -525,8 +549,9 @@ public final class WandScreen extends Screen {
                 panel().inspect(layout -> interactiveProjection(layout).inspect(view -> view.input().setEnabled(false)));
                 return true;
             }
-            if (!confirming() && panel().isSomeAnd(layout -> layout.containsLine(
-                    (int) Math.floor(event.x()), (int) Math.floor(event.y()), layout.contentY()))) {
+            if (!confirming() && panel().isSomeAnd(layout ->
+                    event.x() >= layout.contentX() && event.x() < layout.contentX() + layout.contentWidth()
+                    && event.y() >= layout.contentY() && event.y() < layout.contentY() + layout.headerHeight())) {
                 if (!doubleClick) {
                     if (!detailsOpen && coordinatesAvailable()) {
                         openCoordinates();

@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHudLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiPeripheralHudLayoutCache;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiNoticeFade;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
@@ -32,10 +33,10 @@ public final class WandHudRenderer {
     private static final int EFFECT_ICON_CLEARANCE_GUI = 54;
     private static final int NO_RIGHT_INSET = 0;
     private static final int LINE_GAP = 3;
-    private static final int TEXT = 0xFFF5F5F7;
-    private static final int SECONDARY = 0xFFB7B7C0;
-    private static final int ACCENT = 0xFF93C5FD;
-    private static final int WARNING = 0xFFFFC078;
+    private static final int TEXT = RealmUiThemes.TEXT;
+    private static final int SECONDARY = RealmUiThemes.MUTED;
+    private static final int ACCENT = RealmUiThemes.ACCENT;
+    private static final int WARNING = RealmUiThemes.WARNING;
     // Vanilla text rendering may interpret near-zero alpha as an opaque legacy RGB color.
     private static final int MIN_TEXT_ALPHA = 4;
     private static final int RGB_MASK = 0x00FFFFFF;
