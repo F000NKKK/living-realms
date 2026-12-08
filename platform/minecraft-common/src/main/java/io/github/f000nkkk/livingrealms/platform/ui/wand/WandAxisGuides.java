@@ -7,6 +7,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Axis;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.GuideScale;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
@@ -45,6 +46,7 @@ public final class WandAxisGuides {
     private ZoneRenderGeometry source = WandCoordinatePreview.EMPTY;
     private ZoneRenderGeometry frame = WandCoordinatePreview.EMPTY;
     private BlockPoint previousPoint;
+    private GuideScale previousScale = GuideScale.NEAR;
     private final Style[] styles = new Style[WandCoordinateEditor.AXES];
     private final ZoneRenderGeometry.Box[] guides = new ZoneRenderGeometry.Box[WandCoordinateEditor.AXES];
 
@@ -55,19 +57,24 @@ public final class WandAxisGuides {
     /** Hover changes only appearance; it must never change the pickable guide length. */
     public ZoneRenderGeometry update(ZoneRenderGeometry markers, Option<WandUiAction.Coordinates> points,
             int field, Option<Axis> hover, boolean captured) {
+        return update(markers, points, field, hover, captured, GuideScale.NEAR);
+    }
+
+    public ZoneRenderGeometry update(ZoneRenderGeometry markers, Option<WandUiAction.Coordinates> points,
+            int field, Option<Axis> hover, boolean captured, GuideScale scale) {
         if (markers.boxes().isEmpty() || !(points instanceof Some<WandUiAction.Coordinates>(var corners))) {
             clear();
             return WandCoordinatePreview.EMPTY;
         }
         var point = field < WandCoordinateEditor.AXES ? corners.first() : corners.second();
         int axis = field % WandCoordinateEditor.AXES;
-        boolean samePoint = point.equals(previousPoint);
+        boolean samePoint = point.equals(previousPoint) && previousScale == scale;
         int hovered = hover instanceof Some<Axis>(var hoveredAxis) ? hoveredAxis.ordinal() : -1;
         boolean unchanged = source == markers && samePoint;
         for (int i = 0; i < guides.length; i++) {
             var style = Style.resolve(i == axis, hovered == i, captured);
             if (!samePoint || styles[i] != style) {
-                guides[i] = guide(point, i, style);
+                guides[i] = guide(point, i, style, scale);
                 styles[i] = style;
                 unchanged = false;
             }
@@ -83,12 +90,13 @@ public final class WandAxisGuides {
         frame = new ZoneRenderGeometry(boxes);
         source = markers;
         previousPoint = point;
+        previousScale = scale;
         return frame;
     }
 
-    private static ZoneRenderGeometry.Box guide(BlockPoint point, int axis, Style style) {
-        double radius = style.radius;
-        double length = style.length;
+    private static ZoneRenderGeometry.Box guide(BlockPoint point, int axis, Style style, GuideScale scale) {
+        double radius = style.radius * scale.factor();
+        double length = style.length * scale.factor();
         double x = point.x() + 0.5;
         double y = point.y() + 0.5;
         double z = point.z() + 0.5;

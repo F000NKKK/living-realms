@@ -12,6 +12,19 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WandAxisHoverTest {
     @Test
+    void identicalRayIsRepickedWhenDistanceBandChanges() {
+        var hover = new WandAxisHover();
+        var points = some(new WandUiAction.Coordinates(new BlockPoint(0, 0, 0), new BlockPoint(10, 0, 0)));
+        var ray = some(new Ray(new Vector(4.5, 0.5, 40), new Vector(0, 0, -1)));
+        assertTrue(hover.update(points, 0, ray).isNone());
+        var scale = io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.GuideScale.FAR;
+        var picked = hover.update(points, 0, ray, scale);
+        assertEquals(some(Axis.X), picked);
+        assertSame(picked, hover.update(points, 0, ray, scale));
+        assertTrue(hover.update(points, 0, ray).isNone());
+    }
+
+    @Test
     void hoverMatchesPickingAndInvalidatesOnRayDraftFocusAndClear() {
         var hover = new WandAxisHover();
         var points = some(new WandUiAction.Coordinates(new BlockPoint(0, 0, 0), new BlockPoint(10, 0, 0)));

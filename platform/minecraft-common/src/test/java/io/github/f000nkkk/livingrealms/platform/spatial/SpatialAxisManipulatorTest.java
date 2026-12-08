@@ -56,6 +56,46 @@ final class SpatialAxisManipulatorTest {
     }
 
     @Test
+    void distanceBandsAreBoundedAndUseThreeDimensionalCameraDistance() {
+        var anchor = new BlockPoint(29_000_000, -64, -29_000_000);
+        double x = anchor.x() + 0.5, y = anchor.y() + 0.5, z = anchor.z() + 0.5;
+        assertEquals(GuideScale.NEAR, GuideScale.forEye(new Vector(x, y, z), anchor));
+        assertEquals(GuideScale.NEAR, GuideScale.forEye(new Vector(x + 16, y, z), anchor));
+        assertEquals(GuideScale.MEDIUM, GuideScale.forEye(new Vector(x, y + 16.01, z), anchor));
+        assertEquals(GuideScale.MEDIUM, GuideScale.forEye(new Vector(x, y, z + 32), anchor));
+        assertEquals(GuideScale.FAR, GuideScale.forEye(new Vector(x - 32.01, y, z), anchor));
+        assertEquals(GuideScale.FAR, GuideScale.forEye(new Vector(x, y, z - 64), anchor));
+        assertEquals(GuideScale.DISTANT, GuideScale.forEye(new Vector(x, y - 64.01, z), anchor));
+        assertEquals(GuideScale.MEDIUM, GuideScale.forEye(new Vector(x+12, y+12, z), anchor));
+        assertEquals(GuideScale.DISTANT, GuideScale.forEye(new Vector(Double.MAX_VALUE, y, z), anchor));
+        assertEquals(GuideScale.NEAR, GuideScale.forEye(new Vector(Double.NaN, y, z), anchor));
+        assertEquals(GuideScale.NEAR, GuideScale.forEye(new Vector(x, Double.POSITIVE_INFINITY, z), anchor));
+        assertEquals(1, GuideScale.NEAR.factor());
+        assertEquals(2, GuideScale.MEDIUM.factor());
+        assertEquals(4, GuideScale.FAR.factor());
+        assertEquals(8, GuideScale.DISTANT.factor());
+    }
+
+    @Test
+    void scaledPickingMatchesGuideReachAndToleranceWithoutChangingBlockCoordinates() {
+        for (var scale : GuideScale.values()) {
+            double length = ACTIVE_LENGTH * scale.factor();
+            double radius = PICK_RADIUS * scale.factor();
+            var active = ray(0.5+length, 0.5+radius*0.75, 100, 0, 0, -1);
+            var hit = pick(active, POINT, Axis.X, scale).toOptional().orElseThrow();
+            assertEquals(Axis.X, hit.axis());
+            assertEquals(length, hit.coordinate(), 1e-12);
+            assertTrue(pick(active, POINT, Axis.Y, scale).isNone());
+            assertTrue(pick(ray(0.5+length, 0.5+radius*1.25, 100, 0, 0, -1), POINT, Axis.X, scale).isNone());
+            assertTrue(pick(ray(0.5+length+radius*2, 0.5, 100, 0, 0, -1), POINT, Axis.X, scale).isNone());
+            double idle = IDLE_LENGTH * scale.factor();
+            assertEquals(Axis.X, pick(ray(0.5-idle, 0.5, 100, 0, 0, -1), POINT, Axis.Y, scale)
+                    .toOptional().orElseThrow().axis());
+            assertEquals(length, project(active, POINT, Axis.X).toOptional().orElseThrow(), 1e-12);
+        }
+    }
+
+    @Test
     void worldTranslationAndRayScaleDoNotAlterProjection() {
         var random = new java.util.Random(0x5A15);
         for (int i = 0; i < 512; i++) {

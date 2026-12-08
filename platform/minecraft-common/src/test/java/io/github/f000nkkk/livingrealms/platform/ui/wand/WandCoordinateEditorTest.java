@@ -544,6 +544,21 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void distantWorldHandleKeepsOneBlockSnapIndependentOfVisualScale() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
+        var original = input.action();
+        var start = worldRay(5.5, 0.5, 60, 0, 0, -1);
+        assertFalse(input.beginWorldDrag(start, WandCoordinateStep.ONE, false, false));
+        assertTrue(input.beginWorldDrag(start, WandCoordinateStep.ONE, false, false,
+                SpatialAxisManipulator.GuideScale.FAR));
+        assertTrue(input.dragWorld(worldRay(6.5, 0.5, 60, 0, 0, -1)));
+        assertEquals("1", input.value(0));
+        assertTrue(input.endAxisDrag(true));
+        assertTrue(input.undo());
+        assertEquals(original, input.action());
+    }
+
+    @Test
     void screenAndWorldGestureUnitsNeverMix() {
         var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
         var original = input.action();

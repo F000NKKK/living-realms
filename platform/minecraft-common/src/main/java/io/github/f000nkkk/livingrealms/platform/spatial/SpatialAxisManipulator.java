@@ -21,6 +21,37 @@ public final class SpatialAxisManipulator {
         X, Y, Z
     }
 
+    /** Discrete bounded world-space sizing: stable geometry within each distance band. */
+    public enum GuideScale {
+        NEAR(1), MEDIUM(2), FAR(4), DISTANT(8);
+
+        private static final double BASE_DISTANCE = 16.0;
+        private final int factor;
+
+        GuideScale(int factor) {
+            this.factor = factor;
+        }
+
+        public int factor() {
+            return factor;
+        }
+
+        public static GuideScale forEye(Vector eye, BlockPoint anchor) {
+            if (!eye.finite()) {
+                return NEAR;
+            }
+            double distance = Math.hypot(Math.hypot(eye.x() - (anchor.x() + 0.5),
+                    eye.y() - (anchor.y() + 0.5)), eye.z() - (anchor.z() + 0.5));
+            if (distance <= BASE_DISTANCE) {
+                return NEAR;
+            }
+            if (distance <= BASE_DISTANCE * MEDIUM.factor) {
+                return MEDIUM;
+            }
+            return distance <= BASE_DISTANCE * FAR.factor ? FAR : DISTANT;
+        }
+    }
+
     public record Vector(double x, double y, double z) {
         double component(Axis axis) {
             return switch (axis) {
@@ -88,16 +119,21 @@ public final class SpatialAxisManipulator {
 
     /** Select a visible finite guide by smallest ray distance; ties prefer the active axis. */
     public static Option<Hit> pick(Ray ray, BlockPoint point, Axis active) {
+        return pick(ray, point, active, GuideScale.NEAR);
+    }
+
+    public static Option<Hit> pick(Ray ray, BlockPoint point, Axis active, GuideScale scale) {
         if (!(LocalRay.from(ray, point) instanceof Some<LocalRay>(var local))) {
             return none();
         }
         Option<Hit> best = none();
-        double bestDistance = PICK_RADIUS * PICK_RADIUS;
+        double radius = PICK_RADIUS * scale.factor();
+        double bestDistance = radius * radius;
         for (var axis : AXES) {
             if (!(local.project(axis) instanceof Some<Double>(var coordinate))) {
                 continue;
             }
-            double length = axis == active ? ACTIVE_LENGTH : IDLE_LENGTH;
+            double length = (axis == active ? ACTIVE_LENGTH : IDLE_LENGTH) * scale.factor();
             double clamped = Math.clamp(coordinate, -length, length);
             double distance = local.distanceSquared(axis, clamped);
             if (distance < bestDistance || (distance == bestDistance && axis == active)) {

@@ -90,6 +90,26 @@ final class WandAxisGuidesTest {
         assertEquals(base, guides.update(region, points, 0));
     }
 
+    @Test
+    void distanceBandChangesAllAxesOnceAndKeepsMarkerIdentity() {
+        var point = new BlockPoint(0, 64, 0);
+        var points = some(new WandUiAction.Coordinates(point, point));
+        var region = new WandCoordinatePreview().update(some(Cuboid.between(point, point)), -64, 319);
+        var guides = new WandAxisGuides();
+        var near = guides.update(region, points, 0);
+        var scale = io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.GuideScale.FAR;
+        var far = guides.update(region, points, 0, none(), false, scale);
+        assertSame(region.boxes().get(0), far.boxes().get(0));
+        for (int i = 1; i < 4; i++) {
+            assertNotSame(near.boxes().get(i), far.boxes().get(i));
+        }
+        assertGuide(far.boxes().get(1), point, 6.6, 0.3, 0.3, 0xffff7b7b, 2.5f);
+        assertGuide(far.boxes().get(2), point, 0.14, 4.6, 0.14, 0xff70e0a1, 1.0f);
+        assertGuide(far.boxes().get(3), point, 0.14, 0.14, 4.6, 0xff79aaff, 1.0f);
+        assertSame(far, guides.update(region, points, 0, none(), false, scale));
+        assertEquals(near, guides.update(region, points, 0));
+    }
+
     private static void assertGuide(ZoneRenderGeometry.Box box, BlockPoint point,
             double dx, double dy, double dz, int stroke, float width) {
         assertEquals(point.x()+0.5-dx, box.minX(), 1e-9);

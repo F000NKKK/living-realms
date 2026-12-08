@@ -128,6 +128,14 @@ public class WandCoordinatePreviewBenchmark {
     }
 
     @Benchmark
+    public ZoneRenderGeometry distantCachedHoveredAxis() {
+        var scale = SpatialAxisManipulator.GuideScale.FAR;
+        var hovered = hover.update(editor.action(), editor.focus(), HOVER_RAY, scale);
+        return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),
+                editor.action(), editor.focus(), hovered, false, scale);
+    }
+
+    @Benchmark
     public ZoneRenderGeometry cachedHoveredAxis() {
         var hovered = hover.update(editor.action(), editor.focus(), HOVER_RAY);
         return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),

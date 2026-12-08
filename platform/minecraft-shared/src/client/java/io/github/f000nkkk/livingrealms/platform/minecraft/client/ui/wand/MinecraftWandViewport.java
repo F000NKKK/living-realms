@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.GuideScale;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Ray;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Vector;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialViewportRay;
@@ -68,6 +70,10 @@ final class MinecraftWandViewport {
                 new ClipRow(inverse.m01(), inverse.m11(), inverse.m21(), inverse.m31()),
                 new ClipRow(inverse.m02(), inverse.m12(), inverse.m22(), inverse.m32()),
                 new ClipRow(inverse.m03(), inverse.m13(), inverse.m23(), inverse.m33())));
+    }
+
+    GuideScale guideScale(BlockPoint anchor) {
+        return frame.map(value -> GuideScale.forEye(value.eye(), anchor)).unwrapOr(GuideScale.NEAR);
     }
 
     Option<Ray> ray(double x, double y, int guiWidth, int guiHeight) {

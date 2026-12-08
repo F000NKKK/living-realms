@@ -78,6 +78,27 @@ final class WandPanelPlacementTest {
     }
 
     @Test
+    void verticalOnlyMovementInvalidatesCacheEvenWhenXIsUnchanged() {
+        var placement = new WandPanelPlacement();
+        var base = panel(WIDTH, HEIGHT, WandPanelLayout.Mode.FORM);
+        var original = base.toOptional().orElseThrow();
+        double x = original.contentX(), y = original.contentY();
+        assertTrue(placement.begin(original, x, y));
+        assertTrue(placement.move(x, y+10, WIDTH, HEIGHT));
+        var first = placement.resolve(base, WIDTH, HEIGHT);
+        assertEquals(original.x(), first.toOptional().orElseThrow().x());
+        assertEquals(original.y()+10, first.toOptional().orElseThrow().y());
+        assertTrue(placement.move(x, y+20, WIDTH, HEIGHT));
+        var second = placement.resolve(base, WIDTH, HEIGHT);
+        assertNotSame(first, second);
+        assertEquals(original.x(), second.toOptional().orElseThrow().x());
+        assertEquals(original.y()+20, second.toOptional().orElseThrow().y());
+        assertSame(second, placement.resolve(base, WIDTH, HEIGHT));
+        assertTrue(placement.end(false));
+        assertSame(base, placement.resolve(base, WIDTH, HEIGHT));
+    }
+
+    @Test
     void clampsBothEdgesAndResizeWithoutMovingOtherModesOrLosingPreferredPosition() {
         var placement = new WandPanelPlacement();
         var base = panel(WIDTH, HEIGHT, WandPanelLayout.Mode.FORM);

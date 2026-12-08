@@ -280,13 +280,18 @@ public final class WandCoordinateEditor {
 
     /** Pick a guide on the active logical point; subsequent rays use the original anchor. */
     public boolean beginWorldDrag(SpatialAxisManipulator.Ray ray, WandCoordinateStep step, boolean fast, boolean both) {
+        return beginWorldDrag(ray, step, fast, both, SpatialAxisManipulator.GuideScale.NEAR);
+    }
+
+    public boolean beginWorldDrag(SpatialAxisManipulator.Ray ray, WandCoordinateStep step, boolean fast, boolean both,
+            SpatialAxisManipulator.GuideScale scale) {
         if (axisDrag != null || !(action() instanceof Some<WandUiAction.Coordinates>(var corners))) {
             return false;
         }
         boolean second = focus >= AXES;
         var anchor = second ? corners.second() : corners.first();
         var axis = WORLD_AXES[focus % AXES];
-        if (!(SpatialAxisManipulator.pick(ray, anchor, axis) instanceof Some<SpatialAxisManipulator.Hit>(var hit))) {
+        if (!(SpatialAxisManipulator.pick(ray, anchor, axis, scale) instanceof Some<SpatialAxisManipulator.Hit>(var hit))) {
             return false;
         }
         focus((second ? AXES : 0) + hit.axis().ordinal());
