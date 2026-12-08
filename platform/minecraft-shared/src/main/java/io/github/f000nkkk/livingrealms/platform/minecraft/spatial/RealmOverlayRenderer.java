@@ -4,6 +4,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.OverlaySchedule;
+import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureService;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlay;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import net.minecraft.server.MinecraftServer;
@@ -39,11 +40,14 @@ final class RealmOverlayRenderer {
         var pos = player.blockPosition();
         var interest = new Cuboid(new BlockPoint(pos.getX() - RADIUS, pos.getY() - RADIUS, pos.getZ() - RADIUS),
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
-        var completed = zones.completedSurvey(player).ok();
+        var publication = zones.completedPublication(player).ok();
+        var completed = publication.map(SampleCaptureService.CompletedPublication::survey);
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest,
                 zone -> zones.isLayerVisible(player, zone), zones.overlayTarget(player),
                 completed.map(value -> value.bounds()),
                 completed.map(value -> value.markers()).unwrapOr(StraightSamplePlan.Markers.EMPTY));
-        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay, ++sequence));
+        var surveyId = publication.filter(value -> value.survey().bounds().intersects(interest))
+                .map(SampleCaptureService.CompletedPublication::surveyId);
+        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay, ++sequence, surveyId));
     }
 }

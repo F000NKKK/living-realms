@@ -700,6 +700,12 @@ final class PersistentKnowledgeTest {
                     some(first.surveyId()), first.next(), limit)
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertEquals(completed, first.survey());
+            var publication = service.completedPublication(OWNER, WORLD, source, ignored -> true)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(first.surveyId(), publication.surveyId());
+            assertEquals(completed, publication.survey());
+            assertTrue(service.completedPublication(new UUID(0, 99), WORLD, source, ignored -> true)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
             var wire = SurveyPageCodec.Page.from(first);
             assertEquals(first.surveyId(), wire.surveyId());
             assertEquals(600, wire.total());

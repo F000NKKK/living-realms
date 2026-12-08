@@ -4,6 +4,10 @@ import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.UUID;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -31,9 +35,11 @@ final class ZoneOverlayProtocolTest {
                 new BlockPoint(Integer.MIN_VALUE, -64, Integer.MIN_VALUE),
                 new BlockPoint(Integer.MAX_VALUE, 319, Integer.MAX_VALUE)), 0xffffff);
         var max = new ZoneOverlayFrame(largest, new ZoneOverlay(Collections.nCopies(5, extreme)));
-        assertEquals(406, ZoneOverlayCodec.MAX_BYTES);
-        assertEquals(ZoneOverlayCodec.MAX_BYTES, ZoneOverlayCodec.encode(max).length);
-        for (var frame : List.of(FRAME, max, new ZoneOverlayFrame(OTHER, EMPTY),
+        assertEquals(422, ZoneOverlayCodec.MAX_BYTES);
+        assertEquals(406, ZoneOverlayCodec.encode(max).length);
+        var withSurvey = new ZoneOverlayFrame(largest, max.overlay(), 1, some(new UUID(1, 2)));
+        assertEquals(ZoneOverlayCodec.MAX_BYTES, ZoneOverlayCodec.encode(withSurvey).length);
+        for (var frame : List.of(FRAME, max, withSurvey, new ZoneOverlayFrame(OTHER, EMPTY),
                 new ZoneOverlayFrame(WORLD, new ZoneOverlay(List.of(new ZoneOverlay.Outline(BOUNDS, 0)))))) {
             assertEquals(frame, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(frame)));
         }
@@ -86,6 +92,37 @@ final class ZoneOverlayProtocolTest {
             ByteBuffer.wrap(bytes).putLong(COUNT_OFFSET + 1, invalid);
             assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(bytes));
         }
+    }
+
+    @Test
+    void sameGeometryNewSurveyIdentityAndRevocationFollowFrameLifecycle() {
+        var cache = new ClientZoneOverlay();
+        var a = new UUID(1, 2);
+        var b = new UUID(3, 4);
+        var geometry = new ZoneOverlay(List.of(new ZoneOverlay.Outline(BOUNDS, ZoneOverlay.PROJECT_COLOR)));
+        var first = new ZoneOverlayFrame(WORLD, geometry, 1, some(a));
+        var second = new ZoneOverlayFrame(WORLD, geometry, 2, some(b));
+        assertEquals(none(), cache.surveyId());
+        assertTrue(cache.acceptForDimension(ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(first)), WORLD));
+        assertEquals(some(a), cache.surveyId());
+        var nativeGeometry = cache.geometry();
+        assertTrue(cache.acceptForDimension(second, WORLD));
+        assertEquals(some(b), cache.surveyId());
+        org.junit.jupiter.api.Assertions.assertSame(nativeGeometry, cache.geometry());
+        org.junit.jupiter.api.Assertions.assertFalse(cache.acceptForDimension(first, WORLD));
+        assertEquals(some(b), cache.surveyId());
+        cache.accept(new ZoneOverlayFrame(WORLD, geometry, 3));
+        assertEquals(none(), cache.surveyId());
+        cache.accept(second);
+        for (int i = 0; i < ClientZoneOverlay.TTL_TICKS; i++) {
+            cache.tick(WORLD, true);
+        }
+        assertEquals(none(), cache.surveyId());
+        var bytes = ZoneOverlayCodec.encode(second);
+        assertThrows(IllegalArgumentException.class,
+                () -> ZoneOverlayCodec.decode(Arrays.copyOf(bytes, bytes.length - 1)));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 0, 2)));
+        assertThrows(NullPointerException.class, () -> new ZoneOverlayFrame(WORLD, geometry, 1, null));
     }
 
     @Test

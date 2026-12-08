@@ -1,6 +1,10 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.List;
+import java.util.UUID;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 
@@ -63,6 +67,11 @@ public final class ClientZoneOverlay {
 
     public ZoneOverlay visible() {
         return frame == null ? EMPTY : frame.overlay();
+    }
+
+    /** Identity is retired with the same frame and TTL as its authorized geometry. */
+    public Option<UUID> surveyId() {
+        return frame == null ? none() : frame.surveyId();
     }
 
     public ZoneRenderGeometry geometry() {

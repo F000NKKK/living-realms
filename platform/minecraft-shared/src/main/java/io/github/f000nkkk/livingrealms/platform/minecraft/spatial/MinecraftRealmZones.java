@@ -492,6 +492,10 @@ public final class MinecraftRealmZones {
     }
 
     Result<SampleCaptureService.CompletedSurvey, SampleCaptureService.PreviewFailure> completedSurvey(ServerPlayer player) {
+        return completedPublication(player).map(SampleCaptureService.CompletedPublication::survey);
+    }
+
+    Result<SampleCaptureService.CompletedPublication, SampleCaptureService.PreviewFailure> completedPublication(ServerPlayer player) {
         if (!experimental) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
                     SampleCaptureService.PreviewAdmission.DISABLED);
@@ -501,7 +505,7 @@ public final class MinecraftRealmZones {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
                     SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE);
         }
-        return sampleCapture.completedSurvey(player.getUUID(), dimension(player.level()), source,
+        return sampleCapture.completedPublication(player.getUUID(), dimension(player.level()), source,
                 zone -> isLayerVisible(player, zone));
     }
 

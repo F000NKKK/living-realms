@@ -364,6 +364,15 @@ public final class SampleCaptureService implements AutoCloseable {
         return validatedCompleted(actor, dimension, expected, visible).map(CompletedEntry::value);
     }
 
+    /** Detached identity and metadata from one authorized completed publication. */
+    public record CompletedPublication(UUID surveyId, CompletedSurvey survey) {}
+
+    public Result<CompletedPublication, PreviewFailure> completedPublication(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, Predicate<SpatialZone> visible) {
+        return validatedCompleted(actor, dimension, expected, visible)
+                .map(entry -> new CompletedPublication(entry.surveyId(), entry.value()));
+    }
+
     /** Historical cell query; no raw map or borrowed storage escapes the service. */
     public Result<Option<StraightSamplePlan.Observation>, PreviewFailure> completedCell(UUID actor,
             NamespacedId dimension, RealmZoneTargets.Target expected, Predicate<SpatialZone> visible, int index) {

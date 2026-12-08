@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
+import java.util.UUID;
+
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -13,7 +15,6 @@ import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlay;
 import net.minecraft.client.Minecraft;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Created on the client tick thread, with one owned LRMS download and no packet queue. */
 final class RealmClientSurveyFeature {
@@ -23,17 +24,19 @@ final class RealmClientSurveyFeature {
 
     private final RealmClientSurveyChannel channel;
     private final ClientSurveyDownload download = new ClientSurveyDownload(new MemoryBudget(CLIENT_BYTES));
-    private Option<Cuboid> project = none();
+    private record Project(UUID surveyId, Cuboid bounds) {}
+
+    private Option<Project> project = none();
     private Option<ClientSurveyDownload.Context> current = none();
 
     RealmClientSurveyFeature(RealmClientSurveyChannel channel) {
         this.channel = channel;
     }
 
-    private static Option<Cuboid> projectHint(ClientZoneOverlay overlay) {
+    private static Option<Project> projectHint(ClientZoneOverlay overlay) {
         for (var outline : overlay.visible().outlines()) {
             if (outline.rgb() == ZoneOverlay.PROJECT_COLOR) {
-                return some(outline.bounds());
+                return overlay.surveyId().map(id -> new Project(id, outline.bounds()));
             }
         }
         return none();
@@ -59,7 +62,8 @@ final class RealmClientSurveyFeature {
         download.nextRequest().inspect(request -> {
             boolean queued = channel.request(request, delivery -> {
                 synchronize(client, ui, overlay);
-                if (project.isSomeAnd(delivery.scope().bounds()::equals)) {
+                if (project.isSomeAnd(hint -> hint.surveyId().equals(delivery.page().surveyId())
+                        && hint.bounds().equals(delivery.scope().bounds()))) {
                     download.accept(current, delivery);
                 } else {
                     download.transportFailed();

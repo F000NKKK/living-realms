@@ -3,22 +3,28 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Bounded versioned S2C projection, independent of Minecraft and Netty. */
 public final class ZoneOverlayCodec {
 
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
+    private static final int SURVEY_BYTES = 2 * Long.BYTES;
     private static final int MAX_DIMENSION_BYTES = 255;
     private static final int HEADER_BYTES = 3 + Long.BYTES;
     private static final int OUTLINE_BYTES = 7 * Integer.BYTES;
     private static final int MAX_OUTLINES = ZoneOverlay.MAX_ZONES + 1;
     private static final int RGB_MASK = 0xffffff;
 
-    public static final int MAX_BYTES = HEADER_BYTES + MAX_DIMENSION_BYTES + MAX_OUTLINES * OUTLINE_BYTES;
+    public static final int MAX_BYTES = HEADER_BYTES + MAX_DIMENSION_BYTES + MAX_OUTLINES * OUTLINE_BYTES + SURVEY_BYTES;
 
     private ZoneOverlayCodec() {}
 
@@ -27,7 +33,8 @@ public final class ZoneOverlayCodec {
         var outlines = frame.overlay().outlines();
         checkDimension(dimension.length);
         checkCount(outlines.size());
-        var buffer = ByteBuffer.allocate(HEADER_BYTES + dimension.length + outlines.size() * OUTLINE_BYTES);
+        var buffer = ByteBuffer.allocate(HEADER_BYTES + dimension.length + outlines.size() * OUTLINE_BYTES
+                + (frame.surveyId().isSome() ? SURVEY_BYTES : 0));
         buffer.put((byte) VERSION).put((byte) dimension.length).put(dimension).put((byte) outlines.size());
         buffer.putLong(frame.sequence());
         for (var outline : outlines) {
@@ -36,6 +43,7 @@ public final class ZoneOverlayCodec {
             putPoint(buffer, outline.bounds().max());
             buffer.putInt(outline.rgb());
         }
+        frame.surveyId().inspect(id -> buffer.putLong(id.getMostSignificantBits()).putLong(id.getLeastSignificantBits()));
         return buffer.array();
     }
 
@@ -59,7 +67,8 @@ public final class ZoneOverlayCodec {
         int count = Byte.toUnsignedInt(buffer.get());
         checkCount(count);
         long sequence = buffer.getLong();
-        if (buffer.remaining() != count * OUTLINE_BYTES) {
+        int tail = buffer.remaining() - count * OUTLINE_BYTES;
+        if (tail != 0 && tail != SURVEY_BYTES) {
             throw new IllegalArgumentException("Invalid outline payload length");
         }
         var outlines = new ArrayList<ZoneOverlay.Outline>(count);
@@ -69,7 +78,8 @@ public final class ZoneOverlayCodec {
             checkColor(rgb);
             outlines.add(new ZoneOverlay.Outline(bounds, rgb));
         }
-        return new ZoneOverlayFrame(dimension, new ZoneOverlay(outlines), sequence);
+        Option<UUID> survey = tail == SURVEY_BYTES ? some(new UUID(buffer.getLong(), buffer.getLong())) : none();
+        return new ZoneOverlayFrame(dimension, new ZoneOverlay(outlines), sequence, survey);
     }
 
     private static void checkDimension(int length) {

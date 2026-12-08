@@ -12,7 +12,7 @@ import net.minecraft.resources.Identifier;
 public record RealmOverlayPayload(ZoneOverlayFrame frame) implements CustomPacketPayload {
 
     public static final Type<RealmOverlayPayload> TYPE = new Type<>(
-            Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, "zone_overlay_v2"));
+            Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, "zone_overlay_v3"));
 
     public static final StreamCodec<RegistryFriendlyByteBuf, RealmOverlayPayload> CODEC = StreamCodec.of(
             (buffer, payload) -> buffer.writeByteArray(ZoneOverlayCodec.encode(payload.frame())),
