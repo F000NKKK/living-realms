@@ -100,6 +100,48 @@ jobs:
             platform/minecraft-common/build/jmh/
             platform/minecraft-common/build/test-results/
           if-no-files-found: warn
+  native-profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            host: windows
+          - os: macos-latest
+            host: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Validate native profile evidence verifier
+        run: python -m unittest discover -s tools -p 'test_native_profile.py'
+      - name: Exercise phase-aligned native memory capture
+        shell: pwsh
+        run: |
+          $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
+          $root = Join-Path $PWD 'platform/minecraft-common/build/jmh'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $profile = Join-Path $root 'native-profile-smoke'
+          $log = Join-Path $root 'native-profile-smoke.log'
+          & $wrapper '-Pplatforms=none' ':platform:minecraft-common:profileSpatialMemory' '--no-daemon' '--console=plain' '-PspatialProfileZones=16' '-PspatialProfileCycles=1' "-PspatialProfileNative=$profile" | Tee-Object -FilePath $log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/analyze_spatial_profile.py $log --zones 16 --cycles 1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/verify_native_profile.py $profile --cycles 1 --os ${{ matrix.host }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-profile-${{ matrix.host }}
+          path: platform/minecraft-common/build/jmh/native-profile-smoke*
+          if-no-files-found: warn
   platforms:
     runs-on: ubuntu-latest
     strategy:

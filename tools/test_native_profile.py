@@ -6,10 +6,15 @@ from analyze_spatial_profile import PHASES
 from verify_native_profile import verify, MAX_REPORT_BYTES
 
 
-def fixture(root):
+def fixture(root, host="linux"):
     for cycle, phase in [(0, "baseline")] + [(1, p) for p in PHASES]:
         prefix = root / f"cycle-{cycle}-{phase}"
-        Path(str(prefix) + ".smaps.txt").write_text("Rss: 100 kB\nPss: 80 kB\n")
+        if host == "linux":
+            Path(str(prefix) + ".smaps.txt").write_text("Rss: 100 kB\nPss: 80 kB\n")
+        elif host == "macos":
+            Path(str(prefix) + ".rss-kib.txt").write_text(" 100\n")
+        else:
+            Path(str(prefix) + ".working-set-bytes.txt").write_text("102399\n")
         Path(str(prefix) + ".nmt.txt").write_text("Total: reserved=1000KB, committed=100KB\n")
         if cycle == 0:
             Path(str(prefix) + ".baseline.txt").write_text("4471:\nBaseline taken\n")
@@ -25,6 +30,22 @@ class NativeProfileTest(unittest.TestCase):
             rows = verify(root, 1)
             self.assertEqual(6, len(rows))
             self.assertEqual(("cycle-1-released", 100, 80, 1000, 100), rows[-1])
+
+    def test_windows_and_macos_resident_metrics(self):
+        for host, suffix in (("macos", ".rss-kib.txt"), ("windows", ".working-set-bytes.txt")):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                fixture(root, host)
+                self.assertEqual(("cycle-1-released", 100, None, 1000, 100), verify(root, 1, host)[-1])
+                with self.assertRaises(ValueError):
+                    verify(root, 1, "linux")
+                path = root / ("cycle-1-released" + suffix)
+                for value in ("0", "-1", "unknown", "100\n200"):
+                    path.write_text(value)
+                    with self.assertRaises(ValueError):
+                        verify(root, 1, host)
+                with self.assertRaises(ValueError):
+                    verify(root, 1, "unsupported")
 
     def test_baseline_variants_and_exact_line(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -1,4 +1,4 @@
-"""Validate phase-aligned Linux RSS/PSS and HotSpot NMT files; no leak conclusion."""
+"""Validate phase-aligned OS resident-memory and HotSpot NMT files; no leak conclusion."""
 import argparse
 from pathlib import Path
 import re
@@ -20,7 +20,28 @@ def read_report(path):
     return raw.decode("utf-8")
 
 
-def verify(directory, cycles):
+def resident(read, host, prefix):
+    if host == "linux":
+        smaps = read(".smaps.txt")
+        rss = re.findall(r"^Rss:\s+([0-9]+) kB\s*$", smaps, re.MULTILINE)
+        pss = re.findall(r"^Pss:\s+([0-9]+) kB\s*$", smaps, re.MULTILINE)
+        if len(rss) != 1 or len(pss) != 1 or not 0 <= int(pss[0]) <= int(rss[0]):
+            raise ValueError(f"invalid RSS/PSS: {prefix}")
+        return int(rss[0]), int(pss[0])
+    suffix = ".rss-kib.txt" if host == "macos" else ".working-set-bytes.txt"
+    raw = read(suffix).strip()
+    if not re.fullmatch(r"[0-9]{1,20}", raw) or int(raw) <= 0:
+        raise ValueError(f"invalid resident memory: {prefix}")
+    value = int(raw)
+    if host == "windows":
+        # WorkingSet64 is bytes; round up to KiB, do not report PSS.
+        value = (value + 1023) // 1024
+    return value, None
+
+
+def verify(directory, cycles, host="linux"):
+    if host not in ("linux", "windows", "macos"):
+        raise ValueError("unsupported profiling host")
     if not 1 <= cycles <= MAX_CYCLES:
         raise ValueError("invalid cycle count")
     phases = [(0, "baseline")] + [(cycle, phase) for cycle in range(1, cycles + 1) for phase in PHASES]
@@ -33,11 +54,7 @@ def verify(directory, cycles):
             expected.add(name)
             return read_report(directory / name)
 
-        smaps = read(".smaps.txt")
-        rss = re.findall(r"^Rss:\s+([0-9]+) kB\s*$", smaps, re.MULTILINE)
-        pss = re.findall(r"^Pss:\s+([0-9]+) kB\s*$", smaps, re.MULTILINE)
-        if len(rss) != 1 or len(pss) != 1 or not 0 <= int(pss[0]) <= int(rss[0]):
-            raise ValueError(f"invalid RSS/PSS: {prefix}")
+        rss, pss = resident(read, host, prefix)
         summary = TOTAL.findall(read(".nmt.txt"))
         if len(summary) != 1 or not 0 <= int(summary[0][1]) <= int(summary[0][0]):
             raise ValueError(f"invalid NMT summary: {prefix}")
@@ -46,7 +63,7 @@ def verify(directory, cycles):
                 raise ValueError("NMT baseline not confirmed")
         elif len(TOTAL.findall(read(".diff.txt"))) != 1:
             raise ValueError(f"invalid NMT diff: {prefix}")
-        observations.append((prefix, int(rss[0]), int(pss[0]), *map(int, summary[0])))
+        observations.append((prefix, rss, pss, *map(int, summary[0])))
     if {path.name for path in directory.iterdir()} != expected:
         raise ValueError("unexpected files in native evidence directory")
     return observations
@@ -56,15 +73,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--cycles", type=int, required=True)
+    parser.add_argument("--os", choices=("linux", "windows", "macos"), default="linux")
     args = parser.parse_args(argv)
     try:
-        observations = verify(args.directory, args.cycles)
+        observations = verify(args.directory, args.cycles, args.os)
     except (OSError, ValueError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
-    print("phase RSS_KiB PSS_KiB NMT_reserved_KiB NMT_committed_KiB")
+    metric = "working_set" if args.os == "windows" else "RSS"
+    print(f"phase {metric}_KiB PSS_KiB NMT_reserved_KiB NMT_committed_KiB")
     for row in observations:
-        print(*row)
+        print(*(value if value is not None else "N/A" for value in row))
     print("PASS phase-aligned native evidence completeness; physical leak freedom is not verified.")
     return 0
 

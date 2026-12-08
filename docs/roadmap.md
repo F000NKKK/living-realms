@@ -34,7 +34,7 @@ The slice must let a player establish a settlement, mark a sample, request a roa
 - 0.9: profiling, migrations, crash recovery, multiplayer and large-scale performance stabilization.
 - 1.0: release after gameplay, compatibility, licensing and performance gates are satisfied.
 
-Performance, cross-loader compatibility, safety and tests accompany every phase. Measure 100, 1,000, 10,000 and 100,000 logical citizens before claiming support; one million aggregate citizens is exploratory. Avoid creating empty modules for every future subsystem.
+Performance, cross-loader and Linux/Windows/macOS compatibility, safety and tests accompany every phase. Native integrations require all three host adapters in the same increment and independent OS validation. Measure 100, 1,000, 10,000 and 100,000 logical citizens before claiming support; one million aggregate citizens is exploratory. Avoid creating empty modules for every future subsystem.
 
 ### Citizen visual assets
 

@@ -61,7 +61,7 @@ python3 tools/analyze_spatial_profile.py spatial-profile.log --zones 128 --cycle
 
 Use Bash for the pipeline and match the actual workload arguments. Released heap-used values are observations, not retained heap or a pass threshold. The analyzer cannot establish that the log came from a particular binary or that the process exited successfully; retain exit status and exact revision. Synthetic parser tests and the small actual registry smoke do not close controlled-host JFR/NMT/RSS, native/VRAM, Minecraft or 100,000-citizen acceptance.
 
-### Phase-aligned native memory capture (Linux)
+### Phase-aligned native memory capture (Linux, Windows, macOS)
 
 For a separate diagnostic run, pass an absolute nonexistent output directory whose parent exists:
 
@@ -70,6 +70,8 @@ For a separate diagnostic run, pass an absolute nonexistent output directory who
 python3 tools/verify_native_profile.py native-spatial-run --cycles 3
 ```
 
-The option enables HotSpot NMT summary. The profiling JVM captures its own /proc/PID/smaps_rollup and invokes its JDK's jcmd at each existing checkpoint, with 30-second command timeout, fresh output directory, raw baseline/summary/diff files and no manual timing. Missing Linux procfs/JDK attach support, failed commands and missing reports are errors. The verifier checks the expected complete phase file set and valid RSS/PSS/NMT totals and prints observations without a leak verdict. The samples are sequential, not atomic; jcmd/NMT themselves perturb memory, and JFR is a separate optional diagnostic flag. CI exercises only a tiny 16-zone one-cycle native smoke; controlled-host repeated measurements, JFR analysis and physical leak attribution remain outstanding.
+The option enables HotSpot NMT summary. At each checkpoint the JVM invokes its own JDK's jcmd (jcmd.exe on Windows), with 30-second command timeout, fresh output directory and raw baseline/summary/diff files. OS resident-memory adapters record Linux /proc/PID/smaps_rollup (RSS and PSS), macOS /bin/ps -o rss= -p PID (RSS in KiB), or Windows PowerShell Get-Process WorkingSet64 (working set in bytes). Use --os linux (default), --os macos or --os windows with verify_native_profile.py. Windows working set is rounded up to KiB in the report; PSS is explicitly N/A on Windows and macOS. These are not identical metrics. Required missing tools, unsupported host, failed commands and missing reports are errors. The verifier checks the expected complete phase file set and valid counters without a leak verdict. The samples are sequential, not atomic; jcmd/NMT themselves perturb memory, and JFR is a separate optional diagnostic flag. CI exercises a tiny 16-zone one-cycle native smoke independently on Linux, Windows and macOS; controlled-host repeated measurements, JFR analysis and physical leak attribution remain outstanding.
 
 CI #356 confirmed the JDK 25 baseline response is "Baseline taken" (from the retained raw report). The native collector and offline verifier now also accept this exact line, alongside "Baseline succeeded"; malformed lookalikes remain invalid. A successful baseline command alone does not establish full native evidence.
+
+On Windows PowerShell use .\gradlew.bat and pass an absolute new directory via "-PspatialProfileNative=$PWD/native-spatial-run", then python tools/verify_native_profile.py native-spatial-run --cycles 3 --os windows. On macOS use the Unix wrapper and --os macos. Ensure the parent directory exists. Actual OS CI and controlled-host comparisons are separate from implementation; unavailable PSS is not a zero value.
