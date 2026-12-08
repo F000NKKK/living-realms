@@ -67,3 +67,13 @@ Scale range: 0.25–1.0; panel opacity range: 0.0–1.0 (0 hides background, not
 ## HUD hotbar regression
 
 With a wand in hotbar slot 1, select 2 then 1 using number keys, both slowly and rapidly. Repeat with wheel selection, main/off hand, inventory cursor transfer, drop/pickup, disconnect and dimension change. HUD must hide when neither hand holds the wand and return without inventory interaction or repeated `ui_wand_required` messages; explicit invalid actions must still be rejected. Check dedicated server with latency and each loader, stale/late responses and no duplicated mutations. Record timing and logs if reacquisition still fails. Automated timing tests alone do not prove this runtime bug is fixed.
+
+## Experimental local backdrop (S4)
+
+Opt in only in a disposable development client, for example on Linux:
+
+```sh
+JAVA_TOOL_OPTIONS="-Dlivingrealms.backdrop.experimental=true" ./gradlew -Pplatforms=fabric :platform:fabric:runClient
+```
+
+Use the corresponding loader command for NeoForge/Forge. The option defaults off. Only untransformed Advanced UI panels and dropdowns request a backdrop; gameplay HUD remains unchanged. Verify local blur, world and axis visibility, missing resource fallback, F3+T, resize, open/close, disconnect and shutdown on both OpenGL and Vulkan. If vertical orientation is reversed, retry with `-Dlivingrealms.backdrop.flipV=true`; record the backend and result rather than treating the switch as a final fix. Report logs, FPS and actual GPU memory. Remove the option to restore the previous glass presentation. A successful build alone does not establish that the mixin runs or the GPU effects work.

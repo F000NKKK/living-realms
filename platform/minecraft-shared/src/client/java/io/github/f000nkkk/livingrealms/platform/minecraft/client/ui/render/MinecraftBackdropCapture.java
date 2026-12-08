@@ -6,12 +6,10 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
-import net.minecraft.client.renderer.ShaderManager;
+import net.minecraft.client.renderer.PostChain;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropTargets;
 
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
@@ -59,14 +57,10 @@ final class MinecraftBackdropCapture implements AutoCloseable {
 
     /**
      * Produce a borrowed filtered texture, not a change to the scene target.
-     * The owner must use it before retirement; missing shader resources fall back
-     * to ordinary glass without allocating a new generation.
+     * The render owner supplies a validated chain and consumes the texture before retirement.
      */
-    Result<Option<Surface>, MemoryError> filter(RenderTarget source, UiBackdropPlan plan, ShaderManager shaders) {
-        var chain = MinecraftBackdropFilter.resolve(requireNonNull(shaders));
-        if (chain == null) {
-            return ok(none());
-        }
+    Result<Option<Surface>, MemoryError> filter(RenderTarget source, UiBackdropPlan plan, PostChain chain) {
+        requireNonNull(chain);
         return capture(source, plan).map(value -> {
             MinecraftBackdropFilter.apply(chain, value);
             return some(value.vertical());

@@ -13,6 +13,7 @@
       "io.github.f000nkkk.livingrealms.fabric.client.LivingRealmsClient"
     ]
   },
+  "mixins": ["livingrealms.client.mixins.json"],
   "depends": {
     "fabricloader": ">=${loader}",
     "minecraft": "${minecraft}",

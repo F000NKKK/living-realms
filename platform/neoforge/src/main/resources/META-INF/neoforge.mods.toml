@@ -21,3 +21,6 @@ type="required"
 versionRange="[${minecraft}]"
 ordering="NONE"
 side="BOTH"
+
+[[mixins]]
+config="livingrealms.client.mixins.json"

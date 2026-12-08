@@ -12,7 +12,7 @@ minecraft {
             workingDir = layout.projectDirectory.dir('run')
             systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
         }
-        register('client')
+        register('client') { args '--mixin.config=livingrealms.client.mixins.json' }
         register('server') { args '--nogui' }
     }
 }
@@ -30,4 +30,8 @@ processResources {
     def metadata = [version: project.version.toString(), minecraft: minecraft_version, forge: forge_version]
     inputs.properties(metadata)
     filesMatching('META-INF/mods.toml') { expand(metadata) }
+}
+
+tasks.named('jar', Jar) {
+    manifest { attributes['MixinConfigs'] = 'livingrealms.client.mixins.json' }
 }
