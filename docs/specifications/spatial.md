@@ -413,3 +413,5 @@ CI #258 completed all jobs with 42/42 platform spatial cases. Targeted overlay (
 All 42 platform spatial cases passed. Targeted overlay (1024 candidates) 120882.900 ns/op and 672.511 B/op; local visitor (1024 zones) 269.705 ns/op and 80.381 B/op. Shared-runner timing remains diagnostic, not a controlled comparison.
 
 CI #266: 42/42 spatial cases; targeted overlay at 1024 candidates 121680.389 ns/op and 672.583 B/op versus #264 120882.900 ns/op and 672.511 B/op. No dedicated-host regression inference.
+
+User gameplay report (2026-12-08): spatial zones persist across leaving and re-entering the world. Exact loader, revision and crash behavior unspecified; do not extend this confirmation to sample archives. CI #268/#269: 42/42 spatial cases each; 1024-candidate target overlay 159822.676/107989.005 ns/op, 675.266/671.612 B/op respectively. Shared-runner timings are diagnostic.

@@ -23,7 +23,7 @@ public final class KnowledgeArchiveFile {
     public sealed interface Failure permits FileError, CodecFailure {}
 
     public enum FileError implements Failure {
-        IO, SIZE
+        IO, SIZE, CLOSED
     }
 
     public record CodecFailure(KnowledgeArchiveCodec.ArchiveError cause) implements Failure {
@@ -60,7 +60,7 @@ public final class KnowledgeArchiveFile {
                 .andThen(bytes -> replace(path, bytes));
     }
 
-    private static Result<Unit, Failure> replace(Path path, byte[] bytes) {
+    static Result<Unit, Failure> replace(Path path, byte[] bytes) {
         try {
             AtomicFile.replace(path, output -> output.write(bytes));
             return ok();

@@ -30,6 +30,26 @@ public final class KnowledgeArchiveCodec {
 
     private KnowledgeArchiveCodec() {}
 
+    /** Measure the canonical envelope without allocating any encoded frame. */
+    static Result<Integer, ArchiveError> encodedSize(SampleRepository repository) {
+        var samples = repository.archiveSamples();
+        if (samples.size() > MAX_SAMPLES) {
+            return err(ArchiveError.LIMIT);
+        }
+        int bytes = MIN_BYTES;
+        for (var sample : samples) {
+            var size = SampleArchiveCodec.encodedSize(sample);
+            if (!(size.ok() instanceof Some<Integer>(var frameBytes))) {
+                return err(ArchiveError.INVALID_FRAME);
+            }
+            if (frameBytes > MAX_BYTES - bytes - Integer.BYTES) {
+                return err(ArchiveError.LIMIT);
+            }
+            bytes += Integer.BYTES + frameBytes;
+        }
+        return ok(bytes);
+    }
+
     public static Result<byte[], ArchiveError> encode(SampleRepository repository) {
         return encode(repository, MAX_BYTES);
     }

@@ -118,6 +118,7 @@ For each development increment, update this file in the same commit, split the a
 - [ ] S4.7.6.15 In-game acceptance on all three loaders (client and dedicated server), multiplayer authorization, persistence, GUI scaling, localization, input, overlays, texture, latency, disconnect and lifecycle; record results in development smoke checklist.
 - [ ] Theme selection/resource-pack integration: define scope after first working screen; currently only injected default theme.
 - [ ] Review and fix known UI edge cases discovered during in-game validation; keep each defect in TODO.
+- [x] User-reported gameplay acceptance: spatial zones survive leaving and re-entering the world (2026-12-08). Loader, exact revision and crash behavior not specified; sample persistence remains a separate acceptance scenario.
 
 ## Foundation / engineering acceptance still outstanding
 
@@ -168,7 +169,8 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.3.2.2.1 Open persisted knowledge on world startup with staged provenance validation, retain compatible historical/orphan evidence without granting access, dirty-only shutdown checkpoint after zone save; shared platform restart/failure tests. CI pending.
     - [x] K1.3.3.2.2.2.1 Coordinate periodic and shutdown checkpoints through WorldZoneSession, existing 1200-tick cadence, zone-first write ordering, independent dirty flags and retry regression tests. Synchronous periodic I/O; CI pending.
     - [x] K1.3.3.2.2.2.2.1 Exact LRKS encoded-size accounting (modified UTF, shared provenance), persistent LRKR repository admission before ownership transfer, replacement/removal accounting, streaming CRC removes one payload copy. Regression tests; CI pending.
-    - [ ] K1.3.3.2.2.2.2.2 Explicit checkpoint integration, bounded asynchronous immutable snapshot/file I/O and crash recovery; profile transient heap and I/O.
+    - [x] K1.3.3.2.2.2.2.2.1 Owner-captured immutable LRKR checkpoint with exact retained payload MemoryBudget reservation, worker-safe write/close, preflight limits and cross-thread ownership tests. CI pending.
+    - [ ] K1.3.3.2.2.2.2.2.2 Bounded world checkpoint worker, dirty generation acknowledgement, explicit save integration and crash recovery; profile transient heap and I/O.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.
