@@ -22,17 +22,12 @@ final class MinecraftBackdropCapture implements AutoCloseable {
 
     static final class Surface extends RenderTarget implements AutoCloseable {
         private Surface(int width, int height) {
+            // No GPU buffers before registration in the LRMS generation scope.
             super(LABEL, GpuFormat.RGBA8_UNORM, null);
-            try {
-                createBuffers(width, height);
-            } catch (RuntimeException | Error failure) {
-                try {
-                    destroyBuffers();
-                } catch (RuntimeException | Error cleanup) {
-                    failure.addSuppressed(cleanup);
-                }
-                throw failure;
-            }
+        }
+
+        private void initialize(int width, int height) {
+            createBuffers(width, height);
         }
 
         @Override
@@ -44,7 +39,7 @@ final class MinecraftBackdropCapture implements AutoCloseable {
     private final UiBackdropTargets<Surface> targets;
 
     MinecraftBackdropCapture(MemoryBudget clientRenderBudget) {
-        targets = new UiBackdropTargets<>(clientRenderBudget.child(UiBackdropPlan.MAX_BYTES), Surface::new);
+        targets = new UiBackdropTargets<>(clientRenderBudget.child(UiBackdropPlan.MAX_BYTES), Surface::new, Surface::initialize);
     }
 
     /** Plan must match the borrowed, completed RGBA8 source. Never sample the active draw target. */

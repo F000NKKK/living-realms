@@ -13,8 +13,17 @@ import static java.util.Objects.requireNonNull;
 public final class UiBackdropTargets<T extends AutoCloseable> implements AutoCloseable {
     @FunctionalInterface
     public interface Factory<T> {
-        /** Factory owns rollback for any resource not returned successfully. */
+        /**
+         * Construct an inert, distinct wrapper only. No external allocation is permitted
+         * until the wrapper has been registered in the generation scope.
+         */
         T create(int width, int height);
+    }
+
+    @FunctionalInterface
+    public interface Initializer<T> {
+        /** May partially allocate. The registered wrapper must support cleanup after failure. */
+        void initialize(T target, int width, int height);
     }
 
     public record Targets<T>(UiBackdropPlan plan, T scene, T horizontal, T vertical) {}
@@ -22,13 +31,15 @@ public final class UiBackdropTargets<T extends AutoCloseable> implements AutoClo
     private final Thread owner = Thread.currentThread();
     private final MemoryBudget budget;
     private final Factory<T> factory;
+    private final Initializer<T> initializer;
     private MemoryScope scope;
     private MemoryReservation reservation;
     private Result<Targets<T>, MemoryError> cached;
 
-    public UiBackdropTargets(MemoryBudget budget, Factory<T> factory) {
+    public UiBackdropTargets(MemoryBudget budget, Factory<T> factory, Initializer<T> initializer) {
         this.budget = requireNonNull(budget);
         this.factory = requireNonNull(factory);
+        this.initializer = requireNonNull(initializer);
     }
 
     /** The caller must retire all deferred GPU references before changing dimensions. */
@@ -46,9 +57,9 @@ public final class UiBackdropTargets<T extends AutoCloseable> implements AutoClo
         reservation = charge;
         try {
             scope = new MemoryScope(budget);
-            T scene = scope.own(factory.create(plan.width(), plan.height()));
-            T horizontal = scope.own(factory.create(plan.filterWidth(), plan.filterHeight()));
-            T vertical = scope.own(factory.create(plan.filterWidth(), plan.filterHeight()));
+            T scene = allocateTarget(plan.width(), plan.height());
+            T horizontal = allocateTarget(plan.filterWidth(), plan.filterHeight());
+            T vertical = allocateTarget(plan.filterWidth(), plan.filterHeight());
             cached = ok(new Targets<>(plan, scene, horizontal, vertical));
             return cached;
         } catch (RuntimeException | Error failure) {
@@ -59,6 +70,13 @@ public final class UiBackdropTargets<T extends AutoCloseable> implements AutoClo
             }
             throw failure;
         }
+    }
+
+    private T allocateTarget(int width, int height) {
+        // If ownership registration itself fails, the inert wrapper has no GPU allocation.
+        T target = scope.own(factory.create(width, height));
+        initializer.initialize(target, width, height);
+        return target;
     }
 
     /** Release in reverse allocation order; retain LRMS charge if physical release is uncertain. */

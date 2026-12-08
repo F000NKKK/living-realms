@@ -20,6 +20,11 @@ final class UiBackdropTargetsTest {
         }
     }
 
+    private static void initialize(Fake target, int width, int height) {
+        assertEquals(width, target.width());
+        assertEquals(height, target.height());
+    }
+
     @Test
     void reusesGenerationAndReleasesBeforeResizeWithoutDoubleCharge() {
         var budget = new MemoryBudget(108);
@@ -28,7 +33,7 @@ final class UiBackdropTargetsTest {
         var pool = new UiBackdropTargets<>(budget, (w,h) -> {
             assertTrue(budget.reservedBytes() > 0);
             return new Fake(++counter[0],w,h,closed,false);
-        });
+        }, UiBackdropTargetsTest::initialize);
         var plan = new UiBackdropPlan(3,5);
         var first = pool.prepare(plan);
         assertTrue(first.isOk());
@@ -67,7 +72,7 @@ final class UiBackdropTargetsTest {
                     throw new IllegalStateException("fixture allocation");
                 }
                 return new Fake(id,w,h,closed,false);
-            });
+            }, UiBackdropTargetsTest::initialize);
             assertThrows(IllegalStateException.class, () -> pool.prepare(new UiBackdropPlan(3,5)));
             var expected = new ArrayList<Integer>();
             for (int id = failAt - 1; id > 0; id--) {
@@ -86,7 +91,7 @@ final class UiBackdropTargetsTest {
         var budget = new MemoryBudget(108);
         var closed = new ArrayList<Integer>();
         int[] counter = {0};
-        var pool = new UiBackdropTargets<>(budget,(w,h) -> new Fake(++counter[0],w,h,closed,counter[0]==2));
+        var pool = new UiBackdropTargets<>(budget,(w,h) -> new Fake(++counter[0],w,h,closed,counter[0]==2), UiBackdropTargetsTest::initialize);
         assertTrue(pool.prepare(new UiBackdropPlan(3,5)).isOk());
         assertThrows(RuntimeException.class,pool::close);
         assertEquals(List.of(3,2,1),closed);
@@ -100,19 +105,74 @@ final class UiBackdropTargetsTest {
                 throw new AssertionError("fixture allocation");
             }
             return new Fake(1,w,h,new ArrayList<>(),true);
-        });
+        }, UiBackdropTargetsTest::initialize);
         var failure = assertThrows(AssertionError.class, () -> other.prepare(new UiBackdropPlan(3,5)));
         assertEquals(1,failure.getSuppressed().length);
         assertEquals(108,otherBudget.reservedBytes());
     }
 
     @Test
+    void initializationFailureRetiresEvenThePartiallyAllocatedTarget() {
+        for (int failAt : new int[]{1,2,3}) {
+            var budget = new MemoryBudget(108);
+            var closed = new ArrayList<Integer>();
+            int[] counter = {0};
+            var pool = new UiBackdropTargets<>(budget,
+                    (w,h) -> new Fake(++counter[0],w,h,closed,false),
+                    (target,w,h) -> {
+                        assertEquals(108,budget.reservedBytes());
+                        initialize(target,w,h);
+                        if (target.id() == failAt) {
+                            throw new IllegalStateException("partial initialization");
+                        }
+                    });
+            var failure = assertThrows(IllegalStateException.class, () -> pool.prepare(new UiBackdropPlan(3,5)));
+            assertEquals("partial initialization",failure.getMessage());
+            var expected = new ArrayList<Integer>();
+            for (int id = failAt; id > 0; id--) {
+                expected.add(id);
+            }
+            assertEquals(expected,closed);
+            assertEquals(0,budget.reservedBytes());
+            assertEquals(0L,budget.snapshot().activeReservations());
+            assertTrue(pool.prepare(new UiBackdropPlan(3,5)).isOk());
+            pool.close();
+            assertEquals(0,budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void partialInitializationAndFailedRollbackKeepGenerationCharged() {
+        var budget = new MemoryBudget(108);
+        var closed = new ArrayList<Integer>();
+        int[] counter = {0};
+        var pool = new UiBackdropTargets<>(budget,
+                (w,h) -> new Fake(++counter[0],w,h,closed,counter[0]==2),
+                (target,w,h) -> {
+                    if (target.id() == 2) {
+                        throw new IllegalStateException("partial initialization");
+                    }
+                    initialize(target,w,h);
+                });
+        var failure = assertThrows(IllegalStateException.class, () -> pool.prepare(new UiBackdropPlan(3,5)));
+        assertEquals("partial initialization",failure.getMessage());
+        assertEquals(1,failure.getSuppressed().length);
+        assertEquals(List.of(2,1),closed);
+        assertEquals(108,budget.reservedBytes());
+        assertEquals(1L,budget.snapshot().activeReservations());
+        assertThrows(IllegalStateException.class, () -> pool.prepare(new UiBackdropPlan(2,2)));
+        assertThrows(IllegalStateException.class,pool::close);
+        assertEquals(2,counter[0]);
+    }
+
+    @Test
     void ownerAndNullContracts() throws InterruptedException {
         var budget = new MemoryBudget(108);
         UiBackdropTargets.Factory<Fake> factory = (w,h) -> new Fake(1,w,h,new ArrayList<>(),false);
-        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<>(null,factory));
-        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<Fake>(budget,null));
-        var pool = new UiBackdropTargets<>(budget,factory);
+        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<>(null,factory,UiBackdropTargetsTest::initialize));
+        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<Fake>(budget,null,UiBackdropTargetsTest::initialize));
+        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<>(budget,factory,null));
+        var pool = new UiBackdropTargets<>(budget,factory,UiBackdropTargetsTest::initialize);
         assertThrows(NullPointerException.class, () -> pool.prepare(null));
         var failure = new AtomicReference<Throwable>();
         var worker = Thread.ofPlatform().start(() -> {
