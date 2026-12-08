@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -82,12 +83,27 @@ public final class SampleCaptureService implements AutoCloseable {
     public record SurveyStateRejected(PlanInspectionSession.Error cause) implements PreviewFailure {}
 
     public static final int SURVEY_READ_LIMIT = 512;
+    public static final int SURVEY_PAGE_LIMIT = 512;
 
     public record Survey(int total, StraightSamplePlan.Inspection observation) {}
 
     /** Detached metadata only, not an approved blueprint or current world snapshot. */
     public record CompletedSurvey(SpatialZone source, SpatialZone destination, Cuboid bounds,
             SampleRepeat.Axis axis, int length, Survey survey, StraightSamplePlan.Markers markers) {}
+
+    /** Detached historical page in longitudinal/transverse/vertical index order. */
+    public record CompletedPage(UUID surveyId, CompletedSurvey survey, int start,
+            List<StraightSamplePlan.Observation> observations) {
+        public CompletedPage {
+            requireNonNull(surveyId);
+            requireNonNull(survey);
+            observations = List.copyOf(observations);
+        }
+
+        public int next() {
+            return start + observations.size();
+        }
+    }
 
     /** Read-only, bounded result; does not retain the owned motif or any live world reference. */
     public record Preview(SpatialZone source, Cuboid bounds, int period, int width, int height,
@@ -102,7 +118,7 @@ public final class SampleCaptureService implements AutoCloseable {
     private boolean busy;
     private boolean previewed;
     private Option<ActiveSurvey> activeSurvey = none();
-    private record CompletedEntry(CompletedSurvey value, WorldZoneSession world, PlanInspectionMap map) {}
+    private record CompletedEntry(UUID surveyId, CompletedSurvey value, WorldZoneSession world, PlanInspectionMap map) {}
     private Option<CompletedEntry> completedSurvey = none();
 
     private record ActiveSurvey(RepeatingSampleProfile profile, StraightSamplePlan plan,
@@ -327,7 +343,7 @@ public final class SampleCaptureService implements AutoCloseable {
             keep = result.isOk() && active.map().committedCells() < active.plan().cellCount();
             if (!keep) {
                 result.inspect(value -> {
-                    var entry = new CompletedEntry(new CompletedSurvey(active.plan().source(),
+                    var entry = new CompletedEntry(UUID.randomUUID(), new CompletedSurvey(active.plan().source(),
                             active.destination(), active.plan().bounds(), active.axis(), active.length(), value,
                             active.map().markers()), active.world(), active.map());
                     // Retire the motif before publishing the read-only historical map.
@@ -365,6 +381,35 @@ public final class SampleCaptureService implements AutoCloseable {
                 return err(PreviewAdmission.INVALID_CELL);
             }
             return ok(entry.map().observationAt(index));
+        });
+    }
+
+    /**
+     * Read a bounded detached page with one authorization check and no world reads.
+     * Pass None on the first request and the returned survey ID on subsequent requests
+     * to prevent joining pages from different surveys of the same zones.
+     */
+    public Result<CompletedPage, PreviewFailure> completedPage(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, Predicate<SpatialZone> visible,
+            Option<UUID> surveyId, int start, int limit) {
+        requireNonNull(surveyId);
+        return validatedCompleted(actor, dimension, expected, visible).andThen(entry -> {
+            if (surveyId.isSomeAnd(id -> !id.equals(entry.surveyId()))) {
+                return err(PreviewAdmission.SURVEY_UNAVAILABLE);
+            }
+            int total = entry.map().cellCount();
+            if (start < 0 || start >= total || limit <= 0 || limit > SURVEY_PAGE_LIMIT) {
+                return err(PreviewAdmission.INVALID_CELL);
+            }
+            int count = Math.min(limit, total - start);
+            var observations = new ArrayList<StraightSamplePlan.Observation>(count);
+            for (int offset = 0; offset < count; offset++) {
+                if (!(entry.map().observationAt(start + offset) instanceof Some<StraightSamplePlan.Observation>(var observation))) {
+                    return err(PreviewAdmission.SURVEY_UNAVAILABLE);
+                }
+                observations.add(observation);
+            }
+            return ok(new CompletedPage(entry.surveyId(), entry.value(), start, observations));
         });
     }
 
