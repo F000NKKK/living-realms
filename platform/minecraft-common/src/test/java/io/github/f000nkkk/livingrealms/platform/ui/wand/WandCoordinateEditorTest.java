@@ -132,6 +132,25 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void pointerCaretClampsToFieldAndDoesNotMutateValue() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(-123, 2, 3)), some(new BlockPoint(4, 5, 6)));
+        var action = input.action();
+        input.placeCaret(-100);
+        assertEquals("|-123", input.displayValue(0));
+        input.placeCaret(100);
+        assertEquals("-123|", input.displayValue(0));
+        input.placeCaret(2);
+        assertEquals("-1|23", input.displayValue(0));
+        assertSame(action, input.action());
+        input.type('9');
+        assertEquals("-1923", input.value(0));
+        input.focus(1);
+        input.placeCaret(0);
+        input.type('7');
+        assertEquals("72", input.value(1));
+    }
+
+    @Test
     void nudgeIsAtomicAndPreservesOrderAndCachedGeometry() {
         var first = new BlockPoint(10, -20, 30);
         var second = new BlockPoint(-40, 50, -60);

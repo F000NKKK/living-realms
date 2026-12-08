@@ -57,12 +57,16 @@ public final class WandCoordinateEditor {
             moveToBoundary(forward);
             return;
         }
-        caret = Math.clamp(caret + (forward ? 1 : -1), 0, values[focus].length());
-        refreshDisplay();
+        placeCaret(caret + (forward ? 1 : -1));
     }
 
     public void moveToBoundary(boolean end) {
-        caret = end ? values[focus].length() : 0;
+        placeCaret(end ? values[focus].length() : 0);
+    }
+
+    /** Pointer position or navigation changes only the presentation, never the action cache. */
+    public void placeCaret(int position) {
+        caret = Math.clamp(position, 0, values[focus].length());
         replace = false;
         refreshDisplay();
     }

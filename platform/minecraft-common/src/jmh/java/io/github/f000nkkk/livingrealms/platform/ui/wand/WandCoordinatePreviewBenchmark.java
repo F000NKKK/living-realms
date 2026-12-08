@@ -1,0 +1,55 @@
+package io.github.f000nkkk.livingrealms.platform.ui.wand;
+
+import java.util.concurrent.TimeUnit;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
+import org.openjdk.jmh.annotations.Benchmark;
+import org.openjdk.jmh.annotations.BenchmarkMode;
+import org.openjdk.jmh.annotations.Mode;
+import org.openjdk.jmh.annotations.OutputTimeUnit;
+import org.openjdk.jmh.annotations.Scope;
+import org.openjdk.jmh.annotations.Setup;
+import org.openjdk.jmh.annotations.State;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+
+@BenchmarkMode(Mode.AverageTime)
+@OutputTimeUnit(TimeUnit.NANOSECONDS)
+@State(Scope.Thread)
+public class WandCoordinatePreviewBenchmark {
+    private static final int MIN_Y = -64;
+    private static final int MAX_Y = 319;
+    private static final String PASTE = "-120 64 200; -100 80 220";
+    private WandCoordinateEditor editor;
+    private WandCoordinatePreview preview;
+    private int direction;
+
+    @Setup
+    public void setup() {
+        editor = new WandCoordinateEditor(some(new BlockPoint(-120, 64, 200)),
+                some(new BlockPoint(-100, 80, 220)));
+        preview = new WandCoordinatePreview();
+        direction = 1;
+        if (cachedPreview().boxes().size() != 1) {
+            throw new AssertionError("Invalid benchmark preview fixture");
+        }
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry cachedPreview() {
+        return preview.update(editor.bounds(), MIN_Y, MAX_Y);
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry translatePreview() {
+        editor.nudge(direction, true);
+        direction = -direction;
+        return cachedPreview();
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry pastePreview() {
+        editor.paste(PASTE);
+        return cachedPreview();
+    }
+}

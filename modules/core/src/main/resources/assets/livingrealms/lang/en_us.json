@@ -145,7 +145,7 @@
   "gui.livingrealms.realm.coordinates_incomplete": "Enter both complete XYZ points",
   "gui.livingrealms.realm.coordinates_preview": "Blue outline · local preview",
   "gui.livingrealms.realm.coordinates_invalid": "Outside world bounds or volume limit",
-  "gui.livingrealms.realm.coordinates_nudge": "↑/↓: ±1 block · Shift: move both corners",
+  "gui.livingrealms.realm.coordinates_nudge": "↑↓: ±1 · Ctrl: ±10 · Shift: both",
   "gui.livingrealms.realm.coordinates_back": "Back",
   "gui.livingrealms.realm.coordinates_apply": "Apply · Enter",
   "message.livingrealms.realm.coordinates_bounds": "Coordinates exceed dimension bounds or selection volume",

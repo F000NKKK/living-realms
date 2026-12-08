@@ -19,6 +19,7 @@ import net.minecraft.client.gui.screens.Screen;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextCaret;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -37,6 +38,8 @@ public final class WandScreen extends Screen {
     private static final int MAX_SUMMARY_ROWS = 3;
     private static final int COORDINATE_ROWS = 8;
     private static final int COORDINATE_BUTTON_ROW = 7;
+    private static final int NORMAL_NUDGE = 1;
+    private static final int FAST_NUDGE = 10;
     // GLFW keyboard ABI; this keypad key has no exported InputConstants constant in the current mappings.
     private static final int KEYPAD_SUBTRACT_KEY = 333;
     private static final String[] AXES = {"X", "Y", "Z"};
@@ -345,7 +348,7 @@ public final class WandScreen extends Screen {
         return sent;
     }
 
-    private boolean clickCoordinates(Panel panel, WandCoordinateEditor editor, double x, double y) {
+    private boolean clickCoordinates(Panel panel, WandCoordinateEditor editor, double x, double y, boolean doubleClick) {
         if (!formFits(panel)) {
             return true;
         }
@@ -353,7 +356,18 @@ public final class WandScreen extends Screen {
             int left = fieldX(panel, index);
             int top = fieldY(panel, index);
             if (x >= left && x < left + fieldWidth(panel) && y >= top && y < top + panel.lineHeight()) {
-                editor.focus(index);
+                if (doubleClick) {
+                    editor.focus(index);
+                } else {
+                    // Hit-test the actual centered string, including the current caret marker.
+                    String visible = editor.displayValue(index);
+                    int marker = index == editor.focus() && !editor.selectedAll() ? editor.caret() : -1;
+                    double textLeft = left + (fieldWidth(panel) - font.width(visible)) / 2;
+                    int boundary = UiTextCaret.nearest(visible.length(), x - textLeft,
+                            end -> font.width(visible.substring(0, end)));
+                    editor.focus(index);
+                    editor.placeCaret(marker >= 0 && boundary > marker ? boundary - 1 : boundary);
+                }
                 return true;
             }
         }
@@ -377,6 +391,9 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key)) {
                 closeCoordinates();
             }
+        } else if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
+            int step = event.hasControlDown() ? FAST_NUDGE : NORMAL_NUDGE;
+            editor.nudge(key == InputConstants.KEY_UP ? step : -step, event.hasShiftDown());
         } else if (event.hasControlDown()) {
             if (heldKeys.add(key)) {
                 if (key == InputConstants.KEY_V) {
@@ -395,8 +412,6 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key) && panel().isSomeAnd(this::formFits)) {
                 applyCoordinates();
             }
-        } else if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
-            editor.nudge(key == InputConstants.KEY_UP ? 1 : -1, event.hasShiftDown());
         } else if (key == InputConstants.KEY_LEFT || key == InputConstants.KEY_RIGHT) {
             editor.moveCaret(key == InputConstants.KEY_RIGHT);
         } else if (key == InputConstants.KEY_HOME || key == InputConstants.KEY_END) {
@@ -503,7 +518,7 @@ public final class WandScreen extends Screen {
         validateCoordinates();
         if (coordinates.isSome()) {
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-                panel().inspect(layout -> coordinates.inspect(editor -> clickCoordinates(layout, editor, event.x(), event.y())));
+                panel().inspect(layout -> coordinates.inspect(editor -> clickCoordinates(layout, editor, event.x(), event.y(), doubleClick)));
             }
             return true;
         }

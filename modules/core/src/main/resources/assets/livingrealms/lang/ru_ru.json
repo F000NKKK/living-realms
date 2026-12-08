@@ -145,7 +145,7 @@
   "gui.livingrealms.realm.coordinates_incomplete": "Введите обе точки XYZ полностью",
   "gui.livingrealms.realm.coordinates_preview": "Голубой контур · предпросмотр",
   "gui.livingrealms.realm.coordinates_invalid": "За границами мира или превышен объём",
-  "gui.livingrealms.realm.coordinates_nudge": "↑/↓: ±1 блок · Shift: обе точки",
+  "gui.livingrealms.realm.coordinates_nudge": "↑↓: ±1 · Ctrl: ±10 · Shift: обе",
   "gui.livingrealms.realm.coordinates_back": "Назад",
   "gui.livingrealms.realm.coordinates_apply": "Применить · Enter",
   "message.livingrealms.realm.coordinates_bounds": "Координаты выходят за границы измерения или допустимый объём",
