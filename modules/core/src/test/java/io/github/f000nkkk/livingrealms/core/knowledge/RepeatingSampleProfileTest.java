@@ -138,9 +138,97 @@ final class RepeatingSampleProfileTest {
                 }
             });
             thread.join();
-            assertInstanceOf(IllegalStateException.class, failure.get());
+            assertInstanceOf(WrongThreadException.class, failure.get());
             assertEquals(MOTIF_BYTES, profileMemory.reservedBytes());
         }
         assertEquals(0, profileMemory.reservedBytes());
+    }
+
+    @Test
+    void createsBoundedStraightPlanWithoutMaterializingExpandedVolume() {
+        var anchor = new BlockPoint(-20, 70, 30);
+        int length = 9;
+        int cells = length * WIDTH * HEIGHT;
+        for (var axis : SampleRepeat.Axis.values()) {
+            var sourceMemory = new MemoryBudget(SOURCE_BYTES);
+            var profileMemory = new MemoryBudget(MOTIF_BYTES);
+            var sample = sample(axis, false, sourceMemory);
+            var profile = RepeatingSampleProfile.extract(sample, axis, profileMemory)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            boolean x = axis == SampleRepeat.Axis.X;
+            var expected = new Cuboid(anchor, new BlockPoint(anchor.x() + (x ? length : WIDTH) - 1,
+                    anchor.y() + HEIGHT - 1, anchor.z() + (x ? WIDTH : length) - 1));
+            try (sample; profile) {
+                var plan = StraightSamplePlan.create(profile, anchor, length, expected, cells)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                assertSame(sample.source(), plan.source());
+                assertEquals(expected, plan.bounds());
+                assertEquals(cells, plan.cellCount());
+                sample.close();
+                int index = 0;
+                for (int v = 0; v < HEIGHT; v++) {
+                    for (int t = 0; t < WIDTH; t++) {
+                        for (int l = 0; l < length; l++) {
+                            var position = new BlockPoint(anchor.x() + (x ? l : t), anchor.y() + v,
+                                    anchor.z() + (x ? t : l));
+                            assertEquals(new StraightSamplePlan.Cell(position, state(l, t, v)), plan.cellAt(index++));
+                        }
+                    }
+                }
+                assertEquals(MOTIF_BYTES, profileMemory.reservedBytes());
+                assertEquals(MOTIF_BYTES, profileMemory.snapshot().peakBytes());
+                assertThrows(IndexOutOfBoundsException.class, () -> plan.cellAt(-1));
+                assertThrows(IndexOutOfBoundsException.class, () -> plan.cellAt(cells));
+                profile.close();
+                assertThrows(IllegalStateException.class, () -> plan.cellAt(0));
+            }
+            assertEquals(0, sourceMemory.reservedBytes());
+            assertEquals(0, profileMemory.reservedBytes());
+        }
+    }
+
+    @Test
+    void rejectsInvalidPlanGeometryAndWideEndpointOverflow() {
+        var sourceMemory = new MemoryBudget(SOURCE_BYTES);
+        var profileMemory = new MemoryBudget(MOTIF_BYTES);
+        var origin = new BlockPoint(0, 0, 0);
+        var allowed = new Cuboid(origin, new BlockPoint(8, 1, 2));
+        var all = new Cuboid(new BlockPoint(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE),
+                new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE));
+        try (var sample = sample(SampleRepeat.Axis.X, false, sourceMemory);
+                var profile = RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, profileMemory)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            assertTrue(StraightSamplePlan.create(profile, origin, 0, allowed, 54)
+                    .isErrAnd(StraightSamplePlan.Error.INVALID_LENGTH::equals));
+            assertTrue(StraightSamplePlan.create(profile, origin, 9, allowed, 53)
+                    .isErrAnd(StraightSamplePlan.Error.VOLUME_EXCEEDED::equals));
+            assertTrue(StraightSamplePlan.create(profile, origin, Integer.MAX_VALUE, all, Integer.MAX_VALUE)
+                    .isErrAnd(StraightSamplePlan.Error.VOLUME_EXCEEDED::equals));
+            for (var invalid : new BlockPoint[]{new BlockPoint(-1, 0, 0), new BlockPoint(1, 0, 0),
+                    new BlockPoint(0, 1, 0), new BlockPoint(0, 0, 1)}) {
+                assertTrue(StraightSamplePlan.create(profile, invalid, 9, allowed, 54)
+                        .isErrAnd(StraightSamplePlan.Error.OUTSIDE_BOUNDS::equals));
+            }
+            var extreme = new BlockPoint(Integer.MAX_VALUE, 0, 0);
+            assertTrue(StraightSamplePlan.create(profile, extreme, 2, all, 12)
+                    .isErrAnd(StraightSamplePlan.Error.OUTSIDE_BOUNDS::equals));
+            var edge = new BlockPoint(Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 1, Integer.MAX_VALUE - 2);
+            var plan = StraightSamplePlan.create(profile, edge, 2, all, 12)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE),
+                    plan.cellAt(11).position());
+            assertThrows(IllegalArgumentException.class,
+                    () -> StraightSamplePlan.create(profile, origin, 9, allowed, 0));
+            assertThrows(NullPointerException.class,
+                    () -> StraightSamplePlan.create(null, origin, 9, allowed, 54));
+            assertThrows(NullPointerException.class,
+                    () -> StraightSamplePlan.create(profile, null, 9, allowed, 54));
+            assertThrows(NullPointerException.class,
+                    () -> StraightSamplePlan.create(profile, origin, 9, null, 54));
+            assertEquals(MOTIF_BYTES, profileMemory.reservedBytes());
+            profile.close();
+            assertThrows(IllegalStateException.class,
+                    () -> StraightSamplePlan.create(profile, origin, 9, allowed, 54));
+        }
     }
 }

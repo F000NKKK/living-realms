@@ -110,14 +110,18 @@ public final class RepeatingSampleProfile implements AutoCloseable {
      * must validate target geometry and permissions separately.
      */
     public SampleBlockState stateAt(int longitudinal, int transverse, int vertical) {
-        if (scope.state() != MemoryScopeState.OPEN) {
-            throw new IllegalStateException("Profile is closed");
-        }
+        checkOpen();
         if (longitudinal < 0 || transverse < 0 || transverse >= width || vertical < 0 || vertical >= height) {
             throw new IndexOutOfBoundsException("Invalid relative profile coordinates");
         }
         int index = (vertical * width + transverse) * period + longitudinal % period;
         return palette.get(cells.get(index));
+    }
+
+    void checkOpen() {
+        if (scope.state() != MemoryScopeState.OPEN) {
+            throw new IllegalStateException("Profile is closed");
+        }
     }
 
     @Override
