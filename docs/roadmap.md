@@ -27,7 +27,7 @@ The slice must let a player establish a settlement, mark a sample, request a roa
 ## Expansion
 
 - 0.2–0.4: virtual citizen LOD, general construction, road network and architectural generation from multiple examples.
-- 0.5: server recipe discovery, production planning, economy and logistics; extension contracts develop alongside use cases.
+- 0.5: server recipe discovery, citizen recipe unlocks on resource acquisition and knowledge sharing (including libraries), vanilla block/workstation interaction coverage, production planning, economy and logistics; extension contracts develop alongside use cases. See [production and citizen knowledge requirements](specifications/production-knowledge.md).
 - 0.6: autonomous settlement planning, territory, permissions and Studio tools.
 - 0.7: SDK stabilization and optional Create engineering, industry and rail integration.
 - 0.8: states, diplomacy, trade and intercity infrastructure.

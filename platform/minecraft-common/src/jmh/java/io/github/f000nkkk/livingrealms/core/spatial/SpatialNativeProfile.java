@@ -32,23 +32,31 @@ final class SpatialNativeProfile {
         String prefix = "cycle-" + cycle + "-" + phase;
         Files.copy(smaps, directory.resolve(prefix + ".smaps.txt"));
         if (cycle == 0) {
-            command(BASELINE, directory.resolve(prefix + ".baseline.txt"), "Baseline succeeded");
+            command(BASELINE, directory.resolve(prefix + ".baseline.txt"));
         }
-        command(SUMMARY, directory.resolve(prefix + ".nmt.txt"), "Total: reserved=");
+        command(SUMMARY, directory.resolve(prefix + ".nmt.txt"));
         if (cycle != 0) {
-            command(DIFF, directory.resolve(prefix + ".diff.txt"), "Total: reserved=");
+            command(DIFF, directory.resolve(prefix + ".diff.txt"));
         }
     }
 
-    private void command(String operation, Path report, String expected) throws IOException, InterruptedException {
+    private void command(String operation, Path report) throws IOException, InterruptedException {
         var process = new ProcessBuilder(jcmd.toString(), Long.toString(pid), NMT, operation)
                 .redirectErrorStream(true).redirectOutput(report.toFile()).start();
         try {
             if (!process.waitFor(COMMAND_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 throw new IOException("NMT command timed out: " + operation);
             }
-            if (process.exitValue() != 0 || Files.size(report) > MAX_REPORT_BYTES
-                    || !Files.readString(report).contains(expected)) {
+            if (process.exitValue() != 0 || Files.size(report) > MAX_REPORT_BYTES) {
+                throw new IOException("NMT command failed or exceeded report limit: " + report);
+            }
+            boolean accepted;
+            try (var lines = Files.lines(report)) {
+                accepted = BASELINE.equals(operation)
+                        ? lines.anyMatch(line -> line.equals("Baseline taken") || line.equals("Baseline succeeded"))
+                        : lines.anyMatch(line -> line.stripLeading().startsWith("Total: reserved="));
+            }
+            if (!accepted) {
                 throw new IOException("NMT command did not produce expected evidence: " + report);
             }
         } finally {

@@ -7,7 +7,7 @@ import sys
 from analyze_spatial_profile import MAX_CYCLES, PHASES
 
 MAX_REPORT_BYTES = 1024 * 1024
-TOTAL = re.compile(r"^Total: reserved=([0-9]+)KB(?:\s*[+-][0-9]+KB)?, committed=([0-9]+)KB(?:\s*[+-][0-9]+KB)?\s*$", re.MULTILINE)
+TOTAL = re.compile(r"^[ \t]*Total: reserved=([0-9]+)KB(?:\s*[+-][0-9]+KB)?, committed=([0-9]+)KB(?:\s*[+-][0-9]+KB)?\s*$", re.MULTILINE)
 
 
 def read_report(path):
@@ -42,7 +42,7 @@ def verify(directory, cycles):
         if len(summary) != 1 or not 0 <= int(summary[0][1]) <= int(summary[0][0]):
             raise ValueError(f"invalid NMT summary: {prefix}")
         if cycle == 0:
-            if "Baseline succeeded" not in read(".baseline.txt"):
+            if not {"Baseline taken", "Baseline succeeded"}.intersection(read(".baseline.txt").splitlines()):
                 raise ValueError("NMT baseline not confirmed")
         elif len(TOTAL.findall(read(".diff.txt"))) != 1:
             raise ValueError(f"invalid NMT diff: {prefix}")

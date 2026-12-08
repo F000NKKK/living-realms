@@ -71,3 +71,5 @@ python3 tools/verify_native_profile.py native-spatial-run --cycles 3
 ```
 
 The option enables HotSpot NMT summary. The profiling JVM captures its own /proc/PID/smaps_rollup and invokes its JDK's jcmd at each existing checkpoint, with 30-second command timeout, fresh output directory, raw baseline/summary/diff files and no manual timing. Missing Linux procfs/JDK attach support, failed commands and missing reports are errors. The verifier checks the expected complete phase file set and valid RSS/PSS/NMT totals and prints observations without a leak verdict. The samples are sequential, not atomic; jcmd/NMT themselves perturb memory, and JFR is a separate optional diagnostic flag. CI exercises only a tiny 16-zone one-cycle native smoke; controlled-host repeated measurements, JFR analysis and physical leak attribution remain outstanding.
+
+CI #356 confirmed the JDK 25 baseline response is "Baseline taken" (from the retained raw report). The native collector and offline verifier now also accept this exact line, alongside "Baseline succeeded"; malformed lookalikes remain invalid. A successful baseline command alone does not establish full native evidence.

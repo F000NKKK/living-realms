@@ -12,7 +12,7 @@ def fixture(root):
         Path(str(prefix) + ".smaps.txt").write_text("Rss: 100 kB\nPss: 80 kB\n")
         Path(str(prefix) + ".nmt.txt").write_text("Total: reserved=1000KB, committed=100KB\n")
         if cycle == 0:
-            Path(str(prefix) + ".baseline.txt").write_text("Baseline succeeded\n")
+            Path(str(prefix) + ".baseline.txt").write_text("4471:\nBaseline taken\n")
         else:
             Path(str(prefix) + ".diff.txt").write_text("Total: reserved=1000KB +1KB, committed=100KB -1KB\n".replace("KB +", "KB+").replace("KB -", "KB-"))
 
@@ -25,6 +25,18 @@ class NativeProfileTest(unittest.TestCase):
             rows = verify(root, 1)
             self.assertEqual(6, len(rows))
             self.assertEqual(("cycle-1-released", 100, 80, 1000, 100), rows[-1])
+
+    def test_baseline_variants_and_exact_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root)
+            path = root / "cycle-0-baseline.baseline.txt"
+            path.write_text("4471:\nBaseline succeeded\n")
+            self.assertEqual(6, len(verify(root, 1)))
+            for invalid in ("not Baseline taken\n", "Baseline taken unexpectedly\n", "Baseline succeeded?\n"):
+                path.write_text(invalid)
+                with self.assertRaises(ValueError):
+                    verify(root, 1)
 
     def test_missing_extra_and_invalid_reports(self):
         with tempfile.TemporaryDirectory() as directory:
