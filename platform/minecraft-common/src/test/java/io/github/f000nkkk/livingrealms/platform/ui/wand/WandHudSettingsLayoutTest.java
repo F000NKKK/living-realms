@@ -84,8 +84,8 @@ final class WandHudSettingsLayoutTest {
         assertEquals(14, narrow.scale().height());
         assertEquals(4, narrow.panel().x());
 
-        assertTrue(WandHudSettingsLayout.fit(400, 215, 16, metrics).isNone());
-        var largeFont = WandHudSettingsLayout.fit(400, 216, 16, metrics).toOptional().orElseThrow();
+        assertTrue(WandHudSettingsLayout.fit(400, 225, 16, metrics).isNone());
+        var largeFont = WandHudSettingsLayout.fit(400, 226, 16, metrics).toOptional().orElseThrow();
         assertEquals(20, largeFont.scale().height());
         assertEquals(18, largeFont.scaleCaption().height());
     }
