@@ -4,10 +4,12 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
+import java.util.function.BiFunction;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
 import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
@@ -64,15 +66,21 @@ public final class SampleCaptureService implements AutoCloseable {
         }
     }
 
-    public sealed interface PreviewFailure permits PreviewAdmission, ProfileRejected, PlanRejected, PreviewMemory {}
+    public sealed interface PreviewFailure permits PreviewAdmission, ProfileRejected, PlanRejected, PreviewMemory, InspectionRejected {}
 
     public enum PreviewAdmission implements PreviewFailure {
-        WORLD_UNAVAILABLE, SOURCE_UNAVAILABLE, TICK_CAPACITY, DESTINATION_UNAVAILABLE, DISABLED
+        WORLD_UNAVAILABLE, SOURCE_UNAVAILABLE, TICK_CAPACITY, DESTINATION_UNAVAILABLE, DISABLED,
+        DESTINATION_STALE, SOURCE_CHANGED, DESTINATION_CHANGED
     }
 
     public record ProfileRejected(SampleRepository.ProfileError cause) implements PreviewFailure {}
     public record PlanRejected(StraightSamplePlan.Error cause) implements PreviewFailure {}
     public record PreviewMemory(MemoryError cause) implements PreviewFailure {}
+    public record InspectionRejected(StraightSamplePlan.InspectionError cause) implements PreviewFailure {}
+
+    public static final int SURVEY_READ_LIMIT = 512;
+
+    public record Survey(int total, StraightSamplePlan.Inspection observation) {}
 
     /** Read-only, bounded result; does not retain the owned motif or any live world reference. */
     public record Preview(SpatialZone source, Cuboid bounds, int period, int width, int height,
@@ -211,6 +219,60 @@ public final class SampleCaptureService implements AutoCloseable {
     public Result<Preview, PreviewFailure> preview(UUID actor, NamespacedId dimension,
             RealmZoneTargets.Target expected, Predicate<SpatialZone> visible,
             Cuboid destination, SampleRepeat.Axis axis, int length) {
+        return withPlan(actor, dimension, expected, visible, destination, axis, length,
+                (profile, plan) -> plan.stateCounts(budget).<PreviewFailure>mapErr(PreviewMemory::new)
+                        .map(states -> new Preview(plan.source(), plan.bounds(), profile.period(),
+                                profile.width(), profile.height(), plan.cellCount(), states)));
+    }
+
+    /** Explicit owned destination, bounded loaded-only observation, no retained survey state. */
+    public Result<Survey, PreviewFailure> survey(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, RealmZoneTargets.Target destination,
+            Predicate<SpatialZone> visible, SampleRepeat.Axis axis, int length, int start,
+            BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        checkOpen();
+        requireNonNull(actor);
+        requireNonNull(dimension);
+        requireNonNull(destination);
+        requireNonNull(reader);
+        requireNonNull(isAir);
+        if (!(world instanceof Some<WorldZoneSession>(var session))) {
+            return err(PreviewAdmission.WORLD_UNAVAILABLE);
+        }
+        var access = session.access(actor, dimension);
+        if (!dimension.equals(destination.dimension())
+                || !(access.inspect(destination.id()) instanceof Some<SpatialZone>(var target))) {
+            return err(PreviewAdmission.DESTINATION_UNAVAILABLE);
+        }
+        return withPlan(actor, dimension, expected, visible, target.definition().bounds(), axis, length,
+                (profile, plan) -> {
+                    if (!visible.test(target)) {
+                        return err(PreviewAdmission.DESTINATION_UNAVAILABLE);
+                    }
+                    if (!target.revision().equals(destination.revision())) {
+                        return err(PreviewAdmission.DESTINATION_STALE);
+                    }
+                    if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
+                        return err(PreviewAdmission.DESTINATION_CHANGED);
+                    }
+                    return plan.inspect(start, SURVEY_READ_LIMIT, reader, isAir)
+                            .<PreviewFailure>mapErr(InspectionRejected::new)
+                            .andThen(observation -> {
+                                if (!access.inspect(plan.source().id()).filter(visible).isSomeAnd(plan.source()::equals)) {
+                                    return err(PreviewAdmission.SOURCE_CHANGED);
+                                }
+                                if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
+                                    return err(PreviewAdmission.DESTINATION_CHANGED);
+                                }
+                                return ok(new Survey(plan.cellCount(), observation));
+                            });
+                });
+    }
+
+    private <T> Result<T, PreviewFailure> withPlan(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, Predicate<SpatialZone> visible,
+            Cuboid destination, SampleRepeat.Axis axis, int length,
+            BiFunction<RepeatingSampleProfile, StraightSamplePlan, Result<T, PreviewFailure>> operation) {
         checkOpen();
         requireNonNull(actor);
         requireNonNull(dimension);
@@ -238,9 +300,7 @@ public final class SampleCaptureService implements AutoCloseable {
                             return StraightSamplePlan.create(profile, destination.min(), length, destination,
                                     SampleArchiveCodec.MAX_BLOCKS)
                                     .<PreviewFailure>mapErr(PlanRejected::new)
-                                    .andThen(plan -> plan.stateCounts(budget).<PreviewFailure>mapErr(PreviewMemory::new)
-                                            .map(states -> new Preview(plan.source(), plan.bounds(), profile.period(),
-                                                    profile.width(), profile.height(), plan.cellCount(), states)));
+                                    .andThen(plan -> operation.apply(profile, plan));
                         }
                     });
         } finally {

@@ -186,5 +186,6 @@
   "gui.livingrealms.realm.selector_help": "Choose · R mode / T type / L layers",
   "gui.livingrealms.realm.selector_layer": "Layer visibility",
   "message.livingrealms.realm.preview_sample": "Sample plan: period %s, width %s, height %s, cells %s, distinct states %s. Bounds %s – %s. Read-only estimate.",
-  "message.livingrealms.realm.preview_sample_rejected": "Sample preview refused: %s"
+  "message.livingrealms.realm.preview_sample_rejected": "Sample preview refused: %s",
+  "message.livingrealms.realm.survey_sample": "Survey [%s, %s) of %s: matching %s, placement candidates %s, clearance conflicts %s, other mismatches %s, unavailable %s. Observations only."
 }

@@ -29,6 +29,7 @@ final class RealmZoneCommands {
     private static final String REVISION = "revision";
     private static final String TYPE = "type";
     private static final String LENGTH = "length";
+    private static final String START = "start";
     private static final int VIEW_LIMIT = 20;
     private static final String MESSAGE = "message.livingrealms.realm.";
 
@@ -43,6 +44,9 @@ final class RealmZoneCommands {
                         .then(Commands.literal("z").then(Commands.argument(LENGTH,
                                 IntegerArgumentType.integer(1, SampleArchiveCodec.MAX_BLOCKS))
                                 .executes(context -> preview(context, zones, SampleRepeat.Axis.Z)))))
+                .then(Commands.literal("survey_sample")
+                        .then(surveyAxis("x", zones, SampleRepeat.Axis.X))
+                        .then(surveyAxis("z", zones, SampleRepeat.Axis.Z)))
                 .then(Commands.literal("view").executes(context -> view(context, zones)))
                 .then(Commands.literal("inspect").executes(context -> inspectTarget(context.getSource(), zones))
                         .then(Commands.argument(ZONE, StringArgumentType.word())
@@ -57,6 +61,40 @@ final class RealmZoneCommands {
                 .then(Commands.literal("erase").then(Commands.argument(ZONE, StringArgumentType.word())
                         .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
                                 .executes(context -> mutate(context, zones, true)))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> surveyAxis(String name,
+            MinecraftRealmZones zones, SampleRepeat.Axis axis) {
+        return Commands.literal(name)
+                .then(Commands.argument(ZONE, StringArgumentType.word())
+                        .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
+                                .then(Commands.argument(LENGTH, IntegerArgumentType.integer(1, SampleArchiveCodec.MAX_BLOCKS))
+                                        .then(Commands.argument(START, IntegerArgumentType.integer(0, SampleArchiveCodec.MAX_BLOCKS - 1))
+                                                .executes(context -> survey(context, zones, axis))))));
+    }
+
+    private static int survey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,
+            SampleRepeat.Axis axis) throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        UUID destination;
+        try {
+            destination = UUID.fromString(StringArgumentType.getString(context, ZONE));
+        } catch (IllegalArgumentException invalid) {
+            return reject(source, "invalid_id");
+        }
+        return zones.surveySample(player, destination, new Revision(LongArgumentType.getLong(context, REVISION)),
+                axis, IntegerArgumentType.getInteger(context, LENGTH), IntegerArgumentType.getInteger(context, START))
+                .match(survey -> {
+                    var value = survey.observation();
+                    source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_sample",
+                            value.start(), value.next(), survey.total(), value.matching(), value.placementCandidates(),
+                            value.clearanceConflicts(), value.otherMismatches(), value.unavailable()), false);
+                    return 1;
+                }, error -> {
+                    source.sendFailure(Component.translatable(MESSAGE + "preview_sample_rejected", error.toString()));
+                    return 0;
+                });
     }
 
     private static int preview(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,

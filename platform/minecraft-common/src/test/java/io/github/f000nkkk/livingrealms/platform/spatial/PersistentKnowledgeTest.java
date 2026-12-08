@@ -28,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class PersistentKnowledgeTest {
@@ -353,6 +354,80 @@ final class PersistentKnowledgeTest {
             assertTrue(service.preview(OWNER, WORLD, request, ignored -> true, bounds, SampleRepeat.Axis.X, 2)
                     .isErrAnd(error -> error instanceof SampleCaptureService.PreviewMemory));
             assertEquals(16, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void surveysOwnedDestinationInBoundedBatchesAndRefusesStaleEvidence() throws IOException {
+        var siteId = new UUID(0, 2);
+        var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(609, 0, 0));
+        var worldBounds = new Cuboid(BOUNDS.min(), site.max());
+        var budget = new MemoryBudget(16);
+        var axis = SampleRepeat.Axis.X;
+        var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+        try (var zones = WorldZoneSession.open(directory.resolve("survey.lrzn"), Map.of(WORLD, worldBounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 600);
+                var service = open(directory.resolve("survey.lrkr"), zones, budget);
+                var standalone = new SampleCaptureService(new MemoryBudget(8), 2, 4, 1, 1)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var targetZone = access.create(siteId, ROAD, site).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = target(original);
+            var destination = target(targetZone);
+            capture(service, access, original);
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            io.github.f000nkkk.livingrealms.core.knowledge.BlockSample.Reader reader = (x, y, z) -> {
+                assertEquals(10 + reads.getAndIncrement(), x);
+                assertEquals(0, y);
+                assertEquals(0, z);
+                return x % 2 == 0 ? some(air) : none();
+            };
+            assertTrue(standalone.survey(OWNER, WORLD, source, destination, ignored -> true, axis, 600, 0, reader, air::equals)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.WORLD_UNAVAILABLE::equals));
+            assertTrue(service.survey(OWNER, ROAD, source, destination, ignored -> true, axis, 600, 0, reader, air::equals)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_UNAVAILABLE::equals));
+            assertTrue(service.survey(new UUID(0, 99), WORLD, source, destination, ignored -> true, axis, 600, 0, reader, air::equals)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_UNAVAILABLE::equals));
+            assertTrue(service.survey(OWNER, WORLD, source, destination, original::equals, axis, 600, 0, reader, air::equals)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_UNAVAILABLE::equals));
+            service.nextTick();
+            var stale = new RealmZoneTargets.Target(siteId, WORLD, original.revision());
+            assertTrue(service.survey(OWNER, WORLD, source, stale, ignored -> true, axis, 600, 0, reader, air::equals)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_STALE::equals));
+            assertEquals(0, reads.get());
+            service.nextTick();
+            var first = service.survey(OWNER, WORLD, source, destination, ignored -> true, axis, 600, 0, reader, air::equals)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new SampleCaptureService.Survey(600,
+                    new StraightSamplePlan.Inspection(0, 512, 0, 256, 0, 0, 256)), first);
+            assertEquals(512, reads.get());
+            assertTrue(service.preview(OWNER, WORLD, source, ignored -> true, site, axis, 600)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.TICK_CAPACITY::equals));
+            service.nextTick();
+            var last = service.survey(OWNER, WORLD, source, destination, ignored -> true, axis, 600, 512, reader, air::equals)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new SampleCaptureService.Survey(600,
+                    new StraightSamplePlan.Inspection(512, 600, 0, 44, 0, 0, 44)), last);
+            assertEquals(600, reads.get());
+            assertEquals(8, budget.reservedBytes());
+            service.nextTick();
+            assertTrue(service.survey(OWNER, WORLD, source, destination, ignored -> true, axis, 600, 600, reader, air::equals)
+                    .isErrAnd(new SampleCaptureService.InspectionRejected(StraightSamplePlan.InspectionError.INVALID_START)::equals));
+            assertEquals(600, reads.get());
+            service.nextTick();
+            assertTrue(service.survey(OWNER, WORLD, source, destination, ignored -> true, axis, 1, 0, (x, y, z) -> {
+                access.refresh(siteId, targetZone.revision()).unwrapOrElse(error -> { throw new AssertionError(error); });
+                return some(air);
+            }, air::equals).isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_CHANGED::equals));
+            service.nextTick();
+            var updated = access.inspect(siteId).unwrapOrElse(() -> { throw new AssertionError(); });
+            assertTrue(service.survey(OWNER, WORLD, source, target(updated), ignored -> true, axis, 1, 0, (x, y, z) -> {
+                access.refresh(ID, original.revision()).unwrapOrElse(error -> { throw new AssertionError(error); });
+                return some(air);
+            }, air::equals).isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_CHANGED::equals));
+            assertEquals(8, budget.reservedBytes());
             assertEquals(1, budget.snapshot().activeReservations());
         }
         assertEquals(0, budget.reservedBytes());

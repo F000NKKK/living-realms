@@ -448,6 +448,24 @@ public final class MinecraftRealmZones {
                 zone -> isLayerVisible(player, zone), bounds, axis, length);
     }
 
+    Result<SampleCaptureService.Survey, SampleCaptureService.PreviewFailure> surveySample(
+            ServerPlayer player, UUID destination, Revision revision, SampleRepeat.Axis axis, int length, int start) {
+        if (!experimental) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.DISABLED);
+        }
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var target))) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE);
+        }
+        var level = player.level();
+        return sampleCapture.survey(player.getUUID(), dimension(level), target,
+                new RealmZoneTargets.Target(destination, dimension(level), revision),
+                zone -> isLayerVisible(player, zone), axis, length, start,
+                new MinecraftSampleReader(level, SAMPLE_PALETTE_CAPACITY), MinecraftSampleReader::isVanillaAir);
+    }
+
     PlayerZoneAccess access(ServerPlayer player) {
         return session.access(player.getUUID(), dimension(player.level()));
     }

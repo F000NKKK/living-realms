@@ -21,6 +21,14 @@ import static java.util.Objects.requireNonNull;
 final class MinecraftSampleReader implements BlockSample.Reader {
 
     private static final int CHUNK_BLOCKS = 16;
+    private static final java.util.Set<NamespacedId> VANILLA_AIR = java.util.Set.of(
+            new NamespacedId("minecraft", "air"), new NamespacedId("minecraft", "cave_air"),
+            new NamespacedId("minecraft", "void_air"));
+
+    /** Conservative first-slice policy; modded air semantics require a capability adapter. */
+    static boolean isVanillaAir(SampleBlockState state) {
+        return VANILLA_AIR.contains(state.block());
+    }
 
     private final ServerLevel level;
     private final int maxCachedStates;
