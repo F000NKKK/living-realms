@@ -143,6 +143,23 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
                 || (mode == RealmWandMode.EDIT && target.isSome() && draft.isSome()));
     }
 
+    /**
+     * A renewed ticket or layer/catalog refresh may preserve the open coordinate form.
+     * Changes to the actual editing context must invalidate its local draft.
+     */
+    public boolean sameCoordinateContext(WandUiState current) {
+        requireNonNull(current);
+        return coordinatesAvailable() && current.coordinatesAvailable()
+                && dimension.equals(current.dimension)
+                && mode == current.mode
+                && selectedType.equals(current.selectedType)
+                && target.equals(current.target)
+                && draft.equals(current.draft)
+                && selectionPreview.equals(current.selectionPreview)
+                && selectionComplete == current.selectionComplete
+                && coordinateOrder == current.coordinateOrder;
+    }
+
     @Override
     public boolean permits(WandUiAction action) {
         requireNonNull(action);

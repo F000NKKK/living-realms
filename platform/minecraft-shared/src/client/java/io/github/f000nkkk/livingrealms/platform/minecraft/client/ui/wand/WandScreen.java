@@ -159,14 +159,7 @@ public final class WandScreen extends Screen {
             }
         }));
         if (paintedCoordinatePanel.isNone()) {
-            panelPlacement.end(false);
-            worldViewport.clear();
-            axisHover.clear();
-            coordinates.inspect(editor -> {
-                if (editor.draggingWorld()) {
-                    editor.endAxisDrag(false);
-                }
-            });
+            cancelCoordinateCapture();
         }
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
@@ -328,21 +321,26 @@ public final class WandScreen extends Screen {
     /** Do not apply a form opened against another mode, target, draft or selection. */
     private void validateCoordinates() {
         if (coordinates.isSome() && !coordinateSource.isSomeAnd(source ->
-                ui.state().isSomeAnd(current -> current.coordinatesAvailable()
-                        && source.dimension().equals(current.dimension())
-                        && source.mode() == current.mode()
-                        && source.selectedType().equals(current.selectedType())
-                        && source.target().equals(current.target())
-                        && source.draft().equals(current.draft())
-                        && source.selectionPreview().equals(current.selectionPreview())
-                        && source.selectionComplete() == current.selectionComplete()
-                        && source.coordinateOrder() == current.coordinateOrder()))) {
+                ui.state().isSomeAnd(source::sameCoordinateContext))) {
             closeCoordinates();
         }
     }
 
-    private boolean formFits(Panel panel) {
-        return panel.form().isSome();
+    private void cancelCoordinateCapture() {
+        panelPlacement.end(false);
+        worldViewport.clear();
+        axisHover.clear();
+        dragField = NO_DRAG_FIELD;
+        coordinates.inspect(editor -> editor.endAxisDrag(false));
+    }
+
+    /** All new edits require the same live geometry that was actually painted. */
+    private Option<Panel> interactiveCoordinatePanel() {
+        if (ui.awaitingState() || paintedCoordinatePanel.isNone()) {
+            return none();
+        }
+        return panel().filter(layout -> layout.form().isSome()
+                && paintedCoordinatePanel.isSomeAnd(painted -> painted == layout));
     }
 
     private static void formText(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
@@ -442,7 +440,7 @@ public final class WandScreen extends Screen {
 
     private boolean applyCoordinates() {
         validateCoordinates();
-        if (ui.awaitingState()) {
+        if (interactiveCoordinatePanel().isNone()) {
             return false;
         }
         boolean sent = coordinates.isSomeAnd(editor -> !preview(editor).boxes().isEmpty()
@@ -551,6 +549,15 @@ public final class WandScreen extends Screen {
             }
             return true;
         }
+        if (interactiveCoordinatePanel().isNone()) {
+            cancelCoordinateCapture();
+            if (key == InputConstants.KEY_ESCAPE && heldKeys.add(key)) {
+                closeCoordinates();
+            } else {
+                heldKeys.add(key);
+            }
+            return true;
+        }
         if (editor.draggingAxis()) {
             if (key == InputConstants.KEY_ESCAPE) {
                 editor.endAxisDrag(false);
@@ -612,7 +619,7 @@ public final class WandScreen extends Screen {
                 editor.step(!event.hasShiftDown());
             }
         } else if (event.isConfirmation()) {
-            if (heldKeys.add(key) && panel().isSomeAnd(this::formFits)) {
+            if (heldKeys.add(key)) {
                 applyCoordinates();
             }
         } else if (key == InputConstants.KEY_LEFT || key == InputConstants.KEY_RIGHT) {
@@ -816,11 +823,15 @@ public final class WandScreen extends Screen {
         validateCoordinates();
         if (coordinates.isSome()) {
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-                panelPlacement.end(true);
-                coordinates.inspect(editor -> editor.endAxisDrag(true));
-                panel().filter(layout -> paintedCoordinatePanel.isSomeAnd(painted -> painted == layout))
-                        .inspect(layout -> coordinates.inspect(editor ->
-                                clickCoordinates(layout, editor, event.x(), event.y(), doubleClick)));
+                var interactive = interactiveCoordinatePanel();
+                if (interactive.isNone()) {
+                    cancelCoordinateCapture();
+                } else {
+                    panelPlacement.end(true);
+                    coordinates.inspect(editor -> editor.endAxisDrag(true));
+                    interactive.inspect(layout -> coordinates.inspect(editor ->
+                            clickCoordinates(layout, editor, event.x(), event.y(), doubleClick)));
+                }
             }
             return true;
         }
@@ -873,8 +884,9 @@ public final class WandScreen extends Screen {
         validateCoordinates();
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             dragField = NO_DRAG_FIELD;
-            panelPlacement.end(!ui.awaitingState());
-            coordinates.inspect(editor -> editor.endAxisDrag(!ui.awaitingState()));
+            boolean commit = !ui.awaitingState() && paintedCoordinatePanel.isSome();
+            panelPlacement.end(commit);
+            coordinates.inspect(editor -> editor.endAxisDrag(commit));
         }
         if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return true;
@@ -925,7 +937,7 @@ public final class WandScreen extends Screen {
                 && dragField != NO_DRAG_FIELD) {
             coordinates.inspect(editor -> {
                 if (editor.focus() == dragField) {
-                    panel().inspect(layout -> layout.form().inspect(form ->
+                    interactiveCoordinatePanel().inspect(layout -> layout.form().inspect(form ->
                             placePointerCaret(editor, form.field(dragField), event.x() - layout.contentX(), true)));
                 }
             });
@@ -957,10 +969,10 @@ public final class WandScreen extends Screen {
         }
         validateCoordinates();
         if (coordinates.isSome()) {
-            if (!panelPlacement.dragging() && Double.isFinite(scrollY) && scrollY != 0 && !ui.awaitingState()) {
-                coordinates.inspect(editor -> editor.endAxisDrag(true));
+            if (!panelPlacement.dragging() && Double.isFinite(scrollY) && scrollY != 0) {
                 var client = Minecraft.getInstance();
-                panel().inspect(layout -> layout.form().inspect(form -> {
+                interactiveCoordinatePanel().inspect(layout -> layout.form().inspect(form -> {
+                    coordinates.inspect(editor -> editor.endAxisDrag(true));
                     double px = x - layout.contentX();
                     double py = y - layout.contentY();
                     if (form.hint().contains(px, py)) {

@@ -100,6 +100,45 @@ final class WandUiStateTest {
     }
 
     @Test
+    void coordinateContextSurvivesTicketRenewalButNotSemanticChanges() {
+        var draft = some(new WandUiState.Draft(HOUSE, BOUNDS));
+        var target = some(TARGET);
+        var original = state(RealmWandMode.EDIT, some(BOUNDS), true, target, draft);
+        var renewed = new WandUiState(new UUID(0, 100), WORLD, RealmWandMode.EDIT, ROAD,
+                List.of(ROAD, HOUSE, INFRA), List.of(new WandUiState.Layer(INFRA, false)),
+                some(BOUNDS), true, target, draft);
+        assertTrue(original.sameCoordinateContext(original));
+        assertTrue(original.sameCoordinateContext(renewed));
+        assertTrue(renewed.sameCoordinateContext(original));
+        assertThrows(NullPointerException.class, () -> original.sameCoordinateContext(null));
+
+        var changedTarget = some(new WandUiState.Target(ZONE, ROAD, BOUNDS, new Revision(10),
+                TARGET.geometryRevision(), TARGET.contentRevision()));
+        var otherBounds = Cuboid.between(new BlockPoint(1, 0, 0), new BlockPoint(3, 4, 5));
+        for (var changed : List.of(
+                new WandUiState(TICKET, new NamespacedId("test", "other"), RealmWandMode.EDIT,
+                        ROAD, TYPES, LAYERS, some(BOUNDS), true, target, draft),
+                new WandUiState(TICKET, WORLD, RealmWandMode.EDIT,
+                        HOUSE, TYPES, LAYERS, some(BOUNDS), true, target, draft),
+                state(RealmWandMode.CREATE, some(BOUNDS), true, target, draft),
+                state(RealmWandMode.EDIT, some(BOUNDS), true, changedTarget, draft),
+                state(RealmWandMode.EDIT, some(BOUNDS), true, target, some(new WandUiState.Draft(HOUSE, otherBounds))),
+                state(RealmWandMode.EDIT, some(otherBounds), true, target, draft),
+                state(RealmWandMode.EDIT, some(BOUNDS), false, target, draft),
+                new WandUiState(TICKET, WORLD, RealmWandMode.EDIT, ROAD, TYPES, LAYERS,
+                        some(BOUNDS), true, target, draft, false, CornerOrder.X),
+                state(RealmWandMode.EDIT, some(BOUNDS), true, target, none()),
+                state(RealmWandMode.VIEW, some(BOUNDS), true, target, none()))) {
+            assertFalse(original.sameCoordinateContext(changed));
+            assertFalse(changed.sameCoordinateContext(original));
+        }
+        var view = state(RealmWandMode.VIEW, none(), false, target, none());
+        assertFalse(view.sameCoordinateContext(view));
+        var create = state(RealmWandMode.CREATE, none(), false, none(), none());
+        assertTrue(create.sameCoordinateContext(create));
+    }
+
+    @Test
     void creationShowsOnlyApplicableControls() {
         var empty = state(RealmWandMode.CREATE, none(), false, none(), none());
         assertEquals(List.of(new WandUiAction.Mode(RealmWandMode.VIEW),
