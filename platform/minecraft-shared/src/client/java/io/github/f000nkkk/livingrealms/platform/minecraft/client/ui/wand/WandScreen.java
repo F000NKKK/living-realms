@@ -121,8 +121,9 @@ public final class WandScreen extends Screen {
                 worldViewport.capture(Minecraft.getInstance(), width, height);
                 coordinates.inspect(editor -> {
                     if (!editor.draggingAxis()) {
+                        int corner = editor.focus() / WandCoordinateEditor.AXES;
                         guideScale = editor.action().map(points -> worldViewport.guideScale(
-                                editor.focus() < WandCoordinateEditor.AXES ? points.first() : points.second()))
+                                corner == 0 ? points.first() : points.second(), corner))
                                 .unwrapOr(GuideScale.NEAR);
                     }
                     if (panelPlacement.dragging() || editor.draggingAxis() || layout.contains(mouseX, mouseY)

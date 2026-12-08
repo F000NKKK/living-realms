@@ -44,6 +44,9 @@ public class WandCoordinatePreviewBenchmark {
     private io.github.f000nkkk.livingrealms.foundation.types.Option<WandPanelLayout.Panel> panel;
     private static final io.github.f000nkkk.livingrealms.foundation.types.Option<SpatialAxisManipulator.Ray> HOVER_RAY = some(WORLD_START);
     private int direction;
+    private static final BlockPoint SCALE_ANCHOR = new BlockPoint(-120, 64, 200);
+    private static final SpatialAxisManipulator.Vector SCALE_EYE =
+            new SpatialAxisManipulator.Vector(-119.5, 64.5, 232.5);
 
     @Setup
     public void setup() {
@@ -150,6 +153,18 @@ public class WandCoordinatePreviewBenchmark {
         var frame = cachedAxisGuides();
         editor.endAxisDrag(false);
         return frame;
+    }
+
+    @Benchmark
+    public Object stableGuideScale() {
+        return SpatialAxisManipulator.GuideScale.forEye(SCALE_EYE, SCALE_ANCHOR,
+                SpatialAxisManipulator.GuideScale.MEDIUM);
+    }
+
+    @Benchmark
+    public Object directAxisPick() {
+        return SpatialAxisManipulator.pick(WORLD_START, SCALE_ANCHOR,
+                SpatialAxisManipulator.Axis.X, SpatialAxisManipulator.GuideScale.NEAR);
     }
 
     @Benchmark

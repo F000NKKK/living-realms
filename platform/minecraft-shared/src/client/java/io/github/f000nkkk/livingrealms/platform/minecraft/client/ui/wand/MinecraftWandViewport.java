@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.GuideScale;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Ray;
@@ -27,11 +28,16 @@ final class MinecraftWandViewport {
     private double rayY;
     private int rayWidth;
     private int rayHeight;
+    private static final int NO_CORNER = -1;
+    private int scaleCorner = NO_CORNER;
+    private GuideScale previousScale = GuideScale.NEAR;
 
     void clear() {
         frame = none();
         rayFrame = none();
         cachedRay = none();
+        scaleCorner = NO_CORNER;
+        previousScale = GuideScale.NEAR;
     }
 
     void capture(Minecraft client, int guiWidth, int guiHeight) {
@@ -54,7 +60,8 @@ final class MinecraftWandViewport {
                 existing.eye().x() == eye.x && existing.eye().y() == eye.y && existing.eye().z() == eye.z)) {
             return;
         }
-        if (!combined.isFinite() || !Float.isFinite(combined.determinant()) || combined.determinant() == 0) {
+        float determinant = combined.determinant();
+        if (!combined.isFinite() || !Float.isFinite(determinant) || determinant == 0) {
             clear();
             return;
         }
@@ -72,8 +79,17 @@ final class MinecraftWandViewport {
                 new ClipRow(inverse.m03(), inverse.m13(), inverse.m23(), inverse.m33())));
     }
 
-    GuideScale guideScale(BlockPoint anchor) {
-        return frame.map(value -> GuideScale.forEye(value.eye(), anchor)).unwrapOr(GuideScale.NEAR);
+    GuideScale guideScale(BlockPoint anchor, int logicalCorner) {
+        if (!(frame instanceof Some<SpatialViewportRay.Frame>(var snapshot))) {
+            scaleCorner = NO_CORNER;
+            previousScale = GuideScale.NEAR;
+            return previousScale;
+        }
+        previousScale = scaleCorner == logicalCorner
+                ? GuideScale.forEye(snapshot.eye(), anchor, previousScale)
+                : GuideScale.forEye(snapshot.eye(), anchor);
+        scaleCorner = logicalCorner;
+        return previousScale;
     }
 
     Option<Ray> ray(double x, double y, int guiWidth, int guiHeight) {

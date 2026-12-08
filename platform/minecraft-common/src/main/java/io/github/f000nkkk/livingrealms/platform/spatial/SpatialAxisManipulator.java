@@ -26,6 +26,8 @@ public final class SpatialAxisManipulator {
         NEAR(1), MEDIUM(2), FAR(4), DISTANT(8);
 
         private static final double BASE_DISTANCE = 16.0;
+        private static final double EXPAND_THRESHOLD = 1.125;
+        private static final double SHRINK_THRESHOLD = 0.875;
         private final int factor;
 
         GuideScale(int factor) {
@@ -37,18 +39,40 @@ public final class SpatialAxisManipulator {
         }
 
         public static GuideScale forEye(Vector eye, BlockPoint anchor) {
+            return select(distanceSquared(eye, anchor), BASE_DISTANCE, BASE_DISTANCE * MEDIUM.factor,
+                    BASE_DISTANCE * FAR.factor);
+        }
+
+        /** Retain the current band within a 12.5% deadband; large jumps select their final band directly. */
+        public static GuideScale forEye(Vector eye, BlockPoint anchor, GuideScale previous) {
+            return select(distanceSquared(eye, anchor), boundary(NEAR, previous),
+                    boundary(MEDIUM, previous), boundary(FAR, previous));
+        }
+
+        private static double distanceSquared(Vector eye, BlockPoint anchor) {
             if (!eye.finite()) {
+                return Double.NaN;
+            }
+            double x = eye.x() - (anchor.x() + 0.5);
+            double y = eye.y() - (anchor.y() + 0.5);
+            double z = eye.z() - (anchor.z() + 0.5);
+            // Overflow saturates to the distant band; no square root is needed.
+            return x * x + y * y + z * z;
+        }
+
+        private static double boundary(GuideScale lower, GuideScale previous) {
+            return BASE_DISTANCE * lower.factor * (previous.factor <= lower.factor
+                    ? EXPAND_THRESHOLD : SHRINK_THRESHOLD);
+        }
+
+        private static GuideScale select(double squared, double near, double medium, double far) {
+            if (Double.isNaN(squared) || squared <= near * near) {
                 return NEAR;
             }
-            double distance = Math.hypot(Math.hypot(eye.x() - (anchor.x() + 0.5),
-                    eye.y() - (anchor.y() + 0.5)), eye.z() - (anchor.z() + 0.5));
-            if (distance <= BASE_DISTANCE) {
-                return NEAR;
-            }
-            if (distance <= BASE_DISTANCE * MEDIUM.factor) {
+            if (squared <= medium * medium) {
                 return MEDIUM;
             }
-            return distance <= BASE_DISTANCE * FAR.factor ? FAR : DISTANT;
+            return squared <= far * far ? FAR : DISTANT;
         }
     }
 
@@ -74,7 +98,7 @@ public final class SpatialAxisManipulator {
     public record Hit(Axis axis, double coordinate) {}
 
     /** A normalized ray and local offset from the block centre. */
-    private record LocalRay(Vector offset, Vector direction) {
+    private record LocalRay(Vector offset, Vector direction, double alongRay) {
         private static Option<LocalRay> from(Ray ray, BlockPoint point) {
             if (!ray.origin().finite() || !ray.direction().finite()) {
                 return none();
@@ -85,26 +109,27 @@ public final class SpatialAxisManipulator {
                 return none();
             }
             var origin = ray.origin();
-            return some(new LocalRay(new Vector(origin.x() - (point.x() + 0.5),
-                    origin.y() - (point.y() + 0.5), origin.z() - (point.z() + 0.5)),
-                    new Vector(direction.x() / norm, direction.y() / norm, direction.z() / norm)));
+            var offset = new Vector(origin.x() - (point.x() + 0.5),
+                    origin.y() - (point.y() + 0.5), origin.z() - (point.z() + 0.5));
+            var unit = new Vector(direction.x() / norm, direction.y() / norm, direction.z() / norm);
+            return some(new LocalRay(offset, unit, offset.dot(unit)));
         }
 
-        private Option<Double> project(Axis axis) {
+        // NaN is an internal primitive sentinel only; public callers receive Foundation Option.
+        private double project(Axis axis) {
             double parallel = direction.component(axis);
             double denominator = 1 - parallel * parallel;
             if (denominator <= PARALLEL_EPSILON) {
-                return none();
+                return Double.NaN;
             }
-            double alongRay = offset.dot(direction);
             double coordinate = (offset.component(axis) - parallel * alongRay) / denominator;
             double depth = coordinate * parallel - alongRay;
             return Double.isFinite(coordinate) && Double.isFinite(depth) && depth >= 0
-                    ? some(coordinate) : none();
+                    ? coordinate : Double.NaN;
         }
 
         private double distanceSquared(Axis axis, double coordinate) {
-            double depth = Math.max(0, coordinate * direction.component(axis) - offset.dot(direction));
+            double depth = Math.max(0, coordinate * direction.component(axis) - alongRay);
             double x = offset.x() + depth * direction.x() - (axis == Axis.X ? coordinate : 0);
             double y = offset.y() + depth * direction.y() - (axis == Axis.Y ? coordinate : 0);
             double z = offset.z() + depth * direction.z() - (axis == Axis.Z ? coordinate : 0);
@@ -114,7 +139,11 @@ public final class SpatialAxisManipulator {
 
     /** Closest signed coordinate on an infinite axis, rejecting parallel and behind-camera rays. */
     public static Option<Double> project(Ray ray, BlockPoint point, Axis axis) {
-        return LocalRay.from(ray, point).andThen(local -> local.project(axis));
+        if (!(LocalRay.from(ray, point) instanceof Some<LocalRay>(var local))) {
+            return none();
+        }
+        double coordinate = local.project(axis);
+        return Double.isNaN(coordinate) ? none() : some(coordinate);
     }
 
     /** Select a visible finite guide by smallest ray distance; ties prefer the active axis. */
@@ -126,21 +155,25 @@ public final class SpatialAxisManipulator {
         if (!(LocalRay.from(ray, point) instanceof Some<LocalRay>(var local))) {
             return none();
         }
-        Option<Hit> best = none();
+        int bestIndex = -1;
+        double bestCoordinate = 0;
         double radius = PICK_RADIUS * scale.factor();
         double bestDistance = radius * radius;
-        for (var axis : AXES) {
-            if (!(local.project(axis) instanceof Some<Double>(var coordinate))) {
+        for (int i = 0; i < AXES.length; i++) {
+            var axis = AXES[i];
+            double coordinate = local.project(axis);
+            if (Double.isNaN(coordinate)) {
                 continue;
             }
             double length = (axis == active ? ACTIVE_LENGTH : IDLE_LENGTH) * scale.factor();
             double clamped = Math.clamp(coordinate, -length, length);
             double distance = local.distanceSquared(axis, clamped);
             if (distance < bestDistance || (distance == bestDistance && axis == active)) {
-                best = some(new Hit(axis, coordinate));
+                bestIndex = i;
+                bestCoordinate = coordinate;
                 bestDistance = distance;
             }
         }
-        return best;
+        return bestIndex < 0 ? none() : some(new Hit(AXES[bestIndex], bestCoordinate));
     }
 }

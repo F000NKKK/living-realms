@@ -77,6 +77,49 @@ final class SpatialAxisManipulatorTest {
     }
 
     @Test
+    void hysteresisRetainsScaleAcrossAllThreeBoundariesAndHandlesLargeJumps() {
+        var anchor = new BlockPoint(29_000_000, -64, -29_000_000);
+        var bands = GuideScale.values();
+        for (int i = 0; i < bands.length - 1; i++) {
+            var lower = bands[i];
+            var upper = bands[i+1];
+            double boundary = 16 * lower.factor();
+            for (double offset : new double[]{-0.01, 0, 0.01}) {
+                var eye = eyeAt(anchor, boundary + offset);
+                assertEquals(lower, GuideScale.forEye(eye, anchor, lower));
+                assertEquals(upper, GuideScale.forEye(eye, anchor, upper));
+            }
+            double expand = boundary * 1.125;
+            double shrink = boundary * 0.875;
+            assertEquals(lower, GuideScale.forEye(eyeAt(anchor, expand), anchor, lower));
+            assertEquals(upper, GuideScale.forEye(eyeAt(anchor, expand + 0.01), anchor, lower));
+            assertEquals(upper, GuideScale.forEye(eyeAt(anchor, shrink + 0.01), anchor, upper));
+            assertEquals(lower, GuideScale.forEye(eyeAt(anchor, shrink), anchor, upper));
+        }
+        assertEquals(GuideScale.DISTANT, GuideScale.forEye(eyeAt(anchor, 200), anchor, GuideScale.NEAR));
+        assertEquals(GuideScale.NEAR, GuideScale.forEye(eyeAt(anchor, 0), anchor, GuideScale.DISTANT));
+        assertEquals(GuideScale.NEAR, GuideScale.forEye(new Vector(Double.NaN, 0, 0), anchor, GuideScale.DISTANT));
+        assertEquals(GuideScale.DISTANT, GuideScale.forEye(new Vector(Double.MAX_VALUE, 0, 0), anchor, GuideScale.NEAR));
+    }
+
+    private static Vector eyeAt(BlockPoint anchor, double distance) {
+        return new Vector(anchor.x()+0.5, anchor.y()+0.5+distance, anchor.z()+0.5);
+    }
+
+    @Test
+    void crossingCandidatesChooseClosestAndKeepOriginalTiePriority() {
+        // Both X and Y are within tolerance; choose Y even though X is the active axis.
+        var nearY = ray(0.52, 0.60, 10, 0, 0, -1);
+        assertEquals(Axis.Y, pick(nearY, POINT, Axis.X).toOptional().orElseThrow().axis());
+        var nearX = ray(0.60, 0.52, 10, 0, 0, -1);
+        assertEquals(Axis.X, pick(nearX, POINT, Axis.Y).toOptional().orElseThrow().axis());
+        var tie = ray(0.5625, 0.5625, 10, 0, 0, -1);
+        assertEquals(Axis.X, pick(tie, POINT, Axis.X).toOptional().orElseThrow().axis());
+        assertEquals(Axis.Y, pick(tie, POINT, Axis.Y).toOptional().orElseThrow().axis());
+        assertEquals(Axis.X, pick(tie, POINT, Axis.Z).toOptional().orElseThrow().axis());
+    }
+
+    @Test
     void scaledPickingMatchesGuideReachAndToleranceWithoutChangingBlockCoordinates() {
         for (var scale : GuideScale.values()) {
             double length = ACTIVE_LENGTH * scale.factor();
