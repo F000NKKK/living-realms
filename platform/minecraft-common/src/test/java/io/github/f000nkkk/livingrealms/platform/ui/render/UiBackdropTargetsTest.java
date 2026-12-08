@@ -1,0 +1,130 @@
+package io.github.f000nkkk.livingrealms.platform.ui.render;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class UiBackdropTargetsTest {
+    private record Fake(int id, int width, int height, List<Integer> closed, boolean failClose) implements AutoCloseable {
+        @Override
+        public void close() {
+            closed.add(id);
+            if (failClose) {
+                throw new IllegalStateException("fixture close");
+            }
+        }
+    }
+
+    @Test
+    void reusesGenerationAndReleasesBeforeResizeWithoutDoubleCharge() {
+        var budget = new MemoryBudget(108);
+        var closed = new ArrayList<Integer>();
+        int[] counter = {0};
+        var pool = new UiBackdropTargets<>(budget, (w,h) -> {
+            assertTrue(budget.reservedBytes() > 0);
+            return new Fake(++counter[0],w,h,closed,false);
+        });
+        var plan = new UiBackdropPlan(3,5);
+        var first = pool.prepare(plan);
+        assertTrue(first.isOk());
+        var value = first.unwrapOrElse(error -> { throw new AssertionError(error); });
+        assertEquals(3,value.scene().width());
+        assertEquals(5,value.scene().height());
+        assertEquals(2,value.horizontal().width());
+        assertEquals(3,value.vertical().height());
+        assertNotSame(value.horizontal(),value.vertical());
+        assertEquals(108,budget.reservedBytes());
+        assertSame(first,pool.prepare(new UiBackdropPlan(3,5)));
+        assertEquals(3,counter[0]);
+        assertTrue(closed.isEmpty());
+        assertTrue(pool.prepare(new UiBackdropPlan(100,100)).isErr());
+        assertEquals(List.of(3,2,1),closed);
+        assertEquals(0,budget.reservedBytes());
+        assertEquals(3,counter[0]);
+        assertTrue(pool.prepare(new UiBackdropPlan(2,2)).isOk());
+        assertEquals(24,budget.reservedBytes());
+        pool.close();
+        pool.close();
+        assertEquals(List.of(3,2,1,6,5,4),closed);
+        assertEquals(0,budget.reservedBytes());
+        assertEquals(108,budget.peakBytes());
+    }
+
+    @Test
+    void partialAllocationRollsBackAndCanBeRetried() {
+        for (int failAt : new int[]{1,2,3}) {
+            var budget = new MemoryBudget(108);
+            var closed = new ArrayList<Integer>();
+            int[] counter = {0};
+            var pool = new UiBackdropTargets<>(budget,(w,h) -> {
+                int id = ++counter[0];
+                if (id == failAt) {
+                    throw new IllegalStateException("fixture allocation");
+                }
+                return new Fake(id,w,h,closed,false);
+            });
+            assertThrows(IllegalStateException.class, () -> pool.prepare(new UiBackdropPlan(3,5)));
+            var expected = new ArrayList<Integer>();
+            for (int id = failAt - 1; id > 0; id--) {
+                expected.add(id);
+            }
+            assertEquals(expected,closed);
+            assertEquals(0,budget.reservedBytes());
+            assertTrue(pool.prepare(new UiBackdropPlan(3,5)).isOk());
+            pool.close();
+            assertEquals(0,budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void failedPhysicalCleanupRetainsChargeAndPreventsReuse() {
+        var budget = new MemoryBudget(108);
+        var closed = new ArrayList<Integer>();
+        int[] counter = {0};
+        var pool = new UiBackdropTargets<>(budget,(w,h) -> new Fake(++counter[0],w,h,closed,counter[0]==2));
+        assertTrue(pool.prepare(new UiBackdropPlan(3,5)).isOk());
+        assertThrows(RuntimeException.class,pool::close);
+        assertEquals(List.of(3,2,1),closed);
+        assertEquals(108,budget.reservedBytes());
+        assertThrows(IllegalStateException.class, () -> pool.prepare(new UiBackdropPlan(2,2)));
+        assertEquals(3,counter[0]);
+
+        var otherBudget = new MemoryBudget(108);
+        var other = new UiBackdropTargets<>(otherBudget,(w,h) -> {
+            if (w == 2) {
+                throw new AssertionError("fixture allocation");
+            }
+            return new Fake(1,w,h,new ArrayList<>(),true);
+        });
+        var failure = assertThrows(AssertionError.class, () -> other.prepare(new UiBackdropPlan(3,5)));
+        assertEquals(1,failure.getSuppressed().length);
+        assertEquals(108,otherBudget.reservedBytes());
+    }
+
+    @Test
+    void ownerAndNullContracts() throws InterruptedException {
+        var budget = new MemoryBudget(108);
+        UiBackdropTargets.Factory<Fake> factory = (w,h) -> new Fake(1,w,h,new ArrayList<>(),false);
+        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<>(null,factory));
+        assertThrows(NullPointerException.class, () -> new UiBackdropTargets<Fake>(budget,null));
+        var pool = new UiBackdropTargets<>(budget,factory);
+        assertThrows(NullPointerException.class, () -> pool.prepare(null));
+        var failure = new AtomicReference<Throwable>();
+        var worker = Thread.ofPlatform().start(() -> {
+            try {
+                pool.prepare(new UiBackdropPlan(3,5));
+            } catch (Throwable error) {
+                failure.set(error);
+            }
+        });
+        worker.join();
+        assertInstanceOf(IllegalStateException.class,failure.get());
+        assertEquals(0,budget.reservedBytes());
+        pool.close();
+    }
+}
