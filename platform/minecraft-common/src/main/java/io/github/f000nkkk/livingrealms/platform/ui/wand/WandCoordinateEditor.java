@@ -16,6 +16,7 @@ import static java.util.Objects.requireNonNull;
 public final class WandCoordinateEditor {
     public static final int AXES = 3;
     public static final int FIELDS = 2 * AXES;
+    private static final SpatialAxisManipulator.Axis[] WORLD_AXES = SpatialAxisManipulator.Axis.values();
     private static final int MAX_CHARS = 11;
     private static final int MAX_PASTE_CHARS = 256;
     private static final String SIZE_COMMAND = "size";
@@ -284,17 +285,27 @@ public final class WandCoordinateEditor {
         }
         boolean second = focus >= AXES;
         var anchor = second ? corners.second() : corners.first();
-        var axis = SpatialAxisManipulator.Axis.values()[focus % AXES];
+        var axis = WORLD_AXES[focus % AXES];
         if (!(SpatialAxisManipulator.pick(ray, anchor, axis) instanceof Some<SpatialAxisManipulator.Hit>(var hit))) {
             return false;
         }
         focus((second ? AXES : 0) + hit.axis().ordinal());
         int amount = step.amount(fast);
-        if (!beginDrag(hit.coordinate(), amount, amount, both)) {
-            return false;
-        }
+        // action() already validated all six values. Do not parse them again or introduce
+        // a second admission path after focus has changed.
+        var opposite = second ? corners.first() : corners.second();
+        startDrag(hit.coordinate(), amount, amount, both,
+                axisValue(anchor, hit.axis()), axisValue(opposite, hit.axis()));
         worldDrag = some(new WorldDrag(anchor, hit.axis()));
         return true;
+    }
+
+    private static int axisValue(BlockPoint point, SpatialAxisManipulator.Axis axis) {
+        return switch (axis) {
+            case X -> point.x();
+            case Y -> point.y();
+            case Z -> point.z();
+        };
     }
 
     /** World-space movement is snapped to the configured increment, not to screen pixels. */
@@ -316,10 +327,16 @@ public final class WandCoordinateEditor {
             }
             opposite = number;
         }
-        axisDrag = new AxisDrag(focus, pointerX, unitsPerStep, amount, both,
+        startDrag(pointerX, unitsPerStep, amount, both, active, opposite);
+        return true;
+    }
+
+    private void startDrag(double pointer, double unitsPerStep, int amount, boolean both,
+            int active, int opposite) {
+        int other = (focus + AXES) % FIELDS;
+        axisDrag = new AxisDrag(focus, pointer, unitsPerStep, amount, both,
                 active, opposite, values[focus], values[other]);
         axisDragDelta = 0;
-        return true;
     }
 
     /** Preview from the original values, not accumulated rounding; no history allocation per event. */

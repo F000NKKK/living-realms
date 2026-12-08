@@ -515,6 +515,35 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void worldZGestureUsesDistinctParsedCornersAndPreservesExactCancellation() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(3, 5, 7)), some(new BlockPoint(-11, 13, -17)));
+        input.focus(2);
+        assertTrue(input.paste("007"));
+        var original = input.action();
+        assertTrue(input.beginWorldDrag(worldRay(20, 5.5, 8.5, -1, 0, 0),
+                WandCoordinateStep.ONE, false, true));
+        assertEquals(2, input.focus());
+        assertTrue(input.dragWorld(worldRay(20, 5.5, 11.5, -1, 0, 0)));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(3, 5, 10),
+                new BlockPoint(-11, 13, -14))), input.action());
+        assertTrue(input.endAxisDrag(false));
+        assertEquals(original, input.action());
+        assertEquals("007", input.value(2));
+        assertEquals("-17", input.value(5));
+        input.focus(5);
+        assertTrue(input.beginWorldDrag(worldRay(20, 13.5, -15.5, -1, 0, 0),
+                WandCoordinateStep.ONE, false, false));
+        assertEquals(5, input.focus());
+        assertTrue(input.dragWorld(worldRay(20, 13.5, -18.5, -1, 0, 0)));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(3, 5, 7),
+                new BlockPoint(-11, 13, -20))), input.action());
+        assertTrue(input.endAxisDrag(true));
+        assertTrue(input.undo());
+        assertEquals(original, input.action());
+        assertEquals("007", input.value(2));
+    }
+
+    @Test
     void screenAndWorldGestureUnitsNeverMix() {
         var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
         var original = input.action();
