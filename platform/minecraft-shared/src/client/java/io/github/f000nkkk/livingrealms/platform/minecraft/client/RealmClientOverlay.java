@@ -16,13 +16,16 @@ public final class RealmClientOverlay {
 
     public void accept(ZoneOverlayFrame frame) {
         var client = Minecraft.getInstance();
-        if (client.level == null || !holdingWand(client)
-                || !frame.dimension().toString().equals(client.level.dimension().identifier().toString())) {
+        if (client.level == null || !holdingWand(client)) {
             clear();
             return;
         }
         enterWorld(client);
-        overlay.accept(frame);
+        NamespacedId.parse(client.level.dimension().identifier().toString()).match(
+                id -> overlay.acceptForDimension(frame, id), error -> {
+                    clear();
+                    return false;
+                });
     }
 
     public void clear() {

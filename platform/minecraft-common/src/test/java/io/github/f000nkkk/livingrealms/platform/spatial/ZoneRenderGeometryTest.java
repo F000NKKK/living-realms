@@ -99,6 +99,28 @@ final class ZoneRenderGeometryTest {
     }
 
     @Test
+    void wrongDimensionPacketsNeverClearOrExtendTheLiveOverlay() {
+        var cache = new ClientZoneOverlay();
+        var other = new NamespacedId("minecraft", "the_nether");
+        var live = new ZoneOverlayFrame(WORLD, OVERLAY);
+        var stale = new ZoneOverlayFrame(other, new ZoneOverlay(List.of()));
+        var empty = cache.geometry();
+        assertTrue(!cache.acceptForDimension(stale, WORLD));
+        assertSame(empty, cache.geometry());
+        assertTrue(cache.acceptForDimension(live, WORLD));
+        var admitted = cache.geometry();
+        for (int i = 0; i < ClientZoneOverlay.TTL_TICKS - 1; i++) {
+            cache.tick(WORLD, true);
+            assertTrue(!cache.acceptForDimension(stale, WORLD));
+            assertSame(admitted, cache.geometry());
+        }
+        cache.tick(WORLD, true);
+        assertSame(empty, cache.geometry());
+        assertTrue(cache.acceptForDimension(stale, other));
+        assertTrue(cache.geometry().boxes().isEmpty());
+    }
+
+    @Test
     void worldIdentitySeparatesEqualDimensionSessionsAndExpiryKeepsLiveScope() {
         var cache = new ClientZoneOverlay();
         var firstWorld = new String("same-dimension");

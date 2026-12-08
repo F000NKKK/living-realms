@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePay
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.MinecraftClientPacketScope;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -63,8 +64,16 @@ public final class LivingRealmsClient {
 
     @SubscribeEvent
     public static void registerPayloads(RegisterClientPayloadHandlersEvent event) {
-        event.register(RealmOverlayPayload.TYPE, (payload, context) -> OVERLAY.accept(payload.frame()));
-        event.register(WandUiStatePayload.TYPE, (payload, context) -> WAND_UI.accept(payload.delivery()));
+        event.register(RealmOverlayPayload.TYPE, (payload, context) -> {
+            if (MinecraftClientPacketScope.accepts(context.connection())) {
+                OVERLAY.accept(payload.frame());
+            }
+        });
+        event.register(WandUiStatePayload.TYPE, (payload, context) -> {
+            if (MinecraftClientPacketScope.accepts(context.connection())) {
+                WAND_UI.accept(payload.delivery());
+            }
+        });
     }
 
     @SubscribeEvent
@@ -77,6 +86,6 @@ public final class LivingRealmsClient {
     @SubscribeEvent
     public static void disconnect(ClientPlayerNetworkEvent.LoggingOut event) {
         OVERLAY.clear();
-        WAND_UI.clear();
+        WAND_UI.disconnect();
     }
 }

@@ -30,6 +30,15 @@ public final class ClientZoneOverlay {
         return true;
     }
 
+    /** Ignore stale dimensions without revoking or renewing an already admitted live frame. */
+    public boolean acceptForDimension(ZoneOverlayFrame next, NamespacedId currentDimension) {
+        if (!next.dimension().equals(currentDimension)) {
+            return false;
+        }
+        accept(next);
+        return true;
+    }
+
     public void accept(ZoneOverlayFrame next) {
         requireNonNull(next);
         if (!next.equals(frame)) {

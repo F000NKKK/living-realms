@@ -9,6 +9,7 @@ import net.minecraft.client.KeyMapping;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.MinecraftClientPacketScope;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -38,12 +39,20 @@ public final class LivingRealmsClient implements ClientModInitializer {
         var hud = new WandHudRenderer(wandUi, keys);
         HudElementRegistry.addLast(WandHudRenderer.ID, hud::extract);
         ClientPlayNetworking.registerGlobalReceiver(RealmOverlayPayload.TYPE,
-                (payload, context) -> overlay.accept(payload.frame()));
+                (payload, context) -> {
+                    if (MinecraftClientPacketScope.accepts(context.player().connection.getConnection())) {
+                        overlay.accept(payload.frame());
+                    }
+                });
         ClientPlayNetworking.registerGlobalReceiver(WandUiStatePayload.TYPE,
-                (payload, context) -> wandUi.accept(payload.delivery()));
+                (payload, context) -> {
+                    if (MinecraftClientPacketScope.accepts(context.player().connection.getConnection())) {
+                        wandUi.accept(payload.delivery());
+                    }
+                });
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             overlay.clear();
-            wandUi.clear();
+            wandUi.disconnect();
         });
         ClientTickEvents.END_CLIENT_TICK.register(overlay::tick);
         ClientTickEvents.END_CLIENT_TICK.register(wandUi::tick);

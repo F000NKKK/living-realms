@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 import java.util.function.BiConsumer;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOverlay;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.MinecraftClientPacketScope;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.Connection;
@@ -50,12 +51,11 @@ public final class LivingRealmsClient {
             wandUi.tick(Minecraft.getInstance());
             keys.tick(Minecraft.getInstance());
         });
-        ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> wandUi.clear());
+        ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> wandUi.disconnect());
     }
 
     public static void acceptWandUi(WandUiDelivery state, Connection connection) {
-        var listener = Minecraft.getInstance().getConnection();
-        if (listener != null && listener.getConnection() == connection) {
+        if (MinecraftClientPacketScope.accepts(connection)) {
             wandUi.accept(state);
         }
     }
@@ -65,8 +65,7 @@ public final class LivingRealmsClient {
         TickEvent.ClientTickEvent.Post.BUS.addListener(event -> overlay.tick(Minecraft.getInstance()));
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> overlay.clear());
         return (frame, connection) -> {
-            var listener = Minecraft.getInstance().getConnection();
-            if (listener != null && listener.getConnection() == connection) {
+            if (MinecraftClientPacketScope.accepts(connection)) {
                 overlay.accept(frame);
             }
         };

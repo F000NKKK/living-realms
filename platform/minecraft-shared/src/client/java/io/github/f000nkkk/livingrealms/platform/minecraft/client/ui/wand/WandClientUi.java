@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
+import io.github.f000nkkk.livingrealms.platform.ui.ClientPacketScope;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.UiFeedbackTracker;
 import io.github.f000nkkk.livingrealms.platform.ui.UiReadinessRetry;
@@ -104,6 +105,7 @@ public final class WandClientUi {
     /** Current visible HUD subscription, including temporary snapshot recovery. */
     public Option<UUID> hudScope() {
         var client = Minecraft.getInstance();
+        validateContext(client);
         return hud && client.gui.screen() == null && client.gui.overlay() == null ? subscription : none();
     }
 
@@ -162,7 +164,9 @@ public final class WandClientUi {
         var closing = subscription;
         clear();
         // Closing is independent of the pending action ticket, and is never retried.
-        closing.inspect(this::notifyClose);
+        if (ClientPacketScope.matches(readinessConnection, Minecraft.getInstance().getConnection())) {
+            closing.inspect(this::notifyClose);
+        }
     }
 
     private void notifyClose(UUID id) {
@@ -234,7 +238,7 @@ public final class WandClientUi {
 
     public void accept(WandUiDelivery delivery) {
         var client = Minecraft.getInstance();
-        if (readinessConnection == null || readinessConnection != client.getConnection()
+        if (!ClientPacketScope.matches(readinessConnection, client.getConnection())
                 || !readiness.confirm()) {
             return;
         }
@@ -374,6 +378,10 @@ public final class WandClientUi {
     }
 
     private void validateContext(Minecraft client) {
+        if (!ClientPacketScope.matches(readinessConnection, client.getConnection())) {
+            clear();
+            return;
+        }
         context(client).match(dimension -> {
             if (subscriptionDimension.isSomeAnd(previous -> !previous.equals(dimension))) {
                 releaseContext(client);
@@ -393,12 +401,19 @@ public final class WandClientUi {
         var opening = pendingHud;
         var advanced = pendingAdvanced;
         clear();
-        if (readinessConnection != null && readinessConnection == client.getConnection()) {
+        if (ClientPacketScope.matches(readinessConnection, client.getConnection())) {
             closing.inspect(this::notifyClose);
             opening.filter(id -> !closing.isSomeAnd(id::equals)).inspect(this::notifyClose);
             advanced.filter(id -> !closing.isSomeAnd(id::equals) && !opening.isSomeAnd(id::equals))
                     .inspect(this::notifyClose);
         }
+    }
+
+    /** Network teardown is distinct from closing one UI subscription. */
+    public void disconnect() {
+        clear();
+        readinessConnection = null;
+        readiness.reset();
     }
 
     public void clear() {
