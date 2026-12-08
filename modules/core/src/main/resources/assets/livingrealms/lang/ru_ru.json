@@ -167,5 +167,17 @@
   "gui.livingrealms.realm.coordinates_back": "Назад",
   "gui.livingrealms.realm.coordinates_apply": "Применить · Enter",
   "message.livingrealms.realm.coordinates_bounds": "Координаты выходят за границы измерения или допустимый объём",
-  "message.livingrealms.realm.coordinates_capacity": "Исчерпан лимит выделений"
+  "message.livingrealms.realm.coordinates_capacity": "Исчерпан лимит выделений",
+  "gui.livingrealms.realm.hud_settings": "Настройки HUD",
+  "gui.livingrealms.realm.hud_settings_title": "Оформление HUD",
+  "gui.livingrealms.realm.hud_settings_help": "Оформление HUD (P)",
+  "gui.livingrealms.realm.hud_settings_scale": "Масштаб: %s%%",
+  "gui.livingrealms.realm.hud_settings_opacity": "Непрозрачность: %s%%",
+  "gui.livingrealms.realm.hud_settings_preview": "Планирование · предпросмотр",
+  "gui.livingrealms.realm.hud_settings_hint": "Tab / стрелки · Esc отмена",
+  "gui.livingrealms.realm.hud_settings_failed": "Не удалось сохранить. Повторите или отмените.",
+  "gui.livingrealms.realm.hud_settings_reset": "Сброс",
+  "gui.livingrealms.realm.hud_settings_cancel": "Отмена",
+  "gui.livingrealms.realm.hud_settings_save": "Сохранить",
+  "gui.livingrealms.realm.hud_settings_small": "Мало места · Esc для возврата"
 }

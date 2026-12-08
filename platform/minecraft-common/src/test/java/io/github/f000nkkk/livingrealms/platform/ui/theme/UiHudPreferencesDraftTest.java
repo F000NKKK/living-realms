@@ -22,6 +22,19 @@ final class UiHudPreferencesDraftTest {
     }
 
     @Test
+    void resetUsesExactDefaultsWithoutChangingOriginalEvenAtEqualRoundedValues() {
+        var initial = new UiHudPreferences(0.503f, 0.226f);
+        var draft = new UiHudPreferencesDraft(initial);
+        draft.resetDefaults();
+        assertEquals(UiHudPreferences.DEFAULT, draft.preview());
+        assertEquals(initial, draft.original());
+        draft.scale().step(1);
+        assertEquals(new UiHudPreferences(0.51f, 0.22f), draft.preview());
+        draft.resetDefaults();
+        assertEquals(UiHudPreferences.DEFAULT, draft.preview());
+    }
+
+    @Test
     void unchangedFieldsPreserveExactLoadedPrecision() {
         var initial = new UiHudPreferences(0.503f, 0.226f);
         var draft = new UiHudPreferencesDraft(initial);

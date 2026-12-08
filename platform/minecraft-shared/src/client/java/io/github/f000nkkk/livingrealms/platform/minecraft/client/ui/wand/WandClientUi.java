@@ -25,6 +25,9 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiSnapshotRecovery;
 import io.github.f000nkkk.livingrealms.platform.ui.UiHudReacquisition;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiLayout;
@@ -74,6 +77,7 @@ public final class WandClientUi {
     private final UiReadinessRetry readiness = new UiReadinessRetry(READINESS_INTERVAL_TICKS);
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
+    private Option<UiHudPreferences> hudPreferences = none();
 
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender) {
         this(sender, RealmUiThemes.DEFAULT);
@@ -87,6 +91,23 @@ public final class WandClientUi {
     private static void reportTransportFailure(String message, RuntimeException failure) {
         LOGGER.log(LogLevel.DEBUG, () -> new LogEvent(LOG_CATEGORY, message,
                 Map.of("error", UiError.REQUEST_TRANSPORT.descriptor().code().value()), none(), some(failure)));
+    }
+
+    /** Shared local settings for the HUD and its editor; independent of network scope. */
+    UiHudPreferences hudPreferences() {
+        return hudPreferences.unwrapOrElse(() -> {
+            var loaded = WandHudConfig.load(Minecraft.getInstance().gameDirectory.toPath());
+            hudPreferences = some(loaded);
+            return loaded;
+        });
+    }
+
+    Result<Unit, UiError> saveHudPreferences(UiHudPreferences next) {
+        if (hudPreferences().equals(next)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok();
+        }
+        return WandHudConfig.save(Minecraft.getInstance().gameDirectory.toPath(), next)
+                .inspect(ignored -> hudPreferences = some(next));
     }
 
     public UiTheme theme() {

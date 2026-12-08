@@ -167,5 +167,17 @@
   "gui.livingrealms.realm.coordinates_back": "Back",
   "gui.livingrealms.realm.coordinates_apply": "Apply · Enter",
   "message.livingrealms.realm.coordinates_bounds": "Coordinates exceed dimension bounds or selection volume",
-  "message.livingrealms.realm.coordinates_capacity": "Selection capacity exhausted"
+  "message.livingrealms.realm.coordinates_capacity": "Selection capacity exhausted",
+  "gui.livingrealms.realm.hud_settings": "HUD settings",
+  "gui.livingrealms.realm.hud_settings_title": "HUD appearance",
+  "gui.livingrealms.realm.hud_settings_help": "HUD appearance (P)",
+  "gui.livingrealms.realm.hud_settings_scale": "Scale: %s%%",
+  "gui.livingrealms.realm.hud_settings_opacity": "Opacity: %s%%",
+  "gui.livingrealms.realm.hud_settings_preview": "Planning · preview",
+  "gui.livingrealms.realm.hud_settings_hint": "Tab / arrows · Esc cancels",
+  "gui.livingrealms.realm.hud_settings_failed": "Could not save. Retry or cancel.",
+  "gui.livingrealms.realm.hud_settings_reset": "Defaults",
+  "gui.livingrealms.realm.hud_settings_cancel": "Cancel",
+  "gui.livingrealms.realm.hud_settings_save": "Save",
+  "gui.livingrealms.realm.hud_settings_small": "Window too small · Esc to return"
 }

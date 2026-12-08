@@ -66,6 +66,7 @@ public final class WandScreen extends Screen {
     private Option<UiScreenSession.View<WandUiAction>> paintedView = none();
     private boolean confirmationReadable;
     private boolean detailsOpen;
+    private Option<WandHudSettings> hudSettings = none();
     private boolean opened;
     private Option<WandCoordinateEditor> coordinates = none();
     private Option<WandUiState> coordinateSource = none();
@@ -87,6 +88,7 @@ public final class WandScreen extends Screen {
 
     @Override
     protected void init() {
+        hudSettings.inspect(WandHudSettings::invalidateLayout);
         panelPlacement.end(false);
         worldViewport.clear();
         axisHover.clear();
@@ -114,6 +116,12 @@ public final class WandScreen extends Screen {
         confirmationReadable = false;
         validateCoordinates();
         paintedCoordinatePanel = none();
+        if (settingsActive()) {
+            renderer.inspect(painter -> hudSettings.inspect(settings ->
+                    settings.paint(graphics, painter, font.lineHeight, width, height, mouseX, mouseY)));
+            super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+            return;
+        }
         renderer.inspect(painter -> panel().inspect(layout -> {
             paint(graphics, painter, layout, mouseX, mouseY);
             if (coordinates.isSome() && layout.form().isSome() && !confirming() && !ui.awaitingState()) {
@@ -156,7 +164,8 @@ public final class WandScreen extends Screen {
                 : detailsOpen ? WandPanelLayout.Mode.DETAILS : WandPanelLayout.Mode.MENU;
         int widest = 0;
         if (mode == WandPanelLayout.Mode.MENU) {
-            widest = font.width(coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle());
+            widest = font.width(coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle())
+                    + font.width(label("hud_settings")) + 3 * metrics.gap() + 2 * metrics.textPadding();
             for (var line : summary) {
                 widest = Math.max(widest, font.width(line));
             }
@@ -211,11 +220,19 @@ public final class WandScreen extends Screen {
             paintDetails(graphics, painter, panel);
             return;
         }
-        boolean headerHover = panel.containsHeader(mouseX, mouseY);
+        int split = settingsStart(panel);
+        boolean settingsHover = panel.containsHeader(mouseX, mouseY) && mouseX >= split;
+        boolean headerHover = panel.containsHeader(mouseX, mouseY) && !settingsHover;
         painter.styledControl(graphics, coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle(),
-                panel.contentX(), panel.contentY(), panel.contentWidth(), panel.headerHeight(),
-                UiGlassControls.secondary(headerHover));
-        if (!coordinatesAvailable() && panel.containsLine(mouseX, mouseY, panel.contentY())) {
+                panel.contentX(), panel.contentY(), Math.max(0, split - panel.contentX() - theme.metrics().gap()),
+                panel.headerHeight(), UiGlassControls.secondary(headerHover));
+        painter.styledControl(graphics, label("hud_settings"), split, panel.contentY(),
+                panel.contentX() + panel.contentWidth() - split, panel.headerHeight(),
+                UiGlassControls.secondary(settingsHover));
+        if (settingsHover) {
+            painter.tooltip(graphics, List.of(label("hud_settings_help")), mouseX, mouseY);
+        }
+        if (!settingsHover && !coordinatesAvailable() && panel.containsLine(mouseX, mouseY, panel.contentY())) {
             painter.tooltip(graphics, summary.isEmpty() ? List.of(title, WandUiText.status(ui)) : summary,
                     mouseX, mouseY);
         }
@@ -643,6 +660,31 @@ public final class WandScreen extends Screen {
         });
     }
 
+    private int settingsStart(Panel panel) {
+        return panel.contentX() + panel.contentWidth() * 2 / 3;
+    }
+
+    private boolean settingsActive() {
+        if (confirming()) {
+            hudSettings = none();
+        }
+        return hudSettings.isSome();
+    }
+
+    private void openHudSettings() {
+        if (confirming() || coordinates.isSome() || detailsOpen) {
+            return;
+        }
+        panel().inspect(layout -> projection(layout).inspect(view -> view.input().setEnabled(false)));
+        paintedView = none();
+        hudSettings = some(new WandHudSettings(ui));
+    }
+
+    private void closeHudSettings() {
+        hudSettings = none();
+        paintedView = none();
+    }
+
     private void toggleDetails() {
         if (confirming()) {
             return;
@@ -662,6 +704,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public void mouseMoved(double x, double y) {
+        if (settingsActive()) {
+            return;
+        }
         if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return;
         }
@@ -672,6 +717,10 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (settingsActive()) {
+            hudSettings.inspect(settings -> settings.press(event));
+            return true;
+        }
         validateCoordinates();
         if (coordinates.isSome()) {
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
@@ -690,7 +739,9 @@ public final class WandScreen extends Screen {
             }
             if (!confirming() && panel().isSomeAnd(layout -> layout.containsHeader(event.x(), event.y()))) {
                 if (!doubleClick) {
-                    if (!detailsOpen && coordinatesAvailable()) {
+                    if (!detailsOpen && panel().isSomeAnd(layout -> event.x() >= settingsStart(layout))) {
+                        openHudSettings();
+                    } else if (!detailsOpen && coordinatesAvailable()) {
                         openCoordinates();
                     } else {
                         toggleDetails();
@@ -713,6 +764,12 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (settingsActive()) {
+            if (hudSettings.isSomeAnd(settings -> settings.release(event))) {
+                closeHudSettings();
+            }
+            return true;
+        }
         validateCoordinates();
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             dragField = NO_DRAG_FIELD;
@@ -733,6 +790,10 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (settingsActive()) {
+            hudSettings.inspect(settings -> settings.drag(event));
+            return true;
+        }
         validateCoordinates();
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && panelPlacement.dragging()) {
             if (ui.awaitingState()) {
@@ -780,6 +841,10 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (settingsActive()) {
+            hudSettings.inspect(settings -> settings.scroll(x, y, scrollY));
+            return true;
+        }
         validateCoordinates();
         if (coordinates.isSome()) {
             if (!panelPlacement.dragging() && Double.isFinite(scrollY) && scrollY != 0 && !ui.awaitingState()) {
@@ -827,6 +892,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
+        if (settingsActive()) {
+            return true;
+        }
         validateCoordinates();
         if (coordinates.isNone()) {
             return super.charTyped(event);
@@ -844,11 +912,24 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (settingsActive()) {
+            boolean repeat = !heldKeys.add(event.key());
+            if (hudSettings.isSomeAnd(settings -> settings.key(event, repeat))) {
+                closeHudSettings();
+            }
+            return true;
+        }
         validateCoordinates();
         if (coordinates.isSome()) {
             return coordinates.isSomeAnd(editor -> coordinateKey(event, editor));
         }
         if (event.key() == InputConstants.KEY_ESCAPE && heldKeys.contains(event.key())) {
+            return true;
+        }
+        if (event.key() == InputConstants.KEY_P && !confirming() && !detailsOpen) {
+            if (heldKeys.add(event.key())) {
+                openHudSettings();
+            }
             return true;
         }
         if (event.key() == InputConstants.KEY_C && coordinatesAvailable()) {
@@ -949,6 +1030,7 @@ public final class WandScreen extends Screen {
         details = List.of();
         reader = none();
         detailsOpen = false;
+        closeHudSettings();
         closeCoordinates();
         panelPlacement.reset();
         super.removed();

@@ -11,9 +11,11 @@ public final class UiHudPreferencesDraft {
     private final UiHudPreferences original;
     private final UiSlider scale;
     private final UiSlider opacity;
+    private UiHudPreferences baseline;
 
     public UiHudPreferencesDraft(UiHudPreferences original) {
         this.original = requireNonNull(original);
+        baseline = original;
         scale = new UiSlider(percent(UiHudPreferences.MIN_SCALE), percent(UiHudPreferences.MAX_SCALE),
                 percent(original.scale()));
         opacity = new UiSlider(percent(UiHudPreferences.MIN_OPACITY), percent(UiHudPreferences.MAX_OPACITY),
@@ -31,8 +33,15 @@ public final class UiHudPreferencesDraft {
     /** Preserve sub-percent values loaded from disk until their own slider actually changes. */
     public UiHudPreferences preview() {
         return new UiHudPreferences(
-                scale.value() == percent(original.scale()) ? original.scale() : scale.value() / (float) PERCENT,
-                opacity.value() == percent(original.panelOpacity()) ? original.panelOpacity() : opacity.value() / (float) PERCENT);
+                scale.value() == percent(baseline.scale()) ? baseline.scale() : scale.value() / (float) PERCENT,
+                opacity.value() == percent(baseline.panelOpacity()) ? baseline.panelOpacity() : opacity.value() / (float) PERCENT);
+    }
+
+    /** Reset only the draft; persistence is still an explicit caller action. */
+    public void resetDefaults() {
+        baseline = UiHudPreferences.DEFAULT;
+        scale.step(percent(UiHudPreferences.DEFAULT.scale()) - scale.value());
+        opacity.step(percent(UiHudPreferences.DEFAULT.panelOpacity()) - opacity.value());
     }
 
     public UiHudPreferences original() {

@@ -46,7 +46,6 @@ public final class WandHudRenderer {
     private final WandKeyBindings keys;
     private final UiPeripheralHudLayoutCache layoutCache = new UiPeripheralHudLayoutCache();
     private Option<MinecraftUiRenderer> painter = none();
-    private Option<UiHudPreferences> preferences = none();
     private Option<UUID> previousScope = none();
     private Option<WandUiState> previous = none();
     private Option<WandUiState.Layer> previousLayer = none();
@@ -74,11 +73,7 @@ public final class WandHudRenderer {
         snapshot.match(state -> {
             update(state, System.nanoTime());
             if (!client.gameRenderer.gameRenderState().guiRenderState.isHudHidden) {
-                var display = preferences.unwrapOrElse(() -> {
-                    var loaded = WandHudConfig.load(client.gameDirectory.toPath());
-                    preferences = some(loaded);
-                    return loaded;
-                });
+                var display = ui.hudPreferences();
                 var pose = graphics.pose();
                 pose.pushMatrix();
                 try {
