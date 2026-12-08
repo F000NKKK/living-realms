@@ -489,4 +489,156 @@ final class RepeatingSampleProfileTest {
         }
         assertEquals(0, memory.reservedBytes());
     }
+
+    @Test
+    void inspectionMapRetainsExactCategoriesWithOneBytePerCell() {
+        var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+        var solid = state(0, 0, 0);
+        var other = state(1, 0, 0);
+        var caveAir = new SampleBlockState(new NamespacedId("minecraft", "cave_air"), Map.of());
+        for (var axis : SampleRepeat.Axis.values()) {
+            boolean x = axis == SampleRepeat.Axis.X;
+            var anchor = new BlockPoint(-7, 40, -8);
+            var source = new SpatialZone(new UUID(0, 1), new UUID(0, 2),
+                    new ZoneDefinition(WORLD, ROAD, new Cuboid(anchor,
+                            new BlockPoint(anchor.x() + (x ? 3 : 0), anchor.y(), anchor.z() + (x ? 0 : 3)))),
+                    new Revision(2), new Revision(1), new Revision(2));
+            var evidence = new MemoryBudget(32);
+            var mapBudget = new MemoryBudget(8);
+            try (var sample = BlockSample.capture(source,
+                    (bx, by, bz) -> some((x ? bx - anchor.x() : bz - anchor.z()) % 2 == 0 ? solid : air),
+                    4, 2, evidence).unwrapOrElse(error -> { throw new AssertionError(error); });
+                    var profile = RepeatingSampleProfile.extract(sample, axis, evidence)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                var allowed = new Cuboid(anchor, new BlockPoint(anchor.x() + (x ? 7 : 0),
+                        anchor.y(), anchor.z() + (x ? 0 : 7)));
+                var plan = StraightSamplePlan.create(profile, anchor, 8, allowed, 8)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var tooSmall = new MemoryBudget(7);
+                assertTrue(PlanInspectionMap.create(plan, tooSmall).isErr());
+                assertEquals(0, tooSmall.reservedBytes());
+                assertThrows(NullPointerException.class, () -> PlanInspectionMap.create(null, mapBudget));
+                assertThrows(NullPointerException.class, () -> PlanInspectionMap.create(plan, null));
+                try (var map = PlanInspectionMap.create(plan, mapBudget)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                    assertEquals(8, map.cellCount());
+                    assertEquals(0, map.committedCells());
+                    assertEquals(8, mapBudget.reservedBytes());
+                    assertEquals(1, mapBudget.snapshot().activeReservations());
+                    assertTrue(map.observationAt(0).isNone());
+                    assertTrue(map.observationAt(7).isNone());
+                    assertThrows(IndexOutOfBoundsException.class, () -> map.observationAt(-1));
+                    assertThrows(IndexOutOfBoundsException.class, () -> map.observationAt(8));
+                    var reads = new java.util.concurrent.atomic.AtomicInteger();
+                    BlockSample.Reader reader = (bx, by, bz) -> {
+                        int index = reads.getAndIncrement();
+                        assertEquals(plan.cellAt(index).position(), new BlockPoint(bx, by, bz));
+                        return switch (index) {
+                            case 0 -> some(solid);
+                            case 1 -> some(solid);
+                            case 2 -> some(air);
+                            case 3 -> none();
+                            case 4 -> some(other);
+                            case 5 -> some(caveAir);
+                            case 6 -> none();
+                            case 7 -> some(air);
+                            default -> throw new AssertionError(index);
+                        };
+                    };
+                    java.util.function.Predicate<SampleBlockState> isAir = value -> value.equals(air) || value.equals(caveAir);
+                    assertEquals(new StraightSamplePlan.Inspection(0, 4, 1, 1, 1, 0, 1),
+                            map.advance(4, reader, isAir).unwrapOrElse(error -> { throw new AssertionError(error); }));
+                    assertEquals(4, map.committedCells());
+                    assertTrue(map.observationAt(4).isNone());
+                    assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE), map.observationAt(3));
+                    assertEquals(new StraightSamplePlan.Inspection(0, 8, 2, 1, 1, 2, 2),
+                            map.advance(Integer.MAX_VALUE, reader, isAir)
+                                    .unwrapOrElse(error -> { throw new AssertionError(error); }));
+                    assertEquals(8, reads.get());
+                    assertEquals(8, map.committedCells());
+                    assertTrue(map.advance(1, reader, isAir).isErrAnd(PlanInspectionSession.Error.COMPLETE::equals));
+                    profile.close();
+                    var expected = java.util.List.of(StraightSamplePlan.Observation.MATCHING,
+                            StraightSamplePlan.Observation.CLEARANCE_CONFLICT, StraightSamplePlan.Observation.PLACEMENT,
+                            StraightSamplePlan.Observation.UNAVAILABLE, StraightSamplePlan.Observation.OTHER_MISMATCH,
+                            StraightSamplePlan.Observation.OTHER_MISMATCH, StraightSamplePlan.Observation.UNAVAILABLE,
+                            StraightSamplePlan.Observation.MATCHING);
+                    for (int i = 0; i < expected.size(); i++) {
+                        assertEquals(some(expected.get(i)), map.observationAt(i));
+                    }
+                    assertThrows(IllegalStateException.class, () -> PlanInspectionMap.create(plan, mapBudget));
+                    assertEquals(8, mapBudget.reservedBytes());
+                    map.close();
+                    assertThrows(IllegalStateException.class, map::cellCount);
+                    assertThrows(IllegalStateException.class, map::committedCells);
+                    assertThrows(IllegalStateException.class, () -> map.observationAt(0));
+                }
+                assertEquals(0, mapBudget.reservedBytes());
+                assertEquals(0, mapBudget.snapshot().activeReservations());
+            }
+            assertEquals(0, evidence.reservedBytes());
+        }
+    }
+
+    @Test
+    void inspectionMapDoesNotExposeFailedBatchAndRejectsReentry() throws InterruptedException {
+        var origin = new BlockPoint(0, 0, 0);
+        var evidence = new MemoryBudget(SOURCE_BYTES + MOTIF_BYTES);
+        var budget = new MemoryBudget(54);
+        try (var sample = sample(SampleRepeat.Axis.X, false, evidence);
+                var profile = RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, evidence)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            var plan = StraightSamplePlan.create(profile, origin, 9,
+                    new Cuboid(origin, new BlockPoint(8, 1, 2)), 54)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            try (var map = PlanInspectionMap.create(plan, budget)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                BlockSample.Reader unavailable = (x, y, z) -> none();
+                java.util.function.Predicate<SampleBlockState> isAir = ignored -> false;
+                assertTrue(map.advance(1, unavailable, isAir).isOk());
+                assertThrows(IllegalStateException.class, () -> map.advance(3, (x, y, z) -> {
+                    if (x == 2) {
+                        throw new IllegalStateException("fixture");
+                    }
+                    return some(plan.cellAt(x).state());
+                }, isAir));
+                assertEquals(1, map.committedCells());
+                assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE), map.observationAt(0));
+                assertTrue(map.observationAt(1).isNone());
+                assertThrows(IllegalStateException.class, () -> map.advance(1, (x, y, z) -> {
+                    map.close();
+                    return none();
+                }, isAir));
+                assertThrows(IllegalStateException.class, () -> map.advance(1, (x, y, z) -> {
+                    map.advance(1, unavailable, isAir);
+                    return none();
+                }, isAir));
+                assertThrows(IllegalStateException.class, () -> map.advance(1, (x, y, z) -> {
+                    map.cancel();
+                    return none();
+                }, isAir));
+                assertEquals(1, map.committedCells());
+                assertTrue(map.advance(3, unavailable, isAir).isOk());
+                assertEquals(4, map.committedCells());
+                assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE), map.observationAt(1));
+                var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+                var thread = new Thread(() -> {
+                    try {
+                        map.observationAt(0);
+                    } catch (Throwable error) {
+                        failure.set(error);
+                    }
+                });
+                thread.start();
+                thread.join();
+                assertTrue(failure.get() instanceof WrongThreadException);
+                map.cancel();
+                assertTrue(map.advance(1, unavailable, isAir).isErrAnd(PlanInspectionSession.Error.CANCELLED::equals));
+                assertTrue(map.observationAt(4).isNone());
+                assertEquals(54, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+        assertEquals(0, evidence.reservedBytes());
+    }
 }

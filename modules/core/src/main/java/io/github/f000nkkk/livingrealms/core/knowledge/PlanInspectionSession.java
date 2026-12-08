@@ -57,7 +57,13 @@ public final class PlanInspectionSession {
      */
     public Result<StraightSamplePlan.Inspection, Error> advance(int maxReads,
             BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        return advance(maxReads, reader, isAir, StraightSamplePlan.ObservationSink.DISCARD);
+    }
+
+    Result<StraightSamplePlan.Inspection, Error> advance(int maxReads,
+            BlockSample.Reader reader, Predicate<SampleBlockState> isAir, StraightSamplePlan.ObservationSink sink) {
         checkIdle();
+        requireNonNull(sink);
         requireNonNull(reader);
         requireNonNull(isAir);
         if (maxReads <= 0) {
@@ -71,7 +77,7 @@ public final class PlanInspectionSession {
         }
         inspecting = true;
         try {
-            var detail = plan.inspectDetailed(progress.next(), maxReads, reader, isAir)
+            var detail = plan.inspectDetailed(progress.next(), maxReads, reader, isAir, sink)
                     .unwrapOrElse(error -> { throw new IllegalStateException("Invalid internal inspection cursor"); });
             var batch = detail.observation();
             markers = markers.followedBy(detail.markers());

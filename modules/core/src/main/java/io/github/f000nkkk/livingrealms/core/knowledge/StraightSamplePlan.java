@@ -31,6 +31,14 @@ public final class StraightSamplePlan {
 
     public enum InspectionError { INVALID_START }
 
+    public enum Observation { MATCHING, PLACEMENT, CLEARANCE_CONFLICT, OTHER_MISMATCH, UNAVAILABLE }
+
+    @FunctionalInterface
+    interface ObservationSink {
+        ObservationSink DISCARD = (index, observation) -> {};
+        void accept(int index, Observation observation);
+    }
+
     /**
      * Observations for [start, next). Counts partition that range exactly.
      * Candidates and conflicts are descriptions, never authorization to modify blocks.
@@ -134,7 +142,14 @@ public final class StraightSamplePlan {
     /** Same single-pass observation, with two bounded example positions. */
     public Result<InspectionDetail, InspectionError> inspectDetailed(int start, int maxReads,
             BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        return inspectDetailed(start, maxReads, reader, isAir, ObservationSink.DISCARD);
+    }
+
+    /** Package-private sink receives provisional observations; publish only after success. */
+    Result<InspectionDetail, InspectionError> inspectDetailed(int start, int maxReads,
+            BlockSample.Reader reader, Predicate<SampleBlockState> isAir, ObservationSink sink) {
         profile.checkOpen();
+        requireNonNull(sink);
         requireNonNull(reader);
         requireNonNull(isAir);
         if (maxReads <= 0) {
@@ -157,21 +172,26 @@ public final class StraightSamplePlan {
             var observed = requireNonNull(reader.read(position.x(), position.y(), position.z()));
             if (!(observed instanceof Some<SampleBlockState>(var actual))) {
                 unavailable++;
+                sink.accept(index, Observation.UNAVAILABLE);
             } else if (cell.state().equals(actual)) {
                 matching++;
+                sink.accept(index, Observation.MATCHING);
             } else {
                 boolean desiredAir = isAir.test(cell.state());
                 boolean actualAir = isAir.test(actual);
                 if (!desiredAir && actualAir) {
                     placement++;
+                    sink.accept(index, Observation.PLACEMENT);
                     if (firstPlacement.isNone()) {
                         firstPlacement = some(position);
                     }
                 } else {
                     if (desiredAir == actualAir) {
                         other++;
+                        sink.accept(index, Observation.OTHER_MISMATCH);
                     } else {
                         clearance++;
+                        sink.accept(index, Observation.CLEARANCE_CONFLICT);
                     }
                     if (firstConflict.isNone()) {
                         firstConflict = some(position);
