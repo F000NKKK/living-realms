@@ -5,6 +5,7 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan.Observation;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Unit;
@@ -41,11 +42,17 @@ public final class ClientSurveySession implements AutoCloseable {
 
     public record Progress(int total, int committed) {}
 
+    public sealed interface CacheFailure permits CacheAdmission, CacheMemoryRejected {}
+    public enum CacheAdmission implements CacheFailure { NO_ACTIVE_SURVEY }
+    public record CacheMemoryRejected(MemoryError cause) implements CacheFailure {}
+    public record CacheProgress(int scanned, int committed, int total, int markers) {}
+
     private record Entry(Context context, ClientSurveyMap map) {}
 
     private final Thread owner = Thread.currentThread();
     private final MemoryBudget budget;
     private Option<Entry> active = none();
+    private Option<SurveyMarkerCache> cache = none();
 
     public ClientSurveySession(MemoryBudget budget) {
         this.budget = requireNonNull(budget);
@@ -108,8 +115,28 @@ public final class ClientSurveySession implements AutoCloseable {
                 .andThen(entry -> SurveyProjection.project(entry.map(), entry.context().scope(), start, visible));
     }
 
+    /** Lazy LRMS admission and one bounded scan. A fixed view reuses the already scanned prefix. */
+    public Result<CacheProgress, CacheFailure> advanceCache(Cuboid visible) {
+        checkOwner();
+        requireNonNull(visible);
+        return active.<CacheFailure>okOr(CacheAdmission.NO_ACTIVE_SURVEY).andThen(entry ->
+                cache.match(existing -> ok(existing),
+                        () -> SurveyMarkerCache.create(entry.map().cellCount(), visible, budget)
+                                .<CacheFailure>mapErr(CacheMemoryRejected::new)
+                                .inspect(created -> cache = some(created)))
+                        .map(current -> current.advance(entry.map(), entry.context().scope(), visible)));
+    }
+
+    /** Detached marker read; no owned memory or mutable view escapes. */
+    public Option<SurveyProjection.Marker> cachedMarkerAt(int index) {
+        checkOwner();
+        return cache.andThen(current -> current.markerAt(index));
+    }
+
     public void clear() {
         checkOwner();
+        cache.inspect(SurveyMarkerCache::close);
+        cache = none();
         active.inspect(entry -> entry.map().close());
         active = none();
     }
