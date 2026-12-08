@@ -1,11 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render;
 
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiCornerCoverage;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 /** Common HUD and screen glass surface. Same colors, edge and corner rasterization. */
 public final class MinecraftGlassSurface {
-    private static final int RADIUS = 9;
+    private static final int RADIUS = UiCornerCoverage.MAX_RADIUS;
     private static final int EDGE = 1;
     private static final int SHADOW = 0x000000;
     private static final int TINT = 0xFFFFFF;

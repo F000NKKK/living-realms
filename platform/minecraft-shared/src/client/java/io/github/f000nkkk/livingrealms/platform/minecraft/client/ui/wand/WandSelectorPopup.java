@@ -37,7 +37,7 @@ final class WandSelectorPopup {
     void paint(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, WandClientUi ui, int x, int y) {
         var d = dropdown;
         var theme = ui.theme();
-        painter.panel(graphics, d.x(), d.y(), d.width(), d.height());
+        painter.popupPanel(graphics, d.x(), d.y(), d.width(), d.height());
         var title = Component.translatable(KEY + switch (kind) {
             case MODE -> "selector_mode";
             case TYPE -> "selector_type";
