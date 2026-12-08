@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.io.IOException;
+import java.nio.file.Path;
 
 import static java.util.Objects.requireNonNull;
 
@@ -23,10 +24,26 @@ public final class ZoneAutosave {
     /** At most one save per interval, even when I/O fails. Clean sessions do not write. */
     public void tick(WorldZoneSession session) throws IOException {
         requireNonNull(session);
+        if (due()) {
+            session.save();
+        }
+    }
+
+    /** Same cadence for the complete world checkpoint; no per-tick callback allocation. */
+    public void tick(WorldZoneSession session, SampleCaptureService knowledge, Path knowledgePath) throws IOException {
+        requireNonNull(session);
+        requireNonNull(knowledge);
+        requireNonNull(knowledgePath);
+        if (due()) {
+            session.save(knowledge, knowledgePath);
+        }
+    }
+
+    private boolean due() {
         if (--remaining > 0) {
-            return;
+            return false;
         }
         remaining = interval;
-        session.save();
+        return true;
     }
 }

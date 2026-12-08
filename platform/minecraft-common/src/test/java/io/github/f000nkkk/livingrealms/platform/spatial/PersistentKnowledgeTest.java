@@ -126,6 +126,76 @@ final class PersistentKnowledgeTest {
     }
 
     @Test
+    void periodicCheckpointOrdersWritesAndRetriesOnlyAtNextInterval() throws IOException {
+        var zoneFolder = directory.resolve("zones");
+        var knowledgeFolder = directory.resolve("knowledge");
+        var zonePath = zoneFolder.resolve("zones.lrzn");
+        var knowledgePath = knowledgeFolder.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var dimensions = Map.of(WORLD, BOUNDS);
+        var types = Map.of(ROAD, new ZoneType(ROAD, false));
+        var cadence = new ZoneAutosave(2);
+        try (var zones = WorldZoneSession.open(zonePath, dimensions, types, 4, 2);
+                var service = open(knowledgePath, zones, budget)) {
+            // A clean checkpoint performs no writes, even with missing directories.
+            cadence.tick(zones, service, knowledgePath);
+            cadence.tick(zones, service, knowledgePath);
+            assertFalse(Files.exists(zonePath));
+            assertFalse(Files.exists(knowledgePath));
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            capture(service, access, original);
+            Files.createDirectory(knowledgeFolder);
+            cadence.tick(zones, service, knowledgePath);
+            assertThrows(IOException.class, () -> cadence.tick(zones, service, knowledgePath));
+            assertTrue(zones.isDirty());
+            assertTrue(service.isDirty());
+            assertFalse(Files.exists(knowledgePath));
+            Files.createDirectory(zoneFolder);
+            Files.delete(knowledgeFolder);
+            cadence.tick(zones, service, knowledgePath);
+            assertFalse(Files.exists(zonePath));
+            // Zone checkpoint now succeeds, but knowledge cannot be written.
+            assertThrows(IOException.class, () -> cadence.tick(zones, service, knowledgePath));
+            assertFalse(zones.isDirty());
+            assertTrue(service.isDirty());
+            assertTrue(Files.exists(zonePath));
+            assertFalse(Files.exists(knowledgePath));
+            Files.createDirectory(knowledgeFolder);
+            cadence.tick(zones, service, knowledgePath);
+            assertFalse(Files.exists(knowledgePath));
+            cadence.tick(zones, service, knowledgePath);
+            assertFalse(zones.isDirty());
+            assertFalse(service.isDirty());
+            assertTrue(Files.exists(knowledgePath));
+            assertEquals(8L, budget.reservedBytes());
+            // Simulate process restart at the last successful periodic checkpoint.
+            try (var reopened = WorldZoneSession.open(zonePath, dimensions, types, 4, 2);
+                    var restored = open(knowledgePath, reopened, budget)) {
+                assertFalse(restored.isDirty());
+                assertEquals(16L, budget.reservedBytes());
+                assertTrue(reopened.access(OWNER, WORLD).inspect(ID).isSomeAnd(original::equals));
+            }
+            assertEquals(8L, budget.reservedBytes());
+            // Clean checkpoint cannot rewrite either deliberately removed file.
+            Files.delete(zonePath);
+            Files.delete(knowledgePath);
+            cadence.tick(zones, service, knowledgePath);
+            cadence.tick(zones, service, knowledgePath);
+            assertFalse(Files.exists(zonePath));
+            assertFalse(Files.exists(knowledgePath));
+            assertThrows(NullPointerException.class, () -> cadence.tick(null, service, knowledgePath));
+            assertThrows(NullPointerException.class, () -> cadence.tick(zones, null, knowledgePath));
+            assertThrows(NullPointerException.class, () -> cadence.tick(zones, service, null));
+            assertThrows(NullPointerException.class, () -> zones.save(null, knowledgePath));
+            assertThrows(NullPointerException.class, () -> zones.save(service, null));
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, budget.snapshot().activeReservations());
+    }
+
+    @Test
     void persistentBoundaryGuardsAndClosedService() throws IOException {
         var path = directory.resolve("knowledge.lrkr");
         var budget = new MemoryBudget(16);

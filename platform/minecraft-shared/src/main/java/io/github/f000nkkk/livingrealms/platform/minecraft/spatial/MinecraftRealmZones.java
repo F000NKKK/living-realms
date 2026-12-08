@@ -238,9 +238,9 @@ public final class MinecraftRealmZones {
             });
             overlay.tick(server, this);
             try {
-                autosave.tick(session);
+                autosave.tick(session, sampleCapture, knowledgePath);
             } catch (IOException failure) {
-                LOGGER.error("Living Realms zone autosave failed; changes remain dirty", failure);
+                LOGGER.error("Living Realms world checkpoint failed; unsaved changes remain dirty", failure);
             }
         }
     }
@@ -256,11 +256,7 @@ public final class MinecraftRealmZones {
             return;
         }
         try {
-            session.save();
-            var knowledge = sampleCapture.save(knowledgePath);
-            if (knowledge instanceof Err(var failure)) {
-                throw new IOException("Cannot save Living Realms knowledge: " + failure);
-            }
+            session.save(sampleCapture, knowledgePath);
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot save Living Realms world data", failure);
         } finally {

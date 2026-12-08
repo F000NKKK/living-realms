@@ -88,6 +88,20 @@ public final class WorldZoneSession implements AutoCloseable {
         registry.close();
     }
 
+    /**
+     * Checkpoint the authoritative zones first. If that fails, knowledge must not
+     * advance beyond the persisted zone watermark. A subsequent knowledge failure
+     * leaves its dirty flag set for the next checkpoint.
+     */
+    public void save(SampleCaptureService knowledge, Path knowledgePath) throws IOException {
+        requireNonNull(knowledge);
+        requireNonNull(knowledgePath);
+        save();
+        if (knowledge.save(knowledgePath) instanceof Err(var failure)) {
+            throw new IOException("Cannot save Living Realms knowledge: " + failure);
+        }
+    }
+
     /** The dirty watermark advances only after successful replacement. */
     public void save() throws IOException {
         if (isDirty()) {
