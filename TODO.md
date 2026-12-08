@@ -190,3 +190,4 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 
 - [x] Wand M redesign: advanced-only actions, common HUD glass surface, signed XYZ form for both corners, token-bound atomic selection/draft update, dimension and volume validation, localized strings and protocol tests. CI and in-game acceptance pending.
 - [ ] Verify M glass appearance, keyboard input, both corners in air, crossing axes, stale ticket/held-wand and edit draft across all loaders; clipboard paste for one axis, one XYZ point or both points added with atomic validation; verify physical clipboard shortcut and button hit testing in-game. Caret editing and exact logical corner prefill remain follow-ups.
+- [x] CI run 47982559332: common coordinate editor branch coverage below 100%, all loaders failed on direct GLFW import. Replace GLFW references with Minecraft input API and extend bounded clipboard regression tests; CI re-verification pending.

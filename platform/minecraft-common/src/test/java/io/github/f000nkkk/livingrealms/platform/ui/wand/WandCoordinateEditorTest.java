@@ -49,7 +49,7 @@ final class WandCoordinateEditorTest {
         assertTrue(input.paste("-2147483648 0 2147483647\n4;5;6"));
         var before = input.action();
         for (String invalid : new String[] {"", "-", "1 2", "1 2 3 4", "1 2 3 4 5 2147483648",
-                "1 2 x", "1,2,3,", "1.5", "+1", "9".repeat(257)}) {
+                "1 2 x", "1,2,3,", "1.5", "+1", "000000000000", "1:2", ",1,2", "9".repeat(257)}) {
             assertFalse(input.paste(invalid), invalid);
             assertSame(before, input.action());
         }

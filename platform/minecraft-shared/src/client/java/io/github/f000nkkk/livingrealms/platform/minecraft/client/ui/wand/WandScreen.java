@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
-import org.lwjgl.glfw.GLFW;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -345,8 +344,8 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key)) {
                 closeCoordinates();
             }
-        } else if (key == GLFW.GLFW_KEY_V
-                && (event.modifiers() & (GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_SUPER)) != 0) {
+        } else if (key == InputConstants.KEY_V
+                && event.hasControlDown()) {
             if (heldKeys.add(key)) {
                 editor.paste(Minecraft.getInstance().keyboardHandler.getClipboard());
             }
@@ -358,13 +357,13 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key) && panel().isSomeAnd(this::formFits)) {
                 applyCoordinates();
             }
-        } else if (key == GLFW.GLFW_KEY_BACKSPACE || key == GLFW.GLFW_KEY_DELETE) {
+        } else if (key == InputConstants.KEY_BACKSPACE || key == InputConstants.KEY_DELETE) {
             editor.erase();
-        } else if (key >= GLFW.GLFW_KEY_0 && key <= GLFW.GLFW_KEY_9) {
-            editor.type((char) ('0' + key - GLFW.GLFW_KEY_0));
-        } else if (key >= GLFW.GLFW_KEY_KP_0 && key <= GLFW.GLFW_KEY_KP_9) {
-            editor.type((char) ('0' + key - GLFW.GLFW_KEY_KP_0));
-        } else if (key == GLFW.GLFW_KEY_MINUS || key == GLFW.GLFW_KEY_KP_SUBTRACT) {
+        } else if (key >= InputConstants.KEY_0 && key <= InputConstants.KEY_9) {
+            editor.type((char) ('0' + key - InputConstants.KEY_0));
+        } else if (key >= InputConstants.KEY_NUMPAD0 && key <= InputConstants.KEY_NUMPAD9) {
+            editor.type((char) ('0' + key - InputConstants.KEY_NUMPAD0));
+        } else if (key == InputConstants.KEY_MINUS || key == InputConstants.KEY_SUBTRACT) {
             editor.type('-');
         }
         return true;
@@ -551,7 +550,7 @@ public final class WandScreen extends Screen {
         if (event.key() == InputConstants.KEY_ESCAPE && heldKeys.contains(event.key())) {
             return true;
         }
-        if (event.key() == GLFW.GLFW_KEY_C && coordinatesAvailable()) {
+        if (event.key() == InputConstants.KEY_C && coordinatesAvailable()) {
             if (heldKeys.add(event.key())) {
                 openCoordinates();
             }
