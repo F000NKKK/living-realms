@@ -205,6 +205,7 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
         if (retirement == null) {
             return true;
         }
+        boolean hadReservation = budget.reservedBytes() != 0;
         try {
             if (!UiBackdropRetirement.finish(() -> retirement.awaitCompletion(timeout),
                     retirement::close, capture::close)) {
@@ -219,7 +220,9 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
         retirement = null;
         capture = null;
         plan = null;
-        reportBudget("Backdrop targets retired");
+        if (hadReservation) {
+            reportBudget("Backdrop targets retired");
+        }
         return true;
     }
 
@@ -245,11 +248,17 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
     private void reportBudget(String message) {
         LOGGER.log(LogLevel.INFO, () -> {
             var snapshot = CLIENT_BUDGET.snapshot();
-            return new LogEvent(CATEGORY, message, Map.of(
+            long rendererBytes = budget.reservedBytes();
+            // The backend may omit structured SLF4J fields from its text log.
+            String evidence = message + " [LRMS reservedBytes=" + snapshot.reservedBytes()
+                    + ", peakBytes=" + snapshot.peakBytes()
+                    + ", activeReservations=" + snapshot.activeReservations()
+                    + ", rendererReservedBytes=" + rendererBytes + "]";
+            return new LogEvent(CATEGORY, evidence, Map.of(
                     "reservedBytes", Long.toString(snapshot.reservedBytes()),
                     "peakBytes", Long.toString(snapshot.peakBytes()),
                     "activeReservations", Long.toString(snapshot.activeReservations()),
-                    "rendererReservedBytes", Long.toString(budget.reservedBytes())),
+                    "rendererReservedBytes", Long.toString(rendererBytes)),
                     none(), none());
         });
     }

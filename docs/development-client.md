@@ -132,3 +132,13 @@ Reload regression: with backdrop visible, repeat F3+T with a disposable pack tha
 Renderer shutdown acceptance: repeat client startup/shutdown after using backdrop in the HUD/Advanced UI, including a recent resize or F3+T. Check for no allocation after the renderer starts closing, no repeated retirement after an unexpected fence error, and zero logical reservations after confirmed release. A timeout is not proof of release. Compare physical VRAM and driver diagnostics; a different GuiRenderer instance and device recreation require separate validation.
 
 Renderer replacement: compare aggregate reservedBytes/peakBytes/activeReservations and rendererReservedBytes in backdrop logs. The root limit remains 64 MiB across renderer instances; a new generation must not allocate while a previous reservation is outstanding, even if it would otherwise fit. Confirm successful shutdown/recreation returns root reservations to zero before allocation. A retained uncertain charge may require restarting the client to restore blur; do not interpret retained logical bytes as measured VRAM.
+
+### Offline logical backdrop acceptance
+
+Use a fresh complete client-process log from the new build (not a concatenation of runs). Start with no wand, hold it until blur is visible, switch away and wait for retirement, repeat at least five times, then exit cleanly. Preserve the log and run:
+
+```sh
+python3 tools/backdrop_acceptance.py path/to/latest.log --minimum-cycles 5
+```
+
+Repeat separately per loader/backend. A PASS requires five balanced logged cycles and no recorded GPU failure/uncertain shutdown, not proof of actual image quality, hardware resource reclamation or manual scenario completion. Older logs without the LRMS text suffix are not accepted. Retain the exact commit, backend, screenshots and independent VRAM measurements separately. The analyzer is read-only and needs no Minecraft account or EULA acceptance.
