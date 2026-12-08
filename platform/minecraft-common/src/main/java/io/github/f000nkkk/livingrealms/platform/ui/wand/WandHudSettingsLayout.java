@@ -15,6 +15,10 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
     private static final int MIN_CONTENT_WIDTH = 132;
     private static final int PREVIEW_HEIGHT = 28;
     private static final int BUTTONS = 3;
+    private static final int COMPACT_PADDING = 4;
+    private static final int COMPACT_GAP = 2;
+    private static final int COMPACT_CONTROL_HEIGHT = 14;
+    private static final int CONTROL_TEXT_CLEARANCE = 4;
 
     public enum Control {
         SCALE("hud_settings_scale"), OPACITY("hud_settings_opacity"), BACKDROP("hud_settings_backdrop"),
@@ -33,10 +37,20 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
     }
 
     public static Option<WandHudSettingsLayout> fit(int width, int height, int fontHeight, UiMetrics metrics) {
-        int pad = metrics.panelPadding();
-        int gap = metrics.gap();
+        var normal = fit(width, height, fontHeight, metrics.panelPadding(), metrics.gap(),
+                metrics.actionHeight());
+        if (normal.isSome()) {
+            return normal;
+        }
+        // Keep every setting, including the preview and explicit save/cancel, accessible
+        // when a high game GUI scale reduces the logical viewport.
+        return fit(width, height, fontHeight, COMPACT_PADDING, COMPACT_GAP,
+                Math.max(COMPACT_CONTROL_HEIGHT, fontHeight + CONTROL_TEXT_CLEARANCE));
+    }
+
+    private static Option<WandHudSettingsLayout> fit(int width, int height, int fontHeight,
+            int pad, int gap, int control) {
         int line = fontHeight + gap;
-        int control = metrics.actionHeight();
         int panelWidth = Math.min(MAX_WIDTH, width - 2 * pad);
         int inner = panelWidth - 2 * pad;
         int panelHeight = 2 * pad + 5 * line + 4 * control + 5 * gap;

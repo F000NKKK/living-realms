@@ -44,6 +44,53 @@ final class WandHudSettingsLayoutTest {
     }
 
     @Test
+    void compactFallbackRetainsAllControlsAndPreviewAtExactViewportBoundaries() {
+        var metrics = RealmUiThemes.DEFAULT.metrics();
+        var normal = WandHudSettingsLayout.fit(400, 229, 9, metrics).toOptional().orElseThrow();
+        assertEquals(20, normal.scale().height());
+        assertEquals(8, normal.title().x() - normal.panel().x());
+
+        var compact = WandHudSettingsLayout.fit(400, 228, 9, metrics).toOptional().orElseThrow();
+        assertEquals(14, compact.scale().height());
+        assertEquals(4, compact.title().x() - compact.panel().x());
+
+        assertTrue(WandHudSettingsLayout.fit(400, 166, 9, metrics).isNone());
+        assertTrue(WandHudSettingsLayout.fit(147, 167, 9, metrics).isNone());
+        var exact = WandHudSettingsLayout.fit(148, 167, 9, metrics).toOptional().orElseThrow();
+        assertEquals(4, exact.panel().x());
+        assertEquals(4, exact.panel().y());
+        assertEquals(140, exact.panel().width());
+        assertEquals(129, exact.panel().height());
+        assertEquals(163, exact.preview().y() + exact.preview().height());
+
+        for (var control : Control.values()) {
+            var rect = exact.control(control);
+            assertTrue(exact.panel().contains(rect.x(), rect.y()));
+            assertTrue(exact.panel().contains(rect.x()+rect.width()-1, rect.y()+rect.height()-1));
+            assertTrue(exact.hit(rect.x(), rect.y()).isSomeAnd(control::equals));
+            assertTrue(exact.hit(rect.x()+rect.width()-1, rect.y()+rect.height()-1).isSomeAnd(control::equals));
+            assertTrue(exact.hit(rect.x()+rect.width(), rect.y()).isNone());
+            assertTrue(exact.hit(rect.x(), rect.y()+rect.height()).isNone());
+            if (control.isSlider()) {
+                var caption = exact.caption(control);
+                assertEquals(rect.y(), caption.y()+caption.height());
+                assertTrue(exact.hit(caption.x(), caption.y()).isNone());
+            }
+        }
+        assertTrue(exact.preview().y() > exact.panel().y()+exact.panel().height());
+        assertTrue(exact.hit(exact.preview().x(), exact.preview().y()).isNone());
+
+        var narrow = WandHudSettingsLayout.fit(163, 300, 9, metrics).toOptional().orElseThrow();
+        assertEquals(14, narrow.scale().height());
+        assertEquals(4, narrow.panel().x());
+
+        assertTrue(WandHudSettingsLayout.fit(400, 215, 16, metrics).isNone());
+        var largeFont = WandHudSettingsLayout.fit(400, 216, 16, metrics).toOptional().orElseThrow();
+        assertEquals(20, largeFont.scale().height());
+        assertEquals(18, largeFont.scaleCaption().height());
+    }
+
+    @Test
     void keyboardTraversalWrapsAndOnlyNumericControlsAreSliders() {
         var values = Control.values();
         for (int i = 0; i < values.length; i++) {
