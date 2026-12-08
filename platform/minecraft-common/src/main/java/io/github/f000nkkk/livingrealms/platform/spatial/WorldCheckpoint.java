@@ -5,7 +5,6 @@ import java.nio.file.Path;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
-import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile;
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
@@ -20,6 +19,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /** One world-owned checkpoint coordinator. Only immutable snapshots cross the worker boundary. */
@@ -34,27 +34,27 @@ public final class WorldCheckpoint {
     private static final Result<Unit, Failure> IDLE = ok();
 
     private record Completion(Option<Revision> zones,
-            Option<SampleCaptureService.Checkpoint> knowledge, Result<Unit, Failure> outcome) {}
+            Option<Object> knowledge, Result<Unit, Failure> outcome) {}
 
     private record Work(Option<WorldZoneSession.Checkpoint> zones,
             Option<SampleCaptureService.Checkpoint> knowledge, Path path) {
 
         Completion write() {
             try {
+                Option<Revision> saved = none();
                 if (zones instanceof Some<WorldZoneSession.Checkpoint>(var checkpoint)) {
                     try {
-                        ZoneArchiveFile.save(checkpoint.path(), checkpoint.archive());
+                        saved = some(checkpoint.write());
                     } catch (IOException failure) {
                         return new Completion(none(), none(), err(new ZoneFailure(failure)));
                     }
                 }
-                var saved = zones.map(checkpoint -> checkpoint.archive().revision());
                 if (knowledge instanceof Some<SampleCaptureService.Checkpoint>(var checkpoint)) {
                     if (checkpoint.snapshot().write(path) instanceof Err<Unit, KnowledgeArchiveFile.Failure>(var failure)) {
                         return new Completion(saved, none(), err(new KnowledgeFailure(failure)));
                     }
                 }
-                return new Completion(saved, knowledge, IDLE);
+                return new Completion(saved, knowledge.map(SampleCaptureService.Checkpoint::generation), IDLE);
             } finally {
                 release(zones, knowledge);
             }
@@ -152,10 +152,24 @@ public final class WorldCheckpoint {
         return IDLE;
     }
 
-    /** Drain the old checkpoint first, then retry/save the latest dirty state synchronously. */
+    /**
+     * Shutdown alone may wait. Drain older work, then make one final attempt at the
+     * latest dirty state through the same bounded admission and worker as normal saves.
+     * An earlier recoverable failure may be retried; a final failure is never hidden.
+     */
     public void finish() throws IOException {
         followUpRequested = false;
         awaitPending();
-        zones.save(knowledge, path);
+        requireSaved(request());
+        requireSaved(awaitPending());
+    }
+
+    private static void requireSaved(Result<Unit, Failure> outcome) throws IOException {
+        if (outcome instanceof Err<Unit, Failure>(var failure)) {
+            if (failure instanceof ZoneFailure(var cause)) {
+                throw cause;
+            }
+            throw new IOException("Cannot finish Living Realms checkpoint: " + failure);
+        }
     }
 }

@@ -241,18 +241,22 @@ final class WorldZoneSessionTest {
                     .toOptional().orElseThrow()) {
                 assertEquals(bytes, staging.reservedBytes());
                 assertEquals(1L, staging.snapshot().activeReservations());
-                assertEquals(original.revision(), snapshot.archive().revision());
-                assertEquals(java.util.List.of(original), snapshot.archive().zones());
                 assertTrue(session.access(PLAYER, WORLD).remove(ZONE, original.revision()).isOk());
-                assertEquals(java.util.List.of(original), snapshot.archive().zones());
-                session.acknowledgeCheckpoint(snapshot.archive().revision());
+                assertEquals(original.revision(), snapshot.write());
+                var persisted = io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile.load(path);
+                assertEquals(java.util.List.of(original), persisted.zones());
+                session.acknowledgeCheckpoint(persisted.revision());
                 assertTrue(session.isDirty());
             }
             assertEquals(0L, staging.reservedBytes());
             try (var empty = session.prepareCheckpoint(staging).ok().toOptional().orElseThrow()
                     .toOptional().orElseThrow()) {
                 assertEquals(64L, staging.reservedBytes());
-                assertTrue(empty.archive().zones().isEmpty());
+                assertEquals(session.revision(), empty.write());
+                assertTrue(io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile.load(path).zones().isEmpty());
+                empty.close();
+                assertEquals(0L, staging.reservedBytes());
+                assertThrows(IllegalStateException.class, empty::write);
             }
             assertEquals(0L, staging.reservedBytes());
         }

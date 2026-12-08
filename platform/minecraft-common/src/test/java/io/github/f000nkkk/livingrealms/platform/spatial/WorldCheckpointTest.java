@@ -244,6 +244,63 @@ final class WorldCheckpointTest {
     }
 
     @Test
+    void shutdownRetriesOldFailureAndUsesSameBudgetForLatestDirtyState() throws IOException {
+        var folder = directory.resolve("missing");
+        var zonePath = folder.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var staging = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0))) {
+            var original = create(zones);
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.ZoneFailure));
+            assertThrows(IOException.class, checkpoint::finish);
+            assertTrue(zones.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            assertFalse(Files.exists(zonePath));
+            Files.createDirectory(folder);
+            var latest = zones.access(OWNER, WORLD).refresh(ID, original.revision()).ok().toOptional().orElseThrow();
+            var insufficient = new WorldCheckpoint(zones, knowledge, knowledgePath,
+                    new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1) - 1));
+            assertThrows(IOException.class, insufficient::finish);
+            assertTrue(zones.isDirty());
+            assertFalse(Files.exists(zonePath));
+            checkpoint.finish();
+            assertFalse(zones.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            assertEquals(0L, staging.snapshot().activeReservations());
+            assertEquals(latest.revision(), zones.revision());
+            try (var restored = zones(zonePath)) {
+                assertTrue(restored.access(OWNER, WORLD).inspect(ID).isSomeAnd(latest::equals));
+            }
+        }
+    }
+
+    @Test
+    void shutdownKnowledgeAdmissionFailureDoesNotPublishUnbudgetedZones() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var sampleBudget = new MemoryBudget(16);
+        var staging = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, sampleBudget)) {
+            capture(zones, knowledge, create(zones));
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            assertThrows(IOException.class, checkpoint::finish);
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertFalse(Files.exists(zonePath));
+            assertFalse(Files.exists(knowledgePath));
+            assertEquals(0L, staging.reservedBytes());
+            assertEquals(0L, staging.snapshot().activeReservations());
+            var retry = new WorldCheckpoint(zones, knowledge, knowledgePath, new MemoryBudget(4096));
+            retry.finish();
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+        }
+        assertEquals(0L, sampleBudget.reservedBytes());
+    }
+
+    @Test
     void cadenceSkipsCleanAndNonDueTicksAndReportsWorkerFailure() throws IOException {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("missing").resolve("knowledge.lrkr");

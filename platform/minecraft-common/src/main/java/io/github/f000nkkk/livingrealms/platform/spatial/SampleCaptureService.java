@@ -142,9 +142,9 @@ public final class SampleCaptureService implements AutoCloseable {
     }
 
     /** Only the successful write of this generation may clear dirty state. */
-    void acknowledgeCheckpoint(Checkpoint checkpoint) {
+    void acknowledgeCheckpoint(Object completedGeneration) {
         checkOpen();
-        if (requireNonNull(checkpoint).generation() == generation) {
+        if (requireNonNull(completedGeneration) == generation) {
             savedGeneration = generation;
         }
     }

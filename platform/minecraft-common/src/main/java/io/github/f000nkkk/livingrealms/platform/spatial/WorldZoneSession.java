@@ -108,7 +108,18 @@ public final class WorldZoneSession implements AutoCloseable {
         return CHECKPOINT_HEADER_BYTES + CHECKPOINT_RECORD_BYTES * zoneCount;
     }
 
-    record Checkpoint(Path path, ZoneArchive archive, MemoryReservation reservation) implements AutoCloseable {
+    /** Detached payload belongs to one worker; write and close cannot overlap. */
+    static final class Checkpoint implements AutoCloseable {
+        private final Path path;
+        private final MemoryReservation reservation;
+        private ZoneArchive archive;
+
+        private Checkpoint(Path path, ZoneArchive archive, MemoryReservation reservation) {
+            this.path = path;
+            this.archive = archive;
+            this.reservation = reservation;
+        }
+
         static Checkpoint capture(Path path, MemoryReservation reservation, Supplier<ZoneArchive> snapshot) {
             boolean retained = false;
             try {
@@ -122,8 +133,18 @@ public final class WorldZoneSession implements AutoCloseable {
             }
         }
 
+        synchronized Revision write() throws IOException {
+            if (archive == null) {
+                throw new IllegalStateException("Zone checkpoint is closed");
+            }
+            ZoneArchiveFile.save(path, archive);
+            return archive.revision();
+        }
+
         @Override
-        public void close() {
+        public synchronized void close() {
+            // Drop the detached record graph before releasing its admission charge.
+            archive = null;
             reservation.close();
         }
     }
