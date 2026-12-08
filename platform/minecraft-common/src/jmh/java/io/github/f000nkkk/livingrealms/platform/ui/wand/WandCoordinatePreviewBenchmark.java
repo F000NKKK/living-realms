@@ -62,6 +62,22 @@ public class WandCoordinatePreviewBenchmark {
     }
 
     @Benchmark
+    public ZoneRenderGeometry resizePreview() {
+        editor.resize(direction);
+        direction = -direction;
+        return cachedPreview();
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry undoRedoPreview() {
+        editor.nudge(1, true);
+        editor.undo();
+        editor.redo();
+        editor.undo();
+        return cachedPreview();
+    }
+
+    @Benchmark
     public ZoneRenderGeometry pastePreview() {
         editor.paste(PASTE);
         return cachedPreview();

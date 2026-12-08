@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.layout.UiScrollThumb;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextMeasurements;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.locale.Language;
@@ -137,18 +138,19 @@ public final class MinecraftUiRenderer {
     }
 
     /** Numeric/text field surface with separately drawn caret and selection; no fake glyph in the value. */
-    public void textField(GuiGraphicsExtractor graphics, String value, int x, int y, int width, int height,
+    public void textField(GuiGraphicsExtractor graphics, UiTextMeasurements measured, int x, int y, int width, int height,
             boolean focused, int caret, int selectionStart, int selectionEnd) {
         var style = io.github.f000nkkk.livingrealms.platform.ui.theme.UiGlassControls.field(focused);
         framed(graphics, x, y, width, height, style.background(), style.border());
         int inset = theme.metrics().borderWidth();
-        int left = x + (width - font.width(value)) / 2;
+        String value = measured.text();
+        int left = measured.left(x, width);
         int top = y + (height - font.lineHeight) / 2;
         graphics.enableScissor(x + inset, y + inset, x + width - inset, y + height - inset);
         try {
             if (focused && selectionStart < selectionEnd) {
-                int start = left + font.width(value.substring(0, selectionStart));
-                int end = left + font.width(value.substring(0, selectionEnd));
+                int start = left + measured.prefixWidth(selectionStart);
+                int end = left + measured.prefixWidth(selectionEnd);
                 graphics.fill(start, top - 1, end, top + font.lineHeight + 1, SELECTION_COLOR);
             }
             if (value.isEmpty() && !focused) {
@@ -157,7 +159,7 @@ public final class MinecraftUiRenderer {
                 graphics.text(font, value, left, top, style.text(), false);
             }
             if (focused) {
-                int caretX = left + font.width(value.substring(0, caret));
+                int caretX = left + measured.prefixWidth(caret);
                 graphics.fill(caretX, top, caretX + CARET_WIDTH, top + font.lineHeight, theme.accent());
             }
         } finally {

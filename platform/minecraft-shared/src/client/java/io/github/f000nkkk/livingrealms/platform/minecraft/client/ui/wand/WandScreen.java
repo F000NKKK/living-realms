@@ -25,7 +25,7 @@ import net.minecraft.client.gui.screens.Screen;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
-import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextCaret;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextMeasurements;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -43,6 +43,7 @@ public final class WandScreen extends Screen {
     private static final String[] AXES = {"X", "Y", "Z"};
     private static final String KEY = "gui.livingrealms.realm.";
     private final WandPanelLayout panelLayout = new WandPanelLayout();
+    private final UiTextMeasurements[] fieldMeasurements = new UiTextMeasurements[WandCoordinateEditor.FIELDS];
 
     private final WandClientUi ui;
     private final Set<Integer> heldKeys = new HashSet<>();
@@ -73,6 +74,9 @@ public final class WandScreen extends Screen {
         paintedView = none();
         confirmationReadable = false;
         renderer = some(new MinecraftUiRenderer(font, ui.theme()));
+        for (int index = 0; index < fieldMeasurements.length; index++) {
+            fieldMeasurements[index] = new UiTextMeasurements(font::width);
+        }
         reader = some(new MinecraftTextReader(font));
         if (!opened) {
             coordinateStep = WandCoordinateConfig.load(Minecraft.getInstance().gameDirectory.toPath());
@@ -285,7 +289,7 @@ public final class WandScreen extends Screen {
                 formText(graphics, painter, panel, form.label(index), name, theme.mutedText());
                 var field = form.field(index);
                 boolean focused = editor.focus() == index;
-                painter.textField(graphics, editor.value(index), panel.contentX() + field.x(),
+                painter.textField(graphics, measurements(editor, index), panel.contentX() + field.x(),
                         panel.contentY() + field.y(), field.width(), field.height(), focused,
                         editor.caret(), editor.selectionStart(), editor.selectionEnd());
             }
@@ -364,13 +368,16 @@ public final class WandScreen extends Screen {
         return true;
     }
 
+    private UiTextMeasurements measurements(WandCoordinateEditor editor, int index) {
+        var measured = fieldMeasurements[index];
+        measured.update(editor.value(index));
+        return measured;
+    }
+
     private void placePointerCaret(WandCoordinateEditor editor, WandCoordinateLayout.Rect field,
             double px, boolean extend) {
-        String value = editor.value(editor.focus());
-        double textLeft = field.x() + (field.width() - font.width(value)) / 2;
-        int boundary = UiTextCaret.nearest(value.length(), px - textLeft,
-                end -> font.width(value.substring(0, end)));
-        editor.placeCaret(boundary, extend);
+        var measured = measurements(editor, editor.focus());
+        editor.placeCaret(measured.nearest(px - measured.left(field.x(), field.width())), extend);
     }
 
     private boolean coordinateKey(KeyEvent event, WandCoordinateEditor editor) {
