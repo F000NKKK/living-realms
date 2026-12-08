@@ -1,12 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftGlassSurface;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiGlassControls;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferencesDraft;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudSettingsLayout;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudSettingsPointer;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudSettingsLayout.Control;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateLayout.Rect;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiSlider;
@@ -14,9 +14,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Client-local settings transaction inside the existing screen; never sends a world action. */
 final class WandHudSettings {
@@ -27,9 +24,8 @@ final class WandHudSettings {
     private static final int PREVIEW_PADDING = 4;
     private final WandClientUi ui;
     private final UiHudPreferencesDraft draft;
-    private Option<WandHudSettingsLayout> painted = none();
+    private final WandHudSettingsPointer pointer = new WandHudSettingsPointer();
     private Control focus = Control.SCALE;
-    private Option<Control> pressed = none();
     private boolean saveFailed;
 
     WandHudSettings(WandClientUi ui) {
@@ -38,17 +34,13 @@ final class WandHudSettings {
     }
 
     void invalidateLayout() {
-        painted = none();
-        pressed = none();
+        pointer.invalidateLayout();
     }
 
     void paint(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, int fontHeight,
             int width, int height, int mouseX, int mouseY) {
         var layout = WandHudSettingsLayout.fit(width, height, fontHeight, ui.theme().metrics());
-        if (!layout.equals(painted)) {
-            pressed = none();
-        }
-        painted = layout;
+        pointer.paint(layout);
         if (layout.isNone()) {
             painter.textLine(graphics, label("hud_settings_small"), 0, 0, width, ui.theme().warning());
             return;
@@ -116,8 +108,7 @@ final class WandHudSettings {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return;
         }
-        pressed = painted.andThen(layout -> layout.hit(event.x(), event.y()));
-        pressed.inspect(control -> {
+        pointer.press(event.x(), event.y()).inspect(control -> {
             focus = control;
             select(event.x());
         });
@@ -130,30 +121,24 @@ final class WandHudSettings {
     }
 
     private void select(double x) {
-        pressed.inspect(control -> {
-            if (control.isSlider()) {
-                painted.inspect(layout -> {
-                    var rect = layout.control(control);
-                    slider(control).select(x, rect.x() + KNOB_WIDTH, rect.width() - 2 * KNOB_WIDTH);
-                });
-            }
-        });
+        pointer.slider().inspect(control -> pointer.layout().inspect(layout -> {
+            var rect = layout.control(control);
+            slider(control).select(x, rect.x() + KNOB_WIDTH, rect.width() - 2 * KNOB_WIDTH);
+        }));
     }
 
     boolean release(MouseButtonEvent event) {
         if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
             return false;
         }
-        var previous = pressed;
         select(event.x());
-        pressed = none();
-        return previous.isSomeAnd(control -> !control.isSlider() && painted.isSomeAnd(layout ->
-                layout.control(control).contains(event.x(), event.y())) && activate(control));
+        return pointer.release(event.x(), event.y()).isSomeAnd(this::activate);
     }
 
     void scroll(double x, double y, double delta) {
         if (Double.isFinite(delta) && delta != 0) {
-            painted.andThen(layout -> layout.hit(x, y)).filter(Control::isSlider).inspect(control -> {
+            pointer.layout().andThen(layout -> layout.hit(x, y)).filter(Control::isSlider).inspect(control -> {
+                pointer.cancel();
                 focus = control;
                 slider(control).step(delta > 0 ? 1 : -1);
             });
@@ -164,14 +149,17 @@ final class WandHudSettings {
         if (event.key() == InputConstants.KEY_ESCAPE) {
             return !repeat;
         }
-        if (painted.isNone()) {
+        if (pointer.layout().isNone()) {
             return false;
         }
         if (event.isCycleFocus() && !repeat) {
+            pointer.cancel();
             focus = focus.cycle(!event.hasShiftDown());
         } else if (focus.isSlider() && (event.key() == InputConstants.KEY_LEFT || event.key() == InputConstants.KEY_RIGHT)) {
+            pointer.cancel();
             slider(focus).step(event.key() == InputConstants.KEY_RIGHT ? 1 : -1);
         } else if (!repeat && (event.isConfirmation() || event.key() == InputConstants.KEY_SPACE)) {
+            pointer.cancel();
             return activate(focus);
         }
         return false;
