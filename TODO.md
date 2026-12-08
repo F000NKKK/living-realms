@@ -214,3 +214,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] CI 287: Common PIT 1859/1969 killed (94%, required 95%); strengthen exact panel coordinate, sizing, clipping and admission-boundary assertions plus theme hover and compact height regressions. Threshold unchanged; CI re-verification pending.
 
 - [x] Show admitted XYZ inclusive dimensions and block volume in the existing preview status, full localized text on hover; cache dimensions with preview and clear on invalid/incomplete input. Regression tests for asymmetric/reversed, singleton, maximum-volume and int-extreme bounds; no wire format changes. CI pending.
+
+- [x] Reusable UiTextSelection range model and shared graphical text-field extraction. Real caret and selection highlight replace marker strings; Shift+arrows/Home/End and left-button drag select ranges, typing/deletion operate on the selected range, copy uses selection or existing whole-axis fallback. Preserve whole-axis and multi-coordinate paste semantics. Added selection and signed-range tests; physical Minecraft acceptance and CI pending.

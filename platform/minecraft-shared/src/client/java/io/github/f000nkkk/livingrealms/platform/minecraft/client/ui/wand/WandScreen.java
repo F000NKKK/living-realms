@@ -59,6 +59,8 @@ public final class WandScreen extends Screen {
     private Option<WandUiState> coordinateSource = none();
     private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
     private boolean coordinateEditRejected;
+    private static final int NO_DRAG_FIELD = -1;
+    private int dragField = NO_DRAG_FIELD;
 
     public WandScreen(WandClientUi ui) {
         super(WandUiText.title());
@@ -101,7 +103,7 @@ public final class WandScreen extends Screen {
             widest = Math.max(widest, font.width(WandUiText.status(ui)));
         }
         int minimumFieldWidth = mode == WandPanelLayout.Mode.FORM
-                ? font.width("-2147483648|") + 2 * (metrics.borderWidth() + metrics.textPadding()) : 0;
+                ? font.width("-2147483648") + 2 + 2 * (metrics.borderWidth() + metrics.textPadding()) : 0;
         var panel = panelLayout.resolve(new WandPanelLayout.Input(width, height, font.lineHeight, widest,
                 minimumFieldWidth, summary.size(), advancedActionCount, mode, metrics));
         if (panel.isNone()) {
@@ -209,6 +211,7 @@ public final class WandScreen extends Screen {
         coordinateSource = none();
         coordinatePreview = new WandCoordinatePreview();
         coordinateEditRejected = false;
+        dragField = NO_DRAG_FIELD;
         paintedView = none();
     }
 
@@ -277,9 +280,11 @@ public final class WandScreen extends Screen {
                 String axis = AXES[index % WandCoordinateEditor.AXES];
                 var name = Component.literal((index / WandCoordinateEditor.AXES + 1) + " · " + axis);
                 formText(graphics, painter, panel, form.label(index), name, theme.mutedText());
-                var display = editor.displayValue(index);
-                var value = Component.literal(display.isEmpty() ? "—" : display);
-                formControl(graphics, painter, panel, form.field(index), value, UiGlassControls.field(editor.focus() == index));
+                var field = form.field(index);
+                boolean focused = editor.focus() == index;
+                painter.textField(graphics, editor.value(index), panel.contentX() + field.x(),
+                        panel.contentY() + field.y(), field.width(), field.height(), focused,
+                        editor.caret(), editor.selectionStart(), editor.selectionEnd());
             }
             boolean valid = !preview(editor).boxes().isEmpty();
             var status = ui.awaitingState() ? WandUiText.status(ui)
@@ -333,16 +338,10 @@ public final class WandScreen extends Screen {
                 var field = form.field(index);
                 if (field.contains(px, py)) {
                     coordinateEditRejected = false;
-                    if (doubleClick) {
-                        editor.focus(index);
-                    } else {
-                        String visible = editor.displayValue(index);
-                        int marker = index == editor.focus() && !editor.selectedAll() ? editor.caret() : -1;
-                        double textLeft = field.x() + (field.width() - font.width(visible)) / 2;
-                        int boundary = UiTextCaret.nearest(visible.length(), px - textLeft,
-                                end -> font.width(visible.substring(0, end)));
-                        editor.focus(index);
-                        editor.placeCaret(marker >= 0 && boundary > marker ? boundary - 1 : boundary);
+                    editor.focus(index);
+                    dragField = index;
+                    if (!doubleClick) {
+                        placePointerCaret(editor, field, px, false);
                     }
                     return;
                 }
@@ -354,6 +353,15 @@ public final class WandScreen extends Screen {
             }
         });
         return true;
+    }
+
+    private void placePointerCaret(WandCoordinateEditor editor, WandCoordinateLayout.Rect field,
+            double px, boolean extend) {
+        String value = editor.value(editor.focus());
+        double textLeft = field.x() + (field.width() - font.width(value)) / 2;
+        int boundary = UiTextCaret.nearest(value.length(), px - textLeft,
+                end -> font.width(value.substring(0, end)));
+        editor.placeCaret(boundary, extend);
     }
 
     private boolean coordinateKey(KeyEvent event, WandCoordinateEditor editor) {
@@ -373,7 +381,7 @@ public final class WandScreen extends Screen {
                 } else if (key == InputConstants.KEY_A) {
                     editor.selectAll();
                 } else if (key == InputConstants.KEY_C) {
-                    Minecraft.getInstance().keyboardHandler.setClipboard(editor.value(editor.focus()));
+                    Minecraft.getInstance().keyboardHandler.setClipboard(editor.copyText());
                 }
             }
         } else if (event.isCycleFocus()) {
@@ -386,9 +394,9 @@ public final class WandScreen extends Screen {
                 applyCoordinates();
             }
         } else if (key == InputConstants.KEY_LEFT || key == InputConstants.KEY_RIGHT) {
-            editor.moveCaret(key == InputConstants.KEY_RIGHT);
+            editor.moveCaret(key == InputConstants.KEY_RIGHT, event.hasShiftDown());
         } else if (key == InputConstants.KEY_HOME || key == InputConstants.KEY_END) {
-            editor.moveToBoundary(key == InputConstants.KEY_END);
+            editor.moveToBoundary(key == InputConstants.KEY_END, event.hasShiftDown());
         } else if (key == InputConstants.KEY_BACKSPACE) {
             coordinateEditRejected = false;
             editor.erase();
@@ -522,6 +530,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+            dragField = NO_DRAG_FIELD;
+        }
         if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return true;
         }
@@ -536,6 +547,17 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        validateCoordinates();
+        if (coordinates.isSome() && event.button() == InputConstants.MOUSE_BUTTON_LEFT
+                && dragField != NO_DRAG_FIELD) {
+            coordinates.inspect(editor -> {
+                if (editor.focus() == dragField) {
+                    panel().inspect(layout -> layout.form().inspect(form ->
+                            placePointerCaret(editor, form.field(dragField), event.x() - layout.contentX(), true)));
+                }
+            });
+            return true;
+        }
         if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return true;
         }

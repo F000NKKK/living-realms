@@ -69,27 +69,32 @@ final class WandCoordinateEditorTest {
         var input = new WandCoordinateEditor(some(new BlockPoint(123, -45, 0)), some(new BlockPoint(4, 5, 6)));
         assertTrue(input.selectedAll());
         assertEquals(3, input.caret());
-        assertEquals("123", input.displayValue(0));
+        assertEquals("123", input.value(0));
         input.moveCaret(false);
         assertFalse(input.selectedAll());
-        assertEquals("|123", input.displayValue(0));
-        assertEquals("-45", input.displayValue(1));
+        assertEquals("123", input.value(0));
+        assertEquals(0, input.caret());
+        assertEquals("-45", input.value(1));
         input.erase();
         input.moveCaret(false);
         assertEquals(0, input.caret());
         input.type('-');
-        assertEquals("-|123", input.displayValue(0));
+        assertEquals("-123", input.value(0));
+        assertEquals(1, input.caret());
         input.moveToBoundary(false);
         input.type('-');
         input.type('8');
         assertEquals("-123", input.value(0));
         input.moveCaret(true);
         input.type('9');
-        assertEquals("-9|123", input.displayValue(0));
+        assertEquals("-9123", input.value(0));
+        assertEquals(2, input.caret());
         input.eraseForward();
-        assertEquals("-9|23", input.displayValue(0));
+        assertEquals("-923", input.value(0));
+        assertEquals(2, input.caret());
         input.erase();
-        assertEquals("-|23", input.displayValue(0));
+        assertEquals("-23", input.value(0));
+        assertEquals(1, input.caret());
         input.moveToBoundary(true);
         input.eraseForward();
         input.moveCaret(true);
@@ -97,14 +102,16 @@ final class WandCoordinateEditorTest {
         assertEquals("-23", input.value(0));
         input.focus(1);
         input.moveCaret(true);
-        assertEquals("-45|", input.displayValue(1));
+        assertEquals("-45", input.value(1));
+        assertEquals(3, input.caret());
         input.moveCaret(false);
         input.eraseForward();
         assertEquals("-4", input.value(1));
         input.selectAll();
         assertTrue(input.selectedAll());
         input.eraseForward();
-        assertEquals("|", input.displayValue(1));
+        assertEquals("", input.value(1));
+        assertEquals(0, input.caret());
         assertTrue(input.action().isNone());
         input.type('7');
         assertEquals("7", input.value(1));
@@ -128,7 +135,8 @@ final class WandCoordinateEditorTest {
         assertTrue(input.selectedAll());
         assertEquals(3, input.caret());
         input.type('0');
-        assertEquals("0|", input.displayValue(0));
+        assertEquals("0", input.value(0));
+        assertEquals(1, input.caret());
     }
 
     @Test
@@ -159,15 +167,57 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void partialSelectionReplacesOnlyRangeAndPreservesSignedSyntax() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(-12345, 2, 3)), some(new BlockPoint(4, 5, 6)));
+        var action = input.action();
+        input.placeCaret(4);
+        input.moveCaret(false, true);
+        input.moveCaret(false, true);
+        assertEquals(2, input.selectionStart());
+        assertEquals(4, input.selectionEnd());
+        assertEquals("23", input.copyText());
+        assertSame(action, input.action());
+        input.type('-');
+        assertEquals("-12345", input.value(0));
+        input.type('9');
+        assertEquals("-1945", input.value(0));
+        assertEquals(3, input.caret());
+        assertEquals("-1945", input.copyText());
+        input.moveToBoundary(true, true);
+        assertEquals("45", input.copyText());
+        input.eraseForward();
+        assertEquals("-19", input.value(0));
+        input.placeCaret(0);
+        input.moveCaret(true, true);
+        input.erase();
+        assertEquals("19", input.value(0));
+        input.selectAll();
+        assertTrue(input.selectedAll());
+        input.moveToBoundary(false, true);
+        assertFalse(input.selectedAll());
+        input.moveToBoundary(true, true);
+        assertTrue(input.selectedAll());
+        input.focus(1);
+        assertTrue(input.selectedAll());
+        input.placeCaret(0);
+        assertFalse(input.selectedAll());
+        input.placeCaret(1, true);
+        assertEquals("2", input.copyText());
+    }
+
+    @Test
     void pointerCaretClampsToFieldAndDoesNotMutateValue() {
         var input = new WandCoordinateEditor(some(new BlockPoint(-123, 2, 3)), some(new BlockPoint(4, 5, 6)));
         var action = input.action();
         input.placeCaret(-100);
-        assertEquals("|-123", input.displayValue(0));
+        assertEquals("-123", input.value(0));
+        assertEquals(0, input.caret());
         input.placeCaret(100);
-        assertEquals("-123|", input.displayValue(0));
+        assertEquals("-123", input.value(0));
+        assertEquals(4, input.caret());
         input.placeCaret(2);
-        assertEquals("-1|23", input.displayValue(0));
+        assertEquals("-123", input.value(0));
+        assertEquals(2, input.caret());
         assertSame(action, input.action());
         input.type('9');
         assertEquals("-1923", input.value(0));

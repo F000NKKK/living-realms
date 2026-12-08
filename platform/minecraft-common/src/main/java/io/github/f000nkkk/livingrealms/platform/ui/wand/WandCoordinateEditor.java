@@ -4,6 +4,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextSelection;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -17,9 +18,7 @@ public final class WandCoordinateEditor {
     private static final int MAX_PASTE_CHARS = 256;
     private final String[] values = new String[FIELDS];
     private int focus;
-    private boolean replace = true;
-    private int caret;
-    private String editingDisplay = "";
+    private final UiTextSelection selection = new UiTextSelection();
     private Option<WandUiAction.Coordinates> cached = none();
     private Option<Cuboid> cachedBounds = none();
     private boolean changed = true;
@@ -39,49 +38,50 @@ public final class WandCoordinateEditor {
 
     public String value(int index) { return values[index]; }
     public int focus() { return focus; }
-    public int caret() { return caret; }
-    public boolean selectedAll() { return replace; }
+    public int caret() { return selection.caret(); }
+    public int selectionStart() { return selection.start(); }
+    public int selectionEnd() { return selection.end(); }
+    public boolean selectedAll() {
+        return selection.start() == 0 && selection.end() == values[focus].length();
+    }
 
-    /** Cached presentation; no string rebuilding on the render path. */
-    public String displayValue(int index) {
-        return index == focus && !replace ? editingDisplay : values[index];
+    /** Preserve whole-axis copy when no range is selected. */
+    public String copyText() {
+        return selection.hasRange() ? values[focus].substring(selection.start(), selection.end()) : values[focus];
     }
 
     public void selectAll() {
-        replace = true;
-        caret = values[focus].length();
+        selection.selectAll(values[focus].length());
     }
 
     public void moveCaret(boolean forward) {
-        if (replace) {
-            moveToBoundary(forward);
-            return;
-        }
-        placeCaret(caret + (forward ? 1 : -1));
+        moveCaret(forward, false);
+    }
+
+    public void moveCaret(boolean forward, boolean extend) {
+        selection.move(forward, values[focus].length(), extend);
     }
 
     public void moveToBoundary(boolean end) {
-        placeCaret(end ? values[focus].length() : 0);
+        moveToBoundary(end, false);
     }
 
-    /** Pointer position or navigation changes only the presentation, never the action cache. */
+    public void moveToBoundary(boolean end, boolean extend) {
+        placeCaret(end ? values[focus].length() : 0, extend);
+    }
+
     public void placeCaret(int position) {
-        caret = Math.clamp(position, 0, values[focus].length());
-        replace = false;
-        refreshDisplay();
+        placeCaret(position, false);
     }
 
-    private void refreshDisplay() {
-        var current = values[focus];
-        editingDisplay = current.substring(0, caret) + "|" + current.substring(caret);
+    public void placeCaret(int position, boolean extend) {
+        selection.place(position, values[focus].length(), extend);
     }
 
     private void edit(String next, int nextCaret) {
         values[focus] = next;
-        caret = nextCaret;
-        replace = false;
+        selection.place(nextCaret, next.length(), false);
         changed = true;
-        refreshDisplay();
     }
 
     public void focus(int index) {
@@ -101,8 +101,9 @@ public final class WandCoordinateEditor {
         if (character != '-' && (character < '0' || character > '9')) {
             return;
         }
-        String current = replace ? "" : values[focus];
-        int position = replace ? 0 : caret;
+        String value = values[focus];
+        int position = selection.start();
+        String current = value.substring(0, position) + value.substring(selection.end());
         if (current.length() >= MAX_CHARS) {
             return;
         }
@@ -243,11 +244,12 @@ public final class WandCoordinateEditor {
 
     private void erase(boolean forward) {
         var current = values[focus];
-        if (replace) {
-            edit("", 0);
+        if (selection.hasRange()) {
+            int start = selection.start();
+            edit(current.substring(0, start) + current.substring(selection.end()), start);
             return;
         }
-        int start = forward ? caret : caret - 1;
+        int start = forward ? caret() : caret() - 1;
         if (start < 0 || start >= current.length()) {
             return;
         }

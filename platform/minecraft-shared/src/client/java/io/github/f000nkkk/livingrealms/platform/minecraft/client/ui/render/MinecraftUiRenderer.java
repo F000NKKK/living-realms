@@ -26,6 +26,8 @@ public final class MinecraftUiRenderer {
     private static final int CONTROL_RADIUS = 6;
     private static final io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences SCREEN_GLASS =
             new io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences(1.0f, 0.48f);
+    private static final int SELECTION_COLOR = 0x805B9ADD;
+    private static final int CARET_WIDTH = 1;
     private static final String ELLIPSIS = "\u2026";
 
     private final Font font;
@@ -132,6 +134,35 @@ public final class MinecraftUiRenderer {
             int height, UiButtonStyle style) {
         framed(graphics, x, y, width, height, style.background(), style.border());
         centeredLabel(graphics, label, x, y, width, height, style.text());
+    }
+
+    /** Numeric/text field surface with separately drawn caret and selection; no fake glyph in the value. */
+    public void textField(GuiGraphicsExtractor graphics, String value, int x, int y, int width, int height,
+            boolean focused, int caret, int selectionStart, int selectionEnd) {
+        var style = io.github.f000nkkk.livingrealms.platform.ui.theme.UiGlassControls.field(focused);
+        framed(graphics, x, y, width, height, style.background(), style.border());
+        int inset = theme.metrics().borderWidth();
+        int left = x + (width - font.width(value)) / 2;
+        int top = y + (height - font.lineHeight) / 2;
+        graphics.enableScissor(x + inset, y + inset, x + width - inset, y + height - inset);
+        try {
+            if (focused && selectionStart < selectionEnd) {
+                int start = left + font.width(value.substring(0, selectionStart));
+                int end = left + font.width(value.substring(0, selectionEnd));
+                graphics.fill(start, top - 1, end, top + font.lineHeight + 1, SELECTION_COLOR);
+            }
+            if (value.isEmpty() && !focused) {
+                centeredLabel(graphics, Component.literal("—"), x, y, width, height, theme.mutedText());
+            } else {
+                graphics.text(font, value, left, top, style.text(), false);
+            }
+            if (focused) {
+                int caretX = left + font.width(value.substring(0, caret));
+                graphics.fill(caretX, top, caretX + CARET_WIDTH, top + font.lineHeight, theme.accent());
+            }
+        } finally {
+            graphics.disableScissor();
+        }
     }
 
     private void centeredLabel(GuiGraphicsExtractor graphics, Component label, int x, int y,
