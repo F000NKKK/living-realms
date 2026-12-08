@@ -33,6 +33,8 @@ public final class WandScreen extends Screen {
     private static final int FORM_PANEL_HEIGHT = 112;
     private static final int MAX_SUMMARY_ROWS = 3;
     private static final int COORDINATE_ROWS = 6;
+    // GLFW keyboard ABI; this keypad key has no exported InputConstants constant in the current mappings.
+    private static final int KEYPAD_SUBTRACT_KEY = 333;
     private static final String[] AXES = {"X", "Y", "Z"};
     private static final String KEY = "gui.livingrealms.realm.";
     private static final int SCROLL_INDICATOR_WIDTH = 4;
@@ -257,7 +259,8 @@ public final class WandScreen extends Screen {
 
     private boolean formFits(Panel panel) {
         return panel.innerHeight() >= COORDINATE_ROWS * panel.lineHeight()
-                && panel.contentWidth() >= 3 * 42;
+                && fieldWidth(panel) >= font.width("-2147483648|")
+                        + 2 * (ui.theme().metrics().borderWidth() + ui.theme().metrics().textPadding());
     }
 
     private int fieldWidth(Panel panel) {
@@ -289,7 +292,8 @@ public final class WandScreen extends Screen {
             String axis = AXES[index % WandCoordinateEditor.AXES];
             var name = Component.literal((index / WandCoordinateEditor.AXES + 1) + " · " + axis);
             painter.textLine(graphics, name, x, y - panel.lineHeight(), fieldWidth(panel), theme.mutedText());
-            var value = Component.literal(editor.value(index).isEmpty() ? "—" : editor.value(index));
+            var display = editor.displayValue(index);
+            var value = Component.literal(display.isEmpty() ? "—" : display);
             painter.control(graphics, value, x, y, fieldWidth(panel), panel.lineHeight(), editor.focus() == index);
         }
         int y = panel.contentY() + 5 * panel.lineHeight();
@@ -344,10 +348,15 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key)) {
                 closeCoordinates();
             }
-        } else if (key == InputConstants.KEY_V
-                && event.hasControlDown()) {
+        } else if (event.hasControlDown()) {
             if (heldKeys.add(key)) {
-                editor.paste(Minecraft.getInstance().keyboardHandler.getClipboard());
+                if (key == InputConstants.KEY_V) {
+                    editor.paste(Minecraft.getInstance().keyboardHandler.getClipboard());
+                } else if (key == InputConstants.KEY_A) {
+                    editor.selectAll();
+                } else if (key == InputConstants.KEY_C) {
+                    Minecraft.getInstance().keyboardHandler.setClipboard(editor.value(editor.focus()));
+                }
             }
         } else if (event.isCycleFocus()) {
             if (heldKeys.add(key)) {
@@ -357,13 +366,19 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key) && panel().isSomeAnd(this::formFits)) {
                 applyCoordinates();
             }
-        } else if (key == InputConstants.KEY_BACKSPACE || key == InputConstants.KEY_DELETE) {
+        } else if (key == InputConstants.KEY_LEFT || key == InputConstants.KEY_RIGHT) {
+            editor.moveCaret(key == InputConstants.KEY_RIGHT);
+        } else if (key == InputConstants.KEY_HOME || key == InputConstants.KEY_END) {
+            editor.moveToBoundary(key == InputConstants.KEY_END);
+        } else if (key == InputConstants.KEY_BACKSPACE) {
             editor.erase();
+        } else if (key == InputConstants.KEY_DELETE) {
+            editor.eraseForward();
         } else if (key >= InputConstants.KEY_0 && key <= InputConstants.KEY_9) {
             editor.type((char) ('0' + key - InputConstants.KEY_0));
         } else if (key >= InputConstants.KEY_NUMPAD0 && key <= InputConstants.KEY_NUMPAD9) {
             editor.type((char) ('0' + key - InputConstants.KEY_NUMPAD0));
-        } else if (key == InputConstants.KEY_MINUS || key == InputConstants.KEY_SUBTRACT) {
+        } else if (key == InputConstants.KEY_MINUS || key == KEYPAD_SUBTRACT_KEY) {
             editor.type('-');
         }
         return true;

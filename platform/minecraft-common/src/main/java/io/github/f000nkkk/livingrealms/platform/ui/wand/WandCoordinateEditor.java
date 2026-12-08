@@ -16,6 +16,8 @@ public final class WandCoordinateEditor {
     private final String[] values = new String[FIELDS];
     private int focus;
     private boolean replace = true;
+    private int caret;
+    private String editingDisplay = "";
     private Option<WandUiAction.Coordinates> cached = none();
     private boolean changed = true;
 
@@ -23,6 +25,7 @@ public final class WandCoordinateEditor {
         java.util.Arrays.fill(values, "");
         requireNonNull(first).inspect(point -> setPoint(0, point));
         requireNonNull(second).inspect(point -> setPoint(AXES, point));
+        selectAll();
     }
 
     private void setPoint(int offset, BlockPoint point) {
@@ -33,13 +36,53 @@ public final class WandCoordinateEditor {
 
     public String value(int index) { return values[index]; }
     public int focus() { return focus; }
+    public int caret() { return caret; }
+    public boolean selectedAll() { return replace; }
+
+    /** Cached presentation; no string rebuilding on the render path. */
+    public String displayValue(int index) {
+        return index == focus && !replace ? editingDisplay : values[index];
+    }
+
+    public void selectAll() {
+        replace = true;
+        caret = values[focus].length();
+    }
+
+    public void moveCaret(boolean forward) {
+        if (replace) {
+            moveToBoundary(forward);
+            return;
+        }
+        caret = Math.clamp(caret + (forward ? 1 : -1), 0, values[focus].length());
+        refreshDisplay();
+    }
+
+    public void moveToBoundary(boolean end) {
+        caret = end ? values[focus].length() : 0;
+        replace = false;
+        refreshDisplay();
+    }
+
+    private void refreshDisplay() {
+        var current = values[focus];
+        editingDisplay = current.substring(0, caret) + "|" + current.substring(caret);
+    }
+
+    private void edit(String next, int nextCaret) {
+        values[focus] = next;
+        caret = nextCaret;
+        replace = false;
+        changed = true;
+        refreshDisplay();
+    }
 
     public void focus(int index) {
         if (index < 0 || index >= FIELDS) {
             throw new IllegalArgumentException("Invalid trusted coordinate field");
         }
         focus = index;
-        replace = true;
+        selectAll();
     }
 
     public void step(boolean forward) {
@@ -51,12 +94,19 @@ public final class WandCoordinateEditor {
             return;
         }
         String current = replace ? "" : values[focus];
-        if (current.length() >= MAX_CHARS || (character == '-' && !current.isEmpty())) {
+        int position = replace ? 0 : caret;
+        if (current.length() >= MAX_CHARS) {
             return;
         }
-        values[focus] = current + character;
-        changed = true;
-        replace = false;
+        // A minus can only precede digits, and no digit can precede an existing minus.
+        if (character == '-') {
+            if (position != 0 || current.startsWith("-")) {
+                return;
+            }
+        } else if (position == 0 && current.startsWith("-")) {
+            return;
+        }
+        edit(current.substring(0, position) + character + current.substring(position), position + 1);
     }
 
     /**
@@ -84,19 +134,29 @@ public final class WandCoordinateEditor {
         }
         System.arraycopy(tokens, 0, values, start, tokens.length);
         changed = true;
-        replace = true;
+        selectAll();
         return true;
     }
 
     public void erase() {
+        erase(false);
+    }
+
+    public void eraseForward() {
+        erase(true);
+    }
+
+    private void erase(boolean forward) {
         var current = values[focus];
-        if (replace || current.isEmpty()) {
-            values[focus] = "";
-        } else {
-            values[focus] = current.substring(0, current.length() - 1);
+        if (replace) {
+            edit("", 0);
+            return;
         }
-        replace = false;
-        changed = true;
+        int start = forward ? caret : caret - 1;
+        if (start < 0 || start >= current.length()) {
+            return;
+        }
+        edit(current.substring(0, start) + current.substring(start + 1), start);
     }
 
     public Option<WandUiAction.Coordinates> action() {
