@@ -556,6 +556,8 @@ final class RepeatingSampleProfileTest {
                                     .unwrapOrElse(error -> { throw new AssertionError(error); }));
                     assertEquals(8, reads.get());
                     assertEquals(8, map.committedCells());
+                    assertEquals(new StraightSamplePlan.Markers(
+                            some(plan.cellAt(2).position()), some(plan.cellAt(1).position())), map.markers());
                     assertTrue(map.advance(1, reader, isAir).isErrAnd(PlanInspectionSession.Error.COMPLETE::equals));
                     profile.close();
                     var expected = java.util.List.of(StraightSamplePlan.Observation.MATCHING,
@@ -571,6 +573,7 @@ final class RepeatingSampleProfileTest {
                     map.close();
                     assertThrows(IllegalStateException.class, map::cellCount);
                     assertThrows(IllegalStateException.class, map::committedCells);
+                    assertThrows(IllegalStateException.class, map::markers);
                     assertThrows(IllegalStateException.class, () -> map.observationAt(0));
                 }
                 assertEquals(0, mapBudget.reservedBytes());

@@ -44,7 +44,7 @@ public final class PlanInspectionMap implements AutoCloseable {
         try {
             var result = scope.allocateArena(plan.cellCount()).map(arena -> {
                 var cells = arena.allocateByteColumn(plan.cellCount())
-                        .unwrapOrElse(error -> { throw new IllegalStateException("Invalid exact-sized byte arena"); });
+                        .ok().toOptional().orElseThrow();
                 return new PlanInspectionMap(scope, cells, new PlanInspectionSession(plan));
             });
             retained = result.isOk();
