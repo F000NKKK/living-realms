@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveyDownload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftGlassSurface;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
@@ -49,6 +50,7 @@ public final class WandHudRenderer {
     private Option<UUID> previousScope = none();
     private Option<WandUiState> previous = none();
     private Option<WandUiState.Layer> previousLayer = none();
+    private Option<ClientSurveyDownload.Status> previousSurvey = none();
     private List<Component> settings = List.of();
     private List<Component> context = List.of();
     private List<Component> hints = List.of();
@@ -67,6 +69,7 @@ public final class WandHudRenderer {
         if (!previousScope.equals(scope)) {
             previous = none();
             previousLayer = none();
+            previousSurvey = none();
             notice = none();
             previousScope = scope;
         }
@@ -90,6 +93,7 @@ public final class WandHudRenderer {
             if (scope.isNone()) {
                 previous = none();
                 previousLayer = none();
+            previousSurvey = none();
                 notice = none();
             }
             return false;
@@ -98,7 +102,9 @@ public final class WandHudRenderer {
 
     private void update(WandUiState state, long now) {
         var layer = ui.selectedHudLayer(state);
-        if (previous.isSomeAnd(old -> old.ticket().equals(state.ticket())) && previousLayer.equals(layer)) {
+        var survey = ui.surveyStatus();
+        if (previous.isSomeAnd(old -> old.ticket().equals(state.ticket())) && previousLayer.equals(layer)
+                && previousSurvey.equals(survey)) {
             return;
         }
         previous.inspect(old -> {
@@ -113,10 +119,13 @@ public final class WandHudRenderer {
             }
         });
         settings = WandUiText.hudSettings(state);
-        context = WandUiText.hudContext(state, layer);
+        var contextLines = new java.util.ArrayList<>(WandUiText.hudContext(state, layer));
+        survey.inspect(status -> contextLines.add(WandUiText.surveyStatus(status)));
+        context = List.copyOf(contextLines);
         hints = keys.hudHints(state);
         previous = some(state);
         previousLayer = layer;
+        previousSurvey = survey;
     }
 
     private void paint(GuiGraphicsExtractor graphics, Minecraft client, UiHudPreferences display) {

@@ -191,5 +191,10 @@
   "message.livingrealms.realm.survey_started": "Обследование начато: %s ячеек. Сохраняйте текущую цель посоха.",
   "message.livingrealms.realm.survey_cancelled": "Обследование отменено.",
   "message.livingrealms.realm.survey_unavailable": "У игрока нет активного обследования.",
-  "message.livingrealms.realm.survey_result": "Последнее завершённое обследование: образец %s (рев. %s), назначение %s (рев. %s), ось %s, длина %s, границы %s – %s. Наблюдения, не разрешение на строительство."
+  "message.livingrealms.realm.survey_result": "Последнее завершённое обследование: образец %s (рев. %s), назначение %s (рев. %s), ось %s, длина %s, границы %s – %s. Наблюдения, не разрешение на строительство.",
+  "gui.livingrealms.realm.survey_idle": "Обследование: ожидание",
+  "gui.livingrealms.realm.survey_loading": "Обследование: запрос…",
+  "gui.livingrealms.realm.survey_loading_count": "Обследование: %s / %s",
+  "gui.livingrealms.realm.survey_complete": "Обследование: снимок загружен",
+  "gui.livingrealms.realm.survey_failed": "Обследование недоступно"
 }

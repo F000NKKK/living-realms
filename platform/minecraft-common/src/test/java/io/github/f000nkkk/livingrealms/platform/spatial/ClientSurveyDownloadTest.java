@@ -58,6 +58,7 @@ final class ClientSurveyDownloadTest {
         var budget = new MemoryBudget(14L * total);
         try (var download = new ClientSurveyDownload(budget)) {
             assertEquals(ClientSurveyDownload.State.IDLE, download.state());
+            assertEquals(new ClientSurveyDownload.Status(ClientSurveyDownload.State.IDLE, none()), download.status());
             assertTrue(download.nextRequest().isNone());
             assertFalse(download.accept(current, first(total)));
             assertEquals(ClientSurveyDownload.State.READY, download.state());
@@ -66,12 +67,14 @@ final class ClientSurveyDownloadTest {
             assertTrue(download.accept(current, first(total)));
             assertEquals(total, budget.reservedBytes());
             assertEquals(some(new ClientSurveySession.Progress(total, PAGE)), download.progress());
+            assertEquals(new ClientSurveyDownload.Status(ClientSurveyDownload.State.READY, download.progress()), download.status());
             assertEquals(some(Observation.PLACEMENT), download.observationAt(PAGE - 1));
             assertTrue(download.observationAt(PAGE).isNone());
             assertEquals(some(new SurveyPageRequest(SUB, some(SURVEY), PAGE)), download.nextRequest());
             assertTrue(download.accept(current, delivery(scope(total), SURVEY, total, PAGE,
                     List.of(Observation.MATCHING, Observation.UNAVAILABLE, Observation.CLEARANCE_CONFLICT))));
             assertEquals(ClientSurveyDownload.State.COMPLETE, download.state());
+            assertEquals(new ClientSurveyDownload.Status(ClientSurveyDownload.State.COMPLETE, download.progress()), download.status());
             assertEquals(some(new ClientSurveySession.Progress(total, total)), download.progress());
             assertEquals(some(Observation.UNAVAILABLE), download.observationAt(PAGE + 1));
             assertTrue(download.nextRequest().isNone());

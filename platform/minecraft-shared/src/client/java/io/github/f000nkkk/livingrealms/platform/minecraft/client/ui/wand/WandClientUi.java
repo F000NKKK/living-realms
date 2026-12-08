@@ -84,6 +84,8 @@ public final class WandClientUi {
     private final UiTheme theme;
     private final UiMetrics advancedMetrics;
     private Option<UiHudPreferences> hudPreferences = none();
+    private record SurveyStatus(ClientSurveyDownload.Context context, ClientSurveyDownload.Status status) {}
+    private Option<SurveyStatus> surveyStatus = none();
 
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender) {
         this(sender, RealmUiThemes.DEFAULT);
@@ -154,6 +156,16 @@ public final class WandClientUi {
                 .andThen(snapshot -> snapshot.target().map(target -> new ClientSurveyDownload.Context(
                         listener.getConnection(), client.level, id,
                         new RealmZoneTargets.Target(target.id(), snapshot.dimension(), target.revision())))));
+    }
+
+    /** Detached status only; no LRMS ownership enters the UI. */
+    public void updateSurveyStatus(Option<ClientSurveyDownload.Context> current, ClientSurveyDownload.Status status) {
+        surveyStatus = current.map(context -> new SurveyStatus(context, status));
+    }
+
+    public Option<ClientSurveyDownload.Status> surveyStatus() {
+        var current = surveyContext(Minecraft.getInstance());
+        return surveyStatus.filter(value -> current.isSomeAnd(value.context()::matches)).map(SurveyStatus::status);
     }
 
     public Option<WandUiState.Layer> selectedHudLayer(WandUiState snapshot) {
@@ -467,6 +479,7 @@ public final class WandClientUi {
 
     public void clear() {
         screen.close();
+        surveyStatus = none();
         session.clear();
         feedback.clear();
         subscription = none();

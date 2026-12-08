@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyNativeProjection;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyRenderInstances;
 import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
@@ -15,7 +16,17 @@ final class RealmClientRenderer {
     private static final int RGB_MASK = 0x00ffffff;
     private static final float SURVEY_STROKE_WIDTH = 2.0f;
 
-    private record NativeBox(AABB bounds, GizmoStyle style) {}
+    private record NativeBox(AABB bounds, GizmoStyle style, int strokeArgb) {
+
+        boolean representative() {
+            return strokeArgb == SurveyRenderInstances.PLACEMENT_ARGB
+                    || strokeArgb == SurveyRenderInstances.CLEARANCE_ARGB;
+        }
+
+        boolean sameMarker(NativeBox other) {
+            return strokeArgb == other.strokeArgb && bounds.equals(other.bounds);
+        }
+    }
 
     private final RenderProjectionCache<NativeBox> cache = new RenderProjectionCache<>(RealmClientRenderer::project);
     private final RenderProjectionCache<NativeBox> previewCache = new RenderProjectionCache<>(RealmClientRenderer::project);
@@ -58,10 +69,20 @@ final class RealmClientRenderer {
         var boxes = noGeometry ? java.util.List.<NativeBox>of() : cache.prepare(geometry);
         var draft = noPreview ? java.util.List.<NativeBox>of() : previewCache.prepare(preview);
         try (var ignored = client.collectPerTickGizmos()) {
-            draw(boxes);
+            drawOverlay(boxes);
             draw(draft);
             for (int i = 0; i < surveyCache.size(); i++) {
                 var box = surveyCache.get(i);
+                Gizmos.cuboid(box.bounds(), box.style());
+            }
+        }
+    }
+
+    /** Only suppress an exact representative already present in native detailed geometry. */
+    private void drawOverlay(java.util.List<NativeBox> boxes) {
+        for (int i = 0; i < boxes.size(); i++) {
+            var box = boxes.get(i);
+            if (!box.representative() || !surveyCache.anyMatch(box::sameMarker)) {
                 Gizmos.cuboid(box.bounds(), box.style());
             }
         }
@@ -78,13 +99,13 @@ final class RealmClientRenderer {
         // Widen before adding the outer face, including Integer.MAX_VALUE.
         var bounds = new AABB(x, y, z, (double) x + 1, (double) y + 1, (double) z + 1);
         var style = GizmoStyle.strokeAndFill(argb, SURVEY_STROKE_WIDTH, SURVEY_FILL_ALPHA | (argb & RGB_MASK));
-        return new NativeBox(bounds, style);
+        return new NativeBox(bounds, style, argb);
     }
 
     private static NativeBox project(ZoneRenderGeometry.Box box) {
         var bounds = new AABB(box.minX(), box.minY(), box.minZ(),
                 box.maxX(), box.maxY(), box.maxZ());
         var style = GizmoStyle.strokeAndFill(box.strokeArgb(), box.strokeWidth(), box.fillArgb());
-        return new NativeBox(bounds, style);
+        return new NativeBox(bounds, style, box.strokeArgb());
     }
 }

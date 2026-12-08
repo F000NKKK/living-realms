@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.ArrayList;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 
@@ -53,6 +54,17 @@ public final class SurveyNativeProjection<T> {
                     buffer[offset + 2], buffer[offset + 3])));
         }
         prepared.addAll(additions);
+    }
+
+    /** Query only actually prepared values, never unprojected cells. */
+    public boolean anyMatch(Predicate<T> predicate) {
+        requireNonNull(predicate);
+        for (int i = 0; i < prepared.size(); i++) {
+            if (predicate.test(prepared.get(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public int size() {

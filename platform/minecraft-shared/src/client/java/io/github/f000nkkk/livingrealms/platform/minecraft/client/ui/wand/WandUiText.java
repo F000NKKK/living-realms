@@ -8,6 +8,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveyDownload;
 import io.github.f000nkkk.livingrealms.platform.ui.UiActionFeedback;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
@@ -144,6 +145,17 @@ final class WandUiText {
         lines.add(message("screen_layers", visible, state.layers().size()));
         layer.inspect(value -> lines.add(hudLayer(value)));
         return List.copyOf(lines);
+    }
+
+    static Component surveyStatus(ClientSurveyDownload.Status status) {
+        return switch (status.state()) {
+            case IDLE -> message("survey_idle");
+            case READY, WAITING -> status.progress().match(progress ->
+                    message("survey_loading_count", progress.committed(), progress.total()),
+                    () -> message("survey_loading"));
+            case COMPLETE -> message("survey_complete");
+            case FAILED -> message("survey_failed");
+        };
     }
 
     static Component hudLayer(WandUiState.Layer layer) {

@@ -59,12 +59,17 @@ final class SurveyNativeProjectionTest {
             var identity = session.renderGeneration();
             assertTrue(identity.isSome());
             assertEquals(0, projection.size());
+            assertFalse(projection.anyMatch(box -> true));
+            assertThrows(NullPointerException.class, () -> projection.anyMatch(null));
             accept(session, context, 0, Collections.nCopies(LIMIT, Observation.PLACEMENT));
             projection.prepare(session, view);
             assertEquals(LIMIT, projection.size());
             assertEquals(LIMIT, calls.get());
             var first = projection.get(0);
             assertEquals(new Box(0, -2, 3, SurveyRenderInstances.PLACEMENT_ARGB), first);
+            assertTrue(projection.anyMatch(first::equals));
+            assertFalse(projection.anyMatch(new Box(0, -2, 3, SurveyRenderInstances.CLEARANCE_ARGB)::equals));
+            assertFalse(projection.anyMatch(new Box(total - 1, -2, 3, SurveyRenderInstances.UNAVAILABLE_ARGB)::equals));
             accept(session, context, LIMIT, List.of(Observation.MATCHING, Observation.UNAVAILABLE));
             projection.prepare(session, view);
             assertEquals(LIMIT + 1, calls.get());
@@ -77,6 +82,7 @@ final class SurveyNativeProjectionTest {
             assertEquals(identity, session.renderGeneration());
             projection.clear();
             assertEquals(0, projection.size());
+            assertFalse(projection.anyMatch(first::equals));
             projection.prepare(session, view);
             assertEquals(LIMIT, projection.size());
             projection.prepare(session, view);

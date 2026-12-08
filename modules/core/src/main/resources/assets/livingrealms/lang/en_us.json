@@ -191,5 +191,10 @@
   "message.livingrealms.realm.survey_started": "Survey started: %s cells. Keep the current wand target.",
   "message.livingrealms.realm.survey_cancelled": "Survey cancelled.",
   "message.livingrealms.realm.survey_unavailable": "No active survey for this player.",
-  "message.livingrealms.realm.survey_result": "Last completed survey: source %s (rev %s), destination %s (rev %s), axis %s, length %s, bounds %s – %s. Historical observations, not approval."
+  "message.livingrealms.realm.survey_result": "Last completed survey: source %s (rev %s), destination %s (rev %s), axis %s, length %s, bounds %s – %s. Historical observations, not approval.",
+  "gui.livingrealms.realm.survey_idle": "Survey: idle",
+  "gui.livingrealms.realm.survey_loading": "Survey: requesting…",
+  "gui.livingrealms.realm.survey_loading_count": "Survey: %s / %s",
+  "gui.livingrealms.realm.survey_complete": "Survey: loaded (historical)",
+  "gui.livingrealms.realm.survey_failed": "Survey unavailable"
 }

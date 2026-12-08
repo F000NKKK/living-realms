@@ -74,6 +74,7 @@ final class RealmClientSurveyFeature {
             }
         });
         channel.tick(client);
+        ui.updateSurveyStatus(current, download.status());
     }
 
     <T> void prepare(Minecraft client, SurveyNativeProjection<T> projection) {

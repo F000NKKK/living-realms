@@ -23,7 +23,7 @@ public final class ClientSurveyDownload implements AutoCloseable {
             requireNonNull(source);
         }
 
-        boolean matches(Context other) {
+        public boolean matches(Context other) {
             return ClientPacketScope.matches(connection, other.connection)
                     && ClientPacketScope.matches(world, other.world)
                     && subscription.equals(other.subscription) && source.equals(other.source);
@@ -36,6 +36,8 @@ public final class ClientSurveyDownload implements AutoCloseable {
     }
 
     public enum State { IDLE, READY, WAITING, COMPLETE, FAILED }
+
+    public record Status(State state, Option<ClientSurveySession.Progress> progress) {}
 
     private final Thread owner = Thread.currentThread();
     private final ClientSurveySession session;
@@ -131,6 +133,11 @@ public final class ClientSurveyDownload implements AutoCloseable {
     public State state() {
         checkOwner();
         return state;
+    }
+
+    public Status status() {
+        checkOwner();
+        return new Status(state, session.progress());
     }
 
     public Option<ClientSurveySession.Progress> progress() {
