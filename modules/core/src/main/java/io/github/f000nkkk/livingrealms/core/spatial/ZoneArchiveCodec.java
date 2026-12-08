@@ -20,7 +20,6 @@ public final class ZoneArchiveCodec {
     private static final int MAGIC = 0x4c525a4e; // LRZN
     private static final int VERSION = 1;
     public static final int MAX_RECORDS = 100_000;
-    private static final int MAX_IDENTIFIER_LENGTH = 255;
 
     private ZoneArchiveCodec() {}
 

@@ -161,6 +161,7 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.1 Validated palette/index restoration into an owned LRMS column, shared capture/restore allocation rollback, immutable palette access and regression tests; CI pending.
     - [x] K1.3.2.1 Extract shared SpatialZoneRecordCodec without changing LRZN v1 wire layout; existing archive tests remain active. CI pending.
     - [x] K1.3.2.2 Single-sample LRKS v1 frame, CRC32C before decode, stable shared provenance, sorted properties and unsigned byte palette indices; bounded typed decode/restore and corruption regression tests. CI pending.
+    - [x] K1.3.2.2a Fix CI #265 private identifier-limit reference: move the existing 255-character constant into SpatialZoneRecordCodec. No format change; CI pending.
     - [ ] K1.3.2.3 Multi-sample repository archive with total byte/count bounds, transactional staging, deterministic order and duplicate provenance validation.
     - [ ] K1.3.3 Atomic file persistence, transactional repository restoration and world lifecycle.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.

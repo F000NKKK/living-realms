@@ -11,7 +11,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 /** Shared stable provenance record; envelope integrity belongs to the archive codec. */
 public final class SpatialZoneRecordCodec {
 
-    private static final int MAX_IDENTIFIER_LENGTH = ZoneArchiveCodec.MAX_IDENTIFIER_LENGTH;
+    private static final int MAX_IDENTIFIER_LENGTH = 255;
 
     private SpatialZoneRecordCodec() {}
 
