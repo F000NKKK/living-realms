@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
@@ -692,6 +693,32 @@ final class PersistentKnowledgeTest {
                     some(new BlockPoint(523, 0, 0))), completed.markers());
             assertEquals(new StraightSamplePlan.Inspection(0, 600, 510, 3, 0, 87, 0),
                     completed.survey().observation());
+            int limit = SampleCaptureService.SURVEY_PAGE_LIMIT;
+            var first = service.completedPage(OWNER, WORLD, source, ignored -> true, none(), 0, limit)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var second = service.completedPage(OWNER, WORLD, source, ignored -> true,
+                    some(first.surveyId()), first.next(), limit)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(completed, first.survey());
+            assertEquals(first.surveyId(), second.surveyId());
+            assertEquals(0, first.start());
+            assertEquals(512, first.next());
+            assertEquals(512, second.start());
+            assertEquals(600, second.next());
+            assertEquals(512, first.observations().size());
+            assertEquals(88, second.observations().size());
+            assertEquals(List.of(StraightSamplePlan.Observation.PLACEMENT, StraightSamplePlan.Observation.PLACEMENT,
+                    StraightSamplePlan.Observation.MATCHING), first.observations().subList(0, 3));
+            assertEquals(StraightSamplePlan.Observation.PLACEMENT, second.observations().getFirst());
+            assertEquals(StraightSamplePlan.Observation.OTHER_MISMATCH, second.observations().getLast());
+            assertThrows(UnsupportedOperationException.class, () -> first.observations().clear());
+            var invalid = SampleCaptureService.PreviewAdmission.INVALID_CELL;
+            assertTrue(service.completedPage(OWNER, WORLD, source, ignored -> true, none(), -1, limit).isErrAnd(invalid::equals));
+            assertTrue(service.completedPage(OWNER, WORLD, source, ignored -> true, none(), 600, limit).isErrAnd(invalid::equals));
+            assertTrue(service.completedPage(OWNER, WORLD, source, ignored -> true, none(), 0, 0).isErrAnd(invalid::equals));
+            assertTrue(service.completedPage(OWNER, WORLD, source, ignored -> true, none(), 0, limit + 1).isErrAnd(invalid::equals));
+            assertTrue(service.completedPage(new UUID(0, 99), WORLD, source, ignored -> true, none(), 0, limit)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
             assertEquals(608, budget.reservedBytes());
             assertEquals(2, budget.snapshot().activeReservations());
         }
@@ -719,8 +746,11 @@ final class PersistentKnowledgeTest {
             assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, (x, y, z) -> none(), ignored -> false).isOk());
             assertEquals(10, budget.reservedBytes());
             service.nextTick();
+            var previous = service.completedPage(OWNER, WORLD, source, ignored -> true, none(), 0, 1)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 5)
                     .isErrAnd(error -> error instanceof SampleCaptureService.PreviewMemory));
+            assertTrue(service.completedPage(OWNER, WORLD, source, ignored -> true, some(previous.surveyId()), 1, 1).isOk());
             assertEquals(10, budget.reservedBytes());
             assertEquals(2, budget.snapshot().activeReservations());
             assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE),
@@ -733,6 +763,14 @@ final class PersistentKnowledgeTest {
                     .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
             service.nextTick();
             assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, (x, y, z) -> some(STONE), ignored -> false).isOk());
+            assertTrue(service.completedPage(OWNER, WORLD, source, ignored -> true, some(previous.surveyId()), 1, 1)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            var replacement = service.completedPage(OWNER, WORLD, source, ignored -> true, none(), 0, 2)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertNotEquals(previous.surveyId(), replacement.surveyId());
+            assertEquals(List.of(StraightSamplePlan.Observation.UNAVAILABLE), previous.observations());
+            assertEquals(List.of(StraightSamplePlan.Observation.MATCHING, StraightSamplePlan.Observation.MATCHING),
+                    replacement.observations());
             assertEquals(10, budget.reservedBytes());
         }
         assertEquals(0, budget.reservedBytes());
