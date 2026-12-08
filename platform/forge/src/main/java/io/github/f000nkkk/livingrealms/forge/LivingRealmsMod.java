@@ -21,6 +21,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.level.LevelEvent;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import org.slf4j.LoggerFactory;
@@ -53,6 +55,11 @@ public final class LivingRealmsMod {
         TickEvent.ServerTickEvent.Post.BUS.addListener(event -> {
             lifecycle.tick();
             zones.tick(event.server());
+        });
+        LevelEvent.Save.BUS.addListener(event -> {
+            if (event.getLevel() instanceof ServerLevel) {
+                zones.requestSave();
+            }
         });
         ServerStoppingEvent.BUS.addListener(event -> {
             try {

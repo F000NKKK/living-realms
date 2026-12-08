@@ -22,6 +22,8 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.CreativeModeTab;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -65,6 +67,11 @@ public final class LivingRealmsMod {
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> {
             lifecycle.tick();
             zones.tick(event.getServer());
+        });
+        NeoForge.EVENT_BUS.addListener((LevelEvent.Save event) -> {
+            if (event.getLevel() instanceof ServerLevel) {
+                zones.requestSave();
+            }
         });
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> {
             try {

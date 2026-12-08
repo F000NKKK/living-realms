@@ -97,6 +97,80 @@ final class WorldCheckpointTest {
     }
 
     @Test
+    void vanillaSaveSignalsCoalesceAndCaptureLatestAfterOlderWorkerCompletes() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertFalse(Files.exists(zonePath));
+            var original = create(zones);
+            capture(zones, knowledge, original);
+            assertTrue(checkpoint.requestLatest().isOk());
+            for (int i = 0; i < 32; i++) {
+                assertTrue(checkpoint.requestLatest().isOk());
+            }
+            var latest = zones.access(OWNER, WORLD).refresh(ID, original.revision())
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            capture(zones, knowledge, latest);
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            assertTrue(checkpoint.awaitPending().isOk());
+            try (var restored = zones(zonePath);
+                    var samples = knowledge(knowledgePath, restored, new MemoryBudget(8))) {
+                assertTrue(restored.access(OWNER, WORLD).inspect(ID).isSomeAnd(latest::equals));
+                assertFalse(samples.isDirty());
+            }
+            // A shutdown supersedes the deferred signal and drains exactly the old worker
+            // before synchronously writing the latest state.
+            var third = zones.access(OWNER, WORLD).refresh(ID, latest.revision())
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            capture(zones, knowledge, third);
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(checkpoint.requestLatest().isOk());
+            checkpoint.finish();
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+        }
+        assertEquals(0L, budget.reservedBytes());
+    }
+
+    @Test
+    void failedExplicitSaveDropsOnlySignalAndLeavesDirtyStateForLaterRetry() throws IOException {
+        var zonePath = directory.resolve("missing").resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            capture(zones, knowledge, create(zones));
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.ZoneFailure));
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            Files.createDirectory(zonePath.getParent());
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+        }
+        assertEquals(0L, budget.reservedBytes());
+    }
+
+    @Test
     void failuresPreserveOrderingAndDirtyFlagsAndRetry() throws IOException {
         var zoneFolder = directory.resolve("zones");
         var knowledgeFolder = directory.resolve("knowledge");

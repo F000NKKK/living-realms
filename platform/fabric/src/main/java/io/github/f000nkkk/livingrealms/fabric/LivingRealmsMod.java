@@ -57,6 +57,7 @@ public final class LivingRealmsMod implements ModInitializer {
             lifecycle.tick();
             zones.tick(server);
         });
+        ServerLifecycleEvents.AFTER_SAVE.register((server, flush, force) -> zones.requestSave());
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             try {
                 zones.stop();

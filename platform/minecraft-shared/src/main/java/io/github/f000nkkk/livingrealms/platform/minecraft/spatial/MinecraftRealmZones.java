@@ -258,6 +258,13 @@ public final class MinecraftRealmZones {
                 && dimension(player.level()).equals(scope.dimension());
     }
 
+    /** Save event on the server owner: coalesce with any active periodic checkpoint. */
+    public void requestSave() {
+        if (checkpoint != null && checkpoint.requestLatest() instanceof Err(var failure)) {
+            LOGGER.error("Living Realms explicit checkpoint failed; unsaved changes remain dirty: {}", failure);
+        }
+    }
+
     public void stop() {
         if (session == null) {
             return;

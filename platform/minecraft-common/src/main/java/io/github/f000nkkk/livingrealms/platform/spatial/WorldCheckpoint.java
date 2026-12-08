@@ -62,6 +62,7 @@ public final class WorldCheckpoint {
     private final Path path;
     private final MemoryBudget budget;
     private final SingleFlight<Completion> flight = new SingleFlight<>();
+    private boolean followUpRequested;
 
     public WorldCheckpoint(WorldZoneSession zones, SampleCaptureService knowledge, Path path, MemoryBudget budget) {
         this.zones = requireNonNull(zones);
@@ -90,6 +91,18 @@ public final class WorldCheckpoint {
         return IDLE;
     }
 
+    /**
+     * Explicit world save signal. A busy worker retains just one follow-up flag,
+     * not another snapshot. The owner captures the latest revision after completion.
+     */
+    public Result<Unit, Failure> requestLatest() {
+        if (flight.isOccupied()) {
+            followUpRequested = true;
+            return IDLE;
+        }
+        return request();
+    }
+
     public Result<Unit, Failure> poll() {
         return observe(flight.poll());
     }
@@ -102,6 +115,13 @@ public final class WorldCheckpoint {
         if (completed instanceof Some<Completion>(var result)) {
             result.zones().inspect(zones::acknowledgeCheckpoint);
             result.knowledge().inspect(knowledge::acknowledgeCheckpoint);
+            boolean followUp = followUpRequested;
+            followUpRequested = false;
+            // Do not create a tight retry loop on storage failure. The next explicit
+            // save or periodic checkpoint can retry the still-dirty authoritative data.
+            if (followUp && result.outcome().isOk()) {
+                return request();
+            }
             return result.outcome();
         }
         return IDLE;
@@ -109,6 +129,7 @@ public final class WorldCheckpoint {
 
     /** Drain the old checkpoint first, then retry/save the latest dirty state synchronously. */
     public void finish() throws IOException {
+        followUpRequested = false;
         awaitPending();
         zones.save(knowledge, path);
     }
