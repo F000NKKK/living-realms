@@ -46,3 +46,5 @@ The process reports PID and phases baseline, empty-registry, populated (after wa
 ## Backdrop GPU logical balance (S4 / M9 evidence)
 
 Use the offline analyzer described in development-client.md on a fresh complete client log after repeated HUD show/hide, reload and resize. It checks aggregate LRMS event balance and peak, not physical driver allocations. Record actual VRAM with backend-appropriate tooling at matching workload boundaries; compare repeated cycles on the same host. A synthetic parser PASS or a zero logical balance must not be reported as proof of physical leak freedom.
+
+The six-case backdrop matrix report binds logical evidence to a declared full commit and records SHA-256 per log. This is reproducibility metadata, not trusted runtime attestation. Keep GPU driver/backend and physical measurement evidence separately; synthetic matrix tests cannot close M9.

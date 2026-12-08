@@ -21,7 +21,7 @@ jobs:
       - name: Validate dedicated server smoke harness
         run: python3 -m unittest discover -s tools -p 'test_server_smoke.py'
       - name: Validate backdrop lifecycle evidence analyzer
-        run: python3 -m unittest discover -s tools -p 'test_backdrop_acceptance.py'
+        run: python3 -m unittest discover -s tools -p 'test_backdrop*.py'
       - name: Summarize SIMD benchmark smoke metrics
         run: python3 tools/analyze_vector_jmh.py modules/core/build/jmh/vector-smoke.json modules/core/build/jmh/vector-smoke.md --require-complete
       - name: Verify ordinary core and optional vector artifact isolation

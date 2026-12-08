@@ -142,3 +142,29 @@ python3 tools/backdrop_acceptance.py path/to/latest.log --minimum-cycles 5
 ```
 
 Repeat separately per loader/backend. A PASS requires five balanced logged cycles and no recorded GPU failure/uncertain shutdown, not proof of actual image quality, hardware resource reclamation or manual scenario completion. Older logs without the LRMS text suffix are not accepted. Retain the exact commit, backend, screenshots and independent VRAM measurements separately. The analyzer is read-only and needs no Minecraft account or EULA acceptance.
+
+### Six-case logical acceptance matrix
+
+Collect six independent complete client logs using the same tested commit. In their common directory create manifest.json with a full lowercase 40-character Git SHA and the six entries below (replace the SHA with the tested revision):
+
+```json
+{
+  "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "runs": [
+    {"loader": "fabric", "backend": "opengl", "log": "fabric-opengl.log"},
+    {"loader": "fabric", "backend": "vulkan", "log": "fabric-vulkan.log"},
+    {"loader": "neoforge", "backend": "opengl", "log": "neoforge-opengl.log"},
+    {"loader": "neoforge", "backend": "vulkan", "log": "neoforge-vulkan.log"},
+    {"loader": "forge", "backend": "opengl", "log": "forge-opengl.log"},
+    {"loader": "forge", "backend": "vulkan", "log": "forge-vulkan.log"}
+  ]
+}
+```
+
+From the tested checkout:
+
+```sh
+python3 tools/backdrop_matrix.py /path/to/manifest.json --commit "$(git rev-parse HEAD)" > matrix-report.json
+```
+
+The report requires five balanced cycles in each log and rejects incomplete matrices, wrong declared commits, duplicate paths/content and failed logical evidence. SHA-256 identifies the exact bytes analyzed; it does not authenticate the commit, loader or GPU backend. Record independent launch/driver information, visual and multiplayer scenario results, and physical VRAM measurements separately. If a backend is unavailable, the matrix remains incomplete; do not relabel an OpenGL run as Vulkan. A passing JSON report is not full S4 acceptance.
