@@ -93,6 +93,12 @@ public final class PlanInspectionMap implements AutoCloseable {
         }
     }
 
+    /** Example markers are read while the borrowed plan is still open. */
+    public StraightSamplePlan.Markers markers() {
+        checkOpen();
+        return session.markers();
+    }
+
     public void cancel() {
         checkIdle();
         session.cancel();

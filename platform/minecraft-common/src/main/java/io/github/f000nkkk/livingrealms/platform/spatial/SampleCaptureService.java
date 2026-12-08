@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
 import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlanInspectionSession;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlanInspectionMap;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
@@ -71,7 +72,7 @@ public final class SampleCaptureService implements AutoCloseable {
 
     public enum PreviewAdmission implements PreviewFailure {
         WORLD_UNAVAILABLE, SOURCE_UNAVAILABLE, TICK_CAPACITY, DESTINATION_UNAVAILABLE, DISABLED,
-        DESTINATION_STALE, SOURCE_CHANGED, DESTINATION_CHANGED, SURVEY_BUSY, SURVEY_UNAVAILABLE
+        DESTINATION_STALE, SOURCE_CHANGED, DESTINATION_CHANGED, SURVEY_BUSY, SURVEY_UNAVAILABLE, INVALID_CELL
     }
 
     public record ProfileRejected(SampleRepository.ProfileError cause) implements PreviewFailure {}
@@ -101,19 +102,21 @@ public final class SampleCaptureService implements AutoCloseable {
     private boolean busy;
     private boolean previewed;
     private Option<ActiveSurvey> activeSurvey = none();
-    private record CompletedEntry(CompletedSurvey value, WorldZoneSession world) {}
+    private record CompletedEntry(CompletedSurvey value, WorldZoneSession world, PlanInspectionMap map) {}
     private Option<CompletedEntry> completedSurvey = none();
 
     private record ActiveSurvey(RepeatingSampleProfile profile, StraightSamplePlan plan,
             SpatialZone destination, WorldZoneSession world, SampleRepeat.Axis axis, int length,
-            PlanInspectionSession session) implements AutoCloseable {
+            PlanInspectionMap map) implements AutoCloseable {
         boolean belongsTo(UUID actor, NamespacedId dimension) {
             return plan.source().owner().equals(actor) && plan.source().definition().dimension().equals(dimension);
         }
 
         @Override
         public void close() {
-            profile.close();
+            try (var motif = profile) {
+                map.close();
+            }
         }
     }
 
@@ -276,13 +279,24 @@ public final class SampleCaptureService implements AutoCloseable {
             return err(PreviewAdmission.SURVEY_BUSY);
         }
         return withSurveyPlan(actor, dimension, expected, destination, visible, axis, length, true,
-                (profile, plan, target, access, world) -> {
-                    var session = new PlanInspectionSession(plan);
-                    var initial = new Survey(plan.cellCount(), session.progress());
-                    activeSurvey = some(new ActiveSurvey(profile, plan, target, world, axis, length, session));
-                    completedSurvey = none();
-                    return ok(initial);
-                });
+                (profile, plan, target, access, world) -> PlanInspectionMap.create(plan, budget)
+                        .<PreviewFailure>mapErr(PreviewMemory::new)
+                        .map(map -> {
+                            try {
+                                closeCompletedSurvey();
+                                var initial = new Survey(plan.cellCount(),
+                                        new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0));
+                                activeSurvey = some(new ActiveSurvey(profile, plan, target, world, axis, length, map));
+                                return initial;
+                            } catch (RuntimeException | Error failure) {
+                                try {
+                                    map.close();
+                                } catch (RuntimeException | Error cleanup) {
+                                    failure.addSuppressed(cleanup);
+                                }
+                                throw failure;
+                            }
+                        }));
     }
 
     /** Owner tick entry; a successful complete result or any failed batch retires the motif. */
@@ -306,15 +320,21 @@ public final class SampleCaptureService implements AutoCloseable {
         try {
             var access = active.world().access(actor, dimension);
             var result = validateSurvey(access, visible, active.plan(), active.destination())
-                    .andThen(ignored -> active.session().advance(SURVEY_READ_LIMIT, reader, isAir)
+                    .andThen(ignored -> active.map().advance(SURVEY_READ_LIMIT, reader, isAir)
                             .<PreviewFailure>mapErr(SurveyStateRejected::new))
                     .andThen(observation -> validateSurvey(access, visible, active.plan(), active.destination())
                             .map(valid -> new Survey(active.plan().cellCount(), observation)));
-            keep = result.isOk() && !active.session().isComplete();
+            keep = result.isOk() && active.map().committedCells() < active.plan().cellCount();
             if (!keep) {
-                result.inspect(value -> completedSurvey = some(new CompletedEntry(new CompletedSurvey(active.plan().source(),
-                        active.destination(), active.plan().bounds(), active.axis(), active.length(), value,
-                        active.session().markers()), active.world())));
+                result.inspect(value -> {
+                    var entry = new CompletedEntry(new CompletedSurvey(active.plan().source(),
+                            active.destination(), active.plan().bounds(), active.axis(), active.length(), value,
+                            active.map().markers()), active.world(), active.map());
+                    // Retire the motif before publishing the read-only historical map.
+                    active.profile().close();
+                    activeSurvey = none();
+                    completedSurvey = some(entry);
+                });
             }
             return result;
         } finally {
@@ -333,6 +353,22 @@ public final class SampleCaptureService implements AutoCloseable {
      * Retire stale evidence on a matching owner's request. No world reads or retained motif.
      */
     public Result<CompletedSurvey, PreviewFailure> completedSurvey(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, Predicate<SpatialZone> visible) {
+        return validatedCompleted(actor, dimension, expected, visible).map(CompletedEntry::value);
+    }
+
+    /** Historical cell query; no raw map or borrowed storage escapes the service. */
+    public Result<Option<StraightSamplePlan.Observation>, PreviewFailure> completedCell(UUID actor,
+            NamespacedId dimension, RealmZoneTargets.Target expected, Predicate<SpatialZone> visible, int index) {
+        return validatedCompleted(actor, dimension, expected, visible).andThen(entry -> {
+            if (index < 0 || index >= entry.map().cellCount()) {
+                return err(PreviewAdmission.INVALID_CELL);
+            }
+            return ok(entry.map().observationAt(index));
+        });
+    }
+
+    private Result<CompletedEntry, PreviewFailure> validatedCompleted(UUID actor, NamespacedId dimension,
             RealmZoneTargets.Target expected, Predicate<SpatialZone> visible) {
         checkOpen();
         requireNonNull(actor);
@@ -354,9 +390,9 @@ public final class SampleCaptureService implements AutoCloseable {
             var access = entry.world().access(actor, dimension);
             var validation = validateSurvey(access, visible, completed.source(), completed.destination());
             if (validation.isErr()) {
-                completedSurvey = none();
+                closeCompletedSurvey();
             }
-            return validation.map(ignored -> completed);
+            return validation.map(ignored -> entry);
         } finally {
             busy = false;
         }
@@ -372,6 +408,11 @@ public final class SampleCaptureService implements AutoCloseable {
         }
         closeActiveSurvey();
         return true;
+    }
+
+    private void closeCompletedSurvey() {
+        completedSurvey.inspect(entry -> entry.map().close());
+        completedSurvey = none();
     }
 
     private void closeActiveSurvey() {
@@ -499,8 +540,11 @@ public final class SampleCaptureService implements AutoCloseable {
             return;
         }
         try (var samples = repository) {
-            closeActiveSurvey();
-            completedSurvey = none();
+            try {
+                closeActiveSurvey();
+            } finally {
+                closeCompletedSurvey();
+            }
         }
         closed = true;
     }

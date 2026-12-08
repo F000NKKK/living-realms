@@ -490,7 +490,7 @@ final class PersistentKnowledgeTest {
         var siteId = new UUID(0, 2);
         var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(609, 0, 0));
         var worldBounds = new Cuboid(BOUNDS.min(), site.max());
-        var budget = new MemoryBudget(16);
+        var budget = new MemoryBudget(1212);
         var axis = SampleRepeat.Axis.X;
         var stranger = new UUID(0, 99);
         try (var zones = WorldZoneSession.open(directory.resolve("retained.lrzn"), Map.of(WORLD, worldBounds),
@@ -518,8 +518,8 @@ final class PersistentKnowledgeTest {
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertEquals(new SampleCaptureService.Survey(600,
                     new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0)), initial);
-            assertEquals(12, budget.reservedBytes());
-            assertEquals(2, budget.snapshot().activeReservations());
+            assertEquals(612, budget.reservedBytes());
+            assertEquals(3, budget.snapshot().activeReservations());
             assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 600)
                     .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_BUSY::equals));
             assertTrue(service.advanceSurvey(stranger, WORLD, ignored -> true, reader, ignored -> false)
@@ -536,7 +536,7 @@ final class PersistentKnowledgeTest {
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertEquals(new SampleCaptureService.Survey(600,
                     new StraightSamplePlan.Inspection(0, 512, 512, 0, 0, 0, 0)), first);
-            assertEquals(12, budget.reservedBytes());
+            assertEquals(612, budget.reservedBytes());
             assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, reader, ignored -> false)
                     .isErrAnd(SampleCaptureService.PreviewAdmission.TICK_CAPACITY::equals));
             service.nextTick();
@@ -545,8 +545,11 @@ final class PersistentKnowledgeTest {
             assertEquals(new SampleCaptureService.Survey(600,
                     new StraightSamplePlan.Inspection(0, 600, 600, 0, 0, 0, 0)), last);
             assertEquals(600, reads.get());
-            assertEquals(8, budget.reservedBytes());
-            assertEquals(1, budget.snapshot().activeReservations());
+            assertEquals(608, budget.reservedBytes());
+            assertEquals(2, budget.snapshot().activeReservations());
+            assertEquals(some(StraightSamplePlan.Observation.MATCHING),
+                    service.completedCell(OWNER, WORLD, source, ignored -> true, 599)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
             service.nextTick();
             assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 600).isOk());
             assertTrue(service.cancelSurvey(OWNER, WORLD));
@@ -624,8 +627,20 @@ final class PersistentKnowledgeTest {
                     new StraightSamplePlan.Inspection(0, 2, 1, 0, 0, 0, 1)), completed.survey());
             assertEquals(observation, completed.survey());
             assertEquals(StraightSamplePlan.Markers.EMPTY, completed.markers());
-            assertEquals(8, budget.reservedBytes());
-            assertEquals(1, budget.snapshot().activeReservations());
+            assertEquals(10, budget.reservedBytes());
+            assertEquals(2, budget.snapshot().activeReservations());
+            assertEquals(some(StraightSamplePlan.Observation.MATCHING),
+                    service.completedCell(OWNER, WORLD, source, ignored -> true, 0)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+            assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE),
+                    service.completedCell(OWNER, WORLD, source, ignored -> true, 1)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+            assertTrue(service.completedCell(OWNER, WORLD, source, ignored -> true, -1)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.INVALID_CELL::equals));
+            assertTrue(service.completedCell(OWNER, WORLD, source, ignored -> true, 2)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.INVALID_CELL::equals));
+            assertTrue(service.completedCell(new UUID(0, 99), WORLD, source, ignored -> true, 0)
+                    .isErrAnd(unavailable::equals));
             assertTrue(service.completedSurvey(new UUID(0, 99), WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
             assertTrue(service.completedSurvey(OWNER, ROAD, source, ignored -> true).isErrAnd(unavailable::equals));
             assertTrue(service.completedSurvey(OWNER, WORLD, destination, ignored -> true).isErrAnd(unavailable::equals));
@@ -652,7 +667,7 @@ final class PersistentKnowledgeTest {
         var siteId = new UUID(0, 2);
         var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(609, 0, 0));
         var worldBounds = new Cuboid(BOUNDS.min(), site.max());
-        var budget = new MemoryBudget(16);
+        var budget = new MemoryBudget(612);
         var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
         var conflict = new SampleBlockState(new NamespacedId("test", "other"), Map.of());
         try (var zones = WorldZoneSession.open(directory.resolve("markers.lrzn"), Map.of(WORLD, worldBounds),
@@ -677,9 +692,50 @@ final class PersistentKnowledgeTest {
                     some(new BlockPoint(523, 0, 0))), completed.markers());
             assertEquals(new StraightSamplePlan.Inspection(0, 600, 510, 3, 0, 87, 0),
                     completed.survey().observation());
-            assertEquals(8, budget.reservedBytes());
-            assertEquals(1, budget.snapshot().activeReservations());
+            assertEquals(608, budget.reservedBytes());
+            assertEquals(2, budget.snapshot().activeReservations());
         }
         assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void replacementMapAdmissionFailurePreservesCompletedObservationAndReleasesNewMotif() throws IOException {
+        var siteId = new UUID(0, 2);
+        var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(14, 0, 0));
+        var worldBounds = new Cuboid(BOUNDS.min(), site.max());
+        var budget = new MemoryBudget(18);
+        var axis = SampleRepeat.Axis.X;
+        try (var zones = WorldZoneSession.open(directory.resolve("map-replacement.lrzn"), Map.of(WORLD, worldBounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 5);
+                var service = open(directory.resolve("map-replacement.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var targetZone = access.create(siteId, ROAD, site).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = target(original);
+            var destination = target(targetZone);
+            capture(service, access, original);
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 2).isOk());
+            service.nextTick();
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, (x, y, z) -> none(), ignored -> false).isOk());
+            assertEquals(10, budget.reservedBytes());
+            service.nextTick();
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 5)
+                    .isErrAnd(error -> error instanceof SampleCaptureService.PreviewMemory));
+            assertEquals(10, budget.reservedBytes());
+            assertEquals(2, budget.snapshot().activeReservations());
+            assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE),
+                    service.completedCell(OWNER, WORLD, source, ignored -> true, 1)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+            service.nextTick();
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 2).isOk());
+            assertEquals(14, budget.reservedBytes());
+            assertTrue(service.completedCell(OWNER, WORLD, source, ignored -> true, 0)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            service.nextTick();
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, (x, y, z) -> some(STONE), ignored -> false).isOk());
+            assertEquals(10, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertEquals(0, budget.snapshot().activeReservations());
     }
 }
