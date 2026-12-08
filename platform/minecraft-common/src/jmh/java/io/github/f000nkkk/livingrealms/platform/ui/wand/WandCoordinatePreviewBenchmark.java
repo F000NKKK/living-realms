@@ -39,6 +39,8 @@ public class WandCoordinatePreviewBenchmark {
     private WandCoordinatePreview preview;
     private WandCornerMarkers markers;
     private WandAxisGuides guides;
+    private WandAxisHover hover;
+    private static final io.github.f000nkkk.livingrealms.foundation.types.Option<SpatialAxisManipulator.Ray> HOVER_RAY = some(WORLD_START);
     private int direction;
 
     @Setup
@@ -48,6 +50,7 @@ public class WandCoordinatePreviewBenchmark {
         preview = new WandCoordinatePreview();
         markers = new WandCornerMarkers();
         guides = new WandAxisGuides();
+        hover = new WandAxisHover();
         direction = 1;
         if (cachedPreview().boxes().size() != 1) {
             throw new AssertionError("Invalid benchmark preview fixture");
@@ -107,6 +110,13 @@ public class WandCoordinatePreviewBenchmark {
     public ZoneRenderGeometry cachedAxisGuides() {
         return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),
                 editor.action(), editor.focus());
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry cachedHoveredAxis() {
+        var hovered = hover.update(editor.action(), editor.focus(), HOVER_RAY);
+        return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),
+                editor.action(), editor.focus(), hovered, false);
     }
 
     @Benchmark

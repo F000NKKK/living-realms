@@ -19,9 +19,17 @@ final class MinecraftWandViewport {
     private Option<SpatialViewportRay.Frame> frame = none();
     private int width;
     private int height;
+    private Option<SpatialViewportRay.Frame> rayFrame = none();
+    private Option<Ray> cachedRay = none();
+    private double rayX;
+    private double rayY;
+    private int rayWidth;
+    private int rayHeight;
 
     void clear() {
         frame = none();
+        rayFrame = none();
+        cachedRay = none();
     }
 
     void capture(Minecraft client, int guiWidth, int guiHeight) {
@@ -66,6 +74,15 @@ final class MinecraftWandViewport {
         if (width != guiWidth || height != guiHeight) {
             return none();
         }
-        return frame.andThen(value -> SpatialViewportRay.ray(value, x, y, width, height));
+        if (frame == rayFrame && x == rayX && y == rayY && width == rayWidth && height == rayHeight) {
+            return cachedRay;
+        }
+        cachedRay = frame.andThen(value -> SpatialViewportRay.ray(value, x, y, width, height));
+        rayFrame = frame;
+        rayX = x;
+        rayY = y;
+        rayWidth = width;
+        rayHeight = height;
+        return cachedRay;
     }
 }

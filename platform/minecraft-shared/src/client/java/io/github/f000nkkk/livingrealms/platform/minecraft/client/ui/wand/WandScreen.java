@@ -15,6 +15,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCornerMarkers;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandAxisGuides;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandAxisHover;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 
@@ -68,6 +69,7 @@ public final class WandScreen extends Screen {
     private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
     private final WandCornerMarkers cornerMarkers = new WandCornerMarkers();
     private final WandAxisGuides axisGuides = new WandAxisGuides();
+    private final WandAxisHover axisHover = new WandAxisHover();
     private final MinecraftWandViewport worldViewport = new MinecraftWandViewport();
     private Option<Panel> paintedCoordinatePanel = none();
     private boolean coordinateEditRejected;
@@ -82,6 +84,7 @@ public final class WandScreen extends Screen {
     @Override
     protected void init() {
         worldViewport.clear();
+        axisHover.clear();
         paintedCoordinatePanel = none();
         coordinates.inspect(editor -> editor.endAxisDrag(false));
         dragField = NO_DRAG_FIELD;
@@ -111,10 +114,18 @@ public final class WandScreen extends Screen {
             if (coordinates.isSome() && layout.form().isSome() && !confirming() && !ui.awaitingState()) {
                 paintedCoordinatePanel = some(layout);
                 worldViewport.capture(Minecraft.getInstance(), width, height);
+                coordinates.inspect(editor -> {
+                    if (editor.draggingAxis() || layout.contains(mouseX, mouseY) || preview(editor).boxes().isEmpty()) {
+                        axisHover.clear();
+                    } else {
+                        axisHover.update(editor.action(), editor.focus(), worldViewport.ray(mouseX, mouseY, width, height));
+                    }
+                });
             }
         }));
         if (paintedCoordinatePanel.isNone()) {
             worldViewport.clear();
+            axisHover.clear();
             coordinates.inspect(editor -> {
                 if (editor.draggingWorld()) {
                     editor.endAxisDrag(false);
@@ -248,6 +259,7 @@ public final class WandScreen extends Screen {
         coordinatePreview = new WandCoordinatePreview();
         cornerMarkers.clear();
         axisGuides.clear();
+        axisHover.clear();
         worldViewport.clear();
         paintedCoordinatePanel = none();
         coordinateEditRejected = false;
@@ -302,7 +314,8 @@ public final class WandScreen extends Screen {
             return WandCoordinatePreview.EMPTY;
         }
         return coordinates.map(editor -> axisGuides.update(
-                cornerMarkers.update(preview(editor), editor.action(), editor.focus()), editor.action(), editor.focus()))
+                cornerMarkers.update(preview(editor), editor.action(), editor.focus()), editor.action(), editor.focus(),
+                axisHover.current(), editor.draggingAxis()))
                 .unwrapOr(WandCoordinatePreview.EMPTY);
     }
 
@@ -386,11 +399,13 @@ public final class WandScreen extends Screen {
                 var client = Minecraft.getInstance();
                 if (worldViewport.ray(x, y, width, height).isSomeAnd(ray ->
                         editor.beginWorldDrag(ray, coordinateStep, client.hasControlDown(), client.hasShiftDown()))) {
+                    axisHover.clear();
                     coordinateEditRejected = false;
                 }
             }
             return true;
         }
+        axisHover.clear();
         panel.form().inspect(form -> {
             double px = x - panel.contentX();
             double py = y - panel.contentY();

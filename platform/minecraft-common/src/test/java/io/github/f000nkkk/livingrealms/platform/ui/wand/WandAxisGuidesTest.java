@@ -59,6 +59,37 @@ final class WandAxisGuidesTest {
         assertSame(WandCoordinatePreview.EMPTY, guides.update(WandCoordinatePreview.EMPTY, moved, 5));
     }
 
+    @Test
+    void hoverAndCaptureRetainAxisLengthAndRebuildOnlyChangedStyles() {
+        var point = new BlockPoint(0, 64, 0);
+        var points = some(new WandUiAction.Coordinates(point, point));
+        var region = new WandCoordinatePreview().update(some(Cuboid.between(point, point)), -64, 319);
+        var guides = new WandAxisGuides();
+        var base = guides.update(region, points, 0);
+        var hovered = guides.update(region, points, 0,
+                some(io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Axis.Y), false);
+        assertSame(base.boxes().get(1), hovered.boxes().get(1));
+        assertSame(base.boxes().get(3), hovered.boxes().get(3));
+        assertEquals(point.y()+0.5+1.15, hovered.boxes().get(2).maxY(), 1e-9);
+        assertEquals(2.0f, hovered.boxes().get(2).strokeWidth());
+        assertEquals(0x9070e0a1, hovered.boxes().get(2).fillArgb());
+        assertSame(hovered, guides.update(region, points, 0,
+                some(io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Axis.Y), false));
+        var activeHover = guides.update(region, points, 0,
+                some(io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator.Axis.X), false);
+        assertEquals(point.x()+0.5+1.65, activeHover.boxes().get(1).maxX(), 1e-9);
+        assertEquals(3.0f, activeHover.boxes().get(1).strokeWidth());
+        assertEquals(0x90ff7b7b, activeHover.boxes().get(1).fillArgb());
+        var captured = guides.update(region, points, 0, none(), true);
+        assertEquals(point.x()+0.5+1.65, captured.boxes().get(1).maxX(), 1e-9);
+        assertEquals(3.5f, captured.boxes().get(1).strokeWidth());
+        assertEquals(0xb0ff7b7b, captured.boxes().get(1).fillArgb());
+        assertSame(activeHover.boxes().get(2), captured.boxes().get(2));
+        assertSame(activeHover.boxes().get(3), captured.boxes().get(3));
+        assertSame(captured, guides.update(region, points, 0, none(), true));
+        assertEquals(base, guides.update(region, points, 0));
+    }
+
     private static void assertGuide(ZoneRenderGeometry.Box box, BlockPoint point,
             double dx, double dy, double dz, int stroke, float width) {
         assertEquals(point.x()+0.5-dx, box.minX(), 1e-9);
