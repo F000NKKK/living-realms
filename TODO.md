@@ -208,3 +208,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Coordinate form: relative clipboard tokens (~, ~5, ~-5) based on existing fields; Ctrl+Shift+V atomic signed XYZ translation of both corners. Shared admission classifications for horizontal, dimension-height and volume limits; cached preview diagnostic, localized rejection feedback and hover help. Boundary/atomicity tests, seeded vector round trips and two new JMH scenarios; runtime acceptance and CI pending. No wire or persistence changes.
 
 - [x] Owner runtime regression (digits absent, minus/arrows work): use Minecraft 26.3 CharacterEvent codepoints and explicit screen input capture; remove physical digit/minus key mapping to avoid duplicate insertion. Unicode narrowing regression test; remove full-world screen blur/dim so live geometry stays visible. Runtime keyboard/NumLock acceptance pending.
+
+- [x] Cache immutable advanced panel/form geometry by measured viewport, font, content and mode; share all hit rectangles, suppress incomplete action rows in short windows. Exhaustive bounded viewport/mode matrix and cache identity tests. Runtime and CI acceptance pending.
