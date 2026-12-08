@@ -136,7 +136,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
             if (zones.containsKey(zone.id())) {
                 return err(ZoneMutationError.DUPLICATE_ID);
             }
-            if (!validRevisions(zone, archive.revision()) || !revisions.add(zone.revision())) {
+            if (!zone.hasValidRevisions(archive.revision()) || !revisions.add(zone.revision())) {
                 return err(ZoneMutationError.INVALID_REVISION);
             }
             var validation = validate(zone.id(), zone.definition());
@@ -147,14 +147,6 @@ public final class SpatialZoneRegistry implements AutoCloseable {
             zones.put(zone.id(), zone);
         }
         return ok(this);
-    }
-
-    private static boolean validRevisions(SpatialZone zone, Revision ceiling) {
-        long current = zone.revision().value();
-        long geometry = zone.geometryRevision().value();
-        long content = zone.contentRevision().value();
-        return geometry > 0 && current <= ceiling.value()
-                && geometry != content && current == Math.max(geometry, content);
     }
 
     /** Capture on the owner; encode or write the immutable value elsewhere if desired. */

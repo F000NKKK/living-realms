@@ -82,6 +82,15 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         return outcome;
     }
 
+    /** Immutable source metadata in deterministic archive order. Never transfers sample ownership. */
+    public List<SpatialZone> provenance() {
+        var ordered = new ArrayList<SpatialZone>(samples.size());
+        for (var sample : archiveSamples()) {
+            ordered.add(sample.source());
+        }
+        return List.copyOf(ordered);
+    }
+
     /** Codec-only owner-confined borrowed references, ordered independently of insertion order. */
     List<BlockSample> archiveSamples() {
         checkOpen();

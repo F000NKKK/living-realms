@@ -17,4 +17,13 @@ public record SpatialZone(UUID id, UUID owner, ZoneDefinition definition, Revisi
         requireNonNull(geometryRevision);
         requireNonNull(contentRevision);
     }
+
+    /** Shared persisted provenance invariant relative to the authoritative revision watermark. */
+    public boolean hasValidRevisions(Revision ceiling) {
+        long current = revision.value();
+        long geometry = geometryRevision.value();
+        long content = contentRevision.value();
+        return geometry > 0 && current <= ceiling.value()
+                && geometry != content && current == Math.max(geometry, content);
+    }
 }
