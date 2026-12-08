@@ -9,14 +9,18 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.foundation.errors.ErrorCategory;
 import io.github.f000nkkk.livingrealms.foundation.errors.ErrorCode;
 import io.github.f000nkkk.livingrealms.foundation.errors.ErrorDescriptor;
 import io.github.f000nkkk.livingrealms.foundation.errors.StructuredError;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.persistence.repository.RepositoryReader;
 import io.github.f000nkkk.livingrealms.foundation.persistence.repository.VersionedEntity;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -43,6 +47,10 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         public ErrorDescriptor descriptor() {
             return descriptor;
         }
+    }
+
+    public enum ProfileError {
+        ZONE_UNAVAILABLE, STALE_ZONE, SAMPLE_UNAVAILABLE, STALE_SAMPLE, NO_COMPLETE_REPEAT, MEMORY_CAPACITY
     }
 
     private final Thread owner = Thread.currentThread();
@@ -155,6 +163,43 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         }
         var source = sample.sample().source();
         return ok(some(new VersionedEntity<>(source.id(), source, source.revision())));
+    }
+
+    /**
+     * Extract owned evidence for an authenticated owner and exact current zone revision.
+     * The caller must supply the authoritative registry paired with this repository
+     * for the current world session. Missing and foreign zones are indistinguishable.
+     * Historical evidence is retained but cannot authorize a new profile.
+     * The returned profile is caller-owned; the stored sample is never transferred.
+     * This checks source metadata, not subsequent world changes or destination rights.
+     */
+    public Result<RepeatingSampleProfile, ProfileError> extractCurrentProfile(SpatialZoneRegistry zones,
+            UUID actor, UUID zone, Revision expected, SampleRepeat.Axis axis, MemoryBudget budget) {
+        checkOpen();
+        requireNonNull(zones);
+        requireNonNull(actor);
+        requireNonNull(zone);
+        requireNonNull(expected);
+        requireNonNull(axis);
+        requireNonNull(budget);
+        if (!(zones.find(zone) instanceof Some<SpatialZone>(var current)) || !current.owner().equals(actor)) {
+            return err(ProfileError.ZONE_UNAVAILABLE);
+        }
+        if (!current.revision().equals(expected)) {
+            return err(ProfileError.STALE_ZONE);
+        }
+        var stored = samples.get(zone);
+        if (stored == null) {
+            return err(ProfileError.SAMPLE_UNAVAILABLE);
+        }
+        if (!stored.sample().source().equals(current)) {
+            return err(ProfileError.STALE_SAMPLE);
+        }
+        return RepeatingSampleProfile.extract(stored.sample(), axis, budget)
+                .mapErr(error -> switch (error) {
+                    case NO_COMPLETE_REPEAT -> ProfileError.NO_COMPLETE_REPEAT;
+                    case MEMORY_CAPACITY -> ProfileError.MEMORY_CAPACITY;
+                });
     }
 
     public Option<SampleBlockState> stateAt(UUID zone, int index) {

@@ -141,4 +141,85 @@ final class SampleProvenanceTest {
                     zone(FIRST, OWNER, WORLD, BOUNDS, 1, 1, 0), null));
         }
     }
+
+    @Test
+    void extractsOnlyCurrentOwnedEvidenceAndPreservesHistoricalSamples() {
+        var current = zone(FIRST, OWNER, WORLD, BOUNDS, 4, 1, 4);
+        var foreign = zone(SECOND, SECOND, WORLD, BOUNDS, 5, 2, 5);
+        var evidence = new MemoryBudget(32);
+        var output = new MemoryBudget(8);
+        var axis = SampleRepeat.Axis.X;
+        try (var zones = registry(current, foreign); var repository = new SampleRepository(3)) {
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, THIRD, new Revision(4), axis, output)
+                    .isErrAnd(SampleRepository.ProfileError.ZONE_UNAVAILABLE::equals));
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, SECOND, foreign.revision(), axis, output)
+                    .isErrAnd(SampleRepository.ProfileError.ZONE_UNAVAILABLE::equals));
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, new Revision(3), axis, output)
+                    .isErrAnd(SampleRepository.ProfileError.STALE_ZONE::equals));
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(), axis, output)
+                    .isErrAnd(SampleRepository.ProfileError.SAMPLE_UNAVAILABLE::equals));
+            var historical = zone(FIRST, OWNER, WORLD, BOUNDS, 3, 1, 3);
+            store(repository, historical, evidence);
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(), axis, output)
+                    .isErrAnd(SampleRepository.ProfileError.STALE_SAMPLE::equals));
+            assertEquals(List.of(historical), repository.provenance());
+            assertEquals(0, output.snapshot().peakBytes());
+            store(repository, current, evidence);
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(),
+                    SampleRepeat.Axis.Z, output).isErrAnd(SampleRepository.ProfileError.NO_COMPLETE_REPEAT::equals));
+            var insufficient = new MemoryBudget(7);
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(), axis, insufficient)
+                    .isErrAnd(SampleRepository.ProfileError.MEMORY_CAPACITY::equals));
+            assertEquals(0, insufficient.reservedBytes());
+            try (var profile = repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(), axis, output)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                assertEquals(current, profile.source());
+                assertEquals(1, profile.period());
+                assertEquals(4, output.reservedBytes());
+                assertEquals(8, evidence.reservedBytes());
+                var updated = zones.refresh(OWNER, FIRST, current.revision())
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(), axis, output)
+                        .isErrAnd(SampleRepository.ProfileError.STALE_ZONE::equals));
+                assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, updated.revision(), axis, output)
+                        .isErrAnd(SampleRepository.ProfileError.STALE_SAMPLE::equals));
+                assertTrue(repository.remove(FIRST));
+                assertEquals(0, evidence.reservedBytes());
+                assertEquals(STONE, profile.stateAt(100, 0, 0));
+            }
+            assertEquals(0, output.reservedBytes());
+            assertEquals(0, output.snapshot().activeReservations());
+        }
+        assertEquals(0, evidence.reservedBytes());
+    }
+
+    @Test
+    void rejectsExactRevisionWithConflictingMetadataAndTrustedArgumentViolations() {
+        var current = zone(FIRST, OWNER, WORLD, BOUNDS, 4, 1, 4);
+        var evidence = new MemoryBudget(8);
+        var output = new MemoryBudget(8);
+        var axis = SampleRepeat.Axis.X;
+        try (var zones = registry(current); var repository = new SampleRepository(1)) {
+            store(repository, zone(FIRST, OWNER, WORLD, SINGLE, 4, 1, 4), evidence);
+            assertTrue(repository.extractCurrentProfile(zones, OWNER, FIRST, current.revision(), axis, output)
+                    .isErrAnd(SampleRepository.ProfileError.STALE_SAMPLE::equals));
+            assertEquals(0, output.snapshot().peakBytes());
+            assertThrows(NullPointerException.class, () -> repository.extractCurrentProfile(
+                    null, OWNER, FIRST, current.revision(), axis, output));
+            assertThrows(NullPointerException.class, () -> repository.extractCurrentProfile(
+                    zones, null, FIRST, current.revision(), axis, output));
+            assertThrows(NullPointerException.class, () -> repository.extractCurrentProfile(
+                    zones, OWNER, null, current.revision(), axis, output));
+            assertThrows(NullPointerException.class, () -> repository.extractCurrentProfile(
+                    zones, OWNER, FIRST, null, axis, output));
+            assertThrows(NullPointerException.class, () -> repository.extractCurrentProfile(
+                    zones, OWNER, FIRST, current.revision(), null, output));
+            assertThrows(NullPointerException.class, () -> repository.extractCurrentProfile(
+                    zones, OWNER, FIRST, current.revision(), axis, null));
+            repository.close();
+            assertThrows(IllegalStateException.class, () -> repository.extractCurrentProfile(
+                    zones, OWNER, FIRST, current.revision(), axis, output));
+        }
+        assertEquals(0, evidence.reservedBytes());
+    }
 }
