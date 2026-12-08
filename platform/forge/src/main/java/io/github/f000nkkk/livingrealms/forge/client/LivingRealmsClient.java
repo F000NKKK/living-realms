@@ -2,7 +2,7 @@ package io.github.f000nkkk.livingrealms.forge.client;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientSurveyChannel;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
-import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageDelivery;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyExchange;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraftforge.network.Channel;
@@ -43,10 +43,11 @@ public final class LivingRealmsClient {
             requests.send(new SurveyPageRequestPayload(request), listener.getConnection());
             return true;
         });
+        TickEvent.ClientTickEvent.Post.BUS.addListener(event -> survey.tick(Minecraft.getInstance()));
         ClientPlayerNetworkEvent.LoggingOut.BUS.addListener(event -> survey.clear());
     }
 
-    public static void acceptSurvey(SurveyPageDelivery delivery, Connection origin) {
+    public static void acceptSurvey(SurveyExchange.Reply delivery, Connection origin) {
         if (survey != null) {
             survey.accept(delivery, origin);
         }

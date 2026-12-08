@@ -92,6 +92,7 @@ public final class LivingRealmsClient {
 
     @SubscribeEvent
     public static void tick(ClientTickEvent.Post event) {
+        SURVEY.tick(Minecraft.getInstance());
         OVERLAY.tick(Minecraft.getInstance());
         WAND_UI.tick(Minecraft.getInstance());
         KEYS.tick(Minecraft.getInstance());
