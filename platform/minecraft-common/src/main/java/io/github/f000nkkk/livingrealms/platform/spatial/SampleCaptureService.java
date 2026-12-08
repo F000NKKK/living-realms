@@ -255,6 +255,9 @@ public final class SampleCaptureService implements AutoCloseable {
                     if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
                         return err(PreviewAdmission.DESTINATION_CHANGED);
                     }
+                    if (!access.inspect(plan.source().id()).filter(visible).isSomeAnd(plan.source()::equals)) {
+                        return err(PreviewAdmission.SOURCE_CHANGED);
+                    }
                     return plan.inspect(start, SURVEY_READ_LIMIT, reader, isAir)
                             .<PreviewFailure>mapErr(InspectionRejected::new)
                             .andThen(observation -> {

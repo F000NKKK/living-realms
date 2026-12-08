@@ -432,4 +432,56 @@ final class PersistentKnowledgeTest {
         }
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void refusesSourceOrDestinationChangedBeforeFirstSurveyRead() throws IOException {
+        var siteId = new UUID(0, 2);
+        var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(11, 0, 0));
+        var worldBounds = new Cuboid(BOUNDS.min(), site.max());
+        var budget = new MemoryBudget(16);
+        var axis = SampleRepeat.Axis.X;
+        try (var zones = WorldZoneSession.open(directory.resolve("before-read.lrzn"), Map.of(WORLD, worldBounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 2);
+                var service = open(directory.resolve("before-read.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var targetZone = access.create(siteId, ROAD, site)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            capture(service, access, original);
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            io.github.f000nkkk.livingrealms.core.knowledge.BlockSample.Reader reader = (x, y, z) -> {
+                reads.incrementAndGet();
+                return some(STONE);
+            };
+            assertTrue(service.survey(OWNER, WORLD, target(original), target(targetZone), zone -> {
+                if (zone.equals(targetZone)) {
+                    access.refresh(siteId, targetZone.revision())
+                            .unwrapOrElse(error -> { throw new AssertionError(error); });
+                }
+                return true;
+            }, axis, 2, 0, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_CHANGED::equals));
+            assertEquals(0, reads.get());
+            assertEquals(8, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+            service.nextTick();
+            var updated = access.inspect(siteId).unwrapOrElse(() -> { throw new AssertionError(); });
+            var refreshed = new java.util.concurrent.atomic.AtomicBoolean();
+            assertTrue(service.survey(OWNER, WORLD, target(original), target(updated), zone -> {
+                if (zone.equals(updated) && refreshed.compareAndSet(false, true)) {
+                    access.refresh(ID, original.revision())
+                            .unwrapOrElse(error -> { throw new AssertionError(error); });
+                }
+                return true;
+            }, axis, 2, 0, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_CHANGED::equals));
+            assertTrue(refreshed.get());
+            assertEquals(0, reads.get());
+            assertEquals(8, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertEquals(0, budget.snapshot().activeReservations());
+    }
 }
