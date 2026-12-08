@@ -11,6 +11,64 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WandCoordinateEditorTest {
     @Test
+    void numericProjectionReusesUnchangedCornersAcrossTextHistoryAndInvalidDrafts() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(1, 2, 0)),
+                some(new BlockPoint(4, 5, Integer.MIN_VALUE)));
+        var initial = input.action();
+        var original = initial.toOptional().orElseThrow();
+        var bounds = input.bounds();
+        assertTrue(input.paste("0001"));
+        assertEquals("0001", input.value(0));
+        assertSame(initial, input.action());
+        assertSame(bounds, input.bounds());
+        assertTrue(input.undo());
+        assertEquals("1", input.value(0));
+        assertSame(initial, input.action());
+        assertTrue(input.redo());
+        assertEquals("0001", input.value(0));
+        assertSame(initial, input.action());
+        input.focus(2);
+        assertTrue(input.paste("-0"));
+        assertSame(initial, input.action());
+        assertSame(bounds, input.bounds());
+        for (int field = 0; field < WandCoordinateEditor.FIELDS; field++) {
+            input.focus(field);
+            var prior = input.action().toOptional().orElseThrow();
+            assertTrue(input.paste("123"));
+            var next = input.action().toOptional().orElseThrow();
+            if (field < WandCoordinateEditor.AXES) {
+                assertNotSame(prior.first(), next.first());
+                assertSame(prior.second(), next.second());
+            } else {
+                assertSame(prior.first(), next.first());
+                assertNotSame(prior.second(), next.second());
+            }
+            assertTrue(input.undo());
+            assertEquals(original, input.action().toOptional().orElseThrow());
+        }
+        var restored = input.action().toOptional().orElseThrow();
+        input.focus(0);
+        input.type('-');
+        assertTrue(input.action().isNone());
+        assertTrue(input.bounds().isNone());
+        assertTrue(input.paste("0001"));
+        var recovered = input.action().toOptional().orElseThrow();
+        assertSame(restored.first(), recovered.first());
+        assertSame(restored.second(), recovered.second());
+        assertEquals(original, recovered);
+        // Later fields may change while an earlier field is invalid; validate them on recovery.
+        input.focus(0);
+        input.type('-');
+        input.focus(5);
+        assertTrue(input.paste("2147483647"));
+        assertTrue(input.action().isNone());
+        input.focus(0);
+        assertTrue(input.paste("1"));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(1, 2, 0),
+                new BlockPoint(4, 5, Integer.MAX_VALUE))), input.action());
+    }
+
+    @Test
     void editsSignedPointsAndValidatesWithoutExceptions() {
         var input = new WandCoordinateEditor(none(), none());
         assertTrue(input.action().isNone());

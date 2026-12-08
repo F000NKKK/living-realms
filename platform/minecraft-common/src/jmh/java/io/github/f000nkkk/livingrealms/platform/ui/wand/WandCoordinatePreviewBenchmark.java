@@ -76,6 +76,20 @@ public class WandCoordinatePreviewBenchmark {
     }
 
     @Benchmark
+    public Object singleCoordinateProjection() {
+        editor.nudge(direction, false);
+        direction = -direction;
+        return editor.action();
+    }
+
+    @Benchmark
+    public Object equivalentCoordinateTextProjection() {
+        editor.paste(direction > 0 ? "-0120" : "-120");
+        direction = -direction;
+        return editor.action();
+    }
+
+    @Benchmark
     public ZoneRenderGeometry translatePreview() {
         editor.nudge(direction, true);
         direction = -direction;

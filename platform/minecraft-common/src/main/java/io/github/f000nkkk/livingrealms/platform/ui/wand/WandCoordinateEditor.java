@@ -23,6 +23,12 @@ public final class WandCoordinateEditor {
     private static final long MAX_EXTENT = 1L << Integer.SIZE;
     private static final int MAX_EXTENT_CHARS = 10;
     private final String[] values = new String[FIELDS];
+    // Fixed six-field, owner-thread scratch. Keep immutable source identities and primitive parse results.
+    private static final long INVALID_COORDINATE = Long.MIN_VALUE;
+    private final String[] parsedText = new String[FIELDS];
+    private final long[] parsedValues = new long[FIELDS];
+    private BlockPoint parsedFirst;
+    private BlockPoint parsedSecond;
     private int focus;
     private final UiTextSelection selection = new UiTextSelection();
     private final UiTextHistory history;
@@ -545,30 +551,57 @@ public final class WandCoordinateEditor {
 
     public Option<WandUiAction.Coordinates> action() {
         if (changed) {
-            cached = parseAction();
-            cachedBounds = cached.map(value -> Cuboid.between(value.first(), value.second()));
+            var next = parseAction();
+            if (next != cached) {
+                cached = next;
+                cachedBounds = next.map(value -> Cuboid.between(value.first(), value.second()));
+            }
             changed = false;
         }
         return cached;
     }
 
     private Option<WandUiAction.Coordinates> parseAction() {
-        int[] parsed = new int[FIELDS];
         for (int i = 0; i < FIELDS; i++) {
-            var value = parse(values[i]);
-            if (value instanceof Some<Integer>(var number)) {
-                parsed[i] = number;
-            } else {
+            String text = values[i];
+            if (parsedText[i] != text) {
+                parsedValues[i] = parseCoordinate(text);
+                parsedText[i] = text;
+            }
+            if (parsedValues[i] == INVALID_COORDINATE) {
                 return none();
             }
         }
-        return some(new WandUiAction.Coordinates(new BlockPoint(parsed[0], parsed[1], parsed[2]),
-                new BlockPoint(parsed[3], parsed[4], parsed[5])));
+        var first = parsedPoint(0, parsedFirst);
+        var second = parsedPoint(AXES, parsedSecond);
+        // Text history preserves leading zeroes, while geometry depends only on numeric coordinates.
+        if (first == parsedFirst && second == parsedSecond && cached.isSome()) {
+            return cached;
+        }
+        parsedFirst = first;
+        parsedSecond = second;
+        return some(new WandUiAction.Coordinates(first, second));
+    }
+
+    private BlockPoint parsedPoint(int start, BlockPoint previous) {
+        int x = (int) parsedValues[start];
+        int y = (int) parsedValues[start + 1];
+        int z = (int) parsedValues[start + 2];
+        if (previous != null && previous.x() == x && previous.y() == y && previous.z() == z) {
+            return previous;
+        }
+        return new BlockPoint(x, y, z);
     }
 
     private static Option<Integer> parse(String value) {
+        long number = parseCoordinate(value);
+        return number == INVALID_COORDINATE ? none() : some((int) number);
+    }
+
+    /** All valid signed int coordinates fit in a long; the sentinel cannot collide with them. */
+    private static long parseCoordinate(String value) {
         if (value.isEmpty() || value.length() > MAX_CHARS || value.equals("-")) {
-            return none();
+            return INVALID_COORDINATE;
         }
         boolean negative = value.charAt(0) == '-';
         long magnitude = 0;
@@ -576,13 +609,13 @@ public final class WandCoordinateEditor {
         for (int i = negative ? 1 : 0; i < value.length(); i++) {
             char digit = value.charAt(i);
             if (digit < '0' || digit > '9') {
-                return none();
+                return INVALID_COORDINATE;
             }
             magnitude = magnitude * 10 + digit - '0';
             if (magnitude > limit) {
-                return none();
+                return INVALID_COORDINATE;
             }
         }
-        return some((int) (negative ? -magnitude : magnitude));
+        return negative ? -magnitude : magnitude;
     }
 }
