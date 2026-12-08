@@ -196,5 +196,11 @@
   "gui.livingrealms.realm.survey_loading": "Survey: requesting…",
   "gui.livingrealms.realm.survey_loading_count": "Survey: %s / %s",
   "gui.livingrealms.realm.survey_complete": "Survey: loaded (historical)",
-  "gui.livingrealms.realm.survey_failed": "Survey unavailable"
+  "gui.livingrealms.realm.survey_failed": "Survey unavailable",
+  "key.livingrealms.wand.toggle_survey": "Toggle detailed survey",
+  "key.livingrealms.wand.refresh_survey": "Reload survey snapshot",
+  "gui.livingrealms.realm.survey_disabled": "Survey: detailed view off",
+  "gui.livingrealms.realm.hud_hint_survey_hide": "Hide detailed survey",
+  "gui.livingrealms.realm.hud_hint_survey_show": "Show detailed survey",
+  "gui.livingrealms.realm.hud_hint_survey_refresh": "Reload survey snapshot"
 }

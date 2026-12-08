@@ -48,7 +48,7 @@ final class RealmClientSurveyFeature {
             clear();
             project = hint;
         }
-        current = hint.andThen(ignored -> ui.surveyContext(client));
+        current = ui.surveyEnabled() ? hint.andThen(ignored -> ui.surveyContext(client)) : none();
         if (download.synchronize(current)) {
             channel.clear();
         }
@@ -56,6 +56,10 @@ final class RealmClientSurveyFeature {
 
     void tick(Minecraft client, WandClientUi ui, ClientZoneOverlay overlay) {
         synchronize(client, ui, overlay);
+        if (ui.consumeSurveyRefresh(current)) {
+            channel.clear();
+            current.inspect(download::restart);
+        }
         if (download.state() == ClientSurveyDownload.State.WAITING && !channel.pending()) {
             download.transportFailed();
         }

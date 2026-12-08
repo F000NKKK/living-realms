@@ -35,6 +35,8 @@ public final class WandKeyBindings {
     private final KeyMapping previousLayer;
     private final KeyMapping toggleLayer;
     private final KeyMapping advanced;
+    private final KeyMapping toggleSurvey;
+    private final KeyMapping refreshSurvey;
 
     public WandKeyBindings(WandClientUi ui, KeyMapping.Category category) {
         this.ui = requireNonNull(ui);
@@ -53,6 +55,8 @@ public final class WandKeyBindings {
         previousLayer = key("previous_layer", InputConstants.UNKNOWN.getValue(), category);
         toggleLayer = key("toggle_layer", InputConstants.KEY_B, category);
         advanced = key("advanced", InputConstants.KEY_N, category);
+        toggleSurvey = key("toggle_survey", InputConstants.UNKNOWN.getValue(), category);
+        refreshSurvey = key("refresh_survey", InputConstants.UNKNOWN.getValue(), category);
     }
 
     private static KeyMapping key(String name, int defaultKey, KeyMapping.Category category) {
@@ -62,7 +66,8 @@ public final class WandKeyBindings {
     public void register(Consumer<KeyMapping> registrar) {
         requireNonNull(registrar);
         List.of(modeModifier, typeModifier, nextMode, previousMode, nextType, previousType,
-                primary, cancel, refreshTarget, resetLayers, nextLayer, previousLayer, toggleLayer, advanced)
+                primary, cancel, refreshTarget, resetLayers, nextLayer, previousLayer, toggleLayer, advanced,
+                toggleSurvey, refreshSurvey)
                 .forEach(registrar);
     }
 
@@ -89,6 +94,13 @@ public final class WandKeyBindings {
         }
         appendGesture(lines, state, WandHudControls.Gesture.REFRESH_TARGET, refreshTarget);
         appendGesture(lines, state, WandHudControls.Gesture.RESET_LAYERS, resetLayers);
+        if (ui.surveyContext(Minecraft.getInstance()).isSome()) {
+            appendBound(lines, toggleSurvey, WandUiText.hintLabel(ui.surveyEnabled()
+                    ? "hud_hint_survey_hide" : "hud_hint_survey_show"));
+            if (ui.surveyEnabled()) {
+                appendBound(lines, refreshSurvey, WandUiText.hintLabel("hud_hint_survey_refresh"));
+            }
+        }
         return List.copyOf(lines);
     }
 
@@ -154,6 +166,8 @@ public final class WandKeyBindings {
         boolean layerPrevious = drain(previousLayer);
         boolean layerToggle = drain(toggleLayer);
         boolean advancedClicked = drain(advanced);
+        boolean surveyToggle = drain(toggleSurvey);
+        boolean surveyRefresh = drain(refreshSurvey);
         if (!eligible(client) || ui.awaitingState()) {
             return;
         }
@@ -166,6 +180,10 @@ public final class WandKeyBindings {
             gesture(WandHudControls.Gesture.PRIMARY);
         } else if (refreshClicked) {
             gesture(WandHudControls.Gesture.REFRESH_TARGET);
+        } else if (surveyToggle) {
+            ui.toggleSurvey();
+        } else if (surveyRefresh) {
+            ui.requestSurveyRefresh();
         } else if (resetClicked) {
             gesture(WandHudControls.Gesture.RESET_LAYERS);
         } else if (layerToggle) {

@@ -196,5 +196,11 @@
   "gui.livingrealms.realm.survey_loading": "Обследование: запрос…",
   "gui.livingrealms.realm.survey_loading_count": "Обследование: %s / %s",
   "gui.livingrealms.realm.survey_complete": "Обследование: снимок загружен",
-  "gui.livingrealms.realm.survey_failed": "Обследование недоступно"
+  "gui.livingrealms.realm.survey_failed": "Обследование недоступно",
+  "key.livingrealms.wand.toggle_survey": "Подробное обследование: вкл./выкл.",
+  "key.livingrealms.wand.refresh_survey": "Перезагрузить снимок обследования",
+  "gui.livingrealms.realm.survey_disabled": "Обследование: подробный вид выкл.",
+  "gui.livingrealms.realm.hud_hint_survey_hide": "Скрыть подробную карту",
+  "gui.livingrealms.realm.hud_hint_survey_show": "Показать подробную карту",
+  "gui.livingrealms.realm.hud_hint_survey_refresh": "Перезагрузить снимок"
 }

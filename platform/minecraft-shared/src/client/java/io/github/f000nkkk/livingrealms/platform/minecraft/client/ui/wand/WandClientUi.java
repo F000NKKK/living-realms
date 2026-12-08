@@ -17,6 +17,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientUiSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveyDownload;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyViewControls;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
 import io.github.f000nkkk.livingrealms.platform.ui.ClientPacketScope;
@@ -86,6 +87,7 @@ public final class WandClientUi {
     private Option<UiHudPreferences> hudPreferences = none();
     private record SurveyStatus(ClientSurveyDownload.Context context, ClientSurveyDownload.Status status) {}
     private Option<SurveyStatus> surveyStatus = none();
+    private final SurveyViewControls surveyControls = new SurveyViewControls();
 
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender) {
         this(sender, RealmUiThemes.DEFAULT);
@@ -156,6 +158,24 @@ public final class WandClientUi {
                 .andThen(snapshot -> snapshot.target().map(target -> new ClientSurveyDownload.Context(
                         listener.getConnection(), client.level, id,
                         new RealmZoneTargets.Target(target.id(), snapshot.dimension(), target.revision())))));
+    }
+
+    public boolean surveyEnabled() {
+        return surveyControls.enabled();
+    }
+
+    public void toggleSurvey() {
+        if (surveyControls.toggle(surveyContext(Minecraft.getInstance()))) {
+            surveyStatus = none();
+        }
+    }
+
+    public void requestSurveyRefresh() {
+        surveyControls.requestRefresh(surveyContext(Minecraft.getInstance()));
+    }
+
+    public boolean consumeSurveyRefresh(Option<ClientSurveyDownload.Context> current) {
+        return surveyControls.consumeRefresh(current);
     }
 
     /** Detached status only; no LRMS ownership enters the UI. */
@@ -480,6 +500,7 @@ public final class WandClientUi {
     public void clear() {
         screen.close();
         surveyStatus = none();
+        surveyControls.clearIntent();
         session.clear();
         feedback.clear();
         subscription = none();

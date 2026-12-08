@@ -51,6 +51,7 @@ public final class WandHudRenderer {
     private Option<WandUiState> previous = none();
     private Option<WandUiState.Layer> previousLayer = none();
     private Option<ClientSurveyDownload.Status> previousSurvey = none();
+    private boolean previousSurveyDisabled;
     private List<Component> settings = List.of();
     private List<Component> context = List.of();
     private List<Component> hints = List.of();
@@ -93,7 +94,7 @@ public final class WandHudRenderer {
             if (scope.isNone()) {
                 previous = none();
                 previousLayer = none();
-            previousSurvey = none();
+                previousSurvey = none();
                 notice = none();
             }
             return false;
@@ -103,8 +104,9 @@ public final class WandHudRenderer {
     private void update(WandUiState state, long now) {
         var layer = ui.selectedHudLayer(state);
         var survey = ui.surveyStatus();
+        boolean surveyDisabled = !ui.surveyEnabled() && ui.surveyContext(Minecraft.getInstance()).isSome();
         if (previous.isSomeAnd(old -> old.ticket().equals(state.ticket())) && previousLayer.equals(layer)
-                && previousSurvey.equals(survey)) {
+                && previousSurvey.equals(survey) && previousSurveyDisabled == surveyDisabled) {
             return;
         }
         previous.inspect(old -> {
@@ -120,12 +122,17 @@ public final class WandHudRenderer {
         });
         settings = WandUiText.hudSettings(state);
         var contextLines = new java.util.ArrayList<>(WandUiText.hudContext(state, layer));
-        survey.inspect(status -> contextLines.add(WandUiText.surveyStatus(status)));
+        if (surveyDisabled) {
+            contextLines.add(WandUiText.hintLabel("survey_disabled"));
+        } else {
+            survey.inspect(status -> contextLines.add(WandUiText.surveyStatus(status)));
+        }
         context = List.copyOf(contextLines);
         hints = keys.hudHints(state);
         previous = some(state);
         previousLayer = layer;
         previousSurvey = survey;
+        previousSurveyDisabled = surveyDisabled;
     }
 
     private void paint(GuiGraphicsExtractor graphics, Minecraft client, UiHudPreferences display) {
