@@ -100,7 +100,7 @@ public final class SurveyPageCodec {
         return ok(new Page(surveyId, total, start, observations));
     }
 
-    private static boolean validRange(int total, int start, int count) {
+    static boolean validRange(int total, int start, int count) {
         return total > 0 && total <= SampleArchiveCodec.MAX_BLOCKS
                 && start >= 0 && start < total
                 && count > 0 && count <= SampleCaptureService.SURVEY_PAGE_LIMIT
