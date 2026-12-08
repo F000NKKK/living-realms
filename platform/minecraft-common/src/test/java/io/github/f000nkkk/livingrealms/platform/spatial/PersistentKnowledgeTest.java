@@ -700,6 +700,13 @@ final class PersistentKnowledgeTest {
                     some(first.surveyId()), first.next(), limit)
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertEquals(completed, first.survey());
+            var wire = SurveyPageCodec.Page.from(first);
+            assertEquals(first.surveyId(), wire.surveyId());
+            assertEquals(600, wire.total());
+            assertEquals(first.start(), wire.start());
+            assertEquals(first.observations(), wire.observations());
+            var encoded = SurveyPageCodec.encode(wire).unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(wire, SurveyPageCodec.decode(encoded).unwrapOrElse(error -> { throw new AssertionError(error); }));
             assertEquals(first.surveyId(), second.surveyId());
             assertEquals(0, first.start());
             assertEquals(512, first.next());
