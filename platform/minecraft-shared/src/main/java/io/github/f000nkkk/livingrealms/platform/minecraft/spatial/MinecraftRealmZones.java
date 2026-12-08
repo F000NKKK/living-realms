@@ -2,6 +2,9 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
 import java.util.HashMap;
@@ -110,6 +113,7 @@ public final class MinecraftRealmZones {
             id("sidewalk"), new ZoneType(INFRASTRUCTURE, false),
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
+    private final boolean experimental = ExperimentalFeatures.enabled();
     private final RealmOverlayTransport transport;
     private final UiStateTransport<WandUiDelivery> wandUiTransport;
     private RealmLayerVisibility layers;
@@ -419,6 +423,29 @@ public final class MinecraftRealmZones {
         }
         return sampleCapture.capture(access(player), expected, zone -> isLayerVisible(player, zone),
                 new MinecraftSampleReader(player.level(), SAMPLE_PALETTE_CAPACITY));
+    }
+
+    /** Read-only diagnostic command: authenticated player, selected source and destination. */
+    Result<SampleCaptureService.Preview, SampleCaptureService.PreviewFailure> previewSample(
+            ServerPlayer player, SampleRepeat.Axis axis, int length) {
+        if (!experimental) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.DISABLED);
+        }
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var target))) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE);
+        }
+        var level = player.level();
+        if (!(selectionBounds(player) instanceof Some<Cuboid>(var bounds))
+                || !WandCoordinateLimits.allows(bounds, level.getMinY(),
+                        Math.addExact(level.getMinY(), level.getHeight()) - 1)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.DESTINATION_UNAVAILABLE);
+        }
+        return sampleCapture.preview(player.getUUID(), dimension(level), target,
+                zone -> isLayerVisible(player, zone), bounds, axis, length);
     }
 
     PlayerZoneAccess access(ServerPlayer player) {

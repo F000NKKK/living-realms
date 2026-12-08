@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleProvenance;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepository;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -87,6 +89,12 @@ public final class WorldZoneSession implements AutoCloseable {
     /** Validate staged knowledge on the authoritative world owner. */
     public Result<List<SampleProvenance.Entry>, SampleProvenance.Failure> inspectKnowledge(SampleRepository samples) {
         return SampleProvenance.inspect(samples, registry);
+    }
+
+    Result<RepeatingSampleProfile, SampleRepository.ProfileError> extractCurrentProfile(
+            SampleRepository repository, UUID actor, RealmZoneTargets.Target target,
+            SampleRepeat.Axis axis, MemoryBudget budget) {
+        return repository.extractCurrentProfile(registry, actor, target.id(), target.revision(), axis, budget);
     }
 
     public int zoneCount() { return registry.zoneCount(); }

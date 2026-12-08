@@ -3,10 +3,13 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.util.UUID;
 
 import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
@@ -25,6 +28,7 @@ final class RealmZoneCommands {
     private static final String ZONE = "zone";
     private static final String REVISION = "revision";
     private static final String TYPE = "type";
+    private static final String LENGTH = "length";
     private static final int VIEW_LIMIT = 20;
     private static final String MESSAGE = "message.livingrealms.realm.";
 
@@ -32,7 +36,14 @@ final class RealmZoneCommands {
 
     static LiteralArgumentBuilder<CommandSourceStack> attach(
             LiteralArgumentBuilder<CommandSourceStack> root, MinecraftRealmZones zones) {
-        return root.then(Commands.literal("view").executes(context -> view(context, zones)))
+        return root.then(Commands.literal("preview_sample")
+                        .then(Commands.literal("x").then(Commands.argument(LENGTH,
+                                IntegerArgumentType.integer(1, SampleArchiveCodec.MAX_BLOCKS))
+                                .executes(context -> preview(context, zones, SampleRepeat.Axis.X))))
+                        .then(Commands.literal("z").then(Commands.argument(LENGTH,
+                                IntegerArgumentType.integer(1, SampleArchiveCodec.MAX_BLOCKS))
+                                .executes(context -> preview(context, zones, SampleRepeat.Axis.Z)))))
+                .then(Commands.literal("view").executes(context -> view(context, zones)))
                 .then(Commands.literal("inspect").executes(context -> inspectTarget(context.getSource(), zones))
                         .then(Commands.argument(ZONE, StringArgumentType.word())
                         .executes(context -> inspect(context, zones))))
@@ -46,6 +57,21 @@ final class RealmZoneCommands {
                 .then(Commands.literal("erase").then(Commands.argument(ZONE, StringArgumentType.word())
                         .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
                                 .executes(context -> mutate(context, zones, true)))));
+    }
+
+    private static int preview(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,
+            SampleRepeat.Axis axis) throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        return zones.previewSample(player, axis, IntegerArgumentType.getInteger(context, LENGTH)).match(preview -> {
+            source.sendSuccess(() -> Component.translatable(MESSAGE + "preview_sample",
+                    preview.period(), preview.width(), preview.height(), preview.cellCount(), preview.states().size(),
+                    preview.bounds().min().toString(), preview.bounds().max().toString()), false);
+            return 1;
+        }, error -> {
+            source.sendFailure(Component.translatable(MESSAGE + "preview_sample_rejected", error.toString()));
+            return 0;
+        });
     }
 
     private static int view(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)

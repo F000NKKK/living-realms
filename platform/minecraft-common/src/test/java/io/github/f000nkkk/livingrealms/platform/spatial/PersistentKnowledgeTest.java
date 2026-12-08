@@ -15,6 +15,9 @@ import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleProvenance;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepository;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
+import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
+import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
@@ -277,5 +280,81 @@ final class PersistentKnowledgeTest {
             assertThrows(IllegalStateException.class, service::isDirty);
             assertThrows(IllegalStateException.class, () -> service.save(path));
         }
+    }
+
+    @Test
+    void previewUsesPairedWorldAndReleasesTemporaryProfile() throws IOException {
+        var path = directory.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var axis = SampleRepeat.Axis.X;
+        try (var zones = zones(); var service = open(path, zones, budget);
+                var standalone = new SampleCaptureService(new MemoryBudget(8), 2, 4, 1, 1)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var request = target(original);
+            assertTrue(standalone.preview(OWNER, WORLD, request, ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.WORLD_UNAVAILABLE::equals));
+            assertTrue(service.preview(new UUID(0, 99), WORLD, request, ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE::equals));
+            assertTrue(service.preview(OWNER, ROAD, request, ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE::equals));
+            assertTrue(service.preview(OWNER, WORLD, request, ignored -> false, BOUNDS, axis, 2)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE::equals));
+            assertTrue(service.preview(OWNER, WORLD, request, ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(new SampleCaptureService.ProfileRejected(SampleRepository.ProfileError.SAMPLE_UNAVAILABLE)::equals));
+            capture(service, access, original);
+            assertTrue(service.preview(OWNER, WORLD, request, ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.TICK_CAPACITY::equals));
+            service.nextTick();
+            assertTrue(service.preview(OWNER, WORLD, request, ignored -> true, BOUNDS, axis, 3)
+                    .isErrAnd(new SampleCaptureService.PlanRejected(StraightSamplePlan.Error.OUTSIDE_BOUNDS)::equals));
+            assertEquals(8, budget.reservedBytes());
+            service.nextTick();
+            var preview = service.preview(OWNER, WORLD, request, ignored -> true, BOUNDS, axis, 2)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(original, preview.source());
+            assertEquals(BOUNDS, preview.bounds());
+            assertEquals(1, preview.period());
+            assertEquals(1, preview.width());
+            assertEquals(1, preview.height());
+            assertEquals(2, preview.cellCount());
+            assertEquals(java.util.List.of(new RepeatingSampleProfile.StateCount(STONE, 2)), preview.states());
+            assertEquals(8, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+            zones.save(service, path);
+            assertFalse(service.isDirty());
+            service.nextTick();
+            var refreshed = access.refresh(ID, original.revision())
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertTrue(service.preview(OWNER, WORLD, request, ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(new SampleCaptureService.ProfileRejected(SampleRepository.ProfileError.STALE_ZONE)::equals));
+            service.nextTick();
+            assertTrue(service.preview(OWNER, WORLD, target(refreshed), ignored -> true, BOUNDS, axis, 2)
+                    .isErrAnd(new SampleCaptureService.ProfileRejected(SampleRepository.ProfileError.STALE_SAMPLE)::equals));
+            assertFalse(service.isDirty());
+            assertEquals(8, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void previewCountBudgetRefusalReleasesMotif() throws IOException {
+        var bounds = new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(1, 1, 0));
+        var budget = new MemoryBudget(24);
+        try (var zones = WorldZoneSession.open(directory.resolve("wide.lrzn"), Map.of(WORLD, bounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 4);
+                var service = open(directory.resolve("wide.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, bounds).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var request = target(original);
+            assertTrue(service.capture(access, request, ignored -> true,
+                    (x, y, z) -> some(y == 0 ? STONE : new SampleBlockState(STONE.block(), Map.of("variant", "upper")))).isOk());
+            assertEquals(16, budget.reservedBytes());
+            assertTrue(service.preview(OWNER, WORLD, request, ignored -> true, bounds, SampleRepeat.Axis.X, 2)
+                    .isErrAnd(error -> error instanceof SampleCaptureService.PreviewMemory));
+            assertEquals(16, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 }

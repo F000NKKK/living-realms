@@ -184,5 +184,7 @@
   "gui.livingrealms.realm.selector_mode": "Выбор режима",
   "gui.livingrealms.realm.selector_type": "Выбор типа зоны",
   "gui.livingrealms.realm.selector_help": "Выбор · R режим / T тип / L слои",
-  "gui.livingrealms.realm.selector_layer": "Видимость слоёв"
+  "gui.livingrealms.realm.selector_layer": "Видимость слоёв",
+  "message.livingrealms.realm.preview_sample": "Проект по образцу: период %s, ширина %s, высота %s, ячеек %s, различных состояний %s. Границы %s – %s. Только расчёт.",
+  "message.livingrealms.realm.preview_sample_rejected": "Расчёт проекта отклонён: %s"
 }

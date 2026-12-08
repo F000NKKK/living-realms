@@ -184,5 +184,7 @@
   "gui.livingrealms.realm.selector_mode": "Choose mode",
   "gui.livingrealms.realm.selector_type": "Choose zone type",
   "gui.livingrealms.realm.selector_help": "Choose · R mode / T type / L layers",
-  "gui.livingrealms.realm.selector_layer": "Layer visibility"
+  "gui.livingrealms.realm.selector_layer": "Layer visibility",
+  "message.livingrealms.realm.preview_sample": "Sample plan: period %s, width %s, height %s, cells %s, distinct states %s. Bounds %s – %s. Read-only estimate.",
+  "message.livingrealms.realm.preview_sample_rejected": "Sample preview refused: %s"
 }
