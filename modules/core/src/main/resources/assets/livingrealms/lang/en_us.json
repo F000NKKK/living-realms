@@ -187,5 +187,8 @@
   "gui.livingrealms.realm.selector_layer": "Layer visibility",
   "message.livingrealms.realm.preview_sample": "Sample plan: period %s, width %s, height %s, cells %s, distinct states %s. Bounds %s – %s. Read-only estimate.",
   "message.livingrealms.realm.preview_sample_rejected": "Sample preview refused: %s",
-  "message.livingrealms.realm.survey_sample": "Survey [%s, %s) of %s: matching %s, placement candidates %s, clearance conflicts %s, other mismatches %s, unavailable %s. Observations only."
+  "message.livingrealms.realm.survey_sample": "Survey [%s, %s) of %s: matching %s, placement candidates %s, clearance conflicts %s, other mismatches %s, unavailable %s. Observations only.",
+  "message.livingrealms.realm.survey_started": "Survey started: %s cells. Keep the current wand target.",
+  "message.livingrealms.realm.survey_cancelled": "Survey cancelled.",
+  "message.livingrealms.realm.survey_unavailable": "No active survey for this player."
 }

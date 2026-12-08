@@ -18,6 +18,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
+import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureService;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
@@ -47,6 +48,10 @@ final class RealmZoneCommands {
                 .then(Commands.literal("survey_sample")
                         .then(surveyAxis("x", zones, SampleRepeat.Axis.X))
                         .then(surveyAxis("z", zones, SampleRepeat.Axis.Z)))
+                .then(Commands.literal("survey_begin")
+                        .then(beginAxis("x", zones, SampleRepeat.Axis.X))
+                        .then(beginAxis("z", zones, SampleRepeat.Axis.Z)))
+                .then(Commands.literal("survey_cancel").executes(context -> cancelSurvey(context, zones)))
                 .then(Commands.literal("view").executes(context -> view(context, zones)))
                 .then(Commands.literal("inspect").executes(context -> inspectTarget(context.getSource(), zones))
                         .then(Commands.argument(ZONE, StringArgumentType.word())
@@ -73,8 +78,32 @@ final class RealmZoneCommands {
                                                 .executes(context -> survey(context, zones, axis))))));
     }
 
+    private static LiteralArgumentBuilder<CommandSourceStack> beginAxis(String name,
+            MinecraftRealmZones zones, SampleRepeat.Axis axis) {
+        return Commands.literal(name)
+                .then(Commands.argument(ZONE, StringArgumentType.word())
+                        .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
+                                .then(Commands.argument(LENGTH, IntegerArgumentType.integer(1, SampleArchiveCodec.MAX_BLOCKS))
+                                        .executes(context -> runSurvey(context, zones, axis, true)))));
+    }
+
+    private static int cancelSurvey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        if (!zones.cancelSurvey(source.getPlayerOrException())) {
+            return reject(source, "survey_unavailable");
+        }
+        source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_cancelled"), false);
+        return 1;
+    }
+
     private static int survey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,
             SampleRepeat.Axis axis) throws CommandSyntaxException {
+        return runSurvey(context, zones, axis, false);
+    }
+
+    private static int runSurvey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,
+            SampleRepeat.Axis axis, boolean automatic) throws CommandSyntaxException {
         var source = context.getSource();
         var player = source.getPlayerOrException();
         UUID destination;
@@ -83,18 +112,26 @@ final class RealmZoneCommands {
         } catch (IllegalArgumentException invalid) {
             return reject(source, "invalid_id");
         }
-        return zones.surveySample(player, destination, new Revision(LongArgumentType.getLong(context, REVISION)),
-                axis, IntegerArgumentType.getInteger(context, LENGTH), IntegerArgumentType.getInteger(context, START))
-                .match(survey -> {
-                    var value = survey.observation();
-                    source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_sample",
-                            value.start(), value.next(), survey.total(), value.matching(), value.placementCandidates(),
-                            value.clearanceConflicts(), value.otherMismatches(), value.unavailable()), false);
+        var revision = new Revision(LongArgumentType.getLong(context, REVISION));
+        int length = IntegerArgumentType.getInteger(context, LENGTH);
+        var result = automatic ? zones.beginSurvey(player, destination, revision, axis, length)
+                : zones.surveySample(player, destination, revision, axis, length, IntegerArgumentType.getInteger(context, START));
+        return result.match(survey -> {
+                    source.sendSuccess(() -> automatic
+                            ? Component.translatable(MESSAGE + "survey_started", survey.total())
+                            : surveySummary(survey), false);
                     return 1;
                 }, error -> {
                     source.sendFailure(Component.translatable(MESSAGE + "preview_sample_rejected", error.toString()));
                     return 0;
                 });
+    }
+
+    static Component surveySummary(SampleCaptureService.Survey survey) {
+        var value = survey.observation();
+        return Component.translatable(MESSAGE + "survey_sample",
+                value.start(), value.next(), survey.total(), value.matching(), value.placementCandidates(),
+                value.clearanceConflicts(), value.otherMismatches(), value.unavailable());
     }
 
     private static int preview(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,

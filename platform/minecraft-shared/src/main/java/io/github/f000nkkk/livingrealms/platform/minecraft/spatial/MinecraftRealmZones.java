@@ -98,6 +98,8 @@ public final class MinecraftRealmZones {
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
 
+    private record ActiveWandSurvey(ServerPlayer player, RealmZoneTargets.Target source) {}
+
     private record WandRefreshContext(ServerPlayer player, NamespacedId dimension, UUID sessionId, boolean hud) {}
 
     private record UiContext(RealmWandMode mode, NamespacedId type, Option<Cuboid> selectionPreview,
@@ -128,6 +130,7 @@ public final class MinecraftRealmZones {
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
     private SampleCaptureService sampleCapture;
+    private ActiveWandSurvey activeWandSurvey;
     private WorldCheckpoint checkpoint;
     private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
@@ -227,6 +230,7 @@ public final class MinecraftRealmZones {
             uiTick++;
             uiIngress.nextTick();
             sampleCapture.nextTick();
+            tickSurvey();
             uiPeers.retain((id, connection) -> {
                 var player = server.getPlayerList().getPlayer(id);
                 return player != null && player.connection == connection;
@@ -316,6 +320,7 @@ public final class MinecraftRealmZones {
             uiRequests = null;
             uiIngress = null;
             sampleCapture = null;
+            activeWandSurvey = null;
             checkpoint = null;
             deleteConfirmations = null;
             uiPeers = null;
@@ -464,6 +469,69 @@ public final class MinecraftRealmZones {
                 new RealmZoneTargets.Target(destination, dimension(level), revision),
                 zone -> isLayerVisible(player, zone), axis, length, start,
                 new MinecraftSampleReader(level, SAMPLE_PALETTE_CAPACITY), MinecraftSampleReader::isVanillaAir);
+    }
+
+    Result<SampleCaptureService.Survey, SampleCaptureService.PreviewFailure> beginSurvey(
+            ServerPlayer player, UUID destination, Revision revision, SampleRepeat.Axis axis, int length) {
+        if (!experimental) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.DISABLED);
+        }
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var source))) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE);
+        }
+        var world = dimension(player.level());
+        return sampleCapture.beginSurvey(player.getUUID(), world, source,
+                new RealmZoneTargets.Target(destination, world, revision), zone -> isLayerVisible(player, zone), axis, length)
+                .inspect(value -> activeWandSurvey = new ActiveWandSurvey(player, source));
+    }
+
+    boolean cancelSurvey(ServerPlayer player) {
+        if (!isAvailable() || !currentUiPlayer(player) || activeWandSurvey == null
+                || activeWandSurvey.player() != player) {
+            return false;
+        }
+        return retireSurvey();
+    }
+
+    private boolean retireSurvey() {
+        var active = activeWandSurvey;
+        try {
+            return sampleCapture.cancelSurvey(active.player().getUUID(), active.source().dimension());
+        } finally {
+            activeWandSurvey = null;
+        }
+    }
+
+    private void tickSurvey() {
+        if (activeWandSurvey == null) {
+            return;
+        }
+        var active = activeWandSurvey;
+        var player = active.player();
+        if (!currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || !dimension(player.level()).equals(active.source().dimension())
+                || !overlayTarget(player).isSomeAnd(active.source()::equals)) {
+            retireSurvey();
+            return;
+        }
+        var result = sampleCapture.advanceSurvey(player.getUUID(), active.source().dimension(),
+                zone -> isLayerVisible(player, zone), new MinecraftSampleReader(player.level(), SAMPLE_PALETTE_CAPACITY),
+                MinecraftSampleReader::isVanillaAir);
+        result.inspect(survey -> {
+            if (survey.observation().next() == survey.total()) {
+                activeWandSurvey = null;
+                player.sendSystemMessage(RealmZoneCommands.surveySummary(survey));
+            }
+        }).inspectErr(error -> {
+            if (error != SampleCaptureService.PreviewAdmission.TICK_CAPACITY) {
+                activeWandSurvey = null;
+                player.sendSystemMessage(Component.translatable("message.livingrealms.realm.preview_sample_rejected",
+                        error.toString()));
+            }
+        });
     }
 
     PlayerZoneAccess access(ServerPlayer player) {

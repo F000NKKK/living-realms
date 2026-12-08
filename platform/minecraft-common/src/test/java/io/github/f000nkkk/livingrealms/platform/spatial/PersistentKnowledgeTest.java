@@ -484,4 +484,108 @@ final class PersistentKnowledgeTest {
         assertEquals(0, budget.reservedBytes());
         assertEquals(0, budget.snapshot().activeReservations());
     }
+
+    @Test
+    void retainedSurveyAdvancesAcrossTicksAndReleasesMotifOnCompletionCancellationAndShutdown() throws IOException {
+        var siteId = new UUID(0, 2);
+        var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(609, 0, 0));
+        var worldBounds = new Cuboid(BOUNDS.min(), site.max());
+        var budget = new MemoryBudget(16);
+        var axis = SampleRepeat.Axis.X;
+        var stranger = new UUID(0, 99);
+        try (var zones = WorldZoneSession.open(directory.resolve("retained.lrzn"), Map.of(WORLD, worldBounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 600);
+                var service = open(directory.resolve("retained.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var targetZone = access.create(siteId, ROAD, site).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = target(original);
+            var destination = target(targetZone);
+            capture(service, access, original);
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            io.github.f000nkkk.livingrealms.core.knowledge.BlockSample.Reader reader = (x, y, z) -> {
+                assertEquals(10 + reads.getAndIncrement(), x);
+                return some(STONE);
+            };
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            assertFalse(service.cancelSurvey(OWNER, WORLD));
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 601)
+                    .isErrAnd(new SampleCaptureService.PlanRejected(StraightSamplePlan.Error.OUTSIDE_BOUNDS)::equals));
+            assertEquals(8, budget.reservedBytes());
+            service.nextTick();
+            var initial = service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 600)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new SampleCaptureService.Survey(600,
+                    new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0)), initial);
+            assertEquals(12, budget.reservedBytes());
+            assertEquals(2, budget.snapshot().activeReservations());
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 600)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_BUSY::equals));
+            assertTrue(service.advanceSurvey(stranger, WORLD, ignored -> true, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            assertTrue(service.advanceSurvey(OWNER, ROAD, ignored -> true, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            assertFalse(service.cancelSurvey(stranger, WORLD));
+            assertFalse(service.cancelSurvey(OWNER, ROAD));
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.TICK_CAPACITY::equals));
+            assertEquals(0, reads.get());
+            service.nextTick();
+            var first = service.advanceSurvey(OWNER, WORLD, ignored -> true, reader, ignored -> false)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new SampleCaptureService.Survey(600,
+                    new StraightSamplePlan.Inspection(0, 512, 512, 0, 0, 0, 0)), first);
+            assertEquals(12, budget.reservedBytes());
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, reader, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.TICK_CAPACITY::equals));
+            service.nextTick();
+            var last = service.advanceSurvey(OWNER, WORLD, ignored -> true, reader, ignored -> false)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(new SampleCaptureService.Survey(600,
+                    new StraightSamplePlan.Inspection(0, 600, 600, 0, 0, 0, 0)), last);
+            assertEquals(600, reads.get());
+            assertEquals(8, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+            service.nextTick();
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 600).isOk());
+            assertTrue(service.cancelSurvey(OWNER, WORLD));
+            assertEquals(8, budget.reservedBytes());
+            service.nextTick();
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 600).isOk());
+            service.close();
+            assertEquals(0, budget.reservedBytes());
+        }
+        assertEquals(0, budget.snapshot().activeReservations());
+    }
+
+    @Test
+    void retainedSurveyRetiresOnStaleSourceAndCallbackFault() throws IOException {
+        var budget = new MemoryBudget(16);
+        var axis = SampleRepeat.Axis.X;
+        var stateError = io.github.f000nkkk.livingrealms.core.knowledge.PlanInspectionSession.Error.COMPLETE;
+        assertEquals(stateError, new SampleCaptureService.SurveyStateRejected(stateError).cause());
+        try (var zones = zones(); var service = open(directory.resolve("retire.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = target(original);
+            capture(service, access, original);
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, source, ignored -> true, axis, 2).isOk());
+            service.nextTick();
+            assertThrows(IllegalStateException.class, () -> service.advanceSurvey(OWNER, WORLD, ignored -> true,
+                    (x, y, z) -> { throw new IllegalStateException("fixture"); }, ignored -> false));
+            assertEquals(8, budget.reservedBytes());
+            assertFalse(service.cancelSurvey(OWNER, WORLD));
+            service.nextTick();
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, source, ignored -> true, axis, 2).isOk());
+            access.refresh(ID, original.revision()).unwrapOrElse(error -> { throw new AssertionError(error); });
+            service.nextTick();
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true,
+                    (x, y, z) -> { throw new AssertionError("Unexpected read"); }, ignored -> false)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_CHANGED::equals));
+            assertEquals(8, budget.reservedBytes());
+            assertFalse(service.cancelSurvey(OWNER, WORLD));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
 }

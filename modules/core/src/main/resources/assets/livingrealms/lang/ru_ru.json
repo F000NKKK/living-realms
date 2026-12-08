@@ -187,5 +187,8 @@
   "gui.livingrealms.realm.selector_layer": "Видимость слоёв",
   "message.livingrealms.realm.preview_sample": "Проект по образцу: период %s, ширина %s, высота %s, ячеек %s, различных состояний %s. Границы %s – %s. Только расчёт.",
   "message.livingrealms.realm.preview_sample_rejected": "Расчёт проекта отклонён: %s",
-  "message.livingrealms.realm.survey_sample": "Обследование [%s, %s) из %s: совпадает %s, кандидаты на установку %s, конфликты расчистки %s, прочие несовпадения %s, недоступно %s. Только наблюдение."
+  "message.livingrealms.realm.survey_sample": "Обследование [%s, %s) из %s: совпадает %s, кандидаты на установку %s, конфликты расчистки %s, прочие несовпадения %s, недоступно %s. Только наблюдение.",
+  "message.livingrealms.realm.survey_started": "Обследование начато: %s ячеек. Сохраняйте текущую цель посоха.",
+  "message.livingrealms.realm.survey_cancelled": "Обследование отменено.",
+  "message.livingrealms.realm.survey_unavailable": "У игрока нет активного обследования."
 }

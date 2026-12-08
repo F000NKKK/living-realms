@@ -9,6 +9,7 @@ import java.util.function.BiFunction;
 import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
 import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlanInspectionSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
@@ -66,17 +67,18 @@ public final class SampleCaptureService implements AutoCloseable {
         }
     }
 
-    public sealed interface PreviewFailure permits PreviewAdmission, ProfileRejected, PlanRejected, PreviewMemory, InspectionRejected {}
+    public sealed interface PreviewFailure permits PreviewAdmission, ProfileRejected, PlanRejected, PreviewMemory, InspectionRejected, SurveyStateRejected {}
 
     public enum PreviewAdmission implements PreviewFailure {
         WORLD_UNAVAILABLE, SOURCE_UNAVAILABLE, TICK_CAPACITY, DESTINATION_UNAVAILABLE, DISABLED,
-        DESTINATION_STALE, SOURCE_CHANGED, DESTINATION_CHANGED
+        DESTINATION_STALE, SOURCE_CHANGED, DESTINATION_CHANGED, SURVEY_BUSY, SURVEY_UNAVAILABLE
     }
 
     public record ProfileRejected(SampleRepository.ProfileError cause) implements PreviewFailure {}
     public record PlanRejected(StraightSamplePlan.Error cause) implements PreviewFailure {}
     public record PreviewMemory(MemoryError cause) implements PreviewFailure {}
     public record InspectionRejected(StraightSamplePlan.InspectionError cause) implements PreviewFailure {}
+    public record SurveyStateRejected(PlanInspectionSession.Error cause) implements PreviewFailure {}
 
     public static final int SURVEY_READ_LIMIT = 512;
 
@@ -94,6 +96,25 @@ public final class SampleCaptureService implements AutoCloseable {
     private boolean closed;
     private boolean busy;
     private boolean previewed;
+    private Option<ActiveSurvey> activeSurvey = none();
+
+    private record ActiveSurvey(RepeatingSampleProfile profile, StraightSamplePlan plan,
+            SpatialZone destination, WorldZoneSession world, PlanInspectionSession session) implements AutoCloseable {
+        boolean belongsTo(UUID actor, NamespacedId dimension) {
+            return plan.source().owner().equals(actor) && plan.source().definition().dimension().equals(dimension);
+        }
+
+        @Override
+        public void close() {
+            profile.close();
+        }
+    }
+
+    @FunctionalInterface
+    private interface SurveyAction<T> {
+        Result<T, PreviewFailure> apply(RepeatingSampleProfile profile, StraightSamplePlan plan,
+                SpatialZone target, PlayerZoneAccess access, WorldZoneSession world);
+    }
     /** Opaque identity of a successful publication; never carries archive payload. */
     static final class Generation {
         private Generation() {}
@@ -219,7 +240,7 @@ public final class SampleCaptureService implements AutoCloseable {
     public Result<Preview, PreviewFailure> preview(UUID actor, NamespacedId dimension,
             RealmZoneTargets.Target expected, Predicate<SpatialZone> visible,
             Cuboid destination, SampleRepeat.Axis axis, int length) {
-        return withPlan(actor, dimension, expected, visible, destination, axis, length,
+        return withPlan(actor, dimension, expected, visible, destination, axis, length, false,
                 (profile, plan) -> plan.stateCounts(budget).<PreviewFailure>mapErr(PreviewMemory::new)
                         .map(states -> new Preview(plan.source(), plan.bounds(), profile.period(),
                                 profile.width(), profile.height(), plan.cellCount(), states)));
@@ -230,12 +251,95 @@ public final class SampleCaptureService implements AutoCloseable {
             RealmZoneTargets.Target expected, RealmZoneTargets.Target destination,
             Predicate<SpatialZone> visible, SampleRepeat.Axis axis, int length, int start,
             BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        requireNonNull(reader);
+        requireNonNull(isAir);
+        return withSurveyPlan(actor, dimension, expected, destination, visible, axis, length, false,
+                (profile, plan, target, access, world) -> plan.inspect(start, SURVEY_READ_LIMIT, reader, isAir)
+                        .<PreviewFailure>mapErr(InspectionRejected::new)
+                        .andThen(observation -> validateSurvey(access, visible, plan, target)
+                                .map(ignored -> new Survey(plan.cellCount(), observation))));
+    }
+
+    /** At most one retained survey per world; no queued requests or retained reader callbacks. */
+    public Result<Survey, PreviewFailure> beginSurvey(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, RealmZoneTargets.Target destination,
+            Predicate<SpatialZone> visible, SampleRepeat.Axis axis, int length) {
+        checkOpen();
+        if (activeSurvey.isSome()) {
+            return err(PreviewAdmission.SURVEY_BUSY);
+        }
+        return withSurveyPlan(actor, dimension, expected, destination, visible, axis, length, true,
+                (profile, plan, target, access, world) -> {
+                    var session = new PlanInspectionSession(plan);
+                    var initial = new Survey(plan.cellCount(), session.progress());
+                    activeSurvey = some(new ActiveSurvey(profile, plan, target, world, session));
+                    return ok(initial);
+                });
+    }
+
+    /** Owner tick entry; a successful complete result or any failed batch retires the motif. */
+    public Result<Survey, PreviewFailure> advanceSurvey(UUID actor, NamespacedId dimension,
+            Predicate<SpatialZone> visible, BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        checkOpen();
+        requireNonNull(actor);
+        requireNonNull(dimension);
+        requireNonNull(visible);
+        requireNonNull(reader);
+        requireNonNull(isAir);
+        if (!(activeSurvey instanceof Some<ActiveSurvey>(var active)) || !active.belongsTo(actor, dimension)) {
+            return err(PreviewAdmission.SURVEY_UNAVAILABLE);
+        }
+        if (previewed) {
+            return err(PreviewAdmission.TICK_CAPACITY);
+        }
+        previewed = true;
+        busy = true;
+        boolean keep = false;
+        try {
+            var access = active.world().access(actor, dimension);
+            var result = validateSurvey(access, visible, active.plan(), active.destination())
+                    .andThen(ignored -> active.session().advance(SURVEY_READ_LIMIT, reader, isAir)
+                            .<PreviewFailure>mapErr(SurveyStateRejected::new))
+                    .andThen(observation -> validateSurvey(access, visible, active.plan(), active.destination())
+                            .map(valid -> new Survey(active.plan().cellCount(), observation)));
+            keep = result.isOk() && !active.session().isComplete();
+            return result;
+        } finally {
+            try {
+                if (!keep) {
+                    closeActiveSurvey();
+                }
+            } finally {
+                busy = false;
+            }
+        }
+    }
+
+    /** Explicit cancellation is scoped to the original owner/dimension, even after disconnect. */
+    public boolean cancelSurvey(UUID actor, NamespacedId dimension) {
+        checkOpen();
+        requireNonNull(actor);
+        requireNonNull(dimension);
+        if (!(activeSurvey instanceof Some<ActiveSurvey>(var active)) || !active.belongsTo(actor, dimension)) {
+            return false;
+        }
+        closeActiveSurvey();
+        return true;
+    }
+
+    private void closeActiveSurvey() {
+        activeSurvey.inspect(ActiveSurvey::close);
+        activeSurvey = none();
+    }
+
+    private <T> Result<T, PreviewFailure> withSurveyPlan(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, RealmZoneTargets.Target destination,
+            Predicate<SpatialZone> visible, SampleRepeat.Axis axis, int length, boolean retainOnSuccess,
+            SurveyAction<T> operation) {
         checkOpen();
         requireNonNull(actor);
         requireNonNull(dimension);
         requireNonNull(destination);
-        requireNonNull(reader);
-        requireNonNull(isAir);
         if (!(world instanceof Some<WorldZoneSession>(var session))) {
             return err(PreviewAdmission.WORLD_UNAVAILABLE);
         }
@@ -245,36 +349,38 @@ public final class SampleCaptureService implements AutoCloseable {
             return err(PreviewAdmission.DESTINATION_UNAVAILABLE);
         }
         return withPlan(actor, dimension, expected, visible, target.definition().bounds(), axis, length,
-                (profile, plan) -> {
+                retainOnSuccess, (profile, plan) -> {
                     if (!visible.test(target)) {
                         return err(PreviewAdmission.DESTINATION_UNAVAILABLE);
                     }
                     if (!target.revision().equals(destination.revision())) {
                         return err(PreviewAdmission.DESTINATION_STALE);
                     }
+                    // Destination first preserves the original pre-read admission ordering.
                     if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
                         return err(PreviewAdmission.DESTINATION_CHANGED);
                     }
                     if (!access.inspect(plan.source().id()).filter(visible).isSomeAnd(plan.source()::equals)) {
                         return err(PreviewAdmission.SOURCE_CHANGED);
                     }
-                    return plan.inspect(start, SURVEY_READ_LIMIT, reader, isAir)
-                            .<PreviewFailure>mapErr(InspectionRejected::new)
-                            .andThen(observation -> {
-                                if (!access.inspect(plan.source().id()).filter(visible).isSomeAnd(plan.source()::equals)) {
-                                    return err(PreviewAdmission.SOURCE_CHANGED);
-                                }
-                                if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
-                                    return err(PreviewAdmission.DESTINATION_CHANGED);
-                                }
-                                return ok(new Survey(plan.cellCount(), observation));
-                            });
+                    return operation.apply(profile, plan, target, access, session);
                 });
+    }
+
+    private static Result<Unit, PreviewFailure> validateSurvey(PlayerZoneAccess access, Predicate<SpatialZone> visible,
+            StraightSamplePlan plan, SpatialZone target) {
+        if (!access.inspect(plan.source().id()).filter(visible).isSomeAnd(plan.source()::equals)) {
+            return err(PreviewAdmission.SOURCE_CHANGED);
+        }
+        if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
+            return err(PreviewAdmission.DESTINATION_CHANGED);
+        }
+        return ok();
     }
 
     private <T> Result<T, PreviewFailure> withPlan(UUID actor, NamespacedId dimension,
             RealmZoneTargets.Target expected, Predicate<SpatialZone> visible,
-            Cuboid destination, SampleRepeat.Axis axis, int length,
+            Cuboid destination, SampleRepeat.Axis axis, int length, boolean retainOnSuccess,
             BiFunction<RepeatingSampleProfile, StraightSamplePlan, Result<T, PreviewFailure>> operation) {
         checkOpen();
         requireNonNull(actor);
@@ -299,11 +405,18 @@ public final class SampleCaptureService implements AutoCloseable {
             return session.extractCurrentProfile(repository, actor, expected, axis, budget)
                     .<PreviewFailure>mapErr(ProfileRejected::new)
                     .andThen(profile -> {
-                        try (profile) {
-                            return StraightSamplePlan.create(profile, destination.min(), length, destination,
+                        boolean retained = false;
+                        try {
+                            var result = StraightSamplePlan.create(profile, destination.min(), length, destination,
                                     SampleArchiveCodec.MAX_BLOCKS)
                                     .<PreviewFailure>mapErr(PlanRejected::new)
                                     .andThen(plan -> operation.apply(profile, plan));
+                            retained = retainOnSuccess && result.isOk();
+                            return result;
+                        } finally {
+                            if (!retained) {
+                                profile.close();
+                            }
                         }
                     });
         } finally {
@@ -333,7 +446,9 @@ public final class SampleCaptureService implements AutoCloseable {
         if (closed) {
             return;
         }
-        repository.close();
+        try (var samples = repository) {
+            closeActiveSurvey();
+        }
         closed = true;
     }
 
