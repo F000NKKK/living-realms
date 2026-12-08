@@ -11,9 +11,9 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 /** Bounded versioned S2C projection, independent of Minecraft and Netty. */
 public final class ZoneOverlayCodec {
 
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final int MAX_DIMENSION_BYTES = 255;
-    private static final int HEADER_BYTES = 3;
+    private static final int HEADER_BYTES = 3 + Long.BYTES;
     private static final int OUTLINE_BYTES = 7 * Integer.BYTES;
     private static final int MAX_OUTLINES = ZoneOverlay.MAX_ZONES + 1;
     private static final int RGB_MASK = 0xffffff;
@@ -29,6 +29,7 @@ public final class ZoneOverlayCodec {
         checkCount(outlines.size());
         var buffer = ByteBuffer.allocate(HEADER_BYTES + dimension.length + outlines.size() * OUTLINE_BYTES);
         buffer.put((byte) VERSION).put((byte) dimension.length).put(dimension).put((byte) outlines.size());
+        buffer.putLong(frame.sequence());
         for (var outline : outlines) {
             checkColor(outline.rgb());
             putPoint(buffer, outline.bounds().min());
@@ -48,7 +49,7 @@ public final class ZoneOverlayCodec {
         }
         int length = Byte.toUnsignedInt(buffer.get());
         checkDimension(length);
-        if (buffer.remaining() < length + 1) {
+        if (buffer.remaining() < length + 1 + Long.BYTES) {
             throw new IllegalArgumentException("Truncated dimension");
         }
         byte[] name = new byte[length];
@@ -57,6 +58,7 @@ public final class ZoneOverlayCodec {
                 .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid overlay dimension: " + error); });
         int count = Byte.toUnsignedInt(buffer.get());
         checkCount(count);
+        long sequence = buffer.getLong();
         if (buffer.remaining() != count * OUTLINE_BYTES) {
             throw new IllegalArgumentException("Invalid outline payload length");
         }
@@ -67,7 +69,7 @@ public final class ZoneOverlayCodec {
             checkColor(rgb);
             outlines.add(new ZoneOverlay.Outline(bounds, rgb));
         }
-        return new ZoneOverlayFrame(dimension, new ZoneOverlay(outlines));
+        return new ZoneOverlayFrame(dimension, new ZoneOverlay(outlines), sequence);
     }
 
     private static void checkDimension(int length) {

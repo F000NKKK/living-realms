@@ -18,7 +18,7 @@ import net.minecraftforge.network.NetworkProtocol;
 public final class ForgeOverlayNetwork implements RealmOverlayTransport {
 
     private static final String CHANNEL_PATH = "zone_overlay";
-    private static final int PROTOCOL_VERSION = 1;
+    private static final int PROTOCOL_VERSION = 2;
 
     private final Channel<CustomPacketPayload> channel;
 

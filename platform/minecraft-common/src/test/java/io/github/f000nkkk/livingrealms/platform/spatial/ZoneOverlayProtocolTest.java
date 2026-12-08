@@ -31,14 +31,14 @@ final class ZoneOverlayProtocolTest {
                 new BlockPoint(Integer.MIN_VALUE, -64, Integer.MIN_VALUE),
                 new BlockPoint(Integer.MAX_VALUE, 319, Integer.MAX_VALUE)), 0xffffff);
         var max = new ZoneOverlayFrame(largest, new ZoneOverlay(Collections.nCopies(5, extreme)));
-        assertEquals(398, ZoneOverlayCodec.MAX_BYTES);
+        assertEquals(406, ZoneOverlayCodec.MAX_BYTES);
         assertEquals(ZoneOverlayCodec.MAX_BYTES, ZoneOverlayCodec.encode(max).length);
         for (var frame : List.of(FRAME, max, new ZoneOverlayFrame(OTHER, EMPTY),
                 new ZoneOverlayFrame(WORLD, new ZoneOverlay(List.of(new ZoneOverlay.Outline(BOUNDS, 0)))))) {
             assertEquals(frame, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(frame)));
         }
         var zero = ZoneOverlayCodec.encode(new ZoneOverlayFrame(WORLD, EMPTY));
-        assertEquals(COUNT_OFFSET + 1, zero.length);
+        assertEquals(COUNT_OFFSET + 1 + Long.BYTES, zero.length);
         assertEquals(0, zero[COUNT_OFFSET]);
     }
 
@@ -52,8 +52,8 @@ final class ZoneOverlayProtocolTest {
     void invalidLengthsVersionsIdsGeometryAndColorsAreRejected() {
         var bytes = ZoneOverlayCodec.encode(FRAME);
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(new byte[2]));
-        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(new byte[399]));
-        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 0, 2)));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(new byte[ZoneOverlayCodec.MAX_BYTES + 1]));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 0, 1)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 1, 0)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 1, 255)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 2, '!')));
@@ -61,7 +61,7 @@ final class ZoneOverlayProtocolTest {
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(Arrays.copyOf(bytes, bytes.length - 1)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(Arrays.copyOf(bytes, bytes.length + 1)));
         var badBounds = bytes.clone();
-        ByteBuffer.wrap(badBounds).putInt(COUNT_OFFSET + 1, 32);
+        ByteBuffer.wrap(badBounds).putInt(COUNT_OFFSET + 1 + Long.BYTES, 32);
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(badBounds));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, bytes.length - 4, 1)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.encode(
@@ -70,6 +70,22 @@ final class ZoneOverlayProtocolTest {
                 new ZoneOverlayFrame(WORLD, new ZoneOverlay(Collections.nCopies(6, OUTLINE)))));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.encode(
                 new ZoneOverlayFrame(WORLD, new ZoneOverlay(List.of(new ZoneOverlay.Outline(BOUNDS, -1))))));
+    }
+
+    @Test
+    void sequenceRoundTripsAndInvalidWireValuesAreRejected() {
+        for (long sequence : new long[]{1, 2, Long.MAX_VALUE}) {
+            var frame = new ZoneOverlayFrame(WORLD, FRAME.overlay(), sequence);
+            var bytes = ZoneOverlayCodec.encode(frame);
+            assertEquals(sequence, ByteBuffer.wrap(bytes).getLong(COUNT_OFFSET + 1));
+            assertEquals(frame, ZoneOverlayCodec.decode(bytes));
+        }
+        for (long invalid : new long[]{0, -1, Long.MIN_VALUE}) {
+            assertThrows(IllegalArgumentException.class, () -> new ZoneOverlayFrame(WORLD, EMPTY, invalid));
+            var bytes = ZoneOverlayCodec.encode(FRAME);
+            ByteBuffer.wrap(bytes).putLong(COUNT_OFFSET + 1, invalid);
+            assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(bytes));
+        }
     }
 
     @Test

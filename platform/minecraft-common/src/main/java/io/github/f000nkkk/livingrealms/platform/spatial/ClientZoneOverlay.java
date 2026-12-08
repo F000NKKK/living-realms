@@ -15,6 +15,7 @@ public final class ClientZoneOverlay {
     private static final ZoneRenderGeometry EMPTY_GEOMETRY = ZoneRenderGeometry.from(EMPTY);
 
     private Object worldIdentity;
+    private long latestSequence;
     private ZoneOverlayFrame frame;
     private ZoneRenderGeometry geometry = EMPTY_GEOMETRY;
     private int remaining;
@@ -32,16 +33,17 @@ public final class ClientZoneOverlay {
 
     /** Ignore stale dimensions without revoking or renewing an already admitted live frame. */
     public boolean acceptForDimension(ZoneOverlayFrame next, NamespacedId currentDimension) {
-        if (!next.dimension().equals(currentDimension)) {
+        if (!next.dimension().equals(currentDimension) || next.sequence() <= latestSequence) {
             return false;
         }
         accept(next);
+        latestSequence = next.sequence();
         return true;
     }
 
     public void accept(ZoneOverlayFrame next) {
         requireNonNull(next);
-        if (!next.equals(frame)) {
+        if (frame == null || !next.dimension().equals(frame.dimension()) || !next.overlay().equals(frame.overlay())) {
             geometry = frame != null && frame.dimension().equals(next.dimension())
                     ? ZoneRenderGeometry.reconcile(next.overlay(), frame.overlay(), geometry)
                     : ZoneRenderGeometry.from(next.overlay());
@@ -67,9 +69,15 @@ public final class ClientZoneOverlay {
         return geometry;
     }
 
-    public void clear() {
+    /** Suspend the projection but retain the connection watermark. */
+    public void suspend() {
         worldIdentity = null;
         clearFrame();
+    }
+
+    public void clear() {
+        latestSequence = 0;
+        suspend();
     }
 
     private void clearFrame() {

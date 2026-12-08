@@ -116,8 +116,36 @@ final class ZoneRenderGeometryTest {
         }
         cache.tick(WORLD, true);
         assertSame(empty, cache.geometry());
-        assertTrue(cache.acceptForDimension(stale, other));
+        assertTrue(cache.acceptForDimension(new ZoneOverlayFrame(other, stale.overlay(), 2), other));
         assertTrue(cache.geometry().boxes().isEmpty());
+    }
+
+    @Test
+    void sequencedFramesRejectReplayAcrossExpirySuspensionAndWorldChange() {
+        var cache = new ClientZoneOverlay();
+        var world = new Object();
+        cache.enterWorld(world);
+        var newer = new ZoneOverlayFrame(WORLD, OVERLAY, 10);
+        var older = new ZoneOverlayFrame(WORLD, new ZoneOverlay(List.of()), 9);
+        assertTrue(cache.acceptForDimension(newer, WORLD));
+        var geometry = cache.geometry();
+        assertTrue(!cache.acceptForDimension(older, WORLD));
+        assertTrue(!cache.acceptForDimension(newer, WORLD));
+        assertSame(geometry, cache.geometry());
+        assertTrue(cache.acceptForDimension(new ZoneOverlayFrame(WORLD, OVERLAY, 11), WORLD));
+        assertSame(geometry, cache.geometry());
+        for (int i = 0; i < ClientZoneOverlay.TTL_TICKS; i++) {
+            cache.tick(WORLD, true);
+            assertTrue(!cache.acceptForDimension(newer, WORLD));
+        }
+        assertTrue(cache.geometry().boxes().isEmpty());
+        cache.suspend();
+        cache.enterWorld(new Object());
+        assertTrue(!cache.acceptForDimension(newer, WORLD));
+        assertTrue(cache.acceptForDimension(new ZoneOverlayFrame(WORLD, OVERLAY, 12), WORLD));
+        assertNotSame(geometry, cache.geometry());
+        cache.clear();
+        assertTrue(cache.acceptForDimension(new ZoneOverlayFrame(WORLD, OVERLAY, 1), WORLD));
     }
 
     @Test

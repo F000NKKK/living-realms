@@ -5,6 +5,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientZoneOverlay;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import net.minecraft.client.Minecraft;
+import net.minecraft.network.Connection;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandScreen;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
 
@@ -13,24 +14,48 @@ public final class RealmClientOverlay {
 
     private final ClientZoneOverlay overlay = new ClientZoneOverlay();
     private final RealmClientRenderer renderer = new RealmClientRenderer();
+    private Connection connection;
 
     public void accept(ZoneOverlayFrame frame) {
         var client = Minecraft.getInstance();
+        if (!synchronizeConnection(client)) {
+            return;
+        }
         if (client.level == null || !holdingWand(client)) {
-            clear();
+            suspend();
             return;
         }
         enterWorld(client);
         NamespacedId.parse(client.level.dimension().identifier().toString()).match(
                 id -> overlay.acceptForDimension(frame, id), error -> {
-                    clear();
+                    suspend();
                     return false;
                 });
     }
 
     public void clear() {
+        connection = null;
         overlay.clear();
         renderer.clear();
+    }
+
+    private void suspend() {
+        overlay.suspend();
+        renderer.clear();
+    }
+
+    private boolean synchronizeConnection(Minecraft client) {
+        var listener = client.getConnection();
+        if (listener == null) {
+            clear();
+            return false;
+        }
+        var active = listener.getConnection();
+        if (connection != active) {
+            clear();
+            connection = active;
+        }
+        return true;
     }
 
     private void enterWorld(Minecraft client) {
@@ -44,8 +69,11 @@ public final class RealmClientOverlay {
     }
 
     public void tick(Minecraft client) {
+        if (!synchronizeConnection(client)) {
+            return;
+        }
         if (client.level == null || !holdingWand(client)) {
-            clear();
+            suspend();
             return;
         }
         enterWorld(client);
@@ -57,7 +85,7 @@ public final class RealmClientOverlay {
             renderer.submit(client, overlay.geometry(), preview);
             return true;
         }, error -> {
-            clear();
+            suspend();
             return false;
         });
     }

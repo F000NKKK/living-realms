@@ -15,6 +15,7 @@ final class RealmOverlayRenderer {
 
     private final RealmOverlayTransport transport;
     private final OverlaySchedule schedule = new OverlaySchedule();
+    private long sequence;
 
     RealmOverlayRenderer(RealmOverlayTransport transport) {
         this.transport = transport;
@@ -39,6 +40,6 @@ final class RealmOverlayRenderer {
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest,
                 zone -> zones.isLayerVisible(player, zone), zones.overlayTarget(player));
-        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay));
+        transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay, ++sequence));
     }
 }
