@@ -48,3 +48,15 @@ The process reports PID and phases baseline, empty-registry, populated (after wa
 Use the offline analyzer described in development-client.md on a fresh complete client log after repeated HUD show/hide, reload and resize. It checks aggregate LRMS event balance and peak, not physical driver allocations. Record actual VRAM with backend-appropriate tooling at matching workload boundaries; compare repeated cycles on the same host. A synthetic parser PASS or a zero logical balance must not be reported as proof of physical leak freedom.
 
 The six-case backdrop matrix report binds logical evidence to a declared full commit and records SHA-256 per log. This is reproducibility metadata, not trusted runtime attestation. Keep GPU driver/backend and physical measurement evidence separately; synthetic matrix tests cannot close M9.
+
+### Automated spatial lifecycle smoke and evidence validation
+
+Ordinary CI now executes the existing headless spatial lifecycle process with 128 zones, three cycles, zero pause and no heap dumps. The process exercises actual registry creation, exact local/broad query checksums, closure and reference release; pipefail preserves Gradle/Java failure. The bounded offline analyzer independently requires one matching header, the baseline and all five ordered phases per cycle, exactly two live index tokens with the same positive charge, a stable peak and zero closed/released reservations. The raw log is retained with the existing JMH artifact bundle. For a separate local run:
+
+```sh
+set -o pipefail
+./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=128 -PspatialProfileCycles=3 | tee spatial-profile.log
+python3 tools/analyze_spatial_profile.py spatial-profile.log --zones 128 --cycles 3
+```
+
+Use Bash for the pipeline and match the actual workload arguments. Released heap-used values are observations, not retained heap or a pass threshold. The analyzer cannot establish that the log came from a particular binary or that the process exited successfully; retain exit status and exact revision. Synthetic parser tests and the small actual registry smoke do not close controlled-host JFR/NMT/RSS, native/VRAM, Minecraft or 100,000-citizen acceptance.

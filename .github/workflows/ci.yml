@@ -22,6 +22,14 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_server_smoke.py'
       - name: Validate backdrop lifecycle evidence analyzer
         run: python3 -m unittest discover -s tools -p 'test_backdrop*.py'
+      - name: Validate spatial lifecycle evidence analyzer
+        run: python3 -m unittest discover -s tools -p 'test_spatial_profile.py'
+      - name: Exercise real spatial registry lifecycle (headless)
+        run: |
+          set -o pipefail
+          mkdir -p platform/minecraft-common/build/jmh
+          ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=128 -PspatialProfileCycles=3 | tee platform/minecraft-common/build/jmh/spatial-profile-smoke.log
+          python3 tools/analyze_spatial_profile.py platform/minecraft-common/build/jmh/spatial-profile-smoke.log --zones 128 --cycles 3
       - name: Summarize SIMD benchmark smoke metrics
         run: python3 tools/analyze_vector_jmh.py modules/core/build/jmh/vector-smoke.json modules/core/build/jmh/vector-smoke.md --require-complete
       - name: Verify ordinary core and optional vector artifact isolation
