@@ -5,6 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
+import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
@@ -193,6 +197,71 @@ final class PersistentKnowledgeTest {
         }
         assertEquals(0L, budget.reservedBytes());
         assertEquals(0L, budget.snapshot().activeReservations());
+    }
+
+    @Test
+    void checkpointAcknowledgementCannotClearNewerOrForeignGeneration() throws IOException {
+        var path = directory.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        var flight = new SingleFlight<Result<Unit, KnowledgeArchiveFile.Failure>>();
+        try (var zones = zones(); var service = open(path, zones, budget);
+                var foreign = new SampleCaptureService(new MemoryBudget(8), 2, 4, 1, 1)) {
+            assertTrue(service.prepareCheckpoint(staging).isOkAnd(value -> value.isNone()));
+            assertThrows(NullPointerException.class, () -> service.prepareCheckpoint(null));
+            assertThrows(NullPointerException.class, () -> service.acknowledgeCheckpoint(null));
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            capture(service, access, original);
+            assertTrue(service.prepareCheckpoint(new MemoryBudget(0))
+                    .isErrAnd(KnowledgeArchiveCodec.ArchiveError.MEMORY_CAPACITY::equals));
+            assertTrue(service.isDirty());
+            var first = service.prepareCheckpoint(staging)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); })
+                    .unwrapOrElse(() -> { throw new AssertionError("Missing checkpoint"); });
+            try (first) {
+                capture(foreign, access, original);
+                foreign.acknowledgeCheckpoint(first);
+                assertTrue(foreign.isDirty());
+                zones.save();
+                assertTrue(flight.submit(() -> {
+                    try (first) {
+                        return first.snapshot().write(path);
+                    }
+                }));
+                var refreshed = access.refresh(ID, original.revision())
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                capture(service, access, refreshed);
+                assertTrue(flight.await().isSomeAnd(Result::isOk));
+                service.acknowledgeCheckpoint(first);
+                assertTrue(service.isDirty());
+                assertEquals(0L, staging.reservedBytes());
+                zones.save();
+                var latest = service.prepareCheckpoint(staging)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })
+                        .unwrapOrElse(() -> { throw new AssertionError("Missing checkpoint"); });
+                try (latest) {
+                    assertTrue(latest.snapshot().write(directory.resolve("missing").resolve("file")).isErr());
+                    assertTrue(service.isDirty());
+                    assertTrue(flight.submit(() -> {
+                        try (latest) {
+                            return latest.snapshot().write(path);
+                        }
+                    }));
+                    assertTrue(flight.await().isSomeAnd(Result::isOk));
+                    service.acknowledgeCheckpoint(latest);
+                    assertFalse(service.isDirty());
+                    assertEquals(0L, staging.reservedBytes());
+                }
+            }
+            assertTrue(service.prepareCheckpoint(staging).isOkAnd(value -> value.isNone()));
+            service.close();
+            assertThrows(IllegalStateException.class, () -> service.prepareCheckpoint(staging));
+            assertThrows(IllegalStateException.class, () -> service.acknowledgeCheckpoint(first));
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, staging.reservedBytes());
     }
 
     @Test

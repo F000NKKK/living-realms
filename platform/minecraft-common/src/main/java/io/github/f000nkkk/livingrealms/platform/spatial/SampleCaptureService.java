@@ -5,17 +5,22 @@ import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
+import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
+import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveSnapshot;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleProvenance;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepository;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 import static java.util.Objects.requireNonNull;
 
@@ -55,7 +60,16 @@ public final class SampleCaptureService implements AutoCloseable {
     private final SampleRepository repository;
     private boolean closed;
     private boolean capturing;
-    private boolean dirty;
+    private Object generation = new Object();
+    private Object savedGeneration = generation;
+
+    /** Immutable checkpoint identity and owned payload; transfer only to a file worker. */
+    record Checkpoint(Object generation, KnowledgeArchiveSnapshot snapshot) implements AutoCloseable {
+        @Override
+        public void close() {
+            snapshot.close();
+        }
+    }
 
     public SampleCaptureService(MemoryBudget budget, int maxBlocksPerCapture, int maxBlocksPerTick,
             int maxPalette, int maxSamples) {
@@ -102,19 +116,37 @@ public final class SampleCaptureService implements AutoCloseable {
     public Result<Unit, KnowledgeArchiveFile.Failure> save(Path path) {
         checkOpen();
         requireNonNull(path);
-        if (!dirty) {
+        if (!isDirty()) {
             return ok();
         }
         var result = KnowledgeArchiveFile.save(path, repository);
         if (result.isOk()) {
-            dirty = false;
+            savedGeneration = generation;
         }
         return result;
     }
 
     public boolean isDirty() {
         checkOpen();
-        return dirty;
+        return generation != savedGeneration;
+    }
+
+    Result<Option<Checkpoint>, KnowledgeArchiveCodec.ArchiveError> prepareCheckpoint(MemoryBudget budget) {
+        checkOpen();
+        requireNonNull(budget);
+        if (!isDirty()) {
+            return ok(none());
+        }
+        return KnowledgeArchiveSnapshot.capture(repository, budget)
+                .map(snapshot -> some(new Checkpoint(generation, snapshot)));
+    }
+
+    /** Only the successful write of this generation may clear dirty state. */
+    void acknowledgeCheckpoint(Checkpoint checkpoint) {
+        checkOpen();
+        if (requireNonNull(checkpoint).generation() == generation) {
+            savedGeneration = generation;
+        }
     }
 
     public void nextTick() {
@@ -141,7 +173,7 @@ public final class SampleCaptureService implements AutoCloseable {
             var stored = repository.store(sample);
             retained = stored.isOk();
             if (retained) {
-                dirty = true;
+                generation = new Object();
             }
             return stored.<Failure>mapErr(StoreFailure::new);
         } finally {

@@ -170,7 +170,8 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.3.2.2.2.1 Coordinate periodic and shutdown checkpoints through WorldZoneSession, existing 1200-tick cadence, zone-first write ordering, independent dirty flags and retry regression tests. Synchronous periodic I/O; CI pending.
     - [x] K1.3.3.2.2.2.2.1 Exact LRKS encoded-size accounting (modified UTF, shared provenance), persistent LRKR repository admission before ownership transfer, replacement/removal accounting, streaming CRC removes one payload copy. Regression tests; CI pending.
     - [x] K1.3.3.2.2.2.2.2.1 Owner-captured immutable LRKR checkpoint with exact retained payload MemoryBudget reservation, worker-safe write/close, preflight limits and cross-thread ownership tests. CI pending.
-    - [ ] K1.3.3.2.2.2.2.2.2 Bounded world checkpoint worker, dirty generation acknowledgement, explicit save integration and crash recovery; profile transient heap and I/O.
+    - [x] K1.3.3.2.2.2.2.2.2.1 Foundation SingleFlight owner-confined one-operation worker and knowledge checkpoint generation acknowledgement; typed outcomes, no unbounded queue, stale/foreign completion tests. CI pending.
+    - [ ] K1.3.3.2.2.2.2.2.2.2 Wire coordinated zone/knowledge immutable snapshots into periodic worker and shutdown drain, explicit save integration, crash recovery; profile transient heap and I/O.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.
