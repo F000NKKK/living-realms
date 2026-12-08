@@ -206,6 +206,77 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void relativeClipboardUsesCurrentFieldsAndIsAtomic() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
+        assertTrue(input.paste("~5 ~-10 ~"));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(15, -30, 30), new BlockPoint(-40, 50, -60))), input.action());
+        input.focus(4);
+        assertTrue(input.paste("~2"));
+        assertEquals("52", input.value(4));
+        assertTrue(input.paste("1 ~-2 3 ~ ~10 -6"));
+        var before = input.action();
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(1, -32, 3), new BlockPoint(-40, 62, -6))), before);
+        for (String invalid : new String[]{"~2147483647", "~000000000000", "~x", "1 2 ~-", "1 2 3 4 5 ~-2147483648"}) {
+            assertFalse(input.paste(invalid), invalid);
+            assertSame(before, input.action());
+        }
+        input.focus(0);
+        input.erase();
+        var incomplete = input.action();
+        assertFalse(input.paste("~"));
+        assertSame(incomplete, input.action());
+        assertTrue(input.paste("9"));
+        assertTrue(input.paste("~0"));
+        assertEquals("9", input.value(0));
+    }
+
+    @Test
+    void vectorTranslationIsAtomicAcrossAllSixCoordinates() {
+        var first = new BlockPoint(10, -20, 30);
+        var second = new BlockPoint(-40, 50, -60);
+        var input = new WandCoordinateEditor(some(first), some(second));
+        var original = input.action();
+        assertTrue(input.translate(0, 0, 0));
+        assertSame(original, input.action());
+        assertTrue(input.pasteTranslation("5, -10; 20"));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(15, -30, 50),
+                new BlockPoint(-35, 40, -40))), input.action());
+        assertTrue(input.translate(-5, 10, -20));
+        assertEquals(original, input.action());
+        var before = input.action();
+        for (String invalid : new String[]{"", "1 2", "1 2 3 4", "1 x 3", "1 2 2147483648", "1 2 ~3", "9".repeat(257)}) {
+            assertFalse(input.pasteTranslation(invalid), invalid);
+            assertSame(before, input.action());
+        }
+        assertFalse(input.pasteTranslation(null));
+        assertFalse(input.translate(Integer.MAX_VALUE, 0, 0));
+        assertFalse(input.translate(Integer.MIN_VALUE, 0, 0));
+        assertSame(before, input.action());
+        input.focus(5);
+        input.erase();
+        assertFalse(input.translate(0, 0, 0));
+        assertTrue(input.action().isNone());
+    }
+
+    @Test
+    void seededVectorDisplacementsPreserveVolumeOrderAndReverseExactly() {
+        var random = new java.util.Random(8971L);
+        for (int i = 0; i < 512; i++) {
+            var first = new BlockPoint(random.nextInt(2001) - 1000, random.nextInt(2001) - 1000, random.nextInt(2001) - 1000);
+            var second = new BlockPoint(random.nextInt(2001) - 1000, random.nextInt(2001) - 1000, random.nextInt(2001) - 1000);
+            var input = new WandCoordinateEditor(some(first), some(second));
+            int x = random.nextInt(201) - 100, y = random.nextInt(201) - 100, z = random.nextInt(201) - 100;
+            long volume = input.bounds().toOptional().orElseThrow().volume();
+            assertTrue(input.translate(x, y, z));
+            assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(first.x()+x, first.y()+y, first.z()+z),
+                    new BlockPoint(second.x()+x, second.y()+y, second.z()+z))), input.action());
+            assertEquals(volume, input.bounds().toOptional().orElseThrow().volume());
+            assertTrue(input.translate(-x, -y, -z));
+            assertEquals(some(new WandUiAction.Coordinates(first, second)), input.action());
+        }
+    }
+
+    @Test
     void prefillsAndRejectsOverflowIncludingNegativeLimit() {
         var first = new BlockPoint(Integer.MIN_VALUE, 0, Integer.MAX_VALUE);
         var second = new BlockPoint(3, 4, 5);

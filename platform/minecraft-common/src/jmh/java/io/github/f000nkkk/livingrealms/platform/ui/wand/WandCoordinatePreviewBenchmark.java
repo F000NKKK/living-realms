@@ -48,6 +48,20 @@ public class WandCoordinatePreviewBenchmark {
     }
 
     @Benchmark
+    public ZoneRenderGeometry vectorTranslationPreview() {
+        editor.translate(direction, direction, -direction);
+        direction = -direction;
+        return cachedPreview();
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry relativeClipboardPreview() {
+        editor.paste(direction > 0 ? "~1 ~1 ~-1 ~1 ~1 ~-1" : "~-1 ~-1 ~1 ~-1 ~-1 ~1");
+        direction = -direction;
+        return cachedPreview();
+    }
+
+    @Benchmark
     public ZoneRenderGeometry pastePreview() {
         editor.paste(PASTE);
         return cachedPreview();

@@ -91,6 +91,7 @@ public final class WandScreen extends Screen {
     private Option<WandCoordinateEditor> coordinates = none();
     private Option<WandUiState> coordinateSource = none();
     private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
+    private boolean coordinateEditRejected;
 
     public WandScreen(WandClientUi ui) {
         super(WandUiText.title());
@@ -276,6 +277,7 @@ public final class WandScreen extends Screen {
         coordinates = none();
         coordinateSource = none();
         coordinatePreview = new WandCoordinatePreview();
+        coordinateEditRejected = false;
         paintedView = none();
     }
 
@@ -314,7 +316,7 @@ public final class WandScreen extends Screen {
     private ZoneRenderGeometry preview(WandCoordinateEditor editor) {
         var level = Minecraft.getInstance().level;
         if (level == null || ui.awaitingState()) {
-            return WandCoordinatePreview.EMPTY;
+            return coordinatePreview.update(none(), 0, 0);
         }
         return coordinatePreview.update(editor.bounds(), level.getMinY(), level.getMinY() + level.getHeight() - 1);
     }
@@ -350,12 +352,22 @@ public final class WandScreen extends Screen {
             }
             boolean valid = !preview(editor).boxes().isEmpty();
             var status = ui.awaitingState() ? WandUiText.status(ui)
-                    : editor.action().isNone() ? label("coordinates_incomplete")
-                    : valid ? label("coordinates_preview") : label("coordinates_invalid");
-            formText(graphics, painter, panel, form.status(), status, valid ? theme.accent() : theme.warning());
+                    : coordinateEditRejected ? label("coordinates_edit_rejected")
+                    : coordinatePreview.admission().match(result -> switch (result) {
+                        case VALID -> label("coordinates_preview");
+                        case HORIZONTAL -> label("coordinates_horizontal");
+                        case HEIGHT -> label("coordinates_height");
+                        case VOLUME -> label("coordinates_volume");
+                    }, () -> label("coordinates_incomplete"));
+            formText(graphics, painter, panel, form.status(), status,
+                    valid && !coordinateEditRejected ? theme.accent() : theme.warning());
             formText(graphics, painter, panel, form.hint(), label("coordinates_nudge"), theme.mutedText());
             int px = mouseX - panel.contentX();
             int py = mouseY - panel.contentY();
+            if (form.hint().contains(px, py)) {
+                painter.tooltip(graphics, List.of(label("coordinates_relative_help"),
+                        label("coordinates_translate_help")), mouseX, mouseY);
+            }
             formControl(graphics, painter, panel, form.button(0), label("coordinates_back"),
                     UiGlassControls.secondary(form.button(0).contains(px, py)));
             formControl(graphics, painter, panel, form.button(1), label("coordinates_apply"),
@@ -384,6 +396,7 @@ public final class WandScreen extends Screen {
             for (int index = 0; index < WandCoordinateEditor.FIELDS; index++) {
                 var field = form.field(index);
                 if (field.contains(px, py)) {
+                    coordinateEditRejected = false;
                     if (doubleClick) {
                         editor.focus(index);
                     } else {
@@ -415,11 +428,12 @@ public final class WandScreen extends Screen {
             }
         } else if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
             int step = event.hasControlDown() ? FAST_NUDGE : NORMAL_NUDGE;
-            editor.nudge(key == InputConstants.KEY_UP ? step : -step, event.hasShiftDown());
+            coordinateEditRejected = !editor.nudge(key == InputConstants.KEY_UP ? step : -step, event.hasShiftDown());
         } else if (event.hasControlDown()) {
             if (heldKeys.add(key)) {
                 if (key == InputConstants.KEY_V) {
-                    editor.paste(Minecraft.getInstance().keyboardHandler.getClipboard());
+                    String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
+                    coordinateEditRejected = !(event.hasShiftDown() ? editor.pasteTranslation(clipboard) : editor.paste(clipboard));
                 } else if (key == InputConstants.KEY_A) {
                     editor.selectAll();
                 } else if (key == InputConstants.KEY_C) {
@@ -428,6 +442,7 @@ public final class WandScreen extends Screen {
             }
         } else if (event.isCycleFocus()) {
             if (heldKeys.add(key)) {
+                coordinateEditRejected = false;
                 editor.step(!event.hasShiftDown());
             }
         } else if (event.isConfirmation()) {
@@ -439,14 +454,19 @@ public final class WandScreen extends Screen {
         } else if (key == InputConstants.KEY_HOME || key == InputConstants.KEY_END) {
             editor.moveToBoundary(key == InputConstants.KEY_END);
         } else if (key == InputConstants.KEY_BACKSPACE) {
+            coordinateEditRejected = false;
             editor.erase();
         } else if (key == InputConstants.KEY_DELETE) {
+            coordinateEditRejected = false;
             editor.eraseForward();
         } else if (key >= InputConstants.KEY_0 && key <= InputConstants.KEY_9) {
+            coordinateEditRejected = false;
             editor.type((char) ('0' + key - InputConstants.KEY_0));
         } else if (key >= InputConstants.KEY_NUMPAD0 && key <= InputConstants.KEY_NUMPAD9) {
+            coordinateEditRejected = false;
             editor.type((char) ('0' + key - InputConstants.KEY_NUMPAD0));
         } else if (key == InputConstants.KEY_MINUS || key == KEYPAD_SUBTRACT_KEY) {
+            coordinateEditRejected = false;
             editor.type('-');
         }
         return true;

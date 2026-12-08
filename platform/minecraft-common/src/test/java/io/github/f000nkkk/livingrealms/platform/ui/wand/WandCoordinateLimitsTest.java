@@ -12,6 +12,19 @@ final class WandCoordinateLimitsTest {
     }
 
     @Test
+    void diagnosticDistinguishesLimitsWithStablePrecedence() {
+        int limit = WandCoordinateLimits.WORLD_LIMIT;
+        assertEquals(WandCoordinateLimits.Admission.HORIZONTAL, WandCoordinateLimits.check(
+                bounds(-limit-1, -100, 0, 0, 500, 0), -64, 319));
+        assertEquals(WandCoordinateLimits.Admission.HEIGHT, WandCoordinateLimits.check(
+                bounds(0, -65, 0, 256, 319, 255), -64, 319));
+        assertEquals(WandCoordinateLimits.Admission.VOLUME, WandCoordinateLimits.check(
+                bounds(0, 0, 0, 256, 255, 255), -64, 319));
+        assertEquals(WandCoordinateLimits.Admission.VALID, WandCoordinateLimits.check(
+                bounds(0, 0, 0, 255, 255, 255), -64, 319));
+    }
+
+    @Test
     void validatesEveryDimensionFaceAndInclusiveVolume() {
         int limit = WandCoordinateLimits.WORLD_LIMIT;
         assertTrue(WandCoordinateLimits.allows(bounds(-limit, -64, -limit, -limit, -64, -limit), -64, 319));

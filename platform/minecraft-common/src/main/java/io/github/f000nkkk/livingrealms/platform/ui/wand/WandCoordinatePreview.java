@@ -19,6 +19,12 @@ public final class WandCoordinatePreview {
     private int previousMinY;
     private int previousMaxY;
     private ZoneRenderGeometry geometry = EMPTY;
+    private Option<WandCoordinateLimits.Admission> admission = none();
+
+    /** Absent means the form is incomplete; otherwise the precise cached admission result. */
+    public Option<WandCoordinateLimits.Admission> admission() {
+        return admission;
+    }
 
     public ZoneRenderGeometry update(Option<Cuboid> bounds, int minY, int maxY) {
         requireNonNull(bounds);
@@ -28,7 +34,8 @@ public final class WandCoordinatePreview {
         previous = bounds;
         previousMinY = minY;
         previousMaxY = maxY;
-        geometry = bounds.filter(value -> WandCoordinateLimits.allows(value, minY, maxY))
+        admission = bounds.map(value -> WandCoordinateLimits.check(value, minY, maxY));
+        geometry = bounds.filter(value -> admission.isSomeAnd(result -> result == WandCoordinateLimits.Admission.VALID))
                 .map(value -> ZoneRenderGeometry.from(new ZoneOverlay(
                         List.of(new ZoneOverlay.Outline(value, PREVIEW_COLOR)))))
                 .unwrapOr(EMPTY);

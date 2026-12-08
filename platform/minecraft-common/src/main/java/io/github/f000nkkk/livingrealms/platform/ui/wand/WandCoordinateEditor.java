@@ -121,10 +121,9 @@ public final class WandCoordinateEditor {
      * Validate the entire bounded clipboard payload before changing any field.
      */
     public boolean paste(String clipboard) {
-        if (clipboard == null || clipboard.length() > MAX_PASTE_CHARS) {
+        if (!(tokens(clipboard) instanceof Some<String[]>(var tokens))) {
             return false;
         }
-        var tokens = clipboard.strip().split("[\\s,;]+", -1);
         int start = switch (tokens.length) {
             case 1 -> focus;
             case AXES -> focus / AXES * AXES;
@@ -134,12 +133,65 @@ public final class WandCoordinateEditor {
         if (start < 0) {
             return false;
         }
-        for (var token : tokens) {
-            if (token.length() > MAX_CHARS || parse(token).isNone()) {
+        for (int i = 0; i < tokens.length; i++) {
+            var resolved = resolve(tokens[i], values[start + i]);
+            if (!(resolved instanceof Some<String>(var value))) {
                 return false;
             }
+            tokens[i] = value;
         }
         System.arraycopy(tokens, 0, values, start, tokens.length);
+        changed = true;
+        selectAll();
+        return true;
+    }
+
+    private static Option<String[]> tokens(String clipboard) {
+        if (clipboard == null || clipboard.length() > MAX_PASTE_CHARS) {
+            return none();
+        }
+        return some(clipboard.strip().split("[\\s,;]+", -1));
+    }
+
+    /** Relative clipboard tokens are based on the current form value, not player position. */
+    private static Option<String> resolve(String token, String current) {
+        if (token.startsWith("~")) {
+            String offset = token.substring(1);
+            return (offset.isEmpty() ? some(0) : parse(offset))
+                    .andThen(delta -> shifted(current, delta)).map(String::valueOf);
+        }
+        return parse(token).map(ignored -> token);
+    }
+
+    /** Paste a signed XYZ displacement and move the entire region as one operation. */
+    public boolean pasteTranslation(String clipboard) {
+        if (!(tokens(clipboard) instanceof Some<String[]>(var tokens)) || tokens.length != AXES) {
+            return false;
+        }
+        int[] offsets = new int[AXES];
+        for (int i = 0; i < AXES; i++) {
+            if (!(parse(tokens[i]) instanceof Some<Integer>(var delta))) {
+                return false;
+            }
+            offsets[i] = delta;
+        }
+        return translate(offsets[0], offsets[1], offsets[2]);
+    }
+
+    /** Preserve both logical corners and the extent; no partial change on invalid input. */
+    public boolean translate(int dx, int dy, int dz) {
+        int[] offsets = {dx, dy, dz};
+        String[] translated = new String[FIELDS];
+        for (int i = 0; i < FIELDS; i++) {
+            if (!(shifted(values[i], offsets[i % AXES]) instanceof Some<Integer>(var number))) {
+                return false;
+            }
+            translated[i] = Integer.toString(number);
+        }
+        if (java.util.Arrays.equals(values, translated)) {
+            return true;
+        }
+        System.arraycopy(translated, 0, values, 0, FIELDS);
         changed = true;
         selectAll();
         return true;
@@ -225,7 +277,7 @@ public final class WandCoordinateEditor {
     }
 
     private static Option<Integer> parse(String value) {
-        if (value.isEmpty() || value.equals("-")) {
+        if (value.isEmpty() || value.length() > MAX_CHARS || value.equals("-")) {
             return none();
         }
         boolean negative = value.charAt(0) == '-';
