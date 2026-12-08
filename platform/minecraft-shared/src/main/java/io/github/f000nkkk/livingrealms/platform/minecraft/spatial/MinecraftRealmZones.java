@@ -57,6 +57,9 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
 import io.github.f000nkkk.livingrealms.platform.spatial.PlayerZoneAccess;
 import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureGate;
 import io.github.f000nkkk.livingrealms.platform.spatial.SampleCaptureService;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageRequest;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageRequestGate;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageDelivery;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
@@ -500,6 +503,25 @@ public final class MinecraftRealmZones {
         }
         return sampleCapture.completedSurvey(player.getUUID(), dimension(player.level()), source,
                 zone -> isLayerVisible(player, zone));
+    }
+
+    /** Read-only survey request, after independent loader-origin authentication. */
+    Option<SurveyPageDelivery> surveyPage(ServerPlayer player, SurveyPageRequest request) {
+        if (!experimental || !isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
+        var id = player.getUUID();
+        if (!uiPeers.ready(id, player.connection) || !uiIngress.admit(id)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
+        var world = dimension(player.level());
+        var current = uiRequests.scope(id).filter(scope ->
+                scope.player() == player && scope.dimension().equals(world)).map(WandRefreshContext::sessionId);
+        return SurveyPageRequestGate.read(request, current, () ->
+                overlayTarget(player).andThen(source -> sampleCapture.completedPage(id, world, source,
+                        zone -> isLayerVisible(player, zone), request.surveyId(), request.start(),
+                        SampleCaptureService.SURVEY_PAGE_LIMIT).ok()
+                        .map(page -> SurveyPageDelivery.from(request.session(), page))));
     }
 
     boolean cancelSurvey(ServerPlayer player) {
