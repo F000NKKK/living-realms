@@ -162,7 +162,7 @@
   "gui.livingrealms.realm.coordinates_history_help": "Ctrl+Z: undo · Ctrl+Y / Ctrl+Shift+Z: redo",
   "gui.livingrealms.realm.coordinates_wheel_help": "Wheel over axis: move · Ctrl: faster · Shift: both · wheel over step: choose",
   "gui.livingrealms.realm.coordinates_capture_help": "Ctrl+P: capture aimed block · Ctrl+Shift+P: player block position",
-  "gui.livingrealms.realm.coordinates_drag_help": "Drag axis label left/right · Ctrl: faster · Shift: both · Esc: cancel drag",
+  "gui.livingrealms.realm.coordinates_drag_help": "Drag a world axis outside the panel or an axis label left/right · Ctrl: faster · Shift: both · Esc: cancel drag",
   "gui.livingrealms.realm.coordinates_back": "Back",
   "gui.livingrealms.realm.coordinates_apply": "Apply · Enter",
   "message.livingrealms.realm.coordinates_bounds": "Coordinates exceed dimension bounds or selection volume",

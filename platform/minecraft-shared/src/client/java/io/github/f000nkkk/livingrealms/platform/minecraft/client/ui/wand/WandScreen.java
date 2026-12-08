@@ -68,6 +68,8 @@ public final class WandScreen extends Screen {
     private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
     private final WandCornerMarkers cornerMarkers = new WandCornerMarkers();
     private final WandAxisGuides axisGuides = new WandAxisGuides();
+    private final MinecraftWandViewport worldViewport = new MinecraftWandViewport();
+    private Option<Panel> paintedCoordinatePanel = none();
     private boolean coordinateEditRejected;
     private static final int NO_DRAG_FIELD = -1;
     private int dragField = NO_DRAG_FIELD;
@@ -79,6 +81,10 @@ public final class WandScreen extends Screen {
 
     @Override
     protected void init() {
+        worldViewport.clear();
+        paintedCoordinatePanel = none();
+        coordinates.inspect(editor -> editor.endAxisDrag(false));
+        dragField = NO_DRAG_FIELD;
         paintedView = none();
         confirmationReadable = false;
         renderer = some(new MinecraftUiRenderer(font, ui.theme()));
@@ -99,7 +105,22 @@ public final class WandScreen extends Screen {
         paintedView = none();
         confirmationReadable = false;
         validateCoordinates();
-        renderer.inspect(painter -> panel().inspect(layout -> paint(graphics, painter, layout, mouseX, mouseY)));
+        paintedCoordinatePanel = none();
+        renderer.inspect(painter -> panel().inspect(layout -> {
+            paint(graphics, painter, layout, mouseX, mouseY);
+            if (coordinates.isSome() && layout.form().isSome() && !confirming() && !ui.awaitingState()) {
+                paintedCoordinatePanel = some(layout);
+                worldViewport.capture(Minecraft.getInstance(), width, height);
+            }
+        }));
+        if (paintedCoordinatePanel.isNone()) {
+            worldViewport.clear();
+            coordinates.inspect(editor -> {
+                if (editor.draggingWorld()) {
+                    editor.endAxisDrag(false);
+                }
+            });
+        }
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
 
@@ -227,6 +248,8 @@ public final class WandScreen extends Screen {
         coordinatePreview = new WandCoordinatePreview();
         cornerMarkers.clear();
         axisGuides.clear();
+        worldViewport.clear();
+        paintedCoordinatePanel = none();
         coordinateEditRejected = false;
         dragField = NO_DRAG_FIELD;
         paintedView = none();
@@ -357,6 +380,17 @@ public final class WandScreen extends Screen {
     }
 
     private boolean clickCoordinates(Panel panel, WandCoordinateEditor editor, double x, double y, boolean doubleClick) {
+        if (!panel.contains(x, y)) {
+            dragField = NO_DRAG_FIELD;
+            if (!doubleClick && !ui.awaitingState() && !preview(editor).boxes().isEmpty()) {
+                var client = Minecraft.getInstance();
+                if (worldViewport.ray(x, y, width, height).isSomeAnd(ray ->
+                        editor.beginWorldDrag(ray, coordinateStep, client.hasControlDown(), client.hasShiftDown()))) {
+                    coordinateEditRejected = false;
+                }
+            }
+            return true;
+        }
         panel.form().inspect(form -> {
             double px = x - panel.contentX();
             double py = y - panel.contentY();
@@ -592,7 +626,9 @@ public final class WandScreen extends Screen {
         if (coordinates.isSome()) {
             if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
                 coordinates.inspect(editor -> editor.endAxisDrag(true));
-                panel().inspect(layout -> coordinates.inspect(editor -> clickCoordinates(layout, editor, event.x(), event.y(), doubleClick)));
+                panel().filter(layout -> paintedCoordinatePanel.isSomeAnd(painted -> painted == layout))
+                        .inspect(layout -> coordinates.inspect(editor ->
+                                clickCoordinates(layout, editor, event.x(), event.y(), doubleClick)));
             }
             return true;
         }
@@ -626,9 +662,10 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        validateCoordinates();
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             dragField = NO_DRAG_FIELD;
-            coordinates.inspect(editor -> editor.endAxisDrag(true));
+            coordinates.inspect(editor -> editor.endAxisDrag(!ui.awaitingState()));
         }
         if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return true;
@@ -647,7 +684,15 @@ public final class WandScreen extends Screen {
         validateCoordinates();
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT
                 && coordinates.isSomeAnd(WandCoordinateEditor::draggingAxis)) {
-            coordinates.inspect(editor -> coordinateEditRejected = !editor.dragAxis(event.x()));
+            coordinates.inspect(editor -> {
+                if (ui.awaitingState()) {
+                    editor.endAxisDrag(false);
+                    return;
+                }
+                coordinateEditRejected = editor.draggingWorld()
+                        ? !worldViewport.ray(event.x(), event.y(), width, height).isSomeAnd(editor::dragWorld)
+                        : !editor.dragAxis(event.x());
+            });
             return true;
         }
         if (coordinates.isSome() && event.button() == InputConstants.MOUSE_BUTTON_LEFT

@@ -24,6 +24,12 @@ public final class WandPanelLayout {
             int contentWidth, int lineHeight, int headerHeight, int innerHeight, int summaryRows,
             int actionY, int actionHeight, int actionWidth, int indicatorWidth, Option<WandCoordinateLayout> form) {
 
+        /** Entire panel, including border/padding; world picking must not pass through it. */
+        public boolean contains(double mouseX, double mouseY) {
+            return mouseX >= x && mouseX < (long) x + width
+                    && mouseY >= y && mouseY < (long) y + height;
+        }
+
         public boolean containsAction(double x, double y) {
             return x >= contentX && x < (long) contentX + actionWidth
                     && y >= actionY && y < (long) actionY + actionHeight;
@@ -112,7 +118,9 @@ public final class WandPanelLayout {
             actionWidth = contentWidth;
         }
         int height = inner + 2 * padding;
-        int x = (input.width() - width) / 2;
+        // On wide viewports keep a full panel-width of space around the world centre.
+        int x = input.mode() == Mode.FORM && form.isSome() && input.width() >= 2L * (width + 2 * padding)
+                ? padding : (input.width() - width) / 2;
         int y = (input.height() - height) / 2;
         int contentX = x + padding;
         int contentY = y + padding;

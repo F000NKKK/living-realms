@@ -127,6 +127,33 @@ final class WandPanelLayoutTest {
     }
 
     @Test
+    void coordinateFormDocksOnlyWhenThereIsRoomAndBlocksWorldHitsThroughPadding() {
+        var cache = new WandPanelLayout();
+        var dock = cache.resolve(input(672, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.FORM))
+                .toOptional().orElseThrow();
+        assertTrue(dock.form().isSome());
+        assertEquals(8, dock.x());
+        assertEquals(320, dock.width());
+        assertTrue(dock.contains(dock.x(), dock.y()));
+        assertTrue(dock.contains(dock.x() + dock.width() - 0.1, dock.y() + dock.height() - 0.1));
+        assertFalse(dock.contains(dock.x() - 0.1, dock.y()));
+        assertFalse(dock.contains(dock.x() + dock.width(), dock.y()));
+        assertFalse(dock.contains(dock.x(), dock.y() - 0.1));
+        assertFalse(dock.contains(dock.x(), dock.y() + dock.height()));
+        assertFalse(dock.contains(336, 130));
+        var narrow = cache.resolve(input(671, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.FORM))
+                .toOptional().orElseThrow();
+        assertEquals((671 - 320) / 2, narrow.x());
+        var small = cache.resolve(input(800, 100, 9, 120, 75, 0, 0, WandPanelLayout.Mode.FORM))
+                .toOptional().orElseThrow();
+        assertTrue(small.form().isNone());
+        assertEquals(240, small.x());
+        var menu = cache.resolve(input(800, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals((800 - menu.width()) / 2, menu.x());
+    }
+
+    @Test
     void smallMenusNeverExposeClippedFirstRowAndAllModesStayInsideViewport() {
         var cache = new WandPanelLayout();
         assertTrue(cache.resolve(input(420, 65, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU)).isNone());
