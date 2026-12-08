@@ -30,6 +30,7 @@ final class SurveyMarkerCache implements AutoCloseable {
     private final IntColumn zs;
     private final ByteColumn categories;
     private Cuboid visible;
+    private Object generation = new Object();
     private int cursor;
     private int size;
 
@@ -62,6 +63,7 @@ final class SurveyMarkerCache implements AutoCloseable {
             Cuboid nextView) {
         if (!visible.equals(nextView)) {
             visible = nextView;
+            generation = new Object();
             cursor = 0;
             size = 0;
         }
@@ -102,6 +104,10 @@ final class SurveyMarkerCache implements AutoCloseable {
         }
         return ok(
                 new SurveyRenderInstances.Batch(start, start + count, size));
+    }
+
+    Object generation() {
+        return generation;
     }
 
     Option<SurveyProjection.Marker> markerAt(int index) {

@@ -127,6 +127,12 @@ public final class ClientSurveySession implements AutoCloseable {
                         .map(current -> current.advance(entry.map(), entry.context().scope(), visible)));
     }
 
+    /** Opaque identity changes on view reset or replacement, not on append. */
+    public Option<Object> renderGeneration() {
+        checkOwner();
+        return cache.map(SurveyMarkerCache::generation);
+    }
+
     /** Detached marker read; no owned memory or mutable view escapes. */
     public Option<SurveyProjection.Marker> cachedMarkerAt(int index) {
         checkOwner();

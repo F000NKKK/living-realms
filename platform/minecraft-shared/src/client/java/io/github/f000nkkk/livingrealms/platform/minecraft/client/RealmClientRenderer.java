@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveySession;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyNativeProjection;
 import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
@@ -10,17 +13,40 @@ import net.minecraft.world.phys.AABB;
 /** Client-thread cache of native render data; submission remains in the vanilla per-tick collector. */
 final class RealmClientRenderer {
 
+    private static final int SURVEY_FILL_ALPHA = 0x24000000;
+    private static final int RGB_MASK = 0x00ffffff;
+    private static final float SURVEY_STROKE_WIDTH = 2.0f;
+
     private record NativeBox(AABB bounds, GizmoStyle style) {}
 
     private final RenderProjectionCache<NativeBox> cache = new RenderProjectionCache<>(RealmClientRenderer::project);
     private final RenderProjectionCache<NativeBox> previewCache = new RenderProjectionCache<>(RealmClientRenderer::project);
 
+    private final SurveyNativeProjection<NativeBox> surveyCache = new SurveyNativeProjection<>(RealmClientRenderer::projectSurvey);
+
     void clear() {
         cache.clear();
         previewCache.clear();
+        surveyCache.clear();
     }
 
     void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
+        surveyCache.clear();
+        submitPrepared(client, geometry, preview);
+    }
+
+    /** Survey caller owns live connection/world/feature validation. */
+    void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview,
+            ClientSurveySession survey, Cuboid visible) {
+        if (client.level == null || !client.level.tickRateManager().runsNormally()) {
+            surveyCache.clear();
+        } else {
+            surveyCache.prepare(survey, visible);
+        }
+        submitPrepared(client, geometry, preview);
+    }
+
+    private void submitPrepared(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
         if (client.level == null) {
             clear();
             return;
@@ -28,7 +54,7 @@ final class RealmClientRenderer {
         // Release expired/closed channels even when frozen level ticks cannot drain the collector.
         boolean noGeometry = cache.discardIfEmpty(geometry);
         boolean noPreview = previewCache.discardIfEmpty(preview);
-        if ((noGeometry && noPreview) || !client.level.tickRateManager().runsNormally()) {
+        if ((noGeometry && noPreview && surveyCache.size() == 0) || !client.level.tickRateManager().runsNormally()) {
             return;
         }
         var boxes = noGeometry ? java.util.List.<NativeBox>of() : cache.prepare(geometry);
@@ -36,6 +62,10 @@ final class RealmClientRenderer {
         try (var ignored = client.collectPerTickGizmos()) {
             draw(boxes);
             draw(draft);
+            for (int i = 0; i < surveyCache.size(); i++) {
+                var box = surveyCache.get(i);
+                Gizmos.cuboid(box.bounds(), box.style());
+            }
         }
     }
 
@@ -44,6 +74,13 @@ final class RealmClientRenderer {
             var box = boxes.get(i);
             Gizmos.cuboid(box.bounds(), box.style());
         }
+    }
+
+    private static NativeBox projectSurvey(int x, int y, int z, int argb) {
+        // Widen before adding the outer face, including Integer.MAX_VALUE.
+        var bounds = new AABB(x, y, z, (double) x + 1, (double) y + 1, (double) z + 1);
+        var style = GizmoStyle.strokeAndFill(argb, SURVEY_STROKE_WIDTH, SURVEY_FILL_ALPHA | (argb & RGB_MASK));
+        return new NativeBox(bounds, style);
     }
 
     private static NativeBox project(ZoneRenderGeometry.Box box) {
