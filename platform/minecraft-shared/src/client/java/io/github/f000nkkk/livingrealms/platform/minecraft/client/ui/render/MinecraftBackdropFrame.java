@@ -99,13 +99,16 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
             }
             // Validate before resolving the chain: a rejected pack must never cause us
             // to instantiate its post graph or persistent targets.
-            if (!resourceGate.admit(generation, () -> {
+            if (!resourceGate.admitCurrent(generation, () -> {
                 boolean accepted = packagedChainMatches(client);
                 if (!accepted) {
                     warn("Backdrop chain unavailable or differs from packaged configuration", null);
                 }
                 return accepted;
-            })) {
+            }, MinecraftBackdropReload::generation)) {
+                if (generation != MinecraftBackdropReload.generation()) {
+                    retire();
+                }
                 return;
             }
             var chain = MinecraftBackdropFilter.resolve(client.getShaderManager());
@@ -135,6 +138,12 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
                 }
                 var texture = TextureSetup.singleTexture(view,
                         RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                // Resource validation, graph resolution and filtering cross foreign API boundaries.
+                // Do not publish a texture produced by a generation that is no longer current.
+                if (generation != MinecraftBackdropReload.generation()) {
+                    retire();
+                    return;
+                }
                 state.forEachElement(element -> {
                     if (element instanceof MinecraftBackdropComposite.Quad quad) {
                         quad.bind(texture, OPTIONS);
