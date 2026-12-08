@@ -19,6 +19,55 @@ final class UiSessionLoadTest {
     private static final UiActionFeedback.Outcome ACCEPTED = UiActionFeedback.Outcome.ACCEPTED;
 
     @Test
+    void sameUuidReconnectRejectsLateHelloAndRetiresOldSessionWithoutReplay() {
+        var budget = new MemoryBudget(MEMORY_LIMIT);
+        var peers = new UiPeerReadiness<Object>(1);
+        var gate = new UiRequestGate<Object, String>(1, 100, DELAY);
+        var queue = new UiRefreshQueue<Object>(1, DELAY);
+        var feedback = new UiPendingFeedback<Object>(1);
+        var player = new UUID(0, 1);
+        var connection = new Object();
+        var opened = UiIngress.create(1, budget).ok().toOptional().orElseThrow();
+        try (opened) {
+            long reserved = budget.reservedBytes();
+            assertTrue(peers.mark(player, connection, connection));
+            for (int round = 0; round < ROUNDS; round++) {
+                long tick = round * STEP;
+                var ticket = new UUID(1, round);
+                assertTrue(opened.admit(player));
+                assertTrue(gate.issue(player, connection, ticket, CONTEXT, tick));
+                assertTrue(gate.consume(player, connection, ticket, CONTEXT, tick));
+                assertTrue(feedback.record(player, connection, ticket, ACCEPTED).isOk());
+                assertTrue(queue.schedule(player, connection, tick));
+
+                var replacement = new Object();
+                // Old transport callbacks must be rejected before the new player's ingress slot is spent.
+                assertFalse(UiPeerReadiness.isCurrent(connection, replacement));
+                assertFalse(peers.mark(player, connection, replacement));
+                assertFalse(peers.ready(player, replacement));
+                assertTrue(peers.mark(player, replacement, replacement));
+                assertFalse(peers.mark(player, connection, replacement));
+                assertTrue(peers.ready(player, replacement));
+                gate.retain((id, scope) -> UiPeerReadiness.isCurrent(scope, replacement));
+                feedback.retain(gate::hasScope);
+                queue.retain(gate::hasScope);
+                assertFalse(gate.hasScope(player, connection));
+                assertFalse(queue.hasPending(player, connection));
+                assertTrue(feedback.peek(player, connection).isNone());
+                queue.drain(tick + DELAY, (id, scope) -> { throw new AssertionError("old refresh"); });
+                assertTrue(gate.consumeResult(player, replacement, ticket,
+                        () -> { throw new AssertionError("stale context captured"); }, tick + DELAY).isErr());
+                connection = replacement;
+                opened.nextTick();
+                assertEquals(reserved, budget.reservedBytes());
+                assertEquals(1L, budget.snapshot().activeReservations());
+            }
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, budget.snapshot().activeReservations());
+    }
+
+    @Test
     void boundedSessionChurnWithFailedDeliveryAndRecovery() {
         var budget = new MemoryBudget(MEMORY_LIMIT);
         var players = new UUID[CAPACITY];

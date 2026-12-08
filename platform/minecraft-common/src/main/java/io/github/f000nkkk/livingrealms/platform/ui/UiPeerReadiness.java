@@ -21,10 +21,14 @@ public final class UiPeerReadiness<S> {
         this.capacity = capacity;
     }
 
-    public boolean mark(UUID player, S scope) {
+    /** The caller supplies the currently registered connection, not a cached packet sender. */
+    public boolean mark(UUID player, S scope, S current) {
         checkOwner();
         requireNonNull(player);
         requireNonNull(scope);
+        if (!isCurrent(scope, current)) {
+            return false;
+        }
         var previous = peers.get(player);
         if (previous == scope) {
             return true;
@@ -39,7 +43,12 @@ public final class UiPeerReadiness<S> {
     public boolean ready(UUID player, S scope) {
         checkOwner();
         requireNonNull(scope);
-        return scope == peers.get(requireNonNull(player));
+        return isCurrent(scope, peers.get(requireNonNull(player)));
+    }
+
+    /** Object identity is authoritative, even if a replacement has an equal value or UUID. */
+    public static <T> boolean isCurrent(T candidate, T current) {
+        return candidate != null && candidate == current;
     }
 
     public void retain(BiPredicate<UUID, S> live) {

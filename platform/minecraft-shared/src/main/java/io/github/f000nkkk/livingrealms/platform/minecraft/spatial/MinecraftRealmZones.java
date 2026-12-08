@@ -113,6 +113,7 @@ public final class MinecraftRealmZones {
     private final UiStateTransport<WandUiDelivery> wandUiTransport;
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
+    private MinecraftServer activeServer;
     private RealmSelection selection;
     private RealmSelection editDraft;
     private RealmWandModes modes;
@@ -201,6 +202,7 @@ public final class MinecraftRealmZones {
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES));
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
+            activeServer = server;
             started = true;
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
@@ -254,8 +256,14 @@ public final class MinecraftRealmZones {
 
     private static boolean liveUiScope(MinecraftServer server, UUID id, WandRefreshContext scope) {
         var player = server.getPlayerList().getPlayer(id);
-        return player == scope.player() && RealmWandItem.holdingWand(player)
+        return UiPeerReadiness.isCurrent(scope.player(), player) && RealmWandItem.holdingWand(player)
                 && dimension(player.level()).equals(scope.dimension());
+    }
+
+    /** A queued callback can outlive a disconnected/replaced ServerPlayer before the next retain pass. */
+    private boolean currentUiPlayer(ServerPlayer player) {
+        return activeServer != null && UiPeerReadiness.isCurrent(player,
+                activeServer.getPlayerList().getPlayer(player.getUUID()));
     }
 
     /** Save event on the server owner: coalesce with any active periodic checkpoint. */
@@ -285,6 +293,7 @@ public final class MinecraftRealmZones {
             // Release in the order sample capture -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
+            activeServer = null;
             session = null;
             selection = null;
             editDraft = null;
@@ -456,7 +465,7 @@ public final class MinecraftRealmZones {
 
     /** Keep native air-use fallback until a compatible HUD is established. */
     boolean hasLiveHud(ServerPlayer player) {
-        return isAvailable() && uiPeers.ready(player.getUUID(), player.connection)
+        return isAvailable() && currentUiPlayer(player) && uiPeers.ready(player.getUUID(), player.connection)
                 && uiRequests.scope(player.getUUID()).isSomeAnd(scope -> scope.hud()
                         && scope.player() == player && scope.dimension().equals(dimension(player.level())));
     }
@@ -464,6 +473,9 @@ public final class MinecraftRealmZones {
     /** Legacy air-use opening; refreshes cannot reopen a closed screen. */
     void openWandMenu(ServerPlayer player) {
         if (isAvailable()) {
+            if (!currentUiPlayer(player)) {
+                return;
+            }
             deleteConfirmations.cancel(player.getUUID());
         }
         var scope = new WandRefreshContext(player, dimension(player.level()), UUID.randomUUID(), false);
@@ -480,7 +492,8 @@ public final class MinecraftRealmZones {
     /** Capture the displayed state and issue its ticket as one server-owner-thread operation. */
     private Option<WandUiState> captureUiState(WandRefreshContext scope) {
         var player = scope.player();
-        if (!isAvailable() || !RealmWandItem.holdingWand(player)
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || !scope.dimension().equals(dimension(player.level()))
                 || !uiPeers.ready(player.getUUID(), player.connection)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
@@ -512,14 +525,15 @@ public final class MinecraftRealmZones {
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
     public int handleUiRequest(ServerPlayer player, UiRequest<WandUiAction> request)
             throws CommandSyntaxException {
-        if (!isAvailable()) {
+        // Reject stale callbacks before ingress, HELLO, CLOSE or any world/context access.
+        if (!isAvailable() || !currentUiPlayer(player)) {
             return 0;
         }
         var id = player.getUUID();
         if (request.action() == WandUiAction.Simple.HELLO) {
             // Capability only: no ticket, world access or domain mutation is granted.
             if (request.ticket().equals(WandUiAction.HELLO_TICKET) && uiIngress.admit(id)) {
-                uiPeers.mark(id, player.connection);
+                uiPeers.mark(id, player.connection, activeServer.getPlayerList().getPlayer(id).connection);
             }
             return 0;
         }
