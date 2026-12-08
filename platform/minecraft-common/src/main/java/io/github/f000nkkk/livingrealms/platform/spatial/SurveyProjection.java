@@ -30,6 +30,13 @@ public final class SurveyProjection {
         }
     }
 
+    @FunctionalInterface
+    interface MarkerSink {
+        void accept(int offset, int x, int y, int z, Observation observation);
+    }
+
+    record Scan(int next, int markers) {}
+
     private SurveyProjection() {}
 
     /**
@@ -44,6 +51,15 @@ public final class SurveyProjection {
         if (start < 0 || start > committed) {
             return err(Error.INVALID_CURSOR);
         }
+        var markers = new ArrayList<Marker>(Math.min(MARKER_LIMIT, committed - start));
+        var scan = scan(map, scope, start, committed, visible,
+                (offset, x, y, z, observation) -> markers.add(new Marker(new BlockPoint(x, y, z), observation)));
+        return ok(new Batch(start, scan.next(), committed, markers));
+    }
+
+    /** Trusted internal scan: start/committed belong to the same owned map. */
+    static Scan scan(ClientSurveyMap map, SurveyPageDelivery.Scope scope, int start, int committed,
+            Cuboid visible, MarkerSink sink) {
         var bounds = scope.bounds();
         var min = bounds.min();
         boolean alongX = scope.axis() == Axis.X;
@@ -52,9 +68,9 @@ public final class SurveyProjection {
         int width = (int) (alongX ? (long) bounds.max().z() - min.z() + 1
                 : (long) bounds.max().x() - min.x() + 1);
         int end = start + Math.min(SCAN_LIMIT, committed - start);
-        var markers = new ArrayList<Marker>(Math.min(MARKER_LIMIT, end - start));
+        int count = 0;
         int next = start;
-        while (next < end && markers.size() < MARKER_LIMIT) {
+        while (next < end && count < MARKER_LIMIT) {
             int index = next++;
             var observation = map.committedObservationAt(index);
             if (observation == Observation.MATCHING) {
@@ -68,10 +84,10 @@ public final class SurveyProjection {
             int y = min.y() + vertical;
             int z = min.z() + (alongX ? transverse : longitudinal);
             if (contains(visible, x, y, z)) {
-                markers.add(new Marker(new BlockPoint(x, y, z), observation));
+                sink.accept(count++, x, y, z, observation);
             }
         }
-        return ok(new Batch(start, next, committed, markers));
+        return new Scan(next, count);
     }
 
     private static boolean contains(Cuboid bounds, int x, int y, int z) {

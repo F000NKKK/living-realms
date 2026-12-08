@@ -13,6 +13,8 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
@@ -65,20 +67,41 @@ final class SurveyMarkerCache implements AutoCloseable {
         }
         int committed = map.committedCells();
         if (cursor < committed) {
-            var batch = SurveyProjection.project(map, geometry, cursor, visible).ok().toOptional().orElseThrow();
-            int nextSize = size;
-            for (var marker : batch.markers()) {
-                var point = marker.position();
-                xs.set(nextSize, point.x());
-                ys.set(nextSize, point.y());
-                zs.set(nextSize, point.z());
-                categories.set(nextSize, (byte) marker.observation().ordinal());
-                nextSize++;
-            }
-            size = nextSize;
-            cursor = batch.next();
+            var scan = SurveyProjection.scan(map, geometry, cursor, committed, visible, this::writeMarker);
+            size += scan.markers();
+            cursor = scan.next();
         }
         return new ClientSurveySession.CacheProgress(cursor, committed, map.cellCount(), size);
+    }
+
+    private void writeMarker(int offset, int x, int y, int z, Observation observation) {
+        int index = size + offset;
+        xs.set(index, x);
+        ys.set(index, y);
+        zs.set(index, z);
+        categories.set(index, (byte) observation.ordinal());
+    }
+
+    /** Copy one bounded instance batch into caller-owned reusable storage. */
+    Result<SurveyRenderInstances.Batch, SurveyRenderInstances.Error> copyInstances(int start, int[] target) {
+        if (start < 0 || start > size) {
+            return err(SurveyRenderInstances.Error.CURSOR);
+        }
+        if (target.length < SurveyRenderInstances.INTS_PER_INSTANCE) {
+            return err(SurveyRenderInstances.Error.BUFFER);
+        }
+        int count = Math.min(size - start, Math.min(SurveyRenderInstances.BATCH_LIMIT,
+                target.length / SurveyRenderInstances.INTS_PER_INSTANCE));
+        for (int i = 0; i < count; i++) {
+            int index = start + i;
+            int offset = i * SurveyRenderInstances.INTS_PER_INSTANCE;
+            target[offset] = xs.get(index);
+            target[offset + 1] = ys.get(index);
+            target[offset + 2] = zs.get(index);
+            target[offset + 3] = SurveyRenderInstances.argb(CATEGORIES[categories.get(index)]);
+        }
+        return ok(
+                new SurveyRenderInstances.Batch(start, start + count, size));
     }
 
     Option<SurveyProjection.Marker> markerAt(int index) {

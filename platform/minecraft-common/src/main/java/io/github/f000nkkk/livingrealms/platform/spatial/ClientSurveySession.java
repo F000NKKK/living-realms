@@ -133,6 +133,17 @@ public final class ClientSurveySession implements AutoCloseable {
         return cache.andThen(current -> current.markerAt(index));
     }
 
+    /**
+     * Read cached unit-cube instances into a reusable caller-owned array.
+     * Call advanceCache for the current view before use; discard copied batches on view/context changes.
+     */
+    public Result<SurveyRenderInstances.Batch, SurveyRenderInstances.Error> copyRenderInstances(int start, int[] target) {
+        checkOwner();
+        requireNonNull(target);
+        return cache.okOr(SurveyRenderInstances.Error.NO_CACHE)
+                .andThen(current -> current.copyInstances(start, target));
+    }
+
     public void clear() {
         checkOwner();
         cache.inspect(SurveyMarkerCache::close);
