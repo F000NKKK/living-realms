@@ -46,7 +46,10 @@ final class UiSessionLoadTest {
                     assertTrue(gate.consume(player, scope, ticket, CONTEXT, tick));
                     assertFalse(gate.consume(player, scope, ticket, CONTEXT, tick));
                     assertTrue(feedback.record(player, scope, ticket, ACCEPTED).isOk());
+                    assertFalse(queue.hasPending(player, scope));
                     assertTrue(queue.schedule(player, scope, tick));
+                    assertTrue(queue.hasPending(player, scope));
+                    assertFalse(queue.hasPending(player, scope + 1));
                 }
                 assertFalse(opened.admit(overflow));
                 assertFalse(gate.canIssue(overflow, tick));
@@ -54,6 +57,7 @@ final class UiSessionLoadTest {
                 assertFalse(queue.schedule(overflow, scope, tick));
                 assertTrue(feedback.record(overflow, scope, overflow, ACCEPTED).isErr());
                 queue.drain(tick + DELAY, (player, current) -> {
+                    assertFalse(queue.hasPending(player, current));
                     var result = feedback.peek(player, current).toOptional().orElseThrow();
                     assertEquals(ACCEPTED, result.outcome());
                     if ((player.getLeastSignificantBits() & 1L) == 0L) {

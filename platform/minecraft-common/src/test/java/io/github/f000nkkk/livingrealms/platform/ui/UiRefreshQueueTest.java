@@ -159,6 +159,33 @@ final class UiRefreshQueueTest {
     }
 
     @Test
+    void pendingLookupTracksExactContextAndLifecycleWithoutChangingDeadline() {
+        var queue = new UiRefreshQueue<String>(1, 2);
+        var delivered = new ArrayList<String>();
+        assertFalse(queue.hasPending(FIRST, "a"));
+        assertTrue(queue.schedule(FIRST, "a", 0));
+        assertTrue(queue.hasPending(FIRST, new String("a")));
+        assertFalse(queue.hasPending(FIRST, "b"));
+        assertFalse(queue.hasPending(SECOND, "a"));
+        assertTrue(queue.schedule(FIRST, "b", 1));
+        assertFalse(queue.hasPending(FIRST, "a"));
+        assertTrue(queue.hasPending(FIRST, "b"));
+        queue.drain(2, (p, c) -> { throw new AssertionError(); });
+        queue.drain(3, (p, c) -> {
+            assertFalse(queue.hasPending(p, c));
+            delivered.add(c);
+        });
+        assertEquals(List.of("b"), delivered);
+        assertFalse(queue.hasPending(FIRST, "b"));
+        assertTrue(queue.schedule(FIRST, "c", 4));
+        queue.cancel(FIRST);
+        assertFalse(queue.hasPending(FIRST, "c"));
+        assertTrue(queue.schedule(SECOND, "d", 5));
+        queue.retain((p, c) -> false);
+        assertFalse(queue.hasPending(SECOND, "d"));
+    }
+
+    @Test
     void removesFailedPublicationAndRejectsInvalidContracts() throws InterruptedException {
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(0, 2));
         assertThrows(IllegalArgumentException.class, () -> new UiRefreshQueue<>(1, 0));
@@ -169,6 +196,8 @@ final class UiRefreshQueueTest {
         assertFalse(queue.schedule(FIRST, 1, Long.MAX_VALUE));
         assertThrows(IllegalArgumentException.class, () -> queue.drain(-1, (p, c) -> {}));
         assertThrows(NullPointerException.class, () -> queue.drain(0, null));
+        assertThrows(NullPointerException.class, () -> queue.hasPending(null, 1));
+        assertThrows(NullPointerException.class, () -> queue.hasPending(FIRST, null));
         assertThrows(NullPointerException.class, () -> queue.cancel(null));
         assertThrows(NullPointerException.class, () -> queue.retain(null));
         assertTrue(queue.schedule(FIRST, 1, 0));
@@ -178,6 +207,7 @@ final class UiRefreshQueueTest {
         assertTrue(queue.schedule(SECOND, 2, 2));
         assertWrongThread(() -> queue.schedule(FIRST, 1, 2));
         assertWrongThread(() -> queue.drain(4, (p, c) -> {}));
+        assertWrongThread(() -> queue.hasPending(SECOND, 2));
         assertWrongThread(() -> queue.cancel(SECOND));
         assertWrongThread(() -> queue.retain((id, context) -> true));
     }

@@ -100,6 +100,14 @@ public final class UiRefreshQueue<C> {
         nextDueTick = earliestRemaining;
     }
 
+    /** A matching scheduled publication already captures fresh state at its due tick. */
+    public boolean hasPending(UUID player, C context) {
+        checkOwner();
+        requireNonNull(context);
+        var entry = pending.get(requireNonNull(player));
+        return entry != null && entry.context.equals(context);
+    }
+
     public void cancel(UUID player) {
         checkOwner();
         var removed = pending.remove(requireNonNull(player));

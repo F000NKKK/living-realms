@@ -241,7 +241,7 @@ public final class MinecraftRealmZones {
             });
             uiRequests.visitRefreshCandidates(uiTick, (id, published) -> {
                 var scope = published.scope();
-                if (!published.context().equals(uiContext(scope))) {
+                if (!uiRefresh.hasPending(id, scope) && !published.context().equals(uiContext(scope))) {
                     uiRefresh.schedule(id, scope, uiTick);
                 }
             });
