@@ -162,7 +162,7 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.2.1 Extract shared SpatialZoneRecordCodec without changing LRZN v1 wire layout; existing archive tests remain active. CI pending.
     - [x] K1.3.2.2 Single-sample LRKS v1 frame, CRC32C before decode, stable shared provenance, sorted properties and unsigned byte palette indices; bounded typed decode/restore and corruption regression tests. CI pending.
     - [x] K1.3.2.2a Fix CI #265 private identifier-limit reference: move the existing 255-character constant into SpatialZoneRecordCodec. No format change; CI pending.
-    - [ ] K1.3.2.3 Multi-sample repository archive with total byte/count bounds, transactional staging, deterministic order and duplicate provenance validation.
+    - [x] K1.3.2.3 LRKR v1 repository envelope: 256 frames/32 MiB bounds, deterministic UUID ordering, nested LRKS and outer CRC, typed refusals, transactional staged restoration and duplicate ID rollback tests. CI pending.
     - [ ] K1.3.3 Atomic file persistence, transactional repository restoration and world lifecycle.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.

@@ -142,7 +142,7 @@ public final class SampleArchiveCodec {
         return state.fitsMetadata() ? ok(state) : err(ArchiveError.INVALID_DATA);
     }
 
-    private static int checksum(byte[] bytes, int length) {
+    static int checksum(byte[] bytes, int length) {
         var crc = new CRC32C();
         crc.update(bytes, 0, length);
         return (int) crc.getValue();

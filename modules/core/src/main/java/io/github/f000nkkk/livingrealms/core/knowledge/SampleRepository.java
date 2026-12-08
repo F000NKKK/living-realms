@@ -1,6 +1,9 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -77,6 +80,23 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         }
         samples.put(source.id(), sample);
         return outcome;
+    }
+
+    /** Codec-only owner-confined borrowed references, ordered independently of insertion order. */
+    List<BlockSample> archiveSamples() {
+        checkOpen();
+        var ordered = new ArrayList<>(samples.values());
+        ordered.sort(Comparator.comparing(sample -> sample.source().id()));
+        return ordered;
+    }
+
+    /** Archive frames must be unique, even when a duplicate has a newer revision. */
+    Result<SpatialZone, StoreError> insertRestored(BlockSample sample) {
+        checkOpen();
+        if (samples.containsKey(sample.source().id())) {
+            return err(StoreError.STALE_REVISION);
+        }
+        return store(sample);
     }
 
     /** Immutable metadata; caller enforces authorization. */
