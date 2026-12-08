@@ -59,8 +59,46 @@ tasks.register('verifyBackdropChain') {
         }
     }
 }
+// Prevent experimental launches from drifting away from the ordinary loader/debug profiles.
+def vscodeTasks = rootProject.file('.vscode/tasks.json')
+def vscodeLaunch = rootProject.file('.vscode/launch.json')
+tasks.register('verifyExperimentalProfiles') {
+    inputs.files(vscodeTasks, vscodeLaunch)
+    doLast {
+        def parser = new groovy.json.JsonSlurper()
+        def taskList = parser.parse(vscodeTasks).tasks
+        def launchList = parser.parse(vscodeLaunch).configurations
+        def taskByName = taskList.collectEntries { [(it.label): it] }
+        assert taskByName.size() == taskList.size()
+        assert launchList.collect { it.name }.toSet().size() == launchList.size()
+        def flag = '-Plivingrealms.experimental=true'
+        assert taskList.count { it.args?.contains(flag) } == 12
+        assert launchList.count { it.name.contains('Experimental Debug') } == 6
+        ['Fabric', 'NeoForge', 'Forge'].each { loader ->
+            ['Client', 'Server'].each { kind ->
+                [false, true].each { debug ->
+                    def suffix = debug ? ' (debug)' : ''
+                    def normal = taskByName["Living Realms: ${loader} ${kind}${suffix}".toString()]
+                    def experimental = taskByName["Living Realms: ${loader} Experimental ${kind}${suffix}".toString()]
+                    assert normal != null && experimental != null
+                    assert !normal.args.any { it.startsWith('-Plivingrealms.experimental=') }
+                    assert experimental.args == normal.args + [flag]
+                    assert experimental.findAll { k, v -> k != 'label' && k != 'args' } ==
+                            normal.findAll { k, v -> k != 'label' && k != 'args' }
+                    if (debug) {
+                        def config = launchList.find { it.name == "Living Realms: ${loader} Experimental Debug ${kind}".toString() }
+                        assert config != null && config.preLaunchTask == experimental.label
+                        assert config.request == 'attach' && config.hostName == '127.0.0.1' && config.port == 5005
+                        assert experimental.isBackground == true
+                        assert experimental.args.contains('--debug-jvm')
+                    }
+                }
+            }
+        }
+    }
+}
 tasks.named('check') {
-    dependsOn jacocoTestReport, jacocoTestCoverageVerification, verifyBackdropChain
+    dependsOn jacocoTestReport, jacocoTestCoverageVerification, verifyBackdropChain, verifyExperimentalProfiles
 }
 
 pitest {

@@ -68,12 +68,18 @@ Scale range: 0.25–1.0; panel opacity range: 0.0–1.0 (0 hides background, not
 
 With a wand in hotbar slot 1, select 2 then 1 using number keys, both slowly and rapidly. Repeat with wheel selection, main/off hand, inventory cursor transfer, drop/pickup, disconnect and dimension change. HUD must hide when neither hand holds the wand and return without inventory interaction or repeated `ui_wand_required` messages; explicit invalid actions must still be rejected. Check dedicated server with latency and each loader, stale/late responses and no duplicated mutations. Record timing and logs if reacquisition still fails. Automated timing tests alone do not prove this runtime bug is fixed.
 
-## Experimental local backdrop (S4)
+## Experimental mode (all loaders)
 
-Opt in only in a disposable development client, for example on Linux:
+All unfinished runtime features must use the shared Foundation ExperimentalFeatures gate. Default off. In a regular game JVM set `-Dlivingrealms.experimental=true` in the launcher JVM arguments. For development runs use the Gradle project property (the shared run configuration forwards it into the game JVM, not just Gradle):
 
 ```sh
-JAVA_TOOL_OPTIONS="-Dlivingrealms.backdrop.experimental=true" ./gradlew -Pplatforms=fabric :platform:fabric:runClient
+./gradlew -Pplatforms=fabric -Plivingrealms.experimental=true :platform:fabric:runClient
+./gradlew -Pplatforms=neoforge -Plivingrealms.experimental=true :platform:neoforge:runClient
+./gradlew -Pplatforms=forge -Plivingrealms.experimental=true :platform:forge:runClient
 ```
 
-Use the corresponding loader command for NeoForge/Forge. The option defaults off. Advanced UI panels, dropdowns and scaled gameplay HUD cards request a backdrop. HUD backdrop strength follows the saved panel opacity; zero opacity does not request it. Verify the effect at HUD scales 25%, 37%, 50%, 75%, 100%, including fractional GUI-scale/window combinations. The settings sample remains ordinary glass over its parent panel. Verify local blur, world and axis visibility, missing resource fallback, F3+T, resize, open/close, disconnect and shutdown on both OpenGL and Vulkan. If vertical orientation is reversed, retry with `-Dlivingrealms.backdrop.flipV=true`; record the backend and result rather than treating the switch as a final fix. Report logs, FPS and actual GPU memory. Remove the option to restore the previous glass presentation. A successful build alone does not establish that the mixin runs or the GPU effects work.
+Replace runClient with runServer for a dedicated server, and add --debug-jvm for debugger attach. In VS Code use Run and Debug → Living Realms: <loader> Experimental Debug Client / Server → F5, or Tasks: Run Task → Living Realms: <loader> Experimental Client / Server. Normal run/debug profiles stay unchanged. Windows uses the existing gradlew.bat override. Only one debug JVM on port 5005; use disposable worlds (the experimental tasks use the same run directories as the ordinary tasks). A flag does not bypass permission checks, LRMS limits, protocol compatibility or runtime prerequisites. The old backdrop-only switch no longer enables anything. Hardware capability and diagnostic settings are independent of experimental mode.
+
+## Experimental local backdrop (S4)
+
+Local backdrop is the first consumer of the shared flag; enable it only in a disposable development client. Advanced UI panels, dropdowns and scaled gameplay HUD cards request a backdrop. HUD backdrop strength follows the saved panel opacity; zero opacity does not request it. Verify the effect at HUD scales 25%, 37%, 50%, 75%, 100%, including fractional GUI-scale/window combinations. The settings sample remains ordinary glass over its parent panel. Verify local blur, world and axis visibility, missing resource fallback, F3+T, resize, open/close, disconnect and shutdown on both OpenGL and Vulkan. If vertical orientation is reversed, retry with `-Dlivingrealms.backdrop.flipV=true`; record the backend and result rather than treating the switch as a final fix. Report logs, FPS and actual GPU memory. Remove the experimental option to restore the previous glass presentation. A successful build alone does not establish that the mixin runs or the GPU effects work.

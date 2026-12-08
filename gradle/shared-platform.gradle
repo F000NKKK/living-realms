@@ -7,3 +7,13 @@ sourceSets.main.resources.srcDir rootProject.file('modules/api/src/main/resource
 sourceSets.main.java.srcDir rootProject.file('platform/minecraft-common/src/main/java')
 sourceSets.main.java.srcDir rootProject.file('platform/minecraft-shared/src/main/java')
 base.archivesName = "living-realms-${project.name}-mc${minecraft_version}"
+
+// A Gradle project flag is forwarded explicitly into the launched game JVM.
+// It is not a compiler flag, daemon option or change to a release artifact.
+def experimentalProperty = 'livingrealms.experimental'
+def experimentalMode = providers.gradleProperty(experimentalProperty).map { Boolean.parseBoolean(it) }.orElse(false)
+tasks.withType(JavaExec).configureEach {
+    if (name == 'runClient' || name == 'runServer') {
+        systemProperty experimentalProperty, experimentalMode.get().toString()
+    }
+}

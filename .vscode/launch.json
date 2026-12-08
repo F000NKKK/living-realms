@@ -105,6 +105,78 @@
         "group": "Living Realms - Forge",
         "order": 2
       }
+    },
+    {
+      "name": "Living Realms: Fabric Experimental Debug Client",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Fabric Experimental Client (debug)",
+      "presentation": {
+        "group": "Living Realms - Fabric Experimental",
+        "order": 0
+      }
+    },
+    {
+      "name": "Living Realms: Fabric Experimental Debug Server",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Fabric Experimental Server (debug)",
+      "presentation": {
+        "group": "Living Realms - Fabric Experimental",
+        "order": 1
+      }
+    },
+    {
+      "name": "Living Realms: NeoForge Experimental Debug Client",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: NeoForge Experimental Client (debug)",
+      "presentation": {
+        "group": "Living Realms - NeoForge Experimental",
+        "order": 0
+      }
+    },
+    {
+      "name": "Living Realms: NeoForge Experimental Debug Server",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: NeoForge Experimental Server (debug)",
+      "presentation": {
+        "group": "Living Realms - NeoForge Experimental",
+        "order": 1
+      }
+    },
+    {
+      "name": "Living Realms: Forge Experimental Debug Client",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Forge Experimental Client (debug)",
+      "presentation": {
+        "group": "Living Realms - Forge Experimental",
+        "order": 0
+      }
+    },
+    {
+      "name": "Living Realms: Forge Experimental Debug Server",
+      "type": "java",
+      "request": "attach",
+      "hostName": "127.0.0.1",
+      "port": 5005,
+      "preLaunchTask": "Living Realms: Forge Experimental Server (debug)",
+      "presentation": {
+        "group": "Living Realms - Forge Experimental",
+        "order": 1
+      }
     }
   ]
 }

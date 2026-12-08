@@ -10,6 +10,7 @@ import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.GpuFence;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.logging.LogEvent;
 import io.github.f000nkkk.livingrealms.foundation.logging.LogLevel;
@@ -28,8 +29,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Experimental render-stage integration. One generation; retirement never overlaps a replacement. */
 public final class MinecraftBackdropFrame implements AutoCloseable {
-    public static final String ENABLE_PROPERTY = "livingrealms.backdrop.experimental";
-    public static final boolean ENABLED = Boolean.getBoolean(ENABLE_PROPERTY);
+    public static final boolean ENABLED = ExperimentalFeatures.enabled();
     private static final String FLIP_PROPERTY = "livingrealms.backdrop.flipV";
     private static final boolean FLIP_V = Boolean.getBoolean(FLIP_PROPERTY);
     private static final String CHAIN_PATH = "post_effect/backdrop_blur.json";
