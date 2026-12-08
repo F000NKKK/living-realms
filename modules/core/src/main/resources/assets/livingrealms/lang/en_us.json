@@ -179,5 +179,9 @@
   "gui.livingrealms.realm.hud_settings_reset": "Defaults",
   "gui.livingrealms.realm.hud_settings_cancel": "Cancel",
   "gui.livingrealms.realm.hud_settings_save": "Save",
-  "gui.livingrealms.realm.hud_settings_small": "Window too small · Esc to return"
+  "gui.livingrealms.realm.hud_settings_small": "Window too small · Esc to return",
+  "gui.livingrealms.realm.selector_mode": "Choose mode",
+  "gui.livingrealms.realm.selector_type": "Choose zone type",
+  "gui.livingrealms.realm.selector_value": "%s  ▾",
+  "gui.livingrealms.realm.selector_help": "Click to choose · R mode / T type"
 }

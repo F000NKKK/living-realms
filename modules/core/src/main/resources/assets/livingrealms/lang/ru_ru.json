@@ -179,5 +179,9 @@
   "gui.livingrealms.realm.hud_settings_reset": "Сброс",
   "gui.livingrealms.realm.hud_settings_cancel": "Отмена",
   "gui.livingrealms.realm.hud_settings_save": "Сохранить",
-  "gui.livingrealms.realm.hud_settings_small": "Мало места · Esc для возврата"
+  "gui.livingrealms.realm.hud_settings_small": "Мало места · Esc для возврата",
+  "gui.livingrealms.realm.selector_mode": "Выбор режима",
+  "gui.livingrealms.realm.selector_type": "Выбор типа зоны",
+  "gui.livingrealms.realm.selector_value": "%s  ▾",
+  "gui.livingrealms.realm.selector_help": "Нажмите для выбора · R режим / T тип"
 }

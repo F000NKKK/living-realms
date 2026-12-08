@@ -6,6 +6,9 @@ import java.util.Set;
 import java.util.UUID;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateStep;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandSelectorChoices;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandSelectorChoices.Kind;
+import io.github.f000nkkk.livingrealms.platform.ui.widget.UiDropdown;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandNumericKeys;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout;
@@ -67,6 +70,8 @@ public final class WandScreen extends Screen {
     private boolean confirmationReadable;
     private boolean detailsOpen;
     private Option<WandHudSettings> hudSettings = none();
+    private Option<WandSelectorChoices> selectorChoices = none();
+    private Option<WandSelectorPopup> selector = none();
     private boolean opened;
     private Option<WandCoordinateEditor> coordinates = none();
     private Option<WandUiState> coordinateSource = none();
@@ -88,6 +93,7 @@ public final class WandScreen extends Screen {
 
     @Override
     protected void init() {
+        closeSelector();
         hudSettings.inspect(WandHudSettings::invalidateLayout);
         panelPlacement.end(false);
         worldViewport.clear();
@@ -116,6 +122,7 @@ public final class WandScreen extends Screen {
         confirmationReadable = false;
         validateCoordinates();
         paintedCoordinatePanel = none();
+        validateSelector();
         if (settingsActive()) {
             renderer.inspect(painter -> hudSettings.inspect(settings ->
                     settings.paint(graphics, painter, font.lineHeight, width, height, mouseX, mouseY)));
@@ -123,7 +130,13 @@ public final class WandScreen extends Screen {
             return;
         }
         renderer.inspect(painter -> panel().inspect(layout -> {
-            paint(graphics, painter, layout, mouseX, mouseY);
+            if (selector.isSome()) {
+                paint(graphics, painter, layout, Integer.MIN_VALUE, Integer.MIN_VALUE);
+                paintedView = none();
+                selector.inspect(popup -> popup.paint(graphics, painter, ui, mouseX, mouseY));
+            } else {
+                paint(graphics, painter, layout, mouseX, mouseY);
+            }
             if (coordinates.isSome() && layout.form().isSome() && !confirming() && !ui.awaitingState()) {
                 paintedCoordinatePanel = some(layout);
                 worldViewport.capture(Minecraft.getInstance(), width, height);
@@ -239,9 +252,16 @@ public final class WandScreen extends Screen {
         for (int row = 0; row < Math.min(summary.size(), panel.summaryRows()); row++) {
             int rowY = panel.contentY() + panel.headerHeight() + theme.metrics().gap() + row * panel.lineHeight();
             var line = summary.get(row);
-            painter.textLine(graphics, line, panel.contentX(), rowY, panel.contentWidth(), theme.text());
+            boolean selectable = !ui.awaitingState() && selectorKind(row).isSome();
+            if (selectable) {
+                var text = Component.translatable(KEY + "selector_value", line);
+                painter.styledControl(graphics, text, panel.contentX(), rowY, panel.contentWidth(),
+                        panel.lineHeight(), UiGlassControls.secondary(panel.containsLine(mouseX, mouseY, rowY)));
+            } else {
+                painter.textLine(graphics, line, panel.contentX(), rowY, panel.contentWidth(), theme.text());
+            }
             if (panel.containsLine(mouseX, mouseY, rowY)) {
-                painter.tooltip(graphics, List.of(line), mouseX, mouseY);
+                painter.tooltip(graphics, selectable ? List.of(line, label("selector_help")) : List.of(line), mouseX, mouseY);
             }
         }
         paintedView = projection;
@@ -660,6 +680,59 @@ public final class WandScreen extends Screen {
         });
     }
 
+    private Option<Kind> selectorKind(int row) {
+        return selectorChoices.andThen(choices -> choices.atRow(row));
+    }
+
+    private int summaryY(Panel panel, int row) {
+        return panel.contentY() + panel.headerHeight() + ui.theme().metrics().gap() + row * panel.lineHeight();
+    }
+
+    private boolean openSelector(Panel panel, Kind kind) {
+        if (ui.awaitingState() || confirming() || detailsOpen || coordinates.isSome() || hudSettings.isSome()) {
+            return false;
+        }
+        return interactiveProjection(panel).isSomeAnd(view -> selectorChoices.isSomeAnd(choices -> {
+            int row = choices.row(kind);
+            int anchor = summaryY(panel, Math.max(0, row)) + panel.lineHeight();
+            return UiDropdown.fit(choices.options(kind), width, height, panel.contentX(), anchor,
+                    Math.max(panel.contentWidth(), UiDropdown.minimumWidth(ui.theme().metrics())),
+                    ui.theme().metrics()).isSomeAnd(dropdown -> {
+                        view.input().setEnabled(false);
+                        paintedView = none();
+                        selector = some(new WandSelectorPopup(view.ticket(), kind, dropdown));
+                        return true;
+                    });
+        }));
+    }
+
+    private boolean clickSelector(Panel panel, MouseButtonEvent event) {
+        for (int row = 0; row < Math.min(summary.size(), panel.summaryRows()); row++) {
+            if (panel.containsLine((int) Math.floor(event.x()), (int) Math.floor(event.y()), summaryY(panel, row))
+                    && selectorKind(row).isSomeAnd(kind -> openSelector(panel, kind))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void closeSelector() {
+        selector = none();
+        paintedView = none();
+    }
+
+    private void validateSelector() {
+        if (selector.isSomeAnd(popup -> ui.awaitingState() || confirming()
+                || !ui.state().isSomeAnd(state -> state.ticket().equals(popup.ticket())))) {
+            closeSelector();
+        }
+    }
+
+    private void submitSelector(WandSelectorPopup popup, WandUiAction action) {
+        closeSelector();
+        ui.submit(popup.ticket(), action);
+    }
+
     private int settingsStart(Panel panel) {
         return panel.contentX() + panel.contentWidth() * 2 / 3;
     }
@@ -704,7 +777,7 @@ public final class WandScreen extends Screen {
 
     @Override
     public void mouseMoved(double x, double y) {
-        if (settingsActive()) {
+        if (selector.isSome() || settingsActive()) {
             return;
         }
         if ((detailsOpen || coordinates.isSome()) && !confirming()) {
@@ -717,6 +790,17 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (selector.isSome()) {
+            validateSelector();
+            selector.inspect(popup -> {
+                if (!popup.contains(event.x(), event.y())) {
+                    closeSelector();
+                } else if (!doubleClick) {
+                    popup.press(event);
+                }
+            });
+            return true;
+        }
         if (settingsActive()) {
             hudSettings.inspect(settings -> settings.press(event));
             return true;
@@ -752,6 +836,9 @@ public final class WandScreen extends Screen {
             if (detailsOpen && !confirming()) {
                 return true;
             }
+            if (!doubleClick && !confirming() && panel().isSomeAnd(layout -> clickSelector(layout, event))) {
+                return true;
+            }
             return panel().isSomeAnd(layout -> interactiveProjection(layout).isSomeAnd(view -> {
                 if (layout.containsScrollbar(event.x(), event.y())) {
                     return view.input().pressScrollbar(layout.relativeY(event.y()));
@@ -764,6 +851,11 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (selector.isSome()) {
+            validateSelector();
+            selector.inspect(popup -> popup.release(event).inspect(action -> submitSelector(popup, action)));
+            return true;
+        }
         if (settingsActive()) {
             if (hudSettings.isSomeAnd(settings -> settings.release(event))) {
                 closeHudSettings();
@@ -790,6 +882,11 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (selector.isSome()) {
+            validateSelector();
+            selector.inspect(popup -> popup.drag(event));
+            return true;
+        }
         if (settingsActive()) {
             hudSettings.inspect(settings -> settings.drag(event));
             return true;
@@ -841,6 +938,11 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (selector.isSome()) {
+            validateSelector();
+            selector.inspect(popup -> popup.scroll(scrollY));
+            return true;
+        }
         if (settingsActive()) {
             hudSettings.inspect(settings -> settings.scroll(x, y, scrollY));
             return true;
@@ -892,7 +994,7 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean charTyped(CharacterEvent event) {
-        if (settingsActive()) {
+        if (selector.isSome() || settingsActive()) {
             return true;
         }
         validateCoordinates();
@@ -912,6 +1014,16 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (selector.isSome()) {
+            boolean repeat = !heldKeys.add(event.key());
+            validateSelector();
+            if (event.key() == InputConstants.KEY_ESCAPE) {
+                closeSelector();
+            } else {
+                selector.inspect(popup -> popup.key(event, repeat).inspect(action -> submitSelector(popup, action)));
+            }
+            return true;
+        }
         if (settingsActive()) {
             boolean repeat = !heldKeys.add(event.key());
             if (hudSettings.isSomeAnd(settings -> settings.key(event, repeat))) {
@@ -924,6 +1036,14 @@ public final class WandScreen extends Screen {
             return coordinates.isSomeAnd(editor -> coordinateKey(event, editor));
         }
         if (event.key() == InputConstants.KEY_ESCAPE && heldKeys.contains(event.key())) {
+            return true;
+        }
+        if ((event.key() == InputConstants.KEY_R || event.key() == InputConstants.KEY_T)
+                && !confirming() && !detailsOpen) {
+            if (heldKeys.add(event.key())) {
+                panel().inspect(layout -> openSelector(layout,
+                        event.key() == InputConstants.KEY_R ? Kind.MODE : Kind.TYPE));
+            }
             return true;
         }
         if (event.key() == InputConstants.KEY_P && !confirming() && !detailsOpen) {
@@ -994,6 +1114,7 @@ public final class WandScreen extends Screen {
         ui.state().match(state -> {
             if (!summaryTicket.isSomeAnd(state.ticket()::equals)) {
                 summary = WandUiText.advancedSummary(state);
+                selectorChoices = some(WandSelectorChoices.from(state));
                 advancedActionCount = state.advancedActions().size();
                 details = WandUiText.details(state, WandUiText.summary(state));
                 summaryTicket = some(state.ticket());
@@ -1001,6 +1122,7 @@ public final class WandScreen extends Screen {
             return true;
         }, () -> {
             summaryTicket = none();
+            selectorChoices = none();
             advancedActionCount = 0;
             summary = List.of();
             details = List.of();
@@ -1031,6 +1153,8 @@ public final class WandScreen extends Screen {
         reader = none();
         detailsOpen = false;
         closeHudSettings();
+        closeSelector();
+        selectorChoices = none();
         closeCoordinates();
         panelPlacement.reset();
         super.removed();
