@@ -20,6 +20,7 @@ public record ZoneOverlay(List<Outline> outlines) {
     public static final int MAX_ZONES = 4;
     public static final int SELECTION_COLOR = 0xffd34d;
     public static final int TARGET_COLOR = 0xffffff;
+    public static final int PROJECT_COLOR = 0x37e0d1;
     private static final long TARGET_PRIORITY = -1L;
     private static final int DEFAULT_COLOR = 0xb69bff;
     private static final Map<NamespacedId, Integer> COLORS = Map.of(
@@ -48,10 +49,26 @@ public record ZoneOverlay(List<Outline> outlines) {
     /** A current, authorized target gets priority within the same committed-zone budget. */
     public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
             Predicate<SpatialZone> visible, Option<RealmZoneTargets.Target> target) {
+        return capture(access, selection, interest, visible, target, none());
+    }
+
+    /**
+     * A server-authorized project bounds preview takes one committed-zone slot.
+     * The caller must revalidate source/destination ownership, dimension and revision.
+     * This overload only projects geometry; the bounds do not authorize any action.
+     */
+    public static ZoneOverlay capture(PlayerZoneAccess access, Option<Cuboid> selection, Cuboid interest,
+            Predicate<SpatialZone> visible, Option<RealmZoneTargets.Target> target, Option<Cuboid> project) {
         requireNonNull(target);
+        requireNonNull(project);
         var result = new ArrayList<Outline>(MAX_ZONES + 1);
         if (selection instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
             result.add(new Outline(bounds, SELECTION_COLOR));
+        }
+        int zoneLimit = MAX_ZONES;
+        if (project instanceof Some<Cuboid>(var bounds) && bounds.intersects(interest)) {
+            result.add(new Outline(bounds, PROJECT_COLOR));
+            zoneLimit--;
         }
         var origin = OverlayDistance.center(interest);
         var nearest = new Nearest();
@@ -65,7 +82,7 @@ public record ZoneOverlay(List<Outline> outlines) {
                 nearest.insert(zone, distance);
             }
         });
-        for (int i = 0; i < nearest.size; i++) {
+        for (int i = 0; i < Math.min(nearest.size, zoneLimit); i++) {
             var definition = nearest.zones[i].definition();
             int color = nearest.distances[i] == TARGET_PRIORITY ? TARGET_COLOR
                     : COLORS.getOrDefault(definition.type(), DEFAULT_COLOR);

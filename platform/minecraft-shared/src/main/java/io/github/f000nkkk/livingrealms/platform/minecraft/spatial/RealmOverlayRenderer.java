@@ -39,7 +39,8 @@ final class RealmOverlayRenderer {
         var interest = new Cuboid(new BlockPoint(pos.getX() - RADIUS, pos.getY() - RADIUS, pos.getZ() - RADIUS),
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest,
-                zone -> zones.isLayerVisible(player, zone), zones.overlayTarget(player));
+                zone -> zones.isLayerVisible(player, zone), zones.overlayTarget(player),
+                zones.completedSurvey(player).ok().map(value -> value.bounds()));
         transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()), overlay, ++sequence));
     }
 }

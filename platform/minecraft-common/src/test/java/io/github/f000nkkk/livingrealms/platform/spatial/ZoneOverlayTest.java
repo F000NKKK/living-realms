@@ -222,4 +222,46 @@ final class ZoneOverlayTest {
     private static double coordinate(int low, int high, double fraction) {
         return low * (1 - fraction) + ((double) high + 1) * fraction;
     }
+
+    @Test
+    void authorizedProjectUsesOneSlotWithoutDisplacingCurrentTargetOrSelection() {
+        try (var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS),
+                Map.of(ROAD, new ZoneType(ROAD, false)), 12, 1000)) {
+            var access = new PlayerZoneAccess(registry, OWNER, WORLD);
+            for (int i = 1; i <= ZoneOverlay.MAX_ZONES; i++) {
+                assertTrue(access.create(new UUID(0, i), ROAD, box(i, 0, 0, i, 0, 0)).isOk());
+            }
+            var targetBounds = box(8, 0, 0, 8, 0, 0);
+            var zone = access.create(new UUID(0, 5), ROAD, targetBounds)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var target = Prelude.some(new RealmZoneTargets.Target(zone.id(), WORLD, zone.revision()));
+            var selection = Prelude.some(SELECTED);
+            var project = box(-8, 0, 0, -4, 1, 1);
+            var ordinary = ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target);
+            var preview = ZoneOverlay.capture(access, selection, INTEREST, ignored -> true, target, Prelude.some(project));
+            assertEquals(ZoneOverlay.MAX_ZONES + 1, preview.outlines().size());
+            assertEquals(new ZoneOverlay.Outline(SELECTED, ZoneOverlay.SELECTION_COLOR), preview.outlines().get(0));
+            assertEquals(new ZoneOverlay.Outline(project, ZoneOverlay.PROJECT_COLOR), preview.outlines().get(1));
+            assertEquals(new ZoneOverlay.Outline(targetBounds, ZoneOverlay.TARGET_COLOR), preview.outlines().get(2));
+            assertEquals(ordinary.outlines().subList(1, 4), preview.outlines().subList(2, 5));
+            assertEquals(preview, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(
+                    new ZoneOverlayFrame(WORLD, preview))).overlay());
+            var projected = ZoneRenderGeometry.from(preview).boxes().get(1);
+            assertEquals(0xff37e0d1, projected.strokeArgb());
+            assertEquals(0x2437e0d1, projected.fillArgb());
+            assertEquals(-8.0, projected.minX());
+            assertEquals(-3.0, projected.maxX());
+            assertEquals(ordinary, ZoneOverlay.capture(access, selection, INTEREST, ignored -> true,
+                    target, Prelude.some(FAR)));
+            assertEquals(ordinary, ZoneOverlay.capture(access, selection, INTEREST, ignored -> true,
+                    target, Prelude.none()));
+            assertEquals(List.of(new ZoneOverlay.Outline(project, ZoneOverlay.PROJECT_COLOR)),
+                    ZoneOverlay.capture(access, Prelude.none(), INTEREST, ignored -> false,
+                            target, Prelude.some(project)).outlines());
+            assertEquals(ZoneOverlay.MAX_ZONES, ZoneOverlay.capture(access, Prelude.none(), INTEREST,
+                    ignored -> true, target, Prelude.some(project)).outlines().size());
+            assertThrows(NullPointerException.class, () -> ZoneOverlay.capture(access, selection, INTEREST,
+                    ignored -> true, target, null));
+        }
+    }
 }
