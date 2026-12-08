@@ -60,11 +60,16 @@ public final class SampleCaptureService implements AutoCloseable {
     private final SampleRepository repository;
     private boolean closed;
     private boolean capturing;
-    private Object generation = new Object();
-    private Object savedGeneration = generation;
+    /** Opaque identity of a successful publication; never carries archive payload. */
+    static final class Generation {
+        private Generation() {}
+    }
+
+    private Generation generation = new Generation();
+    private Generation savedGeneration = generation;
 
     /** Immutable checkpoint identity and owned payload; transfer only to a file worker. */
-    record Checkpoint(Object generation, KnowledgeArchiveSnapshot snapshot) implements AutoCloseable {
+    record Checkpoint(Generation generation, KnowledgeArchiveSnapshot snapshot) implements AutoCloseable {
         @Override
         public void close() {
             snapshot.close();
@@ -142,7 +147,7 @@ public final class SampleCaptureService implements AutoCloseable {
     }
 
     /** Only the successful write of this generation may clear dirty state. */
-    void acknowledgeCheckpoint(Object completedGeneration) {
+    void acknowledgeCheckpoint(Generation completedGeneration) {
         checkOpen();
         if (requireNonNull(completedGeneration) == generation) {
             savedGeneration = generation;
@@ -173,7 +178,7 @@ public final class SampleCaptureService implements AutoCloseable {
             var stored = repository.store(sample);
             retained = stored.isOk();
             if (retained) {
-                generation = new Object();
+                generation = new Generation();
             }
             return stored.<Failure>mapErr(StoreFailure::new);
         } finally {

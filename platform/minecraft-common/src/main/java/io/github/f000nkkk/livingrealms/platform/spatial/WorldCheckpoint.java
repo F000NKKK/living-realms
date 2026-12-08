@@ -34,7 +34,7 @@ public final class WorldCheckpoint {
     private static final Result<Unit, Failure> IDLE = ok();
 
     private record Completion(Option<Revision> zones,
-            Option<Object> knowledge, Result<Unit, Failure> outcome) {}
+            Option<SampleCaptureService.Generation> knowledge, Result<Unit, Failure> outcome) {}
 
     private record Work(Option<WorldZoneSession.Checkpoint> zones,
             Option<SampleCaptureService.Checkpoint> knowledge, Path path) {

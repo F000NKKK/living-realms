@@ -222,7 +222,7 @@ final class PersistentKnowledgeTest {
                     .unwrapOrElse(() -> { throw new AssertionError("Missing checkpoint"); });
             try (first) {
                 capture(foreign, access, original);
-                foreign.acknowledgeCheckpoint(first);
+                foreign.acknowledgeCheckpoint(first.generation());
                 assertTrue(foreign.isDirty());
                 zones.save();
                 assertTrue(flight.submit(() -> {
@@ -234,7 +234,7 @@ final class PersistentKnowledgeTest {
                         .unwrapOrElse(error -> { throw new AssertionError(error); });
                 capture(service, access, refreshed);
                 assertTrue(flight.await().isSomeAnd(Result::isOk));
-                service.acknowledgeCheckpoint(first);
+                service.acknowledgeCheckpoint(first.generation());
                 assertTrue(service.isDirty());
                 assertEquals(0L, staging.reservedBytes());
                 zones.save();
@@ -250,7 +250,7 @@ final class PersistentKnowledgeTest {
                         }
                     }));
                     assertTrue(flight.await().isSomeAnd(Result::isOk));
-                    service.acknowledgeCheckpoint(latest);
+                    service.acknowledgeCheckpoint(latest.generation());
                     assertFalse(service.isDirty());
                     assertEquals(0L, staging.reservedBytes());
                 }
@@ -258,7 +258,7 @@ final class PersistentKnowledgeTest {
             assertTrue(service.prepareCheckpoint(staging).isOkAnd(value -> value.isNone()));
             service.close();
             assertThrows(IllegalStateException.class, () -> service.prepareCheckpoint(staging));
-            assertThrows(IllegalStateException.class, () -> service.acknowledgeCheckpoint(first));
+            assertThrows(IllegalStateException.class, () -> service.acknowledgeCheckpoint(first.generation()));
         }
         assertEquals(0L, budget.reservedBytes());
         assertEquals(0L, staging.reservedBytes());

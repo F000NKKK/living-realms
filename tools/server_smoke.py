@@ -8,7 +8,6 @@ import re
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 
@@ -21,6 +20,7 @@ SEED_MARKER = "Living Realms zone fixture verified: zones=2, revision=3"
 STOP_MARKER = "Living Realms world session stopped: reservedBytes=0, activeReservations=0"
 READY = re.compile(r'Done \([0-9.]+s\)! For help, type "help"')
 SAVE_MARKER = "Saved the game"
+MAX_LOG_LINE_BYTES = 65536
 POLL_SECONDS = 0.1
 TERMINATE_SECONDS = 5
 PROPERTIES = (
@@ -37,26 +37,33 @@ PROPERTIES = (
 )
 
 
-def wait_for(process, transcript, predicate, timeout, description):
-    """Read an append-only file, with a bounded retained tail and a monotonic deadline."""
+def wait_for(process, transcript, predicate, timeout, description, start=0):
+    """Match complete new log lines only, with bounded memory and a monotonic deadline."""
     deadline = time.monotonic() + timeout
-    with transcript.open("r", encoding="utf-8", errors="replace") as log:
-        tail = ""
+    with transcript.open("rb") as log:
+        log.seek(start)
         while True:
-            tail += log.read(65536)
-            if predicate(tail):
-                return
-            tail = tail[-65536:]
-            if process.poll() is not None:
-                # The writer has exited; consume any remaining output before failing.
-                while chunk := log.read(65536):
-                    tail += chunk
-                    if predicate(tail):
-                        return
-                    tail = tail[-65536:]
-                raise RuntimeError(f"Exited before {description}: {process.returncode}")
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for {description}")
+            position = log.tell()
+            line = log.readline(MAX_LOG_LINE_BYTES + 1)
+            if len(line) > MAX_LOG_LINE_BYTES:
+                raise RuntimeError(f"Overlong log line while waiting for {description}")
+            if line.endswith(b"\n"):
+                if predicate(line.decode("utf-8", errors="replace").rstrip("\r\n")):
+                    return log.tell()
+                continue
+            # A writer may have flushed only part of a line. Do not match a prefix.
+            log.seek(position)
+            if process.poll() is not None:
+                # Close the race between the first read and observing child exit.
+                final = log.readline(MAX_LOG_LINE_BYTES + 1)
+                if len(final) > MAX_LOG_LINE_BYTES:
+                    raise RuntimeError(f"Overlong log line while waiting for {description}")
+                if final.endswith(b"\n"):
+                    log.seek(position)
+                    continue
+                raise RuntimeError(f"Exited before {description}: {process.returncode}")
             time.sleep(POLL_SECONDS)
 
 
@@ -96,19 +103,23 @@ def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, s
             seen = set()
 
             def ready(text):
-                if start_marker in text:
+                if text.endswith(start_marker):
                     seen.add("mod")
                 if READY.search(text):
                     seen.add("server")
                 return len(seen) == 2
 
             wait_for(process, transcript, ready, startup_timeout, "server and mod startup")
+            # Mark the transcript before sending each command; old acknowledgements
+            # and revision-prefix lookalikes must never establish acceptance.
+            save_start = transcript.stat().st_size
             send(process, "save-all flush")
-            wait_for(process, transcript, lambda text: SAVE_MARKER in text,
-                     shutdown_timeout, "save confirmation")
+            wait_for(process, transcript, lambda text: text.endswith(SAVE_MARKER),
+                     shutdown_timeout, "save confirmation", save_start)
+            stop_start = transcript.stat().st_size
             send(process, "stop")
-            wait_for(process, transcript, lambda text: STOP_MARKER in text,
-                     shutdown_timeout, "balanced Living Realms shutdown")
+            wait_for(process, transcript, lambda text: text.endswith(STOP_MARKER),
+                     shutdown_timeout, "balanced Living Realms shutdown", stop_start)
             if process.wait(timeout=shutdown_timeout) != 0:
                 raise RuntimeError(f"Server command exited with {process.returncode}")
         finally:
@@ -127,7 +138,7 @@ def seed_archive(checkout, archive, transcript, timeout):
         process = subprocess.Popen(command, cwd=checkout, stdout=output,
                                    stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            wait_for(process, transcript, lambda text: SEED_MARKER in text,
+            wait_for(process, transcript, lambda text: text.endswith(SEED_MARKER),
                      timeout, "nonempty zone fixture")
             if process.wait(timeout=timeout) != 0:
                 raise RuntimeError(f"Fixture generator exited with {process.returncode}")

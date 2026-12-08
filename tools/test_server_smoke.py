@@ -59,6 +59,46 @@ print({STOP_MARKER!r})
         with self.assertRaisesRegex(RuntimeError, "server and mod startup"):
             self.exercise_fixture(wrong, start_marker=SEEDED_START_MARKER)
 
+    def test_revision_prefix_and_nonzero_reservation_suffix_are_rejected(self):
+        wrong = f'''
+print({(SEEDED_START_MARKER + "0")!r})
+print('Done (1s)! For help, type "help"')
+'''
+        with self.assertRaisesRegex(RuntimeError, "server and mod startup"):
+            self.exercise_fixture(wrong, start_marker=SEEDED_START_MARKER)
+        script = f'''
+print({START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+assert input() == "save-all flush"
+print("Saved the game")
+assert input() == "stop"
+print({(STOP_MARKER + "1")!r})
+'''
+        with self.assertRaisesRegex(RuntimeError, "balanced Living Realms shutdown"):
+            self.exercise_fixture(script)
+
+    def test_old_save_confirmation_cannot_pass_new_command(self):
+        script = f'''
+print("Saved the game")
+print({START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+assert input() == "save-all flush"
+'''
+        with self.assertRaisesRegex(RuntimeError, "save confirmation"):
+            self.exercise_fixture(script)
+
+    def test_partial_marker_is_not_a_complete_confirmation(self):
+        script = f'''
+import sys
+print({START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+assert input() == "save-all flush"
+sys.stdout.write("Saved the game")
+sys.stdout.flush()
+'''
+        with self.assertRaisesRegex(RuntimeError, "save confirmation"):
+            self.exercise_fixture(script)
+
     def test_seeded_archive_must_remain_byte_identical(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "zones.lrzn"
