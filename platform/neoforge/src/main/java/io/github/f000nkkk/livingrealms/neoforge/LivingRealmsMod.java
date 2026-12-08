@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPa
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
+import net.neoforged.neoforge.network.registration.HandlerThread;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredRegister;
 import net.minecraft.core.registries.Registries;
@@ -45,12 +46,12 @@ public final class LivingRealmsMod {
                 (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))));
         var requests = new WandUiRequestHandler(zones);
         modBus.addListener((RegisterPayloadHandlersEvent event) ->
-                event.registrar(PLAY_PROTOCOL_VERSION).optional()
+                event.registrar(PLAY_PROTOCOL_VERSION).optional().executesOn(HandlerThread.MAIN)
                         .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC)
                         .playToClient(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC)
                         .playToServer(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC, (packet, context) -> {
                             if (context.player() instanceof ServerPlayer player) {
-                                requests.accept(player, packet.request());
+                                requests.accept(player, context.connection(), packet.request());
                             }
                         }));
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);

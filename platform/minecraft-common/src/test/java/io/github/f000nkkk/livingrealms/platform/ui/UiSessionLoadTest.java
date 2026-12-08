@@ -43,6 +43,9 @@ final class UiSessionLoadTest {
                 var replacement = new Object();
                 // Old transport callbacks must be rejected before the new player's ingress slot is spent.
                 assertFalse(UiPeerReadiness.isCurrent(connection, replacement));
+                assertFalse(UiRequestOrigin.admits(connection, replacement, () -> true));
+                assertFalse(UiRequestOrigin.admits(replacement, replacement, () -> false));
+                assertTrue(UiRequestOrigin.admits(replacement, replacement, () -> true));
                 assertFalse(peers.mark(player, connection, replacement));
                 assertFalse(peers.ready(player, replacement));
                 assertTrue(peers.mark(player, replacement, replacement));

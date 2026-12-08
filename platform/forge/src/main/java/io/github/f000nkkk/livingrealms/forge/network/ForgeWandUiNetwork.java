@@ -48,7 +48,7 @@ public final class ForgeWandUiNetwork {
                 .addMain(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC, (packet, context) -> {
                     var player = context.getSender();
                     if (player != null) {
-                        handler.accept(player, packet.request());
+                        handler.accept(player, context.getConnection(), packet.request());
                     }
                 })
                 .build();
