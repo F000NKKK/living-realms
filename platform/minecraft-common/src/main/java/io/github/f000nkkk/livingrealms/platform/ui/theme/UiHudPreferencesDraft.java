@@ -11,6 +11,7 @@ public final class UiHudPreferencesDraft {
     private final UiHudPreferences original;
     private final UiSlider scale;
     private final UiSlider opacity;
+    private final UiSlider backdrop;
     private UiHudPreferences baseline;
 
     public UiHudPreferencesDraft(UiHudPreferences original) {
@@ -20,6 +21,8 @@ public final class UiHudPreferencesDraft {
                 percent(original.scale()));
         opacity = new UiSlider(percent(UiHudPreferences.MIN_OPACITY), percent(UiHudPreferences.MAX_OPACITY),
                 percent(original.panelOpacity()));
+        backdrop = new UiSlider(percent(UiHudPreferences.MIN_OPACITY), percent(UiHudPreferences.MAX_OPACITY),
+                percent(original.backdropStrength()));
     }
 
     public UiSlider scale() {
@@ -30,11 +33,15 @@ public final class UiHudPreferencesDraft {
         return opacity;
     }
 
+    public UiSlider backdrop() {
+        return backdrop;
+    }
+
     /** Preserve sub-percent values loaded from disk until their own slider actually changes. */
     public UiHudPreferences preview() {
         return new UiHudPreferences(
-                scale.value() == percent(baseline.scale()) ? baseline.scale() : scale.value() / (float) PERCENT,
-                opacity.value() == percent(baseline.panelOpacity()) ? baseline.panelOpacity() : opacity.value() / (float) PERCENT);
+                value(scale, baseline.scale()), value(opacity, baseline.panelOpacity()),
+                value(backdrop, baseline.backdropStrength()));
     }
 
     /** Reset only the draft; persistence is still an explicit caller action. */
@@ -42,10 +49,15 @@ public final class UiHudPreferencesDraft {
         baseline = UiHudPreferences.DEFAULT;
         scale.step(percent(UiHudPreferences.DEFAULT.scale()) - scale.value());
         opacity.step(percent(UiHudPreferences.DEFAULT.panelOpacity()) - opacity.value());
+        backdrop.step(percent(UiHudPreferences.DEFAULT.backdropStrength()) - backdrop.value());
     }
 
     public UiHudPreferences original() {
         return original;
+    }
+
+    private static float value(UiSlider slider, float baseline) {
+        return slider.value() == percent(baseline) ? baseline : slider.value() / (float) PERCENT;
     }
 
     private static int percent(float value) {

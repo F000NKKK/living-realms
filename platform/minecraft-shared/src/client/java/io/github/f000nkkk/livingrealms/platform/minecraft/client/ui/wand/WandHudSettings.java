@@ -58,8 +58,9 @@ final class WandHudSettings {
             var theme = ui.theme();
             painter.panel(graphics, panel.x(), panel.y(), panel.width(), panel.height());
             text(painter, graphics, value.title(), label("hud_settings_title"), theme.accent());
-            slider(painter, graphics, value, Control.SCALE, draft.scale(), "hud_settings_scale");
-            slider(painter, graphics, value, Control.OPACITY, draft.opacity(), "hud_settings_opacity");
+            slider(painter, graphics, value, Control.SCALE, draft.scale());
+            slider(painter, graphics, value, Control.OPACITY, draft.opacity());
+            slider(painter, graphics, value, Control.BACKDROP, draft.backdrop());
             var preview = value.preview();
             var preferences = draft.preview();
             float scale = preferences.scale();
@@ -68,7 +69,8 @@ final class WandHudSettings {
             try {
                 pose.translate(preview.x(), preview.y());
                 pose.scale(scale, scale);
-                MinecraftGlassSurface.paint(graphics, 0, 0, preview.width(), PREVIEW_HEIGHT, preferences);
+                MinecraftGlassSurface.paintPanel(graphics, 0, 0, preview.width(), PREVIEW_HEIGHT,
+                        preferences, preferences.backdropAlpha());
                 painter.textLine(graphics, label("hud_settings_preview"), PREVIEW_PADDING, PREVIEW_PADDING,
                         preview.width() - 2 * PREVIEW_PADDING, theme.text());
             } finally {
@@ -86,10 +88,10 @@ final class WandHudSettings {
     }
 
     private void slider(MinecraftUiRenderer painter, GuiGraphicsExtractor graphics, WandHudSettingsLayout layout,
-            Control control, UiSlider slider, String key) {
+            Control control, UiSlider slider) {
         var rect = layout.control(control);
         var theme = ui.theme();
-        text(painter, graphics, layout.caption(control), Component.translatable(KEY + key, slider.value()), theme.text());
+        text(painter, graphics, layout.caption(control), Component.translatable(KEY + control.key(), slider.value()), theme.text());
         painter.styledControl(graphics, Component.empty(), rect.x(), rect.y(), rect.width(), rect.height(),
                 UiGlassControls.field(focus == control));
         int left = rect.x() + KNOB_WIDTH;
@@ -176,12 +178,17 @@ final class WandHudSettings {
     }
 
     private UiSlider slider(Control control) {
-        return control == Control.SCALE ? draft.scale() : draft.opacity();
+        return switch (control) {
+            case SCALE -> draft.scale();
+            case OPACITY -> draft.opacity();
+            case BACKDROP -> draft.backdrop();
+            case RESET, CANCEL, SAVE -> throw new IllegalArgumentException("Control is not a slider");
+        };
     }
 
     private boolean activate(Control control) {
         return switch (control) {
-            case SCALE, OPACITY -> false;
+            case SCALE, OPACITY, BACKDROP -> false;
             case RESET -> {
                 draft.resetDefaults();
                 saveFailed = false;

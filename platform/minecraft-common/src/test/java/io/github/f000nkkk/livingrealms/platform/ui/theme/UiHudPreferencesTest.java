@@ -15,6 +15,8 @@ final class UiHudPreferencesTest {
         var defaults = UiHudPreferences.DEFAULT;
         assertEquals(0.5f, defaults.scale());
         assertEquals(0.22f, defaults.panelOpacity());
+        assertEquals(0.22f, defaults.backdropStrength());
+        assertEquals(56, defaults.backdropAlpha());
         assertEquals(24, defaults.tintAlpha());
         assertEquals(35, defaults.surfaceAlpha());
         assertEquals(12, defaults.shadowAlpha());
@@ -75,6 +77,41 @@ final class UiHudPreferencesTest {
         assertTrue(UiHudPreferences.create(Float.NaN, 0.2f).isErr());
         assertTrue(UiHudPreferences.create(0.5f, Float.NaN).isErr());
         assertTrue(UiHudPreferences.create(0.5f, 0.22f).isOkAnd(UiHudPreferences.DEFAULT::equals));
+    }
+
+    @Test
+    void backdropStrengthIsIndependentAndOldFilesPreserveTheirAppearance() {
+        var properties = new Properties();
+        properties.setProperty(UiHudPreferences.OPACITY_KEY, "0.37");
+        assertEquals(0.37f, UiHudPreferences.fromProperties(properties).backdropStrength());
+        properties.setProperty(UiHudPreferences.BACKDROP_KEY, "0.91");
+        var independent = new UiHudPreferences(0.5f, 0.37f, 0.91f);
+        assertEquals(independent, UiHudPreferences.fromProperties(properties));
+        assertEquals(independent, UiHudPreferences.fromProperties(independent.toProperties()));
+        properties.setProperty(UiHudPreferences.OPACITY_KEY, "bad");
+        assertEquals(new UiHudPreferences(0.5f, 0.22f, 0.91f), UiHudPreferences.fromProperties(properties));
+        properties.setProperty(UiHudPreferences.OPACITY_KEY, "0.37");
+        for (String invalid : new String[]{"", "bad", "NaN", "Infinity", "-Infinity", "-1", "2"}) {
+            properties.setProperty(UiHudPreferences.BACKDROP_KEY, invalid);
+            assertEquals(new UiHudPreferences(0.5f, 0.37f, 0.37f), UiHudPreferences.fromProperties(properties));
+        }
+        for (float invalid : new float[]{-.01f, 1.01f, Float.NaN, Float.POSITIVE_INFINITY}) {
+            assertThrows(IllegalArgumentException.class, () -> new UiHudPreferences(.5f, .22f, invalid));
+            assertTrue(UiHudPreferences.create(.5f, .22f, invalid).isErr());
+        }
+        var noBlur = new UiHudPreferences(.5f, .37f, 0f);
+        var fullBlur = new UiHudPreferences(.5f, .37f, 1f);
+        assertEquals(0, noBlur.backdropAlpha());
+        assertEquals(255, fullBlur.backdropAlpha());
+        assertEquals(noBlur.tintAlpha(), fullBlur.tintAlpha());
+        assertEquals(noBlur.surfaceAlpha(), fullBlur.surfaceAlpha());
+        assertEquals(noBlur.shadowAlpha(), fullBlur.shadowAlpha());
+        assertTrue(UiHudPreferences.create(.5f, .37f, 1f).isOkAnd(fullBlur::equals));
+        assertEquals(255, new UiHudPreferences(.5f, 0f, 1f).backdropAlpha());
+        for (int step=0; step<=100; step++) {
+            float strength = step / 100f;
+            assertEquals(Math.round(strength*255), new UiHudPreferences(.5f,.22f,strength).backdropAlpha());
+        }
     }
 
     @Test

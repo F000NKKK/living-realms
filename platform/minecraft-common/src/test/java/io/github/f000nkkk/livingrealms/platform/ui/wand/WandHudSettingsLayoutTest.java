@@ -33,6 +33,12 @@ final class WandHudSettingsLayoutTest {
             }
             assertEquals(layout.scaleCaption(), layout.caption(Control.SCALE));
             assertEquals(layout.opacityCaption(), layout.caption(Control.OPACITY));
+            assertEquals(layout.backdropCaption(), layout.caption(Control.BACKDROP));
+            assertTrue(layout.preview().y() >= panel.y()+panel.height());
+            assertTrue(layout.preview().y()+layout.preview().height() <= 260);
+            for (var button : new Control[]{Control.RESET, Control.CANCEL, Control.SAVE}) {
+                assertThrows(IllegalArgumentException.class, () -> layout.caption(button));
+            }
             assertTrue(layout.hit(layout.preview().x(), layout.preview().y()).isNone());
         }
     }
@@ -44,7 +50,7 @@ final class WandHudSettingsLayoutTest {
             var control = values[i];
             assertEquals(values[(i + 1) % values.length], control.cycle(true));
             assertEquals(values[(i + values.length - 1) % values.length], control.cycle(false));
-            assertEquals(i < 2, control.isSlider());
+            assertEquals(i < 3, control.isSlider());
         }
     }
 }

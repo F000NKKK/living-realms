@@ -173,6 +173,7 @@
   "gui.livingrealms.realm.hud_settings_help": "HUD appearance (P)",
   "gui.livingrealms.realm.hud_settings_scale": "Scale: %s%%",
   "gui.livingrealms.realm.hud_settings_opacity": "Opacity: %s%%",
+  "gui.livingrealms.realm.hud_settings_backdrop": "Blur strength: %s%%",
   "gui.livingrealms.realm.hud_settings_preview": "Planning · preview",
   "gui.livingrealms.realm.hud_settings_hint": "Tab / arrows · Esc cancels",
   "gui.livingrealms.realm.hud_settings_failed": "Could not save. Retry or cancel.",

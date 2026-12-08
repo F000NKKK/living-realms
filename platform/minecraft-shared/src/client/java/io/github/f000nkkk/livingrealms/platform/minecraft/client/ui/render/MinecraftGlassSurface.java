@@ -18,8 +18,8 @@ public final class MinecraftGlassSurface {
     private MinecraftGlassSurface() {}
 
     /**
-     * Panel-level opt-in, outside nested scissors. Ordinary control surfaces and the
-     * illustrative sample in HUD settings use paint() without another scene sample.
+     * Panel-level opt-in, outside nested scissors. Ordinary control surfaces use paint()
+     * without another scene sample. HUD preview lives outside the settings background.
      */
     public static void paintPanel(GuiGraphicsExtractor graphics, int x, int y, int width, int height,
             UiHudPreferences preferences, int backdropAlpha) {

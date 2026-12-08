@@ -24,7 +24,7 @@ final class UiHudPreferencesStoreTest {
         assertTrue(UiHudPreferencesStore.load(path).isErrAnd(error -> error == UiError.CONFIG_MISSING));
         assertTrue(UiHudPreferencesStore.save(path, UiHudPreferences.DEFAULT).isOk());
         assertTrue(UiHudPreferencesStore.load(path).isOkAnd(UiHudPreferences.DEFAULT::equals));
-        var changed = new UiHudPreferences(0.75f, 0.4f);
+        var changed = new UiHudPreferences(0.75f, 0.4f, 0.83f);
         assertTrue(UiHudPreferencesStore.save(path, changed).isOk());
         assertTrue(UiHudPreferencesStore.load(path).isOkAnd(changed::equals));
         try (var entries = Files.list(path.getParent())) {
@@ -35,6 +35,10 @@ final class UiHudPreferencesStoreTest {
     @Test
     void loadHandlesMalformedIndividualValuesAndRejectsBrokenSyntax() throws IOException {
         var path = directory.resolve("hud.properties");
+        Files.writeString(path, "hud.scale=0.8\nhud.panelOpacity=0.4\n");
+        assertTrue(UiHudPreferencesStore.load(path).isOkAnd(new UiHudPreferences(0.8f, 0.4f, 0.4f)::equals));
+        Files.writeString(path, "hud.scale=0.8\nhud.panelOpacity=wrong\nhud.backdropStrength=0.73\n");
+        assertTrue(UiHudPreferencesStore.load(path).isOkAnd(new UiHudPreferences(0.8f, 0.22f, 0.73f)::equals));
         Files.writeString(path, "hud.scale=0.8\nhud.panelOpacity=wrong\n");
         assertTrue(UiHudPreferencesStore.load(path).isOkAnd(new UiHudPreferences(0.8f, 0.22f)::equals));
         Files.writeString(path, "hud.scale=\\uNOPE\n");

@@ -173,6 +173,7 @@
   "gui.livingrealms.realm.hud_settings_help": "Оформление HUD (P)",
   "gui.livingrealms.realm.hud_settings_scale": "Масштаб: %s%%",
   "gui.livingrealms.realm.hud_settings_opacity": "Непрозрачность: %s%%",
+  "gui.livingrealms.realm.hud_settings_backdrop": "Интенсивность размытия: %s%%",
   "gui.livingrealms.realm.hud_settings_preview": "Планирование · предпросмотр",
   "gui.livingrealms.realm.hud_settings_hint": "Tab / стрелки · Esc отмена",
   "gui.livingrealms.realm.hud_settings_failed": "Не удалось сохранить. Повторите или отмените.",
