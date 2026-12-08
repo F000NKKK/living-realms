@@ -18,6 +18,7 @@ import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropResourceGate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.PostChain;
@@ -42,6 +43,7 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
     private static final Logger LOGGER = new Slf4jLoggerFactory().get(CATEGORY);
 
     private final MemoryBudget budget = new MemoryBudget(UiBackdropPlan.MAX_BYTES);
+    private final UiBackdropResourceGate resourceGate = new UiBackdropResourceGate();
     private MinecraftBackdropCapture capture;
     private UiBackdropPlan plan;
     private GpuFence retirement;
@@ -84,13 +86,33 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
                 retire();
                 return;
             }
+            var generation = MinecraftBackdropReload.generation();
+            if (!resourceGate.matches(generation)) {
+                validated.clear();
+                // Do not mix the previous generation with a newly applied shader cache.
+                if (capture != null) {
+                    retire();
+                    return;
+                }
+            }
+            // Validate before resolving the chain: a rejected pack must never cause us
+            // to instantiate its post graph or persistent targets.
+            if (!resourceGate.admit(generation, () -> {
+                boolean accepted = packagedChainMatches(client);
+                if (!accepted) {
+                    warn("Backdrop chain unavailable or differs from packaged configuration", null);
+                }
+                return accepted;
+            })) {
+                return;
+            }
             var chain = MinecraftBackdropFilter.resolve(client.getShaderManager());
-            if (chain == null) {
+            if (chain == null || generation != MinecraftBackdropReload.generation()) {
                 retire();
                 return;
             }
             if (validated.get() != chain) {
-                if (!packagedChainMatches(client)) {
+                if (capture != null) {
                     retire();
                     return;
                 }
@@ -100,7 +122,11 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
                 capture = new MinecraftBackdropCapture(budget);
                 plan = selected;
             }
+            boolean firstCapture = budget.reservedBytes() == 0;
             capture.filter(source, selected, chain).ok().andThen(value -> value).inspect(surface -> {
+                if (firstCapture) {
+                    reportBudget("Backdrop targets allocated");
+                }
                 var view = surface.getColorTextureView();
                 if (view == null) {
                     return;
@@ -169,6 +195,7 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
         retirement = null;
         capture = null;
         plan = null;
+        reportBudget("Backdrop targets retired");
         return true;
     }
 
@@ -189,6 +216,17 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
         } catch (RuntimeException failure) {
             warn("Backdrop shutdown could not confirm resource release", failure);
         }
+    }
+
+    private void reportBudget(String message) {
+        LOGGER.log(LogLevel.INFO, () -> {
+            var snapshot = budget.snapshot();
+            return new LogEvent(CATEGORY, message, Map.of(
+                    "reservedBytes", Long.toString(snapshot.reservedBytes()),
+                    "peakBytes", Long.toString(snapshot.peakBytes()),
+                    "activeReservations", Long.toString(snapshot.activeReservations())),
+                    none(), none());
+        });
     }
 
     private static void warn(String message, Exception failure) {

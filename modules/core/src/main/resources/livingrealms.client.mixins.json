@@ -4,7 +4,8 @@
   "package": "io.github.f000nkkk.livingrealms.platform.minecraft.client.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "GuiRendererMixin"
+    "GuiRendererMixin",
+    "ShaderManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 1
