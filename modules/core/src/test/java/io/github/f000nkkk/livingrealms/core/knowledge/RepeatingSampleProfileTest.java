@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -230,5 +232,87 @@ final class RepeatingSampleProfileTest {
             assertThrows(IllegalStateException.class,
                     () -> StraightSamplePlan.create(profile, origin, 9, allowed, 54));
         }
+    }
+
+    @Test
+    void countsFullStatesUsingOnlyMotifAndReleasesScratch() {
+        var anchor = new BlockPoint(0, 0, 0);
+        var allowed = new Cuboid(anchor, new BlockPoint(100, 100, 100));
+        for (var axis : SampleRepeat.Axis.values()) {
+            var sourceMemory = new MemoryBudget(SOURCE_BYTES);
+            var profileMemory = new MemoryBudget(MOTIF_BYTES);
+            var scratch = new MemoryBudget(MOTIF_BYTES);
+            List<RepeatingSampleProfile.StateCount> retained;
+            try (var sample = sample(axis, false, sourceMemory);
+                    var profile = RepeatingSampleProfile.extract(sample, axis, profileMemory)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                // Shorter than a period, exact period, multiple periods, and a partial final period.
+                for (int length : new int[]{1, 2, 6, 9}) {
+                    var plan = StraightSamplePlan.create(profile, anchor, length, allowed, length * WIDTH * HEIGHT)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); });
+                    var expected = new HashMap<SampleBlockState, Integer>();
+                    for (int index = 0; index < plan.cellCount(); index++) {
+                        expected.merge(plan.cellAt(index).state(), 1, Integer::sum);
+                    }
+                    var result = plan.stateCounts(scratch)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); });
+                    var actual = new HashMap<SampleBlockState, Integer>();
+                    int total = 0;
+                    for (var entry : result) {
+                        assertTrue(entry.count() > 0);
+                        assertEquals(null, actual.put(entry.state(), entry.count()));
+                        total += entry.count();
+                    }
+                    assertEquals(expected, actual);
+                    assertEquals(plan.cellCount(), total);
+                    assertEquals(result, plan.stateCounts(scratch)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); }));
+                    assertThrows(UnsupportedOperationException.class, result::clear);
+                    assertEquals(0, scratch.reservedBytes());
+                    assertEquals(0, scratch.snapshot().activeReservations());
+                    assertEquals(MOTIF_BYTES, scratch.snapshot().peakBytes());
+                    assertEquals(MOTIF_BYTES, profileMemory.reservedBytes());
+                }
+                var plan = StraightSamplePlan.create(profile, anchor, 9, allowed, 54)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var insufficient = new MemoryBudget(MOTIF_BYTES - 1);
+                assertTrue(plan.stateCounts(insufficient).isErr());
+                assertEquals(0, insufficient.reservedBytes());
+                assertThrows(NullPointerException.class, () -> plan.stateCounts(null));
+                retained = plan.stateCounts(scratch)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                profile.close();
+                assertThrows(IllegalStateException.class, () -> plan.stateCounts(scratch));
+            }
+            assertEquals(54, retained.stream().mapToInt(RepeatingSampleProfile.StateCount::count).sum());
+            assertEquals(0, sourceMemory.reservedBytes());
+            assertEquals(0, profileMemory.reservedBytes());
+        }
+    }
+
+    @Test
+    void countsAirAndDistinctPropertiesEvenForMaximumAdmittedLength() {
+        var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+        var slab = new SampleBlockState(new NamespacedId("minecraft", "stone_slab"), Map.of("type", "double"));
+        var origin = new BlockPoint(0, 0, 0);
+        var source = new SpatialZone(new UUID(0, 1), new UUID(0, 2),
+                new ZoneDefinition(WORLD, ROAD, new Cuboid(origin, new BlockPoint(3, 0, 0))),
+                new Revision(2), new Revision(1), new Revision(2));
+        var memory = new MemoryBudget(32);
+        try (var sample = BlockSample.capture(source, (x, y, z) -> some(x % 2 == 0 ? air : slab),
+                4, 2, memory).unwrapOrElse(error -> { throw new AssertionError(error); });
+                var profile = RepeatingSampleProfile.extract(sample, SampleRepeat.Axis.X, memory)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            int length = Integer.MAX_VALUE;
+            var allowed = new Cuboid(origin, new BlockPoint(length - 1, 0, 0));
+            var plan = StraightSamplePlan.create(profile, origin, length, allowed, length)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var result = plan.stateCounts(memory)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(List.of(new RepeatingSampleProfile.StateCount(air, length / 2 + 1),
+                    new RepeatingSampleProfile.StateCount(slab, length / 2)), result);
+            assertEquals(24, memory.reservedBytes());
+        }
+        assertEquals(0, memory.reservedBytes());
     }
 }

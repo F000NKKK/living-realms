@@ -1,8 +1,12 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.List;
+
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
@@ -73,6 +77,16 @@ public final class StraightSamplePlan {
 
     public int cellCount() {
         return cellCount;
+    }
+
+    /**
+     * Exact desired-state counts in source palette order, including air.
+     * Scratch uses one LRMS int per palette entry, released before return.
+     * The bounded immutable result survives profile closure. Does not read the
+     * destination or resolve block states into inventory items.
+     */
+    public Result<List<RepeatingSampleProfile.StateCount>, MemoryError> stateCounts(MemoryBudget scratchBudget) {
+        return profile.stateCounts(length, requireNonNull(scratchBudget));
     }
 
     /** Longitudinal varies fastest, then transverse, then vertical. No bulk cell list is allocated. */
