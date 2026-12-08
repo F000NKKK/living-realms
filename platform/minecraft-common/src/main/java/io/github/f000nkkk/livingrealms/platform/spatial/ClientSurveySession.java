@@ -1,0 +1,120 @@
+package io.github.f000nkkk.livingrealms.platform.spatial;
+
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan.Observation;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+import io.github.f000nkkk.livingrealms.platform.ui.ClientPacketScope;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Owns at most one client survey map. Call on the client thread only.
+ * Only a trusted, current feature context may begin a survey; incoming pages
+ * cannot establish or replace that context. Validate live context before ingress
+ * and render, and clear on disconnect or loss of eligibility.
+ */
+public final class ClientSurveySession implements AutoCloseable {
+
+    public record Context(Object connection, Object world, SurveyPageDelivery.Scope scope, UUID surveyId) {
+        public Context {
+            requireNonNull(connection);
+            requireNonNull(world);
+            requireNonNull(scope);
+            requireNonNull(surveyId);
+        }
+
+        boolean matches(Context other) {
+            return ClientPacketScope.matches(connection, other.connection)
+                    && ClientPacketScope.matches(world, other.world)
+                    && scope.equals(other.scope) && surveyId.equals(other.surveyId);
+        }
+    }
+
+    public record Progress(int total, int committed) {}
+
+    private record Entry(Context context, ClientSurveyMap map) {}
+
+    private final Thread owner = Thread.currentThread();
+    private final MemoryBudget budget;
+    private Option<Entry> active = none();
+
+    public ClientSurveySession(MemoryBudget budget) {
+        this.budget = requireNonNull(budget);
+    }
+
+    /**
+     * Trusted admission, not a packet callback. An identical context preserves
+     * progress. A transition retires old data before reserving replacement memory;
+     * refusal leaves no stale map and never overlaps two full reservations.
+     */
+    public Result<Unit, ClientSurveyMap.Failure> begin(Context current) {
+        checkOwner();
+        requireNonNull(current);
+        if (active.isSomeAnd(entry -> entry.context().matches(current))) {
+            return ok();
+        }
+        clear();
+        return ClientSurveyMap.create(current.scope(), current.surveyId(), budget)
+                .andThen(map -> {
+                    active = some(new Entry(current, map));
+                    return ok();
+                });
+    }
+
+    /** None means disconnected, wrong wand mode, closed feature or otherwise ineligible. */
+    public void validate(Option<Context> current) {
+        checkOwner();
+        requireNonNull(current);
+        if (active.isSomeAnd(entry -> !current.isSomeAnd(entry.context()::matches))) {
+            clear();
+        }
+    }
+
+    /** Packet source identities are captured at ingress, not reconstructed from the current world. */
+    public Result<Unit, ClientSurveyMap.Admission> accept(Object sourceConnection, Object sourceWorld,
+            SurveyPageDelivery delivery) {
+        checkOwner();
+        requireNonNull(delivery);
+        return active.filter(entry ->
+                        ClientPacketScope.matches(entry.context().connection(), sourceConnection)
+                        && ClientPacketScope.matches(entry.context().world(), sourceWorld))
+                .okOr(ClientSurveyMap.Admission.SCOPE).andThen(entry -> entry.map().accept(delivery));
+    }
+
+    public Option<Progress> progress() {
+        checkOwner();
+        return active.map(entry -> new Progress(entry.map().cellCount(), entry.map().committedCells()));
+    }
+
+    /** No raw map ownership escapes the session. */
+    public Option<Observation> observationAt(int index) {
+        checkOwner();
+        return active.andThen(entry -> entry.map().observationAt(index));
+    }
+
+    public void clear() {
+        checkOwner();
+        active.inspect(entry -> entry.map().close());
+        active = none();
+    }
+
+    /** Release resources; a later explicit trusted begin may reuse this controller. */
+    @Override
+    public void close() {
+        clear();
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) {
+            throw new IllegalStateException("Client survey session belongs to another thread");
+        }
+    }
+}
