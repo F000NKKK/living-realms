@@ -45,6 +45,23 @@ final class WandCornerMarkersTest {
     }
 
     @Test
+    void movingOnlySecondCornerKeepsFirstHandleIdentity() {
+        var first = new BlockPoint(14, -5, -12);
+        var second = new BlockPoint(-7, 8, 31);
+        var markers = new WandCornerMarkers();
+        var before = markers.update(region(first, second),
+                some(new WandUiAction.Coordinates(first, second)), 0);
+        var moved = new BlockPoint(-9, 1, 2);
+        var updatedRegion = region(first, moved);
+        var after = markers.update(updatedRegion, some(new WandUiAction.Coordinates(first, moved)), 0);
+        assertSame(before.boxes().get(1), after.boxes().get(1));
+        assertNotSame(before.boxes().get(2), after.boxes().get(2));
+        assertSame(updatedRegion.boxes().getFirst(), after.boxes().getFirst());
+        assertBox(after.boxes().get(2), moved, 0.24, 0xfff0abfc, 0x30f0abfc, 2.0f);
+        assertSame(after, markers.update(updatedRegion, some(new WandUiAction.Coordinates(first, moved)), 1));
+    }
+
+    @Test
     void singletonUsesNestedHandlesAndInvalidDraftClearsAllCachedObjects() {
         var point = new BlockPoint(-29_999_984, 319, 29_999_984);
         var region = region(point, point);
