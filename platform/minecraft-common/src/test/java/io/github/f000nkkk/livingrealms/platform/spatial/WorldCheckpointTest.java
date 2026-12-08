@@ -1,0 +1,181 @@
+package io.github.f000nkkk.livingrealms.platform.spatial;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class WorldCheckpointTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("test", "world");
+    private static final NamespacedId TYPE = new NamespacedId("test", "road");
+    private static final UUID OWNER = new UUID(0, 1);
+    private static final UUID ID = new UUID(0, 2);
+    private static final Cuboid BOUNDS = new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(1, 0, 0));
+    private static final SampleBlockState STONE = new SampleBlockState(new NamespacedId("test", "stone"), Map.of());
+
+    @TempDir
+    Path directory;
+
+    private static WorldZoneSession zones(Path path) throws IOException {
+        return WorldZoneSession.open(path, Map.of(WORLD, BOUNDS), Map.of(TYPE, new ZoneType(TYPE, false)), 4, 2);
+    }
+
+    private static SampleCaptureService knowledge(Path path, WorldZoneSession zones, MemoryBudget budget) {
+        return SampleCaptureService.open(path, zones, budget, 2 * SampleArchiveCodec.MAX_BLOCKS)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+    }
+
+    private static SpatialZone create(WorldZoneSession zones) {
+        return zones.access(OWNER, WORLD).create(ID, TYPE, BOUNDS)
+                .unwrapOrElse(error -> { throw new AssertionError(error); });
+    }
+
+    private static void capture(WorldZoneSession zones, SampleCaptureService knowledge, SpatialZone zone) {
+        var target = new RealmZoneTargets.Target(zone.id(), WORLD, zone.revision());
+        assertTrue(knowledge.capture(zones.access(OWNER, WORLD), target, ignored -> true, (x, y, z) -> some(STONE))
+                .isOkAnd(zone::equals));
+    }
+
+    @Test
+    void singleFlightAcknowledgesOnlyCapturedRevisionsAndShutdownSavesLatest() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        SpatialZone latest;
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            assertTrue(checkpoint.poll().isOk());
+            assertTrue(checkpoint.request().isOk());
+            assertFalse(Files.exists(zonePath));
+            var original = create(zones);
+            capture(zones, knowledge, original);
+            assertTrue(checkpoint.request().isOk());
+            // A completed but unobserved write still occupies the slot.
+            assertTrue(checkpoint.request().isOk());
+            latest = zones.access(OWNER, WORLD).refresh(ID, original.revision())
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            capture(zones, knowledge, latest);
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            try (var old = zones(zonePath); var evidence = knowledge(knowledgePath, old, new MemoryBudget(8))) {
+                assertTrue(old.access(OWNER, WORLD).inspect(ID).isSomeAnd(original::equals));
+                assertFalse(evidence.isDirty());
+            }
+            assertTrue(checkpoint.request().isOk());
+            checkpoint.finish();
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+        }
+        assertEquals(0L, budget.reservedBytes());
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
+            assertTrue(zones.access(OWNER, WORLD).inspect(ID).isSomeAnd(latest::equals));
+            assertEquals(8L, budget.reservedBytes());
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, staging.snapshot().activeReservations());
+    }
+
+    @Test
+    void failuresPreserveOrderingAndDirtyFlagsAndRetry() throws IOException {
+        var zoneFolder = directory.resolve("zones");
+        var knowledgeFolder = directory.resolve("knowledge");
+        var zonePath = zoneFolder.resolve("zones.lrzn");
+        var knowledgePath = knowledgeFolder.resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            capture(zones, knowledge, create(zones));
+            var tooSmall = new WorldCheckpoint(zones, knowledge, knowledgePath, new MemoryBudget(0));
+            assertTrue(tooSmall.request().isErrAnd(new WorldCheckpoint.PreparationFailure(
+                    KnowledgeArchiveCodec.ArchiveError.MEMORY_CAPACITY)::equals));
+            assertFalse(Files.exists(zonePath));
+            Files.createDirectory(knowledgeFolder);
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.ZoneFailure));
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertFalse(Files.exists(knowledgePath));
+            assertEquals(0L, staging.reservedBytes());
+            Files.createDirectory(zoneFolder);
+            Files.delete(knowledgeFolder);
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.KnowledgeFailure));
+            assertFalse(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertTrue(Files.exists(zonePath));
+            assertEquals(0L, staging.reservedBytes());
+            Files.createDirectory(knowledgeFolder);
+            assertTrue(checkpoint.request().isOk());
+            checkpoint.finish();
+            assertFalse(knowledge.isDirty());
+            assertTrue(Files.exists(knowledgePath));
+            assertEquals(0L, staging.reservedBytes());
+        }
+        assertEquals(0L, budget.reservedBytes());
+    }
+
+    @Test
+    void cadenceSkipsCleanAndNonDueTicksAndReportsWorkerFailure() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("missing").resolve("knowledge.lrkr");
+        var budget = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            var cadence = new ZoneAutosave(2);
+            assertThrows(NullPointerException.class, () -> cadence.tick((WorldCheckpoint) null));
+            assertTrue(cadence.tick(checkpoint).isOk());
+            assertTrue(cadence.tick(checkpoint).isOk());
+            assertFalse(Files.exists(zonePath));
+            create(zones);
+            assertTrue(cadence.tick(checkpoint).isOk());
+            assertFalse(Files.exists(zonePath));
+            assertTrue(cadence.tick(checkpoint).isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(zones.isDirty());
+            var original = zones.access(OWNER, WORLD).inspect(ID).unwrapOrElse(() -> { throw new AssertionError(); });
+            capture(zones, knowledge, original);
+            assertTrue(checkpoint.request().isOk());
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            // Poll via production cadence until it reports the expected I/O failure.
+            var result = cadence.tick(checkpoint);
+            while (result.isOk() && System.nanoTime() < deadline) {
+                Thread.yield();
+                result = cadence.tick(checkpoint);
+            }
+            assertTrue(result.isErrAnd(error -> error instanceof WorldCheckpoint.KnowledgeFailure));
+            assertTrue(knowledge.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            Files.createDirectory(knowledgePath.getParent());
+            checkpoint.finish();
+            assertFalse(knowledge.isDirty());
+            assertThrows(NullPointerException.class, () -> new WorldCheckpoint(null, knowledge, knowledgePath, staging));
+            assertThrows(NullPointerException.class, () -> new WorldCheckpoint(zones, null, knowledgePath, staging));
+            assertThrows(NullPointerException.class, () -> new WorldCheckpoint(zones, knowledge, null, staging));
+            assertThrows(NullPointerException.class, () -> new WorldCheckpoint(zones, knowledge, knowledgePath, null));
+        }
+        assertEquals(0L, budget.reservedBytes());
+    }
+}

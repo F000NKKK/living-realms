@@ -1,8 +1,9 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
+import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
+import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -84,8 +85,9 @@ public final class MinecraftRealmZones {
     private static final int SAMPLE_BLOCKS_PER_TICK = 2 * SampleArchiveCodec.MAX_BLOCKS;
     private static final int SAMPLE_PALETTE_CAPACITY = SampleArchiveCodec.MAX_PALETTE;
     private static final long SAMPLE_MEMORY_BYTES = 4 * 1024 * 1024L;
+    private static final long CHECKPOINT_MEMORY_BYTES = KnowledgeArchiveCodec.MAX_BYTES;
     private static final long WORLD_PRIMITIVE_MEMORY_BYTES =
-            UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES + SAMPLE_MEMORY_BYTES;
+            UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES + SAMPLE_MEMORY_BYTES + CHECKPOINT_MEMORY_BYTES;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
@@ -116,7 +118,7 @@ public final class MinecraftRealmZones {
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
     private SampleCaptureService sampleCapture;
-    private Path knowledgePath;
+    private WorldCheckpoint checkpoint;
     private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
@@ -170,7 +172,7 @@ public final class MinecraftRealmZones {
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
-            knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
+            var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
             var knowledge = SampleCaptureService.open(knowledgePath, session,
                     worldBudget.child(SAMPLE_MEMORY_BYTES), SAMPLE_BLOCKS_PER_TICK);
             if (knowledge instanceof Err(var failure)) {
@@ -191,6 +193,8 @@ public final class MinecraftRealmZones {
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
+            checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
+                    worldBudget.child(CHECKPOINT_MEMORY_BYTES));
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             started = true;
         } catch (IOException failure) {
@@ -237,10 +241,8 @@ public final class MinecraftRealmZones {
                 }
             });
             overlay.tick(server, this);
-            try {
-                autosave.tick(session, sampleCapture, knowledgePath);
-            } catch (IOException failure) {
-                LOGGER.error("Living Realms world checkpoint failed; unsaved changes remain dirty", failure);
+            if (autosave.tick(checkpoint) instanceof Err(var failure)) {
+                LOGGER.error("Living Realms world checkpoint failed; unsaved changes remain dirty: {}", failure);
             }
         }
     }
@@ -256,7 +258,7 @@ public final class MinecraftRealmZones {
             return;
         }
         try {
-            session.save(sampleCapture, knowledgePath);
+            checkpoint.finish();
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot save Living Realms world data", failure);
         } finally {
@@ -286,7 +288,7 @@ public final class MinecraftRealmZones {
         uiRequests = null;
         uiIngress = null;
         sampleCapture = null;
-        knowledgePath = null;
+        checkpoint = null;
         deleteConfirmations = null;
         uiPeers = null;
         uiRefresh = null;

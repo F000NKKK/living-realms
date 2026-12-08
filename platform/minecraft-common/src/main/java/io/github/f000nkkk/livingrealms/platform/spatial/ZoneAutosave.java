@@ -3,6 +3,9 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.io.IOException;
 import java.nio.file.Path;
 
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
+
 import static java.util.Objects.requireNonNull;
 
 /** Owner-thread save cadence. An unsuccessful save leaves the session dirty. */
@@ -37,6 +40,17 @@ public final class ZoneAutosave {
         if (due()) {
             session.save(knowledge, knowledgePath);
         }
+    }
+
+    /** Poll every tick; admit a new immutable checkpoint only on the existing cadence. */
+    public Result<Unit, WorldCheckpoint.Failure> tick(WorldCheckpoint checkpoint) {
+        requireNonNull(checkpoint);
+        boolean scheduled = due();
+        var outcome = checkpoint.poll();
+        if (outcome.isErr() || !scheduled) {
+            return outcome;
+        }
+        return checkpoint.request();
     }
 
     private boolean due() {

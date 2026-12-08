@@ -171,7 +171,8 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.3.2.2.2.2.1 Exact LRKS encoded-size accounting (modified UTF, shared provenance), persistent LRKR repository admission before ownership transfer, replacement/removal accounting, streaming CRC removes one payload copy. Regression tests; CI pending.
     - [x] K1.3.3.2.2.2.2.2.1 Owner-captured immutable LRKR checkpoint with exact retained payload MemoryBudget reservation, worker-safe write/close, preflight limits and cross-thread ownership tests. CI pending.
     - [x] K1.3.3.2.2.2.2.2.2.1 Foundation SingleFlight owner-confined one-operation worker and knowledge checkpoint generation acknowledgement; typed outcomes, no unbounded queue, stale/foreign completion tests. CI pending.
-    - [ ] K1.3.3.2.2.2.2.2.2.2 Wire coordinated zone/knowledge immutable snapshots into periodic worker and shutdown drain, explicit save integration, crash recovery; profile transient heap and I/O.
+    - [x] K1.3.3.2.2.2.2.2.2.2.1 Coordinate immutable zone/knowledge snapshots through SingleFlight on 1200-tick cadence; owner polling, zone-first write, independent acknowledgement, retry and shutdown drain; real-file regression tests. CI pending.
+    - [ ] K1.3.3.2.2.2.2.2.2.2.2 Explicit vanilla save integration, crash recovery, transient encoder/zone snapshot accounting and controlled latency/heap profiling.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.

@@ -19,6 +19,10 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 
 import static java.util.Objects.requireNonNull;
@@ -80,6 +84,20 @@ public final class WorldZoneSession implements AutoCloseable {
 
     public boolean isDirty() {
         return !registry.revision().equals(savedRevision);
+    }
+
+    record Checkpoint(Path path, ZoneArchive archive) {}
+
+    /** Immutable record list; no live registry or index escapes the owner. */
+    Option<Checkpoint> prepareCheckpoint() {
+        return isDirty() ? some(new Checkpoint(path, registry.archive())) : none();
+    }
+
+    /** A stale completion must not clear a newer registry revision. */
+    void acknowledgeCheckpoint(Checkpoint checkpoint) {
+        if (registry.revision().equals(checkpoint.archive().revision())) {
+            savedRevision = checkpoint.archive().revision();
+        }
     }
 
     /** Closing releases query storage; saving remains an explicit operation. */
