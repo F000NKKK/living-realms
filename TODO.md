@@ -200,3 +200,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [ ] Verify blue overlay visibility through the advanced screen, cancellation, stale context, held-slot/dimension changes, GUI scale, and repeated keyboard input across all loaders. Mouse caret positioning, fast ten-block translation and coordinate-specific JMH scenarios implemented; configurable step size and full UI profiling remain follow-ups.
 
 - [x] Mouse caret hit testing against measured text (double-click selects axis), Ctrl+Up/Down ten-block increments, combinable with Shift translation. Common pure caret tests with unequal glyph widths and extreme metrics. Dedicated JMH scenarios: unchanged preview, translated preview, clipboard preview. No baseline latency/allocation claim before CI results.
+
+- [x] Owner screenshots: coordinate label/field/status adjacency and oversized empty advanced menu. Introduced measured content-relative form geometry with distinct text/control heights and positive gaps, compact fallback, shared rectangles for pointer input, content-driven advanced menu height and regression viewport/font sweeps. Actual Minecraft visual acceptance pending.
