@@ -23,6 +23,7 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.level.LevelEvent;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.network.Connection;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import org.slf4j.LoggerFactory;
@@ -37,7 +38,8 @@ public final class LivingRealmsMod {
                 ? LivingRealmsClient::acceptWandUi : (state, connection) -> {});
         var zones = new MinecraftRealmZones(network,
                 new UiStateTransport<>(wandNetwork::supports, wandNetwork::send));
-        var wandRequests = ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler(zones));
+        var wandRequests = ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler<Connection>(zones,
+                player -> player.connection.getConnection(), Connection::isConnected));
         if (FMLEnvironment.dist == Dist.CLIENT) {
             LivingRealmsClient.registerWandUi(wandRequests);
         }

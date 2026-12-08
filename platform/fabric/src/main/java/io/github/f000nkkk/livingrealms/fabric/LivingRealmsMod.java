@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealm
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import net.fabricmc.api.ModInitializer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -42,12 +43,12 @@ public final class LivingRealmsMod implements ModInitializer {
             return false;
         }, new UiStateTransport<>(player -> ServerPlayNetworking.canSend(player, WandUiStatePayload.TYPE),
                 (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))));
-        var requests = new WandUiRequestHandler(zones);
+        var requests = new WandUiRequestHandler<ServerGamePacketListenerImpl>(zones,
+                player -> player.connection, ServerGamePacketListenerImpl::isAcceptingMessages);
         PayloadTypeRegistry.serverboundPlay().register(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC);
         ServerPlayConnectionEvents.INIT.register((listener, server) -> {
-            var origin = listener.getConnection();
             ServerPlayNetworking.registerReceiver(listener, WandUiRequestPayload.TYPE,
-                    (packet, context) -> requests.accept(context.player(), origin, packet.request()));
+                    (packet, context) -> requests.accept(context.player(), listener, packet.request()));
         });
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, RealmCreativeTab.KEY,

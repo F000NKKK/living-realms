@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.neoforge;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.network.Connection;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
@@ -44,7 +45,8 @@ public final class LivingRealmsMod {
             return true;
         }, new UiStateTransport<>(player -> player.connection.hasChannel(WandUiStatePayload.TYPE),
                 (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))));
-        var requests = new WandUiRequestHandler(zones);
+        var requests = new WandUiRequestHandler<Connection>(zones,
+                player -> player.connection.getConnection(), Connection::isConnected);
         modBus.addListener((RegisterPayloadHandlersEvent event) ->
                 event.registrar(PLAY_PROTOCOL_VERSION).optional().executesOn(HandlerThread.MAIN)
                         .playToClient(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC)
