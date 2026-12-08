@@ -312,6 +312,83 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void axisDragIsQuantizedFromOriginAndCommitsOnlyOneHistoryEntry() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(1, 2, 3)), some(new BlockPoint(4, 5, 6)));
+        var initial = input.action();
+        assertFalse(input.draggingAxis());
+        assertFalse(input.dragAxis(10));
+        assertFalse(input.endAxisDrag(true));
+        assertFalse(input.beginAxisDrag(Double.NaN, WandCoordinateStep.FIVE, false, false));
+        assertTrue(input.beginAxisDrag(100, WandCoordinateStep.FIVE, false, false));
+        assertTrue(input.draggingAxis());
+        assertFalse(input.beginAxisDrag(100, WandCoordinateStep.ONE, false, false));
+        assertFalse(input.dragAxis(Double.POSITIVE_INFINITY));
+        assertTrue(input.dragAxis(105.99));
+        assertEquals("1", input.value(0));
+        assertTrue(input.dragAxis(106));
+        assertEquals("6", input.value(0));
+        assertTrue(input.dragAxis(118));
+        assertEquals("16", input.value(0));
+        assertTrue(input.dragAxis(94));
+        assertEquals("-4", input.value(0));
+        assertTrue(input.dragAxis(100));
+        assertEquals(initial, input.action());
+        assertTrue(input.dragAxis(112));
+        assertEquals("11", input.value(0));
+        assertEquals("4", input.value(3));
+        assertTrue(input.endAxisDrag(true));
+        assertFalse(input.draggingAxis());
+        assertTrue(input.undo());
+        assertEquals(initial, input.action());
+        assertFalse(input.undo());
+        assertTrue(input.redo());
+        assertEquals("11", input.value(0));
+    }
+
+    @Test
+    void axisDragCancelsExactlyAndRejectsOverflowForEitherCorner() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(0, Integer.MAX_VALUE, Integer.MIN_VALUE)),
+                some(new BlockPoint(Integer.MAX_VALUE, 0, 0)));
+        assertTrue(input.paste("000"));
+        var initial = input.action();
+        assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, true));
+        assertFalse(input.dragAxis(6)); // opposite overflow
+        assertTrue(input.dragAxis(-6));
+        assertEquals("-1", input.value(0));
+        assertEquals("2147483646", input.value(3));
+        assertTrue(input.dragAxis(0));
+        assertEquals("000", input.value(0));
+        assertEquals("2147483647", input.value(3));
+        assertTrue(input.dragAxis(-12));
+        assertTrue(input.endAxisDrag(false));
+        assertEquals("000", input.value(0));
+        assertEquals(initial, input.action());
+        assertTrue(input.undo());
+        assertEquals("0", input.value(0));
+        assertTrue(input.redo());
+        input.focus(1);
+        assertTrue(input.beginAxisDrag(0, WandCoordinateStep.CHUNK, true, false));
+        assertFalse(input.dragAxis(6));
+        assertFalse(input.dragAxis(Double.MAX_VALUE));
+        assertFalse(input.dragAxis(-Double.MAX_VALUE));
+        assertTrue(input.dragAxis(-6));
+        assertEquals("2147483487", input.value(1));
+        assertTrue(input.endAxisDrag(false));
+        assertEquals("2147483647", input.value(1));
+        input.focus(2);
+        assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, false));
+        assertFalse(input.dragAxis(-6));
+        assertTrue(input.endAxisDrag(true));
+        input.focus(4);
+        input.erase();
+        assertFalse(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, false));
+        input.focus(1);
+        assertFalse(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, true));
+        assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, false));
+        assertTrue(input.endAxisDrag(false));
+    }
+
+    @Test
     void captureUpdatesExactlyOneCornerAndSupportsIncompleteDrafts() {
         var input = new WandCoordinateEditor(none(), none());
         assertFalse(input.capture(none(), -64, 319));

@@ -24,6 +24,11 @@ public final class WandCoordinateEditor {
     private Option<WandUiAction.Coordinates> cached = none();
     private Option<Cuboid> cachedBounds = none();
     private boolean changed = true;
+    private static final double DRAG_PIXELS_PER_STEP = 6.0;
+    private AxisDrag axisDrag;
+
+    private record AxisDrag(int field, double origin, int step, boolean both,
+            int active, int opposite, String originalActive, String originalOpposite) {}
 
     public WandCoordinateEditor(Option<BlockPoint> first, Option<BlockPoint> second) {
         java.util.Arrays.fill(values, "");
@@ -223,6 +228,76 @@ public final class WandCoordinateEditor {
         System.arraycopy(translated, 0, values, 0, FIELDS);
         recordEdit();
         selectAll();
+        return true;
+    }
+
+    /** Begin a bounded gesture. The caller ends it before routing any unrelated input. */
+    public boolean beginAxisDrag(double pointerX, WandCoordinateStep step, boolean fast, boolean both) {
+        if (axisDrag != null || !Double.isFinite(pointerX)
+                || !(parse(values[focus]) instanceof Some<Integer>(var active))) {
+            return false;
+        }
+        int other = (focus + AXES) % FIELDS;
+        int opposite = 0;
+        if (both) {
+            if (!(parse(values[other]) instanceof Some<Integer>(var number))) {
+                return false;
+            }
+            opposite = number;
+        }
+        axisDrag = new AxisDrag(focus, pointerX, step.amount(fast), both,
+                active, opposite, values[focus], values[other]);
+        return true;
+    }
+
+    /** Preview from the original values, not accumulated rounding; no history allocation per event. */
+    public boolean dragAxis(double pointerX) {
+        var drag = axisDrag;
+        if (drag == null || !Double.isFinite(pointerX)) {
+            return false;
+        }
+        double ticks = (pointerX - drag.origin()) / DRAG_PIXELS_PER_STEP;
+        double integral = ticks < 0 ? Math.ceil(ticks) : Math.floor(ticks);
+        if (integral < -0xffffffffL || integral > 0xffffffffL) {
+            return false;
+        }
+        long delta = (long) integral * drag.step();
+        long next = drag.active() + delta;
+        long otherNext = drag.opposite() + delta;
+        if (next < Integer.MIN_VALUE || next > Integer.MAX_VALUE
+                || (drag.both() && (otherNext < Integer.MIN_VALUE || otherNext > Integer.MAX_VALUE))) {
+            return false;
+        }
+        values[drag.field()] = delta == 0 ? drag.originalActive() : Long.toString(next);
+        if (drag.both()) {
+            values[(drag.field() + AXES) % FIELDS] = delta == 0 ? drag.originalOpposite() : Long.toString(otherNext);
+        }
+        changed = true;
+        selectAll();
+        return true;
+    }
+
+    public boolean draggingAxis() {
+        return axisDrag != null;
+    }
+
+    /** Release commits one history entry; cancelling restores exact original text, including leading zeroes. */
+    public boolean endAxisDrag(boolean commit) {
+        var drag = axisDrag;
+        if (drag == null) {
+            return false;
+        }
+        axisDrag = null;
+        if (commit) {
+            recordEdit();
+        } else {
+            values[drag.field()] = drag.originalActive();
+            if (drag.both()) {
+                values[(drag.field() + AXES) % FIELDS] = drag.originalOpposite();
+            }
+            changed = true;
+            selectAll();
+        }
         return true;
     }
 
