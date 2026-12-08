@@ -324,9 +324,13 @@ final class WandCoordinateEditorTest {
         assertFalse(input.beginAxisDrag(100, WandCoordinateStep.ONE, false, false));
         assertFalse(input.dragAxis(Double.POSITIVE_INFINITY));
         assertTrue(input.dragAxis(105.99));
+        assertSame(initial, input.action());
         assertEquals("1", input.value(0));
         assertTrue(input.dragAxis(106));
         assertEquals("6", input.value(0));
+        var shifted = input.action();
+        assertTrue(input.dragAxis(111.99));
+        assertSame(shifted, input.action());
         assertTrue(input.dragAxis(118));
         assertEquals("16", input.value(0));
         assertTrue(input.dragAxis(94));
@@ -386,6 +390,33 @@ final class WandCoordinateEditorTest {
         assertFalse(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, true));
         assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, false));
         assertTrue(input.endAxisDrag(false));
+    }
+
+    @Test
+    void dragSubstepAndCancelledNoOpPreserveCachedGeometryAndRedo() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(1, 2, 3)),
+                some(new BlockPoint(Integer.MIN_VALUE, 5, 6)));
+        assertTrue(input.nudge(1, false));
+        assertTrue(input.undo());
+        var before = input.action();
+        var bounds = input.bounds();
+        assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, true));
+        assertFalse(input.dragAxis(-6));
+        assertTrue(input.dragAxis(-5.99));
+        assertSame(before, input.action());
+        assertSame(bounds, input.bounds());
+        assertTrue(input.endAxisDrag(false));
+        assertSame(before, input.action());
+        assertSame(bounds, input.bounds());
+        assertTrue(input.redo());
+        assertEquals("2", input.value(0));
+        assertTrue(input.undo());
+        assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, false));
+        assertTrue(input.dragAxis(6));
+        assertTrue(input.dragAxis(0));
+        assertTrue(input.endAxisDrag(true));
+        assertTrue(input.redo());
+        assertEquals("2", input.value(0));
     }
 
     @Test

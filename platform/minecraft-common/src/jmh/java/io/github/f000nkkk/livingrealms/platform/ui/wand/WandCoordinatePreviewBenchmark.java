@@ -22,6 +22,8 @@ public class WandCoordinatePreviewBenchmark {
     private static final String PASTE = "-120 64 200; -100 80 220";
     private WandCoordinateEditor editor;
     private WandCoordinatePreview preview;
+    private WandCornerMarkers markers;
+    private WandAxisGuides guides;
     private int direction;
 
     @Setup
@@ -29,6 +31,8 @@ public class WandCoordinatePreviewBenchmark {
         editor = new WandCoordinateEditor(some(new BlockPoint(-120, 64, 200)),
                 some(new BlockPoint(-100, 80, 220)));
         preview = new WandCoordinatePreview();
+        markers = new WandCornerMarkers();
+        guides = new WandAxisGuides();
         direction = 1;
         if (cachedPreview().boxes().size() != 1) {
             throw new AssertionError("Invalid benchmark preview fixture");
@@ -75,6 +79,22 @@ public class WandCoordinatePreviewBenchmark {
         editor.redo();
         editor.undo();
         return cachedPreview();
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry cachedAxisGuides() {
+        return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),
+                editor.action(), editor.focus());
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry axisDragPreview() {
+        editor.beginAxisDrag(0, WandCoordinateStep.ONE, false, true);
+        editor.dragAxis(6);
+        editor.dragAxis(7);
+        var frame = cachedAxisGuides();
+        editor.endAxisDrag(false);
+        return frame;
     }
 
     @Benchmark

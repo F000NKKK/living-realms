@@ -26,6 +26,7 @@ public final class WandCoordinateEditor {
     private boolean changed = true;
     private static final double DRAG_PIXELS_PER_STEP = 6.0;
     private AxisDrag axisDrag;
+    private long axisDragDelta;
 
     private record AxisDrag(int field, double origin, int step, boolean both,
             int active, int opposite, String originalActive, String originalOpposite) {}
@@ -247,6 +248,7 @@ public final class WandCoordinateEditor {
         }
         axisDrag = new AxisDrag(focus, pointerX, step.amount(fast), both,
                 active, opposite, values[focus], values[other]);
+        axisDragDelta = 0;
         return true;
     }
 
@@ -262,12 +264,16 @@ public final class WandCoordinateEditor {
             return false;
         }
         long delta = (long) integral * drag.step();
+        if (delta == axisDragDelta) {
+            return true;
+        }
         long next = drag.active() + delta;
         long otherNext = drag.opposite() + delta;
         if (next < Integer.MIN_VALUE || next > Integer.MAX_VALUE
                 || (drag.both() && (otherNext < Integer.MIN_VALUE || otherNext > Integer.MAX_VALUE))) {
             return false;
         }
+        axisDragDelta = delta;
         values[drag.field()] = delta == 0 ? drag.originalActive() : Long.toString(next);
         if (drag.both()) {
             values[(drag.field() + AXES) % FIELDS] = delta == 0 ? drag.originalOpposite() : Long.toString(otherNext);
@@ -290,7 +296,7 @@ public final class WandCoordinateEditor {
         axisDrag = null;
         if (commit) {
             recordEdit();
-        } else {
+        } else if (axisDragDelta != 0) {
             values[drag.field()] = drag.originalActive();
             if (drag.both()) {
                 values[(drag.field() + AXES) % FIELDS] = drag.originalOpposite();

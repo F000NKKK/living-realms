@@ -47,6 +47,11 @@ final class WandAxisGuidesTest {
         for (int i = 3; i < 6; i++) {
             assertSame(other.boxes().get(i), sameAxis.boxes().get(i));
         }
+        // The source is independent of the logical point input: a stale caller frame must not
+        // cause an incorrect cache hit even if the source geometry identity has not changed.
+        var changedPoint = guides.update(movedMarkers, points, 0);
+        assertGuide(changedPoint.boxes().get(3), first, 1.65, 0.075, 0.075, 0xffff7b7b, 2.5f);
+        guides.update(movedMarkers, moved, 5);
         assertSame(WandCoordinatePreview.EMPTY, guides.update(movedMarkers, none(), 5));
         var restored = guides.update(movedMarkers, moved, 5);
         assertEquals(sameAxis, restored);
