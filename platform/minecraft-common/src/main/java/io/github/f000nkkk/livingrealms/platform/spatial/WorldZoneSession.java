@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleProvenance;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepository;
@@ -18,10 +19,13 @@ import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 
@@ -29,6 +33,9 @@ import static java.util.Objects.requireNonNull;
 
 /** One world-owned zone registry. Startup and save are explicit blocking lifecycle operations. */
 public final class WorldZoneSession implements AutoCloseable {
+
+    private static final long CHECKPOINT_HEADER_BYTES = 64;
+    private static final long CHECKPOINT_RECORD_BYTES = 256;
 
     private final Path path;
     private final SpatialZoneRegistry registry;
@@ -90,17 +97,51 @@ public final class WorldZoneSession implements AutoCloseable {
         return !registry.revision().equals(savedRevision);
     }
 
-    record Checkpoint(Path path, ZoneArchive archive) {}
+    /**
+     * Logical admission charge for the detached immutable record graph and list.
+     * This is a conservative policy estimate, not a measured JVM object size.
+     */
+    public static long checkpointMemoryBytes(int zoneCount) {
+        if (zoneCount < 0) {
+            throw new IllegalArgumentException("Negative zone checkpoint count");
+        }
+        return CHECKPOINT_HEADER_BYTES + CHECKPOINT_RECORD_BYTES * zoneCount;
+    }
 
-    /** Immutable record list; no live registry or index escapes the owner. */
-    Option<Checkpoint> prepareCheckpoint() {
-        return isDirty() ? some(new Checkpoint(path, registry.archive())) : none();
+    record Checkpoint(Path path, ZoneArchive archive, MemoryReservation reservation) implements AutoCloseable {
+        static Checkpoint capture(Path path, MemoryReservation reservation, Supplier<ZoneArchive> snapshot) {
+            boolean retained = false;
+            try {
+                var value = new Checkpoint(requireNonNull(path), requireNonNull(snapshot.get()), reservation);
+                retained = true;
+                return value;
+            } finally {
+                if (!retained) {
+                    reservation.close();
+                }
+            }
+        }
+
+        @Override
+        public void close() {
+            reservation.close();
+        }
+    }
+
+    /** Reserve before copying the record list. Only immutable zone records cross the owner boundary. */
+    Result<Option<Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) {
+        requireNonNull(budget);
+        if (!isDirty()) {
+            return ok(none());
+        }
+        return budget.reserve(checkpointMemoryBytes(zoneCount()))
+                .map(reservation -> some(Checkpoint.capture(path, reservation, registry::archive)));
     }
 
     /** A stale completion must not clear a newer registry revision. */
-    void acknowledgeCheckpoint(Checkpoint checkpoint) {
-        if (registry.revision().equals(checkpoint.archive().revision())) {
-            savedRevision = checkpoint.archive().revision();
+    void acknowledgeCheckpoint(Revision revision) {
+        if (registry.revision().equals(revision)) {
+            savedRevision = revision;
         }
     }
 

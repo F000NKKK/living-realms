@@ -223,6 +223,47 @@ final class WorldZoneSessionTest {
     }
 
     @Test
+    void detachedCheckpointChargesBeforeCopyAndRollsBackOnConstructionFailure() throws IOException {
+        var path = directory.resolve("snapshot.bin");
+        long bytes = WorldZoneSession.checkpointMemoryBytes(1);
+        assertEquals(320L, bytes);
+        assertEquals(64L, WorldZoneSession.checkpointMemoryBytes(0));
+        assertEquals(25600064L, WorldZoneSession.checkpointMemoryBytes(100000));
+        assertThrows(IllegalArgumentException.class, () -> WorldZoneSession.checkpointMemoryBytes(-1));
+        var staging = new MemoryBudget(bytes);
+        try (var session = open(path)) {
+            assertTrue(session.prepareCheckpoint(staging).ok().toOptional().orElseThrow().isNone());
+            assertThrows(NullPointerException.class, () -> session.prepareCheckpoint(null));
+            var original = session.access(PLAYER, WORLD).create(ZONE, ROAD, BOUNDS).ok().toOptional().orElseThrow();
+            assertTrue(session.prepareCheckpoint(new MemoryBudget(bytes - 1)).isErr());
+            assertTrue(session.isDirty());
+            try (var snapshot = session.prepareCheckpoint(staging).ok().toOptional().orElseThrow()
+                    .toOptional().orElseThrow()) {
+                assertEquals(bytes, staging.reservedBytes());
+                assertEquals(1L, staging.snapshot().activeReservations());
+                assertEquals(original.revision(), snapshot.archive().revision());
+                assertEquals(java.util.List.of(original), snapshot.archive().zones());
+                assertTrue(session.access(PLAYER, WORLD).remove(ZONE, original.revision()).isOk());
+                assertEquals(java.util.List.of(original), snapshot.archive().zones());
+                session.acknowledgeCheckpoint(snapshot.archive().revision());
+                assertTrue(session.isDirty());
+            }
+            assertEquals(0L, staging.reservedBytes());
+            try (var empty = session.prepareCheckpoint(staging).ok().toOptional().orElseThrow()
+                    .toOptional().orElseThrow()) {
+                assertEquals(64L, staging.reservedBytes());
+                assertTrue(empty.archive().zones().isEmpty());
+            }
+            assertEquals(0L, staging.reservedBytes());
+        }
+        var reservation = staging.reserve(bytes).ok().toOptional().orElseThrow();
+        assertThrows(IllegalStateException.class, () -> WorldZoneSession.Checkpoint.capture(path, reservation,
+                () -> { throw new IllegalStateException("fixture"); }));
+        assertEquals(0L, staging.reservedBytes());
+        assertTrue(reservation.isClosed());
+    }
+
+    @Test
     void failedSaveRemainsDirtyUntilExplicitRetry() throws IOException {
         var folder = directory.resolve("missing");
         var path = folder.resolve("zones.bin");

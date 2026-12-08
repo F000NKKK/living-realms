@@ -181,9 +181,16 @@ final class WorldCheckpointTest {
         try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, budget)) {
             var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
             capture(zones, knowledge, create(zones));
-            var tooSmall = new WorldCheckpoint(zones, knowledge, knowledgePath, new MemoryBudget(0));
+            var noZoneBudget = new WorldCheckpoint(zones, knowledge, knowledgePath, new MemoryBudget(0));
+            assertTrue(noZoneBudget.request().isErrAnd(error -> error instanceof WorldCheckpoint.ZonePreparationFailure));
+            var onlyZoneBudget = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+            var tooSmall = new WorldCheckpoint(zones, knowledge, knowledgePath, onlyZoneBudget);
             assertTrue(tooSmall.request().isErrAnd(new WorldCheckpoint.PreparationFailure(
                     KnowledgeArchiveCodec.ArchiveError.MEMORY_CAPACITY)::equals));
+            assertEquals(0L, onlyZoneBudget.reservedBytes());
+            assertEquals(0L, onlyZoneBudget.snapshot().activeReservations());
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
             assertFalse(Files.exists(zonePath));
             Files.createDirectory(knowledgeFolder);
             assertTrue(checkpoint.request().isOk());
@@ -208,6 +215,32 @@ final class WorldCheckpointTest {
             assertEquals(0L, staging.reservedBytes());
         }
         assertEquals(0L, budget.reservedBytes());
+    }
+
+    @Test
+    void dirtyEmptyArchiveIsPersistedAndNoReservationSurvivesCompletion() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var staging = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0))) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging);
+            var original = create(zones);
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertEquals(WorldZoneSession.checkpointMemoryBytes(1), staging.peakBytes());
+            assertEquals(0L, staging.reservedBytes());
+            assertTrue(zones.access(OWNER, WORLD).remove(ID, original.revision()).isOk());
+            assertTrue(checkpoint.requestLatest().isOk());
+            checkpoint.finish();
+            assertFalse(zones.isDirty());
+            assertEquals(0L, staging.reservedBytes());
+            assertEquals(0L, staging.snapshot().activeReservations());
+        }
+        try (var restored = zones(zonePath)) {
+            assertEquals(0, restored.zoneCount());
+            assertEquals(2L, restored.revision().value());
+            assertFalse(restored.isDirty());
+        }
     }
 
     @Test

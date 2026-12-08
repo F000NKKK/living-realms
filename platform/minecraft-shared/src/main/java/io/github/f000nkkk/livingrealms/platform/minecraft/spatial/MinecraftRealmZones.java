@@ -87,7 +87,8 @@ public final class MinecraftRealmZones {
     private static final int SAMPLE_BLOCKS_PER_TICK = 2 * SampleArchiveCodec.MAX_BLOCKS;
     private static final int SAMPLE_PALETTE_CAPACITY = SampleArchiveCodec.MAX_PALETTE;
     private static final long SAMPLE_MEMORY_BYTES = 4 * 1024 * 1024L;
-    private static final long CHECKPOINT_MEMORY_BYTES = KnowledgeArchiveCodec.MAX_BYTES;
+    private static final long CHECKPOINT_MEMORY_BYTES = KnowledgeArchiveCodec.MAX_BYTES
+            + WorldZoneSession.checkpointMemoryBytes(MAX_ZONES);
     private static final long WORLD_PRIMITIVE_MEMORY_BYTES =
             UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES + SAMPLE_MEMORY_BYTES + CHECKPOINT_MEMORY_BYTES;
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;

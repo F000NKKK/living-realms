@@ -8,6 +8,8 @@ import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile;
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Ok;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -23,14 +25,15 @@ import static java.util.Objects.requireNonNull;
 /** One world-owned checkpoint coordinator. Only immutable snapshots cross the worker boundary. */
 public final class WorldCheckpoint {
 
-    public sealed interface Failure permits PreparationFailure, ZoneFailure, KnowledgeFailure {}
+    public sealed interface Failure permits PreparationFailure, ZonePreparationFailure, ZoneFailure, KnowledgeFailure {}
     public record PreparationFailure(KnowledgeArchiveCodec.ArchiveError cause) implements Failure {}
+    public record ZonePreparationFailure(MemoryError cause) implements Failure {}
     public record ZoneFailure(IOException cause) implements Failure {}
     public record KnowledgeFailure(KnowledgeArchiveFile.Failure cause) implements Failure {}
 
     private static final Result<Unit, Failure> IDLE = ok();
 
-    private record Completion(Option<WorldZoneSession.Checkpoint> zones,
+    private record Completion(Option<Revision> zones,
             Option<SampleCaptureService.Checkpoint> knowledge, Result<Unit, Failure> outcome) {}
 
     private record Work(Option<WorldZoneSession.Checkpoint> zones,
@@ -45,15 +48,25 @@ public final class WorldCheckpoint {
                         return new Completion(none(), none(), err(new ZoneFailure(failure)));
                     }
                 }
+                var saved = zones.map(checkpoint -> checkpoint.archive().revision());
                 if (knowledge instanceof Some<SampleCaptureService.Checkpoint>(var checkpoint)) {
                     if (checkpoint.snapshot().write(path) instanceof Err<Unit, KnowledgeArchiveFile.Failure>(var failure)) {
-                        return new Completion(zones, none(), err(new KnowledgeFailure(failure)));
+                        return new Completion(saved, none(), err(new KnowledgeFailure(failure)));
                     }
                 }
-                return new Completion(zones, knowledge, IDLE);
+                return new Completion(saved, knowledge, IDLE);
             } finally {
-                knowledge.inspect(SampleCaptureService.Checkpoint::close);
+                release(zones, knowledge);
             }
+        }
+    }
+
+    private static void release(Option<WorldZoneSession.Checkpoint> zones,
+            Option<SampleCaptureService.Checkpoint> knowledge) {
+        try {
+            knowledge.inspect(SampleCaptureService.Checkpoint::close);
+        } finally {
+            zones.inspect(WorldZoneSession.Checkpoint::close);
         }
     }
 
@@ -76,19 +89,31 @@ public final class WorldCheckpoint {
         if (flight.isOccupied()) {
             return IDLE;
         }
-        var zoneSnapshot = zones.prepareCheckpoint();
-        var prepared = knowledge.prepareCheckpoint(budget);
-        if (prepared instanceof Err<Option<SampleCaptureService.Checkpoint>, KnowledgeArchiveCodec.ArchiveError>(var failure)) {
-            return err(new PreparationFailure(failure));
+        var zonePrepared = zones.prepareCheckpoint(budget);
+        if (zonePrepared instanceof Err<Option<WorldZoneSession.Checkpoint>, MemoryError>(var failure)) {
+            return err(new ZonePreparationFailure(failure));
         }
-        var sampleSnapshot = ((Ok<Option<SampleCaptureService.Checkpoint>, KnowledgeArchiveCodec.ArchiveError>) prepared).value();
-        if (zoneSnapshot.isNone() && sampleSnapshot.isNone()) {
+        var zoneSnapshot = ((Ok<Option<WorldZoneSession.Checkpoint>, MemoryError>) zonePrepared).value();
+        Option<SampleCaptureService.Checkpoint> sampleSnapshot = none();
+        boolean transferred = false;
+        try {
+            var prepared = knowledge.prepareCheckpoint(budget);
+            if (prepared instanceof Err<Option<SampleCaptureService.Checkpoint>, KnowledgeArchiveCodec.ArchiveError>(var failure)) {
+                return err(new PreparationFailure(failure));
+            }
+            sampleSnapshot = ((Ok<Option<SampleCaptureService.Checkpoint>, KnowledgeArchiveCodec.ArchiveError>) prepared).value();
+            if (zoneSnapshot.isNone() && sampleSnapshot.isNone()) {
+                return IDLE;
+            }
+            var work = new Work(zoneSnapshot, sampleSnapshot, path);
+            // Owner-confined SingleFlight was empty above; no other admission can intervene.
+            transferred = flight.submit(work::write);
             return IDLE;
+        } finally {
+            if (!transferred) {
+                release(zoneSnapshot, sampleSnapshot);
+            }
         }
-        var work = new Work(zoneSnapshot, sampleSnapshot, path);
-        // Owner-confined SingleFlight was empty above; no other admission can intervene.
-        flight.submit(work::write);
-        return IDLE;
     }
 
     /**

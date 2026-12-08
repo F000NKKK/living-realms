@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
@@ -60,19 +61,33 @@ public final class ServerZoneSmokeFixture {
             throw new IOException("Refusing to overwrite an existing zone archive");
         }
         var budget = budget();
-        try (var session = open(path, budget)) {
+        var staging = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(CAPACITY));
+        var sampleBudget = new MemoryBudget(0);
+        var knowledgePath = path.resolveSibling("livingrealms-knowledge.lrkr");
+        try (var session = open(path, budget);
+                var samples = SampleCaptureService.open(knowledgePath, session, sampleBudget,
+                        SampleArchiveCodec.MAX_BLOCKS).ok().toOptional().orElseThrow()) {
+            var coordinator = new WorldCheckpoint(session, samples, knowledgePath, staging);
             var owner = session.access(OWNER, WORLD);
             var road = owner.create(ROAD_ID, ROAD, ORIGINAL)
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertTrue(coordinator.requestLatest().isOk());
             var home = owner.create(HOME_ID, HOME, HOME_BOUNDS);
             assertTrue(home.isOk());
             assertTrue(owner.edit(ROAD_ID, road.revision(), ROAD, EDITED).isOk());
             assertTrue(session.isDirty());
-            session.save();
+            assertTrue(coordinator.requestLatest().isOk());
+            assertTrue(coordinator.awaitPending().isOk());
+            assertTrue(coordinator.awaitPending().isOk());
+            coordinator.finish();
             assertFalse(session.isDirty());
+            assertEquals(0L, staging.reservedBytes());
         }
         assertEquals(0L, budget.reservedBytes());
         assertEquals(0L, budget.snapshot().activeReservations());
+        assertEquals(0L, sampleBudget.reservedBytes());
+        assertEquals(0L, staging.snapshot().activeReservations());
+        assertEquals(WorldZoneSession.checkpointMemoryBytes(2), staging.peakBytes());
         verify(path);
     }
 
