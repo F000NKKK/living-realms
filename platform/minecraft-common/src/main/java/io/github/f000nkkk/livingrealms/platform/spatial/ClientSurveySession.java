@@ -120,7 +120,7 @@ public final class ClientSurveySession implements AutoCloseable {
         checkOwner();
         requireNonNull(visible);
         return active.<CacheFailure>okOr(CacheAdmission.NO_ACTIVE_SURVEY).andThen(entry ->
-                cache.match(existing -> ok(existing),
+                cache.<Result<SurveyMarkerCache, CacheFailure>>match(existing -> ok(existing),
                         () -> SurveyMarkerCache.create(entry.map().cellCount(), visible, budget)
                                 .<CacheFailure>mapErr(CacheMemoryRejected::new)
                                 .inspect(created -> cache = some(created)))
