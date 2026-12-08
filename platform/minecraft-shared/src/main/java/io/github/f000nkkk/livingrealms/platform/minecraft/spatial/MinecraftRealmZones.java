@@ -114,6 +114,7 @@ public final class MinecraftRealmZones {
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private MinecraftServer activeServer;
+    private MemoryBudget activeWorldBudget;
     private RealmSelection selection;
     private RealmSelection editDraft;
     private RealmWandModes modes;
@@ -202,8 +203,10 @@ public final class MinecraftRealmZones {
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES));
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
+            activeWorldBudget = worldBudget;
             activeServer = server;
             started = true;
+            LOGGER.info("Living Realms world session started");
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
         } finally {
@@ -277,6 +280,7 @@ public final class MinecraftRealmZones {
         if (session == null) {
             return;
         }
+        var budget = activeWorldBudget;
         try {
             checkpoint.finish();
         } catch (IOException failure) {
@@ -284,6 +288,9 @@ public final class MinecraftRealmZones {
         } finally {
             releaseServerState();
         }
+        var snapshot = budget.snapshot();
+        LOGGER.info("Living Realms world session stopped: reservedBytes={}, activeReservations={}",
+                snapshot.reservedBytes(), snapshot.activeReservations());
     }
 
     private void releaseServerState() {
@@ -294,6 +301,7 @@ public final class MinecraftRealmZones {
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
             activeServer = null;
+            activeWorldBudget = null;
             session = null;
             selection = null;
             editDraft = null;

@@ -17,3 +17,16 @@ tasks.withType(JavaExec).configureEach {
         systemProperty experimentalProperty, experimentalMode.get().toString()
     }
 }
+
+// A smoke run must forward console input to the game, not consume it in Gradle.
+// The harness launches only in an isolated checkout with an explicitly accepted EULA.
+if (providers.gradleProperty('livingrealms.serverSmoke').map { Boolean.parseBoolean(it) }.orElse(false).get()) {
+    tasks.withType(JavaExec).configureEach {
+        if (name == 'runServer') {
+            standardInput = System.in
+            if (project.name == 'fabric') {
+                args '--nogui'
+            }
+        }
+    }
+}

@@ -89,3 +89,15 @@ For F3+T and repeated HUD open/close, inspect the `livingrealms:ui/backdrop` log
 ## Cross-loader request origin acceptance
 
 On each loader, verify a fresh join advertises the optional request channel and establishes the HUD after holding the wand. Open Advanced, submit a harmless mode/layer change and disconnect while a refresh is pending; reconnect with the same UUID, open the wand and perform a different action. No old feedback, scope, mutation, HELLO or CLOSE may affect the new session. Repeat with death/respawn, dimension changes, integrated/dedicated server and a client without the optional channel where supported. Test ordinary and experimental modes; network authority is identical. Record client/server logs, loader versions and exact commit. Existing synthetic identity tests do not exercise actual network scheduling.
+
+## Isolated dedicated server smoke (Linux/macOS)
+
+Read and accept https://www.minecraft.net/eula yourself before running this harness. It never writes EULA acceptance into the ordinary run directory. For example, with JDK 25 and Python 3 installed:
+
+```sh
+python3 tools/server_smoke.py fabric --accept-eula --report build/server-smoke-fabric
+```
+
+Repeat for neoforge and forge with distinct, nonexistent report directories; add --experimental to exercise the shared flag on the server. It clones the committed HEAD into a private temporary checkout (uncommitted source changes are excluded), writes local-only server properties, uses normal loader Gradle preparation, forwards console stdin, waits for both vanilla and Living Realms readiness, sends save-all flush and stop, requires a successful exit and zero logical world LRMS reservations, checks level.dat, and repeats against the same disposable world. It retains console transcripts and available server logs in the report directory. A failed or timed-out process is terminated by its private POSIX process group. Default startup/shutdown timeouts are 900/120 seconds; tune for cold downloads if needed. Ordinary game worlds are untouched. Windows is not supported by this process-group harness yet.
+
+GitHub Actions → Dedicated server smoke → Run workflow has an explicit accept_eula input (default false) and an experimental input. The three loaders run independently only after the operator accepts the EULA. The ordinary push workflow tests the harness against synthetic child processes; it does not accept the EULA or launch Minecraft automatically. A PASS report verifies dedicated startup, empty-world save/reopen, stop and logical world budget balance. Empty zone archives need not exist because unchanged registries are not dirty. Nonempty zone persistence, real multiplayer, client/Mixin/GPU behavior and physical leak freedom remain separate acceptance requirements.
