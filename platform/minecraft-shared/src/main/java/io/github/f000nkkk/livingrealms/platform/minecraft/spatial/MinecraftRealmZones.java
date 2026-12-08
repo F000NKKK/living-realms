@@ -206,7 +206,8 @@ public final class MinecraftRealmZones {
             activeWorldBudget = worldBudget;
             activeServer = server;
             started = true;
-            LOGGER.info("Living Realms world session started");
+            LOGGER.info("Living Realms world session started: zones={}, revision={}",
+                    session.zoneCount(), session.revision().value());
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world zones", failure);
         } finally {

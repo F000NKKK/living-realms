@@ -6,15 +6,16 @@ import sys
 import tempfile
 import unittest
 
-from server_smoke import exercise, main, START_MARKER, STOP_MARKER
+from server_smoke import (exercise, main, START_MARKER, STOP_MARKER,
+                          SEEDED_START_MARKER, archive_digest, verify_seeded_archive)
 
 
 class ServerSmokeTest(unittest.TestCase):
-    def exercise_fixture(self, script, startup_timeout=3):
+    def exercise_fixture(self, script, startup_timeout=3, start_marker=START_MARKER):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "cycle.log"
-            exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 3)
+            exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 3, start_marker)
             return log.read_text(encoding="utf-8")
 
     def test_ready_save_stop(self):
@@ -43,6 +44,33 @@ print("Living Realms world session stopped: reservedBytes=1, activeReservations=
 '''
         with self.assertRaisesRegex(RuntimeError, "balanced Living Realms shutdown"):
             self.exercise_fixture(script)
+
+    def test_seeded_startup_requires_exact_restored_revision_and_count(self):
+        script = f'''
+print({SEEDED_START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+assert input() == "save-all flush"
+print("Saved the game")
+assert input() == "stop"
+print({STOP_MARKER!r})
+'''
+        self.assertIn(STOP_MARKER, self.exercise_fixture(script, start_marker=SEEDED_START_MARKER))
+        wrong = f"print({(START_MARKER + ': zones=0, revision=0')!r})"
+        with self.assertRaisesRegex(RuntimeError, "server and mod startup"):
+            self.exercise_fixture(wrong, start_marker=SEEDED_START_MARKER)
+
+    def test_seeded_archive_must_remain_byte_identical(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "zones.lrzn"
+            archive.write_bytes(b"fixture")
+            expected = archive_digest(archive)
+            verify_seeded_archive(archive, expected)
+            archive.write_bytes(b"changed")
+            with self.assertRaisesRegex(RuntimeError, "archive changed"):
+                verify_seeded_archive(archive, expected)
+            archive.unlink()
+            with self.assertRaises(FileNotFoundError):
+                verify_seeded_archive(archive, expected)
 
     def test_startup_timeout_terminates_process(self):
         with self.assertRaisesRegex(TimeoutError, "startup"):

@@ -159,6 +159,12 @@ public final class SpatialZoneRegistry implements AutoCloseable {
         return revision;
     }
 
+    /** Owner-confined count without allocating a snapshot. */
+    public int zoneCount() {
+        checkOwner();
+        return zones.size();
+    }
+
     public Option<SpatialZone> find(UUID id) {
         checkOwner();
         return fromNullable(zones.get(requireNonNull(id)));

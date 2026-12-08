@@ -7,6 +7,11 @@ on:
         required: true
         default: false
         type: boolean
+      seed_zones:
+        description: "Restore a nonempty test-only zone archive"
+        required: true
+        default: true
+        type: boolean
       experimental:
         description: "Enable the shared experimental mode"
         required: true
@@ -33,10 +38,12 @@ jobs:
       - name: Run isolated dedicated server twice
         env:
           EXPERIMENTAL: ${{ inputs.experimental }}
+          SEED_ZONES: ${{ inputs.seed_zones }}
           LOADER: ${{ matrix.loader }}
         run: |
           extra=()
           if [[ "$EXPERIMENTAL" == "true" ]]; then extra+=(--experimental); fi
+          if [[ "$SEED_ZONES" == "true" ]]; then extra+=(--seed-zones); fi
           python3 tools/server_smoke.py "$LOADER" --accept-eula --report "build/server-smoke-$LOADER" "${extra[@]}"
       - uses: actions/upload-artifact@v4
         if: always()

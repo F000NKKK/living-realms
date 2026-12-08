@@ -69,10 +69,12 @@ final class SpatialZoneRegistryTest {
     @Test
     void layeredOverlapIsSymmetricAndQueriesAreDimensionScopedAndOrdered() {
         var registry = registry();
+        assertEquals(0, registry.zoneCount());
         var road = value(registry.create(OWNER, B, def(WORLD, ROAD, SELECTED)));
         var curb = value(registry.create(OWNER, A, def(WORLD, CURB, SELECTED)));
         var home = value(registry.create(OWNER, C, def(WORLD, HOME, SELECTED)));
         var elsewhere = value(registry.create(OWNER, D, def(OTHER, EXCLUSIVE, SELECTED)));
+        assertEquals(4, registry.zoneCount());
         assertEquals(List.of(curb, road, home, elsewhere), registry.snapshot());
         assertEquals(List.of(curb, road, home), registry.intersecting(WORLD, SELECTED));
         assertEquals(List.of(elsewhere), registry.intersecting(OTHER, SELECTED));

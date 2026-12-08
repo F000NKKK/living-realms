@@ -82,6 +82,10 @@ public final class WorldZoneSession implements AutoCloseable {
         return SampleProvenance.inspect(samples, registry);
     }
 
+    public int zoneCount() { return registry.zoneCount(); }
+
+    public Revision revision() { return registry.revision(); }
+
     public boolean isDirty() {
         return !registry.revision().equals(savedRevision);
     }

@@ -90,6 +90,8 @@ final class WorldZoneSessionTest {
     void dirtySaveReloadAndCorruptionNeverSilentlyResetWorld() throws IOException {
         var path = directory.resolve("zones.bin");
         var session = open(path);
+        assertEquals(0, session.zoneCount());
+        assertEquals(0L, session.revision().value());
         assertFalse(session.isDirty());
         session.save();
         assertFalse(Files.exists(path));
@@ -100,6 +102,8 @@ final class WorldZoneSessionTest {
         assertFalse(session.isDirty());
         var loaded = open(path);
         assertFalse(loaded.isDirty());
+        assertEquals(1, loaded.zoneCount());
+        assertEquals(created.revision(), loaded.revision());
         assertTrue(loaded.access(PLAYER, WORLD).inspect(ZONE).isSomeAnd(created::equals));
         assertTrue(loaded.access(SECOND, WORLD).inspect(ZONE).isNone());
         assertThrows(IOException.class, () -> WorldZoneSession.open(path, DIMENSIONS, Map.of(), 8, 10000));

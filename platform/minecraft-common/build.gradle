@@ -183,3 +183,13 @@ tasks.register('jmhKnowledge', JavaExec) {
          '-rff', layout.buildDirectory.file('jmh/knowledge-results.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
+
+// Test-only seed generator; never added to a shipped loader source set.
+tasks.register('seedServerSmokeZones', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.f000nkkk.livingrealms.platform.spatial.ServerZoneSmokeFixture'
+    doFirst {
+        args 'seed', providers.gradleProperty('serverSmokeArchive').get()
+    }
+}
