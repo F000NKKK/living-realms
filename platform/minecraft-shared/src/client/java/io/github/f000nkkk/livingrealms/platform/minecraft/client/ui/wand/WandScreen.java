@@ -285,7 +285,9 @@ public final class WandScreen extends Screen {
             var status = ui.awaitingState() ? WandUiText.status(ui)
                     : coordinateEditRejected ? label("coordinates_edit_rejected")
                     : coordinatePreview.admission().match(result -> switch (result) {
-                        case VALID -> label("coordinates_preview");
+                        case VALID -> coordinatePreview.dimensions().map(size -> Component.translatable(
+                                KEY + "coordinates_dimensions", size.x(), size.y(), size.z(), size.volume()))
+                                .unwrapOrElse(() -> label("coordinates_preview"));
                         case HORIZONTAL -> label("coordinates_horizontal");
                         case HEIGHT -> label("coordinates_height");
                         case VOLUME -> label("coordinates_volume");
@@ -295,7 +297,10 @@ public final class WandScreen extends Screen {
             formText(graphics, painter, panel, form.hint(), label("coordinates_nudge"), theme.mutedText());
             int px = mouseX - panel.contentX();
             int py = mouseY - panel.contentY();
-            if (form.hint().contains(px, py)) {
+            if (form.status().contains(px, py)) {
+                painter.tooltip(graphics, valid && !coordinateEditRejected
+                        ? List.of(status, label("coordinates_preview")) : List.of(status), mouseX, mouseY);
+            } else if (form.hint().contains(px, py)) {
                 painter.tooltip(graphics, List.of(label("coordinates_relative_help"),
                         label("coordinates_translate_help")), mouseX, mouseY);
             }

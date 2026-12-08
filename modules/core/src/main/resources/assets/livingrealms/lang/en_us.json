@@ -144,6 +144,7 @@
   "gui.livingrealms.realm.coordinates_small": "Increase the GUI area to edit coordinates",
   "gui.livingrealms.realm.coordinates_incomplete": "Enter both complete XYZ points",
   "gui.livingrealms.realm.coordinates_preview": "Blue outline · local preview",
+  "gui.livingrealms.realm.coordinates_dimensions": "%s × %s × %s · %s blocks",
   "gui.livingrealms.realm.coordinates_invalid": "Outside world bounds or volume limit",
   "gui.livingrealms.realm.coordinates_nudge": "↑↓: ±1 · Ctrl: ±10 · Shift: both · more…",
   "gui.livingrealms.realm.coordinates_horizontal": "Outside horizontal world bounds",

@@ -20,6 +20,21 @@ public final class WandCoordinatePreview {
     private int previousMaxY;
     private ZoneRenderGeometry geometry = EMPTY;
     private Option<WandCoordinateLimits.Admission> admission = none();
+    private Option<Dimensions> dimensions = none();
+
+    /** Inclusive block extents; volume is computed only after authoritative-limit admission. */
+    public record Dimensions(long x, long y, long z, long volume) {
+        private static Dimensions fromAdmitted(Cuboid bounds) {
+            var min = bounds.min();
+            var max = bounds.max();
+            return new Dimensions((long) max.x() - min.x() + 1,
+                    (long) max.y() - min.y() + 1, (long) max.z() - min.z() + 1, bounds.volume());
+        }
+    }
+
+    public Option<Dimensions> dimensions() {
+        return dimensions;
+    }
 
     /** Absent means the form is incomplete; otherwise the precise cached admission result. */
     public Option<WandCoordinateLimits.Admission> admission() {
@@ -35,8 +50,9 @@ public final class WandCoordinatePreview {
         previousMinY = minY;
         previousMaxY = maxY;
         admission = bounds.map(value -> WandCoordinateLimits.check(value, minY, maxY));
-        geometry = bounds.filter(value -> admission.isSomeAnd(result -> result == WandCoordinateLimits.Admission.VALID))
-                .map(value -> ZoneRenderGeometry.from(new ZoneOverlay(
+        var admitted = bounds.filter(value -> admission.isSomeAnd(result -> result == WandCoordinateLimits.Admission.VALID));
+        dimensions = admitted.map(Dimensions::fromAdmitted);
+        geometry = admitted.map(value -> ZoneRenderGeometry.from(new ZoneOverlay(
                         List.of(new ZoneOverlay.Outline(value, PREVIEW_COLOR)))))
                 .unwrapOr(EMPTY);
         return geometry;

@@ -11,6 +11,30 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WandCoordinatePreviewTest {
     @Test
+    void inclusiveDimensionsAndVolumeFollowOnlyAdmittedCachedGeometry() {
+        var preview = new WandCoordinatePreview();
+        assertTrue(preview.dimensions().isNone());
+        var bounds = Cuboid.between(new BlockPoint(3, 10, -5), new BlockPoint(-7, 4, -2));
+        preview.update(some(bounds), -64, 319);
+        assertEquals(some(new WandCoordinatePreview.Dimensions(11, 7, 4, 308)), preview.dimensions());
+        var cached = preview.dimensions();
+        preview.update(some(bounds), -64, 319);
+        assertSame(cached, preview.dimensions());
+        preview.update(some(bounds), 5, 319);
+        assertTrue(preview.dimensions().isNone());
+        var point = new BlockPoint(-1, 0, 7);
+        preview.update(some(Cuboid.between(point, point)), -64, 319);
+        assertEquals(some(new WandCoordinatePreview.Dimensions(1, 1, 1, 1)), preview.dimensions());
+        preview.update(some(Cuboid.between(new BlockPoint(0, 0, 0), new BlockPoint(255, 255, 255))), -64, 319);
+        assertEquals(some(new WandCoordinatePreview.Dimensions(256, 256, 256, 16_777_216)), preview.dimensions());
+        preview.update(some(Cuboid.between(new BlockPoint(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE),
+                new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE))), -64, 319);
+        assertTrue(preview.dimensions().isNone());
+        preview.update(none(), -64, 319);
+        assertTrue(preview.dimensions().isNone());
+    }
+
+    @Test
     void cachesDiagnosticAlongsideGeometryAndClearsItOnIncompleteInput() {
         var preview = new WandCoordinatePreview();
         assertTrue(preview.admission().isNone());

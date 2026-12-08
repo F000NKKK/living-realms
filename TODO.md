@@ -212,3 +212,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Cache immutable advanced panel/form geometry by measured viewport, font, content and mode; share all hit rectangles, suppress incomplete action rows in short windows. Exhaustive bounded viewport/mode matrix and cache identity tests. Runtime and CI acceptance pending.
 
 - [x] CI 287: Common PIT 1859/1969 killed (94%, required 95%); strengthen exact panel coordinate, sizing, clipping and admission-boundary assertions plus theme hover and compact height regressions. Threshold unchanged; CI re-verification pending.
+
+- [x] Show admitted XYZ inclusive dimensions and block volume in the existing preview status, full localized text on hover; cache dimensions with preview and clear on invalid/incomplete input. Regression tests for asymmetric/reversed, singleton, maximum-volume and int-extreme bounds; no wire format changes. CI pending.
