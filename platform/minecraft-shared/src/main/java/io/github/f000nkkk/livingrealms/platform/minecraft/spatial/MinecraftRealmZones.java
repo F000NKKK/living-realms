@@ -488,6 +488,20 @@ public final class MinecraftRealmZones {
                 .inspect(value -> activeWandSurvey = new ActiveWandSurvey(player, source));
     }
 
+    Result<SampleCaptureService.CompletedSurvey, SampleCaptureService.PreviewFailure> completedSurvey(ServerPlayer player) {
+        if (!experimental) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.DISABLED);
+        }
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var source))) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE);
+        }
+        return sampleCapture.completedSurvey(player.getUUID(), dimension(player.level()), source,
+                zone -> isLayerVisible(player, zone));
+    }
+
     boolean cancelSurvey(ServerPlayer player) {
         if (!isAvailable() || !currentUiPlayer(player) || activeWandSurvey == null
                 || activeWandSurvey.player() != player) {

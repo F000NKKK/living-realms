@@ -190,5 +190,6 @@
   "message.livingrealms.realm.survey_sample": "Обследование [%s, %s) из %s: совпадает %s, кандидаты на установку %s, конфликты расчистки %s, прочие несовпадения %s, недоступно %s. Только наблюдение.",
   "message.livingrealms.realm.survey_started": "Обследование начато: %s ячеек. Сохраняйте текущую цель посоха.",
   "message.livingrealms.realm.survey_cancelled": "Обследование отменено.",
-  "message.livingrealms.realm.survey_unavailable": "У игрока нет активного обследования."
+  "message.livingrealms.realm.survey_unavailable": "У игрока нет активного обследования.",
+  "message.livingrealms.realm.survey_result": "Последнее завершённое обследование: образец %s (рев. %s), назначение %s (рев. %s), ось %s, длина %s, границы %s – %s. Наблюдения, не разрешение на строительство."
 }

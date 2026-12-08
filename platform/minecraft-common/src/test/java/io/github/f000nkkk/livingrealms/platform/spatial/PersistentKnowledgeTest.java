@@ -588,4 +588,61 @@ final class PersistentKnowledgeTest {
         }
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void completedSurveyRetainsOnlyBoundedMetadataAndRevalidatesBothZones() throws IOException {
+        var siteId = new UUID(0, 2);
+        var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(12, 0, 0));
+        var worldBounds = new Cuboid(BOUNDS.min(), site.max());
+        var budget = new MemoryBudget(16);
+        var axis = SampleRepeat.Axis.X;
+        var unavailable = SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE;
+        try (var zones = WorldZoneSession.open(directory.resolve("completed.lrzn"), Map.of(WORLD, worldBounds),
+                    Map.of(ROAD, new ZoneType(ROAD, false)), 4, 3);
+                var service = open(directory.resolve("completed.lrkr"), zones, budget)) {
+            var access = zones.access(OWNER, WORLD);
+            var original = access.create(ID, ROAD, BOUNDS).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var targetZone = access.create(siteId, ROAD, site).unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = target(original);
+            var destination = target(targetZone);
+            capture(service, access, original);
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, destination, ignored -> true, axis, 2).isOk());
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
+            service.nextTick();
+            var observation = service.advanceSurvey(OWNER, WORLD, ignored -> true,
+                    (x, y, z) -> x == 10 ? some(STONE) : none(), ignored -> false)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var completed = service.completedSurvey(OWNER, WORLD, source, ignored -> true)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(original, completed.source());
+            assertEquals(targetZone, completed.destination());
+            assertEquals(new Cuboid(site.min(), new BlockPoint(11, 0, 0)), completed.bounds());
+            assertEquals(axis, completed.axis());
+            assertEquals(2, completed.length());
+            assertEquals(new SampleCaptureService.Survey(2,
+                    new StraightSamplePlan.Inspection(0, 2, 1, 0, 0, 0, 1)), completed.survey());
+            assertEquals(observation, completed.survey());
+            assertEquals(8, budget.reservedBytes());
+            assertEquals(1, budget.snapshot().activeReservations());
+            assertTrue(service.completedSurvey(new UUID(0, 99), WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
+            assertTrue(service.completedSurvey(OWNER, ROAD, source, ignored -> true).isErrAnd(unavailable::equals));
+            assertTrue(service.completedSurvey(OWNER, WORLD, destination, ignored -> true).isErrAnd(unavailable::equals));
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isOkAnd(completed::equals));
+            var changed = access.refresh(siteId, targetZone.revision()).unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.DESTINATION_CHANGED::equals));
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
+            service.nextTick();
+            assertTrue(service.beginSurvey(OWNER, WORLD, source, target(changed), ignored -> true, axis, 2).isOk());
+            service.nextTick();
+            assertTrue(service.advanceSurvey(OWNER, WORLD, ignored -> true, (x, y, z) -> some(STONE), ignored -> false).isOk());
+            access.refresh(ID, original.revision()).unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true)
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SOURCE_CHANGED::equals));
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isErrAnd(unavailable::equals));
+            assertEquals(8, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
 }

@@ -52,6 +52,7 @@ final class RealmZoneCommands {
                         .then(beginAxis("x", zones, SampleRepeat.Axis.X))
                         .then(beginAxis("z", zones, SampleRepeat.Axis.Z)))
                 .then(Commands.literal("survey_cancel").executes(context -> cancelSurvey(context, zones)))
+                .then(Commands.literal("survey_result").executes(context -> completedSurvey(context, zones)))
                 .then(Commands.literal("view").executes(context -> view(context, zones)))
                 .then(Commands.literal("inspect").executes(context -> inspectTarget(context.getSource(), zones))
                         .then(Commands.argument(ZONE, StringArgumentType.word())
@@ -85,6 +86,23 @@ final class RealmZoneCommands {
                         .then(Commands.argument(REVISION, LongArgumentType.longArg(0))
                                 .then(Commands.argument(LENGTH, IntegerArgumentType.integer(1, SampleArchiveCodec.MAX_BLOCKS))
                                         .executes(context -> runSurvey(context, zones, axis, true)))));
+    }
+
+    private static int completedSurvey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        return zones.completedSurvey(source.getPlayerOrException()).match(value -> {
+            source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_result",
+                    value.source().id().toString(), value.source().revision().value(),
+                    value.destination().id().toString(), value.destination().revision().value(),
+                    value.axis().name(), value.length(), value.bounds().min().toString(),
+                    value.bounds().max().toString()), false);
+            source.sendSuccess(() -> surveySummary(value.survey()), false);
+            return 1;
+        }, error -> {
+            source.sendFailure(Component.translatable(MESSAGE + "preview_sample_rejected", error.toString()));
+            return 0;
+        });
     }
 
     private static int cancelSurvey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)

@@ -84,6 +84,10 @@ public final class SampleCaptureService implements AutoCloseable {
 
     public record Survey(int total, StraightSamplePlan.Inspection observation) {}
 
+    /** Detached metadata only, not an approved blueprint or current world snapshot. */
+    public record CompletedSurvey(SpatialZone source, SpatialZone destination, Cuboid bounds,
+            SampleRepeat.Axis axis, int length, Survey survey) {}
+
     /** Read-only, bounded result; does not retain the owned motif or any live world reference. */
     public record Preview(SpatialZone source, Cuboid bounds, int period, int width, int height,
             int cellCount, List<RepeatingSampleProfile.StateCount> states) {}
@@ -97,9 +101,12 @@ public final class SampleCaptureService implements AutoCloseable {
     private boolean busy;
     private boolean previewed;
     private Option<ActiveSurvey> activeSurvey = none();
+    private record CompletedEntry(CompletedSurvey value, WorldZoneSession world) {}
+    private Option<CompletedEntry> completedSurvey = none();
 
     private record ActiveSurvey(RepeatingSampleProfile profile, StraightSamplePlan plan,
-            SpatialZone destination, WorldZoneSession world, PlanInspectionSession session) implements AutoCloseable {
+            SpatialZone destination, WorldZoneSession world, SampleRepeat.Axis axis, int length,
+            PlanInspectionSession session) implements AutoCloseable {
         boolean belongsTo(UUID actor, NamespacedId dimension) {
             return plan.source().owner().equals(actor) && plan.source().definition().dimension().equals(dimension);
         }
@@ -272,7 +279,8 @@ public final class SampleCaptureService implements AutoCloseable {
                 (profile, plan, target, access, world) -> {
                     var session = new PlanInspectionSession(plan);
                     var initial = new Survey(plan.cellCount(), session.progress());
-                    activeSurvey = some(new ActiveSurvey(profile, plan, target, world, session));
+                    activeSurvey = some(new ActiveSurvey(profile, plan, target, world, axis, length, session));
+                    completedSurvey = none();
                     return ok(initial);
                 });
     }
@@ -303,6 +311,10 @@ public final class SampleCaptureService implements AutoCloseable {
                     .andThen(observation -> validateSurvey(access, visible, active.plan(), active.destination())
                             .map(valid -> new Survey(active.plan().cellCount(), observation)));
             keep = result.isOk() && !active.session().isComplete();
+            if (!keep) {
+                result.inspect(value -> completedSurvey = some(new CompletedEntry(new CompletedSurvey(active.plan().source(),
+                        active.destination(), active.plan().bounds(), active.axis(), active.length(), value), active.world())));
+            }
             return result;
         } finally {
             try {
@@ -312,6 +324,40 @@ public final class SampleCaptureService implements AutoCloseable {
             } finally {
                 busy = false;
             }
+        }
+    }
+
+    /**
+     * Return only the latest completed observation in the caller's current source scope.
+     * Retire stale evidence on a matching owner's request. No world reads or retained motif.
+     */
+    public Result<CompletedSurvey, PreviewFailure> completedSurvey(UUID actor, NamespacedId dimension,
+            RealmZoneTargets.Target expected, Predicate<SpatialZone> visible) {
+        checkOpen();
+        requireNonNull(actor);
+        requireNonNull(dimension);
+        requireNonNull(expected);
+        requireNonNull(visible);
+        if (!(completedSurvey instanceof Some<CompletedEntry>(var entry))) {
+            return err(PreviewAdmission.SURVEY_UNAVAILABLE);
+        }
+        var completed = entry.value();
+        if (!completed.source().owner().equals(actor)
+                || !completed.source().definition().dimension().equals(dimension)
+                || !expected.equals(new RealmZoneTargets.Target(completed.source().id(), dimension,
+                        completed.source().revision()))) {
+            return err(PreviewAdmission.SURVEY_UNAVAILABLE);
+        }
+        busy = true;
+        try {
+            var access = entry.world().access(actor, dimension);
+            var validation = validateSurvey(access, visible, completed.source(), completed.destination());
+            if (validation.isErr()) {
+                completedSurvey = none();
+            }
+            return validation.map(ignored -> completed);
+        } finally {
+            busy = false;
         }
     }
 
@@ -369,7 +415,12 @@ public final class SampleCaptureService implements AutoCloseable {
 
     private static Result<Unit, PreviewFailure> validateSurvey(PlayerZoneAccess access, Predicate<SpatialZone> visible,
             StraightSamplePlan plan, SpatialZone target) {
-        if (!access.inspect(plan.source().id()).filter(visible).isSomeAnd(plan.source()::equals)) {
+        return validateSurvey(access, visible, plan.source(), target);
+    }
+
+    private static Result<Unit, PreviewFailure> validateSurvey(PlayerZoneAccess access, Predicate<SpatialZone> visible,
+            SpatialZone source, SpatialZone target) {
+        if (!access.inspect(source.id()).filter(visible).isSomeAnd(source::equals)) {
             return err(PreviewAdmission.SOURCE_CHANGED);
         }
         if (!access.inspect(target.id()).filter(visible).isSomeAnd(target::equals)) {
@@ -448,6 +499,7 @@ public final class SampleCaptureService implements AutoCloseable {
         }
         try (var samples = repository) {
             closeActiveSurvey();
+            completedSurvey = none();
         }
         closed = true;
     }
