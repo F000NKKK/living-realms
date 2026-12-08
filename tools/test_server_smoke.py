@@ -1,21 +1,24 @@
 """Headless tests of the smoke harness; these fixtures are not Minecraft evidence."""
 import contextlib
 import io
+import subprocess
+import time
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
+from smoke_process import isolated_process
 from server_smoke import (exercise, main, START_MARKER, STOP_MARKER,
                           SEEDED_START_MARKER, archive_digest, verify_seeded_archive)
 
 
 class ServerSmokeTest(unittest.TestCase):
-    def exercise_fixture(self, script, startup_timeout=3, start_marker=START_MARKER):
+    def exercise_fixture(self, script, startup_timeout=10, start_marker=START_MARKER):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "cycle.log"
-            exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 3, start_marker)
+            exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 10, start_marker)
             return log.read_text(encoding="utf-8")
 
     def test_ready_save_stop(self):
@@ -115,6 +118,29 @@ sys.stdout.flush()
     def test_startup_timeout_terminates_process(self):
         with self.assertRaisesRegex(TimeoutError, "startup"):
             self.exercise_fixture("import time; time.sleep(60)", startup_timeout=0.2)
+
+    def test_cleanup_includes_descendant_after_parent_exits(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ready = root / "child-ready"
+            escaped = root / "child-escaped"
+            child = (
+                "from pathlib import Path; import time; "
+                f"Path({str(ready)!r}).touch(); time.sleep(8); "
+                f"Path({str(escaped)!r}).touch()"
+            )
+            parent = (
+                "import subprocess, sys, time; from pathlib import Path; "
+                f"subprocess.Popen([sys.executable, '-c', {child!r}]); "
+                f"p=Path({str(ready)!r}); "
+                "exec('while not p.exists():\\n time.sleep(0.025)')"
+            )
+            with isolated_process([sys.executable, "-c", parent], cwd=root,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+                self.assertEqual(0, process.wait(timeout=10))
+                self.assertTrue(ready.exists())
+            time.sleep(8.2)
+            self.assertFalse(escaped.exists())
 
     def test_missing_eula_rejects_before_launch(self):
         with tempfile.TemporaryDirectory() as directory:

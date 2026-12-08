@@ -22,32 +22,38 @@ permissions:
 jobs:
   smoke:
     if: inputs.accept_eula
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         loader: [fabric, neoforge, forge]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '25'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
       - name: Run isolated dedicated server twice
         env:
           EXPERIMENTAL: ${{ inputs.experimental }}
           SEED_ZONES: ${{ inputs.seed_zones }}
           LOADER: ${{ matrix.loader }}
+        shell: pwsh
         run: |
-          extra=()
-          if [[ "$EXPERIMENTAL" == "true" ]]; then extra+=(--experimental); fi
-          if [[ "$SEED_ZONES" == "true" ]]; then extra+=(--seed-zones); fi
-          python3 tools/server_smoke.py "$LOADER" --accept-eula --report "build/server-smoke-$LOADER" "${extra[@]}"
+          $extra = @()
+          if ($env:EXPERIMENTAL -eq 'true') { $extra += '--experimental' }
+          if ($env:SEED_ZONES -eq 'true') { $extra += '--seed-zones' }
+          python tools/server_smoke.py $env:LOADER --accept-eula --report "build/server-smoke-$env:LOADER" @extra
+          exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: dedicated-server-smoke-${{ matrix.loader }}
+          name: dedicated-server-smoke-${{ matrix.loader }}-${{ matrix.os }}
           path: build/server-smoke-${{ matrix.loader }}/
           if-no-files-found: warn

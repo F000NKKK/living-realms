@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""POSIX isolated dedicated-server smoke; never changes the ordinary run directory."""
+"""Cross-platform isolated dedicated-server smoke; never changes ordinary worlds."""
 import argparse
 import hashlib
 import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
+
+from smoke_process import isolated_process
 
 LOADERS = ("fabric", "neoforge", "forge")
 START_MARKER = "Living Realms world session started"
@@ -22,7 +23,6 @@ READY = re.compile(r'Done \([0-9.]+s\)! For help, type "help"')
 SAVE_MARKER = "Saved the game"
 MAX_LOG_LINE_BYTES = 65536
 POLL_SECONDS = 0.1
-TERMINATE_SECONDS = 5
 PROPERTIES = (
     "server-ip=127.0.0.1\n"
     "server-port=0\n"
@@ -67,26 +67,6 @@ def wait_for(process, transcript, predicate, timeout, description, start=0):
             time.sleep(POLL_SECONDS)
 
 
-def cleanup(process):
-    """Signal the private process group, including child JVMs, on every exit path."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            break
-        if sig == signal.SIGTERM:
-            try:
-                process.wait(timeout=TERMINATE_SECONDS)
-            except subprocess.TimeoutExpired:
-                continue
-            # The Gradle parent may have exited while a child still owns the group.
-            try:
-                os.killpg(process.pid, 0)
-            except ProcessLookupError:
-                break
-    process.wait(timeout=TERMINATE_SECONDS)
-
-
 def send(process, command):
     process.stdin.write(command + "\n")
     process.stdin.flush()
@@ -95,55 +75,60 @@ def send(process, command):
 def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, start_marker=START_MARKER):
     """Launch the real command (or a fixture in unit tests), save and stop."""
     with transcript.open("w", encoding="utf-8") as output:
-        process = subprocess.Popen(command, cwd=checkout, stdin=subprocess.PIPE,
-                                   stdout=output, stderr=subprocess.STDOUT,
-                                   text=True, start_new_session=True)
-        try:
-            # Remember the two readiness markers independently even across log chunks.
-            seen = set()
-
-            def ready(text):
-                if text.endswith(start_marker):
-                    seen.add("mod")
-                if READY.search(text):
-                    seen.add("server")
-                return len(seen) == 2
-
-            wait_for(process, transcript, ready, startup_timeout, "server and mod startup")
-            # Mark the transcript before sending each command; old acknowledgements
-            # and revision-prefix lookalikes must never establish acceptance.
-            save_start = transcript.stat().st_size
-            send(process, "save-all flush")
-            wait_for(process, transcript, lambda text: text.endswith(SAVE_MARKER),
-                     shutdown_timeout, "save confirmation", save_start)
-            stop_start = transcript.stat().st_size
-            send(process, "stop")
-            wait_for(process, transcript, lambda text: text.endswith(STOP_MARKER),
-                     shutdown_timeout, "balanced Living Realms shutdown", stop_start)
-            if process.wait(timeout=shutdown_timeout) != 0:
-                raise RuntimeError(f"Server command exited with {process.returncode}")
-        finally:
+        with isolated_process(command, cwd=checkout, stdin=subprocess.PIPE,
+                              stdout=output, stderr=subprocess.STDOUT,
+                              text=True, encoding="utf-8") as process:
             try:
-                cleanup(process)
+                # Remember the two readiness markers independently even across log chunks.
+                seen = set()
+
+                def ready(text):
+                    if text.endswith(start_marker):
+                        seen.add("mod")
+                    if READY.search(text):
+                        seen.add("server")
+                    return len(seen) == 2
+
+                wait_for(process, transcript, ready, startup_timeout, "server and mod startup")
+                # Mark the transcript before sending each command; old acknowledgements
+                # and revision-prefix lookalikes must never establish acceptance.
+                save_start = transcript.stat().st_size
+                send(process, "save-all flush")
+                wait_for(process, transcript, lambda text: text.endswith(SAVE_MARKER),
+                         shutdown_timeout, "save confirmation", save_start)
+                stop_start = transcript.stat().st_size
+                send(process, "stop")
+                wait_for(process, transcript, lambda text: text.endswith(STOP_MARKER),
+                         shutdown_timeout, "balanced Living Realms shutdown", stop_start)
+                if process.wait(timeout=shutdown_timeout) != 0:
+                    raise RuntimeError(f"Server command exited with {process.returncode}")
             finally:
                 process.stdin.close()
 
 
+def gradle_command(checkout):
+    if os.name != "nt":
+        return ["./gradlew"]
+    # Invoke the pinned wrapper JAR directly to avoid cmd.exe interpolation
+    # of archive paths or other arguments. Use the same default heap settings.
+    home = os.environ.get("JAVA_HOME")
+    java = str(Path(home.strip('"')) / "bin" / "java.exe") if home else "java.exe"
+    return [java, "-Xmx64m", "-Xms64m", "-Dorg.gradle.appname=gradlew",
+            "-jar", str(checkout / "gradle" / "wrapper" / "gradle-wrapper.jar")]
+
+
 def seed_archive(checkout, archive, transcript, timeout):
     archive.parent.mkdir(parents=True, exist_ok=True)
-    command = ["./gradlew", "-Pplatforms=none",
+    command = [*gradle_command(checkout), "-Pplatforms=none",
                f"-PserverSmokeArchive={archive}",
                ":platform:minecraft-common:seedServerSmokeZones", "--no-daemon", "--console=plain"]
     with transcript.open("w", encoding="utf-8") as output:
-        process = subprocess.Popen(command, cwd=checkout, stdout=output,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
-        try:
+        with isolated_process(command, cwd=checkout, stdout=output,
+                              stderr=subprocess.STDOUT) as process:
             wait_for(process, transcript, lambda text: text.endswith(SEED_MARKER),
                      timeout, "nonempty zone fixture")
             if process.wait(timeout=timeout) != 0:
                 raise RuntimeError(f"Fixture generator exited with {process.returncode}")
-        finally:
-            cleanup(process)
     return archive_digest(archive)
 
 
@@ -175,7 +160,7 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
         run.mkdir(parents=True, exist_ok=False)
         (run / "eula.txt").write_text("eula=true\n", encoding="utf-8")
         (run / "server.properties").write_text(PROPERTIES, encoding="utf-8")
-        command = ["./gradlew", f"-Pplatforms={loader}", "-Plivingrealms.serverSmoke=true",
+        command = [*gradle_command(checkout), f"-Pplatforms={loader}", "-Plivingrealms.serverSmoke=true",
                    f"-Plivingrealms.experimental={str(experimental).lower()}",
                    f":platform:{loader}:runServer", "--no-daemon", "--console=plain"]
         try:
@@ -213,8 +198,8 @@ def main(argv=None):
     parser.add_argument("--startup-timeout", type=int, default=900)
     parser.add_argument("--shutdown-timeout", type=int, default=120)
     args = parser.parse_args(argv)
-    if os.name != "posix":
-        parser.error("Smoke harness currently requires POSIX process groups")
+    if os.name not in ("posix", "nt"):
+        parser.error("Unsupported smoke harness operating system")
     if not args.accept_eula:
         parser.error("Read the Minecraft EULA and explicitly pass --accept-eula")
     if min(args.startup_timeout, args.shutdown_timeout) <= 0:
