@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -19,6 +21,7 @@ public final class WandCoordinateEditor {
     private int caret;
     private String editingDisplay = "";
     private Option<WandUiAction.Coordinates> cached = none();
+    private Option<Cuboid> cachedBounds = none();
     private boolean changed = true;
 
     public WandCoordinateEditor(Option<BlockPoint> first, Option<BlockPoint> second) {
@@ -138,6 +141,41 @@ public final class WandCoordinateEditor {
         return true;
     }
 
+    /** Shift the active axis of one or both corners, atomically and without signed overflow. */
+    public boolean nudge(int delta, boolean both) {
+        if (delta == 0) {
+            return true;
+        }
+        var active = shifted(values[focus], delta);
+        if (!(active instanceof Some<Integer>(var next))) {
+            return false;
+        }
+        if (both) {
+            int opposite = (focus + AXES) % FIELDS;
+            var other = shifted(values[opposite], delta);
+            if (!(other instanceof Some<Integer>(var otherNext))) {
+                return false;
+            }
+            values[opposite] = Integer.toString(otherNext);
+        }
+        String value = Integer.toString(next);
+        edit(value, value.length());
+        selectAll();
+        return true;
+    }
+
+    private static Option<Integer> shifted(String text, int delta) {
+        return parse(text).andThen(number -> {
+            long next = (long) number + delta;
+            return next < Integer.MIN_VALUE || next > Integer.MAX_VALUE ? none() : some((int) next);
+        });
+    }
+
+    public Option<Cuboid> bounds() {
+        action();
+        return cachedBounds;
+    }
+
     public void erase() {
         erase(false);
     }
@@ -162,6 +200,7 @@ public final class WandCoordinateEditor {
     public Option<WandUiAction.Coordinates> action() {
         if (changed) {
             cached = parseAction();
+            cachedBounds = cached.map(value -> Cuboid.between(value.first(), value.second()));
             changed = false;
         }
         return cached;
@@ -171,7 +210,7 @@ public final class WandCoordinateEditor {
         int[] parsed = new int[FIELDS];
         for (int i = 0; i < FIELDS; i++) {
             var value = parse(values[i]);
-            if (value instanceof io.github.f000nkkk.livingrealms.foundation.types.Some<Integer>(var number)) {
+            if (value instanceof Some<Integer>(var number)) {
                 parsed[i] = number;
             } else {
                 return none();

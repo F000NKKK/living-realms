@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -128,6 +129,61 @@ final class WandCoordinateEditorTest {
         assertEquals(3, input.caret());
         input.type('0');
         assertEquals("0|", input.displayValue(0));
+    }
+
+    @Test
+    void nudgeIsAtomicAndPreservesOrderAndCachedGeometry() {
+        var first = new BlockPoint(10, -20, 30);
+        var second = new BlockPoint(-40, 50, -60);
+        var input = new WandCoordinateEditor(some(first), some(second));
+        assertEquals(some(Cuboid.between(first, second)), input.bounds());
+        var bounds = input.bounds();
+        assertSame(bounds, input.bounds());
+        assertTrue(input.nudge(0, true));
+        assertSame(bounds, input.bounds());
+        input.focus(3);
+        assertTrue(input.nudge(5, true));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(15, -20, 30),
+                new BlockPoint(-35, 50, -60))), input.action());
+        assertTrue(input.nudge(-2, false));
+        assertEquals("-37", input.value(3));
+        input.focus(1);
+        assertTrue(input.paste(Integer.toString(Integer.MIN_VALUE)));
+        var before = input.action();
+        assertFalse(input.nudge(-1, false));
+        assertSame(before, input.action());
+        input.focus(4);
+        assertFalse(input.nudge(-1, true));
+        assertSame(before, input.action());
+        assertTrue(input.paste(Integer.toString(Integer.MAX_VALUE)));
+        assertFalse(input.nudge(1, true));
+        input.selectAll();
+        input.erase();
+        assertFalse(input.nudge(1, false));
+        input.focus(1);
+        assertFalse(input.nudge(1, true));
+        assertTrue(input.bounds().isNone());
+    }
+
+    @Test
+    void seededTranslationsKeepExtentAndLogicalOppositeCorner() {
+        var random = new java.util.Random(6283L);
+        for (int i = 0; i < 512; i++) {
+            var first = new BlockPoint(random.nextInt(2001) - 1000, random.nextInt(2001) - 1000,
+                    random.nextInt(2001) - 1000);
+            var second = new BlockPoint(random.nextInt(2001) - 1000, random.nextInt(2001) - 1000,
+                    random.nextInt(2001) - 1000);
+            var input = new WandCoordinateEditor(some(first), some(second));
+            int axis = random.nextInt(WandCoordinateEditor.AXES);
+            input.focus(axis + (random.nextBoolean() ? 0 : WandCoordinateEditor.AXES));
+            var original = input.action();
+            long volume = input.bounds().toOptional().orElseThrow().volume();
+            int delta = random.nextInt(201) - 100;
+            assertTrue(input.nudge(delta, true));
+            assertEquals(volume, input.bounds().toOptional().orElseThrow().volume());
+            assertTrue(input.nudge(-delta, true));
+            assertEquals(original, input.action());
+        }
     }
 
     @Test

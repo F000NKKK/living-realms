@@ -13,13 +13,15 @@ final class RealmClientRenderer {
     private record NativeBox(AABB bounds, GizmoStyle style) {}
 
     private final RenderProjectionCache<NativeBox> cache = new RenderProjectionCache<>(RealmClientRenderer::project);
+    private final RenderProjectionCache<NativeBox> previewCache = new RenderProjectionCache<>(RealmClientRenderer::project);
 
     void clear() {
         cache.clear();
+        previewCache.clear();
     }
 
-    void submit(Minecraft client, ZoneRenderGeometry geometry) {
-        if (geometry.boxes().isEmpty()) {
+    void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
+        if (geometry.boxes().isEmpty() && preview.boxes().isEmpty()) {
             clear();
             return;
         }
@@ -28,11 +30,17 @@ final class RealmClientRenderer {
             return;
         }
         var boxes = cache.prepare(geometry);
+        var draft = previewCache.prepare(preview);
         try (var ignored = client.collectPerTickGizmos()) {
-            for (int i = 0; i < boxes.size(); i++) {
-                var box = boxes.get(i);
-                Gizmos.cuboid(box.bounds(), box.style());
-            }
+            draw(boxes);
+            draw(draft);
+        }
+    }
+
+    private static void draw(java.util.List<NativeBox> boxes) {
+        for (int i = 0; i < boxes.size(); i++) {
+            var box = boxes.get(i);
+            Gizmos.cuboid(box.bounds(), box.style());
         }
     }
 

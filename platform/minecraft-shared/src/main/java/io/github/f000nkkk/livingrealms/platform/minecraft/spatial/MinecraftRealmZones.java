@@ -33,6 +33,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CornerOrder;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateLimits;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandHudControls;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiActionPolicy;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandDeleteConfirmation;
@@ -77,9 +78,9 @@ public final class MinecraftRealmZones {
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
-    private static final int WORLD_LIMIT = 29_999_984;
+    private static final int WORLD_LIMIT = WandCoordinateLimits.WORLD_LIMIT;
     private static final int MAX_ZONES = 10_000;
-    private static final long MAX_ZONE_VOLUME = 16_777_216L;
+    private static final long MAX_ZONE_VOLUME = WandCoordinateLimits.MAX_ZONE_VOLUME;
     private static final int MAX_SELECTIONS = 256;
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
     private static final long SPATIAL_INDEX_MEMORY_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_ZONES);
@@ -677,9 +678,7 @@ public final class MinecraftRealmZones {
         var level = player.level();
         var world = dimension(level);
         var bounds = Cuboid.between(action.first(), action.second());
-        var allowed = new Cuboid(new BlockPoint(-WORLD_LIMIT, level.getMinY(), -WORLD_LIMIT),
-                new BlockPoint(WORLD_LIMIT, level.getMinY() + level.getHeight() - 1, WORLD_LIMIT));
-        if (!allowed.contains(bounds.min()) || !allowed.contains(bounds.max()) || !bounds.fitsVolume(MAX_ZONE_VOLUME)) {
+        if (!WandCoordinateLimits.allows(bounds, level.getMinY(), level.getMinY() + level.getHeight() - 1)) {
             return uiReject(source, "coordinates_bounds");
         }
         var mode = mode(player);

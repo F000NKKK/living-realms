@@ -5,6 +5,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
+import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -30,9 +33,10 @@ public final class WandScreen extends Screen {
     private static final int MAX_PANEL_WIDTH = 320;
     private static final int MAX_PANEL_HEIGHT = 208;
     private static final int COMPACT_PANEL_HEIGHT = 112;
-    private static final int FORM_PANEL_HEIGHT = 112;
+    private static final int FORM_PANEL_HEIGHT = 136;
     private static final int MAX_SUMMARY_ROWS = 3;
-    private static final int COORDINATE_ROWS = 6;
+    private static final int COORDINATE_ROWS = 8;
+    private static final int COORDINATE_BUTTON_ROW = 7;
     // GLFW keyboard ABI; this keypad key has no exported InputConstants constant in the current mappings.
     private static final int KEYPAD_SUBTRACT_KEY = 333;
     private static final String[] AXES = {"X", "Y", "Z"};
@@ -81,6 +85,7 @@ public final class WandScreen extends Screen {
     private boolean opened;
     private Option<WandCoordinateEditor> coordinates = none();
     private Option<WandUiState> coordinateSource = none();
+    private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
 
     public WandScreen(WandClientUi ui) {
         super(WandUiText.title());
@@ -235,6 +240,7 @@ public final class WandScreen extends Screen {
     private void closeCoordinates() {
         coordinates = none();
         coordinateSource = none();
+        coordinatePreview = new WandCoordinatePreview();
         paintedView = none();
     }
 
@@ -273,6 +279,23 @@ public final class WandScreen extends Screen {
         return panel.contentY() + (2 + 2 * (index / WandCoordinateEditor.AXES)) * panel.lineHeight();
     }
 
+    private ZoneRenderGeometry preview(WandCoordinateEditor editor) {
+        var level = Minecraft.getInstance().level;
+        if (level == null || ui.awaitingState()) {
+            return WandCoordinatePreview.EMPTY;
+        }
+        return coordinatePreview.update(editor.bounds(), level.getMinY(), level.getMinY() + level.getHeight() - 1);
+    }
+
+    /** Read only the current screen's local draft, never the server's committed zone data. */
+    public ZoneRenderGeometry coordinatePreview(NamespacedId dimension) {
+        validateCoordinates();
+        if (!coordinateSource.isSomeAnd(state -> state.dimension().equals(dimension))) {
+            return WandCoordinatePreview.EMPTY;
+        }
+        return coordinates.map(this::preview).unwrapOr(WandCoordinatePreview.EMPTY);
+    }
+
     private void paintCoordinates(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
             WandCoordinateEditor editor) {
         var theme = ui.theme();
@@ -293,11 +316,19 @@ public final class WandScreen extends Screen {
             var value = Component.literal(display.isEmpty() ? "—" : display);
             painter.control(graphics, value, x, y, fieldWidth(panel), panel.lineHeight(), editor.focus() == index);
         }
-        int y = panel.contentY() + 5 * panel.lineHeight();
+        boolean valid = !preview(editor).boxes().isEmpty();
+        var status = ui.awaitingState() ? WandUiText.status(ui)
+                : editor.action().isNone() ? label("coordinates_incomplete")
+                : valid ? label("coordinates_preview") : label("coordinates_invalid");
+        painter.textLine(graphics, status, panel.contentX(), panel.contentY() + 5 * panel.lineHeight(),
+                panel.contentWidth(), valid ? theme.accent() : theme.warning());
+        painter.textLine(graphics, label("coordinates_nudge"), panel.contentX(),
+                panel.contentY() + 6 * panel.lineHeight(), panel.contentWidth(), theme.mutedText());
+        int y = panel.contentY() + COORDINATE_BUTTON_ROW * panel.lineHeight();
         int half = (panel.contentWidth() - theme.metrics().gap()) / 2;
         painter.control(graphics, label("coordinates_back"), panel.contentX(), y, half, panel.lineHeight(), false);
         painter.control(graphics, label("coordinates_apply"), panel.contentX() + half + theme.metrics().gap(),
-                y, half, panel.lineHeight(), editor.action().isSome() && !ui.awaitingState());
+                y, half, panel.lineHeight(), valid);
     }
 
     private boolean applyCoordinates() {
@@ -305,7 +336,8 @@ public final class WandScreen extends Screen {
         if (ui.awaitingState()) {
             return false;
         }
-        boolean sent = coordinates.isSomeAnd(editor -> editor.action().isSomeAnd(action ->
+        boolean sent = coordinates.isSomeAnd(editor -> !preview(editor).boxes().isEmpty()
+                && editor.action().isSomeAnd(action ->
                 ui.state().isSomeAnd(state -> ui.submit(state.ticket(), action))));
         if (sent) {
             closeCoordinates();
@@ -325,7 +357,7 @@ public final class WandScreen extends Screen {
                 return true;
             }
         }
-        int top = panel.contentY() + 5 * panel.lineHeight();
+        int top = panel.contentY() + COORDINATE_BUTTON_ROW * panel.lineHeight();
         if (y >= top && y < top + panel.lineHeight()) {
             int gap = ui.theme().metrics().gap();
             int half = (panel.contentWidth() - gap) / 2;
@@ -363,6 +395,8 @@ public final class WandScreen extends Screen {
             if (heldKeys.add(key) && panel().isSomeAnd(this::formFits)) {
                 applyCoordinates();
             }
+        } else if (key == InputConstants.KEY_UP || key == InputConstants.KEY_DOWN) {
+            editor.nudge(key == InputConstants.KEY_UP ? 1 : -1, event.hasShiftDown());
         } else if (key == InputConstants.KEY_LEFT || key == InputConstants.KEY_RIGHT) {
             editor.moveCaret(key == InputConstants.KEY_RIGHT);
         } else if (key == InputConstants.KEY_HOME || key == InputConstants.KEY_END) {

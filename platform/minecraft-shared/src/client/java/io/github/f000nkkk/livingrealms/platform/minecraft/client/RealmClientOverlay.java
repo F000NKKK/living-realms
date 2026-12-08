@@ -5,6 +5,8 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientZoneOverlay;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import net.minecraft.client.Minecraft;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandScreen;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinatePreview;
 
 /** Client-thread overlay lifecycle shared by loader adapters. */
 public final class RealmClientOverlay {
@@ -39,7 +41,9 @@ public final class RealmClientOverlay {
         var dimension = NamespacedId.parse(client.level.dimension().identifier().toString());
         dimension.match(id -> {
             overlay.tick(id, true);
-            renderer.submit(client, overlay.geometry());
+            var preview = client.gui.screen() instanceof WandScreen screen && client.gui.overlay() == null
+                    ? screen.coordinatePreview(id) : WandCoordinatePreview.EMPTY;
+            renderer.submit(client, overlay.geometry(), preview);
             return true;
         }, error -> {
             clear();
