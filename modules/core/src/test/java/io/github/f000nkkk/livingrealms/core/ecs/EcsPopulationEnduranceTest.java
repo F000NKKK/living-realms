@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
+import io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmMemorySnapshot;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumnType;
@@ -23,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Bounded endurance test: real owner ticks, routing, publications and detached reductions. */
 final class EcsPopulationEnduranceTest {
 
+    private static final String PROFILE_CYCLES = "livingrealms.profile.ecsCycles";
+    private static final int MAX_PROFILE_CYCLES = 10;
     private static final int PARTITIONS = 4;
     private static final int POPULATION = 100_000;
     private static final int PER_PARTITION = POPULATION / PARTITIONS;
@@ -163,71 +166,99 @@ final class EcsPopulationEnduranceTest {
 
     @Test
     void hundredThousandEntitiesRemainConsistentThroughRepeatedTicksAndMigrations() throws Exception {
+        int cycles = Integer.getInteger(PROFILE_CYCLES, 1);
+        assertTrue(cycles >= 1 && cycles <= MAX_PROFILE_CYCLES);
+        boolean profiling = System.getProperty(PROFILE_CYCLES) != null;
         for (var backend : MemoryBackend.values()) {
-            var catalog = catalog();
-            var layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(DATA)));
-            long chunkBytes = (CAPACITY / CHUNK_CAPACITY) * layout.endOffset(0, CHUNK_CAPACITY)
-                    + layout.endOffset(0, CAPACITY % CHUNK_CAPACITY);
-            long storeLimit = REGISTRY_BYTES + chunkBytes;
-            long snapshotBytes = (long) PER_PARTITION * Integer.BYTES;
-            var memory = new MemoryBudget(DIRECTORY_BYTES + PARTITIONS * storeLimit
-                    + (PARTITIONS + 2L) * snapshotBytes);
-            var pool = new SystemWorkerPool(WORKERS, PARTITIONS);
-            try (var scope = new MemoryScope(memory, backend)) {
-                var arena = scope.allocateArena(DIRECTORY_BYTES)
-                        .unwrapOrElse(error -> { throw new AssertionError(error); });
-                var source = scope.allocateIntArray(PER_PARTITION)
-                        .unwrapOrElse(error -> { throw new AssertionError(error); });
-                var registry = PartitionRegistry.allocate(arena, PARTITIONS, PARTITIONS)
-                        .unwrapOrElse(error -> { throw new AssertionError(error); });
-                var partitions = new ArrayList<Partition>(PARTITIONS);
-                try {
-                    for (int part = 0; part < PARTITIONS; part++) {
-                        partitions.add(open(registry, memory, backend, catalog, layout, pool, part, storeLimit));
-                    }
-                    captureAndVerify(registry, partitions, source, 0);
-                    long steady = DIRECTORY_BYTES + PARTITIONS * storeLimit + (PARTITIONS + 1L) * snapshotBytes;
-                    assertEquals(steady, memory.reservedBytes());
-                    for (int tick = 1; tick <= TICKS; tick++) {
-                        for (var partition : partitions) {
-                            assertEquals(1, partition.executor().runTick(tick));
-                        }
-                        int first = tick % PARTITIONS;
-                        int second = (first + 1) % PARTITIONS;
-                        exchange(registry, partitions.get(first), partitions.get(second), tick % PER_PARTITION);
-                        if (tick % CHECK_INTERVAL == 0) {
-                            captureAndVerify(registry, partitions, source, tick);
-                        }
-                        assertEquals(steady, memory.reservedBytes());
-                        assertEquals(0, registry.backgroundActiveCount());
-                    }
-                } finally {
-                    pool.shutdown();
-                    assertTrue(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
-                    var empty = ArchetypeSignature.of(catalog, List.of());
-                    var query = new QuerySpecification(layout.signature(), empty, empty);
-                    for (var ref : registry.snapshot()) {
-                        registry.storage(ref).match(store -> {
-                            long[] live = new long[store.size()];
-                            assertEquals(live.length, store.copyMatchingHandles(query, live, 0));
-                            for (long handle : live) {
-                                assertTrue(store.destroyLocal(handle));
-                            }
-                            assertTrue(registry.beginDrain(ref));
-                            assertTrue(registry.pollDrain(ref));
-                            assertTrue(registry.closeStorage(ref));
-                            return true;
-                        }, () -> false);
-                        assertTrue(registry.unregister(ref));
-                    }
+            for (int cycle = 1; cycle <= cycles; cycle++) {
+                runCycle(backend, cycle, profiling);
+            }
+        }
+    }
+
+    private static void runCycle(MemoryBackend backend, int cycle, boolean profiling) throws Exception {
+        var catalog = catalog();
+        var layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(DATA)));
+        long chunkBytes = (CAPACITY / CHUNK_CAPACITY) * layout.endOffset(0, CHUNK_CAPACITY)
+                + layout.endOffset(0, CAPACITY % CHUNK_CAPACITY);
+        long storeLimit = REGISTRY_BYTES + chunkBytes;
+        long snapshotBytes = (long) PER_PARTITION * Integer.BYTES;
+        var memory = new MemoryBudget(DIRECTORY_BYTES + PARTITIONS * storeLimit
+                + (PARTITIONS + 2L) * snapshotBytes);
+        checkpoint(profiling, backend, cycle, "baseline", memory);
+        var pool = new SystemWorkerPool(WORKERS, PARTITIONS);
+        try (var scope = new MemoryScope(memory, backend)) {
+            var arena = scope.allocateArena(DIRECTORY_BYTES)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var source = scope.allocateIntArray(PER_PARTITION)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var registry = PartitionRegistry.allocate(arena, PARTITIONS, PARTITIONS)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var partitions = new ArrayList<Partition>(PARTITIONS);
+            try {
+                for (int part = 0; part < PARTITIONS; part++) {
+                    partitions.add(open(registry, memory, backend, catalog, layout, pool, part, storeLimit));
                 }
-                assertEquals(0, registry.backgroundActiveCount());
-                assertEquals(DIRECTORY_BYTES + snapshotBytes, memory.reservedBytes());
+                captureAndVerify(registry, partitions, source, 0);
+                long steady = DIRECTORY_BYTES + PARTITIONS * storeLimit + (PARTITIONS + 1L) * snapshotBytes;
+                assertEquals(steady, memory.reservedBytes());
+                checkpoint(profiling, backend, cycle, "populated", memory);
+                for (int tick = 1; tick <= TICKS; tick++) {
+                    for (var partition : partitions) {
+                        assertEquals(1, partition.executor().runTick(tick));
+                    }
+                    int first = tick % PARTITIONS;
+                    int second = (first + 1) % PARTITIONS;
+                    exchange(registry, partitions.get(first), partitions.get(second), tick % PER_PARTITION);
+                    if (tick % CHECK_INTERVAL == 0) {
+                        captureAndVerify(registry, partitions, source, tick);
+                    }
+                    assertEquals(steady, memory.reservedBytes());
+                    assertEquals(0, registry.backgroundActiveCount());
+                }
+                checkpoint(profiling, backend, cycle, "after-workload", memory);
             } finally {
                 pool.shutdown();
                 assertTrue(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
+                var empty = ArchetypeSignature.of(catalog, List.of());
+                var query = new QuerySpecification(layout.signature(), empty, empty);
+                for (var ref : registry.snapshot()) {
+                    registry.storage(ref).match(store -> {
+                        long[] live = new long[store.size()];
+                        assertEquals(live.length, store.copyMatchingHandles(query, live, 0));
+                        for (long handle : live) {
+                            assertTrue(store.destroyLocal(handle));
+                        }
+                        assertTrue(registry.beginDrain(ref));
+                        assertTrue(registry.pollDrain(ref));
+                        assertTrue(registry.closeStorage(ref));
+                        return true;
+                    }, () -> false);
+                    assertTrue(registry.unregister(ref));
+                }
             }
-            assertEquals(0, memory.reservedBytes());
+            assertEquals(0, registry.backgroundActiveCount());
+            assertEquals(DIRECTORY_BYTES + snapshotBytes, memory.reservedBytes());
+            checkpoint(profiling, backend, cycle, "drained", memory);
+        } finally {
+            pool.shutdown();
+            assertTrue(pool.awaitTermination(TIMEOUT_SECONDS, TimeUnit.SECONDS));
         }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, memory.snapshot().activeReservations());
+        checkpoint(profiling, backend, cycle, "released", memory);
+    }
+
+    private static void checkpoint(boolean enabled, MemoryBackend backend, int cycle, String phase,
+            MemoryBudget memory) {
+        if (!enabled) {
+            return;
+        }
+        var budget = memory.snapshot();
+        var jvm = JvmMemorySnapshot.capture();
+        System.out.printf("ecs-profile backend=%s cycle=%d phase=%s reserved=%d tokens=%d peak=%d heapUsed=%d nonHeapUsed=%d%n",
+                backend, cycle, phase, budget.reservedBytes(), budget.activeReservations(), budget.peakBytes(),
+                jvm.heap().getUsed(), jvm.nonHeap().getUsed());
+        System.out.flush();
     }
 }

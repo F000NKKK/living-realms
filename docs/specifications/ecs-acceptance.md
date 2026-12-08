@@ -35,3 +35,7 @@ Core/API/common build, all unit/property/integration tests, per-class JaCoCo 100
 ## Handoff to M8/M9
 
 M8: explicit simulation coordinator, owner tick budgets, bounded queues, stale-result policy, fair scheduling, cancellation and shutdown with real loader lifecycle adapters. M9: controlled-host profiling, process RSS/native diagnostics, allocation attribution and optional scalar/SIMD parity. No claim of 100,000 fully simulated colonists at 20 TPS, real game integration, full native leak detection, transactional rollback of system writes or one million entities. Baseline uses simple primitive fields; representative gameplay load is separate.
+
+### Repeated endurance diagnostics (M9)
+
+The existing 100,000-entity HEAP/NATIVE test remains part of the ordinary build with one cycle per backend. The separate profileEcsMemory task repeats the same assertions (200 ticks, 400 migrations and 84 worker jobs per cycle), captures baseline/populated/after-workload/drained/released logical and JVM checkpoints, and asserts both bytes and token count zero after full release. It supports optional JFR and HotSpot exit NMT statistics. See [memory profiling](memory-profiling.md). The manual ECS memory diagnostics workflow targets all three operating systems; it is not a controlled-host performance result or a substitute for real citizens.

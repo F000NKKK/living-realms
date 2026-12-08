@@ -207,3 +207,36 @@ tasks.register('jmhSpatial', JavaExec) {
          '-rff', layout.buildDirectory.file('jmh/spatial-results.json').get().asFile.absolutePath
     doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
 }
+
+// Dedicated diagnostics of the existing full ECS endurance workload. No timing gate.
+tasks.register('profileEcsMemory', Test) {
+    dependsOn testClasses
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.github.f000nkkk.livingrealms.core.ecs.EcsPopulationEnduranceTest' }
+    maxParallelForks = 1
+    def cycles = providers.gradleProperty('ecsProfileCycles').orElse('2').get()
+    systemProperty 'livingrealms.profile.ecsCycles', cycles
+    testLogging { showStandardStreams = true }
+    def profileDirectory = layout.buildDirectory.dir('ecs-profile').get().asFile
+    reports.junitXml.outputLocation.set(layout.buildDirectory.dir('ecs-profile/test-results'))
+    reports.html.outputLocation.set(layout.buildDirectory.dir('ecs-profile/test-report'))
+    // Keep diagnostics separate from the ordinary coverage execution data.
+    jacoco.enabled = false
+    outputs.upToDateWhen { false }
+    if (providers.gradleProperty('ecsProfileJfr').orElse('false').get().toBoolean()) {
+        jvmArgs "-XX:StartFlightRecording=filename=${new File(profileDirectory, 'endurance.jfr').absolutePath},settings=profile,dumponexit=true"
+    }
+    if (providers.gradleProperty('ecsProfileNmt').orElse('false').get().toBoolean()) {
+        jvmArgs '-XX:NativeMemoryTracking=summary', '-XX:+UnlockDiagnosticVMOptions', '-XX:+PrintNMTStatistics'
+    }
+    doFirst {
+        profileDirectory.mkdirs()
+        // Never allow a previous recording to stand in for the current execution.
+        def recording = new File(profileDirectory, 'endurance.jfr')
+        if (recording.exists() && !recording.delete()) {
+            throw new GradleException("Cannot replace old ECS profiling recording")
+        }
+    }
+}

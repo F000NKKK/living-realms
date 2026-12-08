@@ -1,0 +1,36 @@
+name: ECS memory diagnostics
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  endurance:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Profile repeated ECS endurance
+        shell: pwsh
+        run: |
+          $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
+          $root = Join-Path $PWD 'modules/core/build/ecs-profile'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          & $wrapper '-Pplatforms=none' ':modules:core:profileEcsMemory' '--no-daemon' '--console=plain' '-PecsProfileCycles=2' '-PecsProfileJfr=true' '-PecsProfileNmt=true' 2>&1 | Tee-Object -FilePath (Join-Path $root 'console.log')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & jfr summary (Join-Path $root 'endurance.jfr') | Tee-Object -FilePath (Join-Path $root 'jfr-summary.txt')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecs-memory-${{ matrix.os }}
+          path: modules/core/build/ecs-profile/
+          if-no-files-found: warn

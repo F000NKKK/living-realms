@@ -75,3 +75,11 @@ The option enables HotSpot NMT summary. At each checkpoint the JVM invokes its o
 CI #356 confirmed the JDK 25 baseline response is "Baseline taken" (from the retained raw report). The native collector and offline verifier now also accept this exact line, alongside "Baseline succeeded"; malformed lookalikes remain invalid. A successful baseline command alone does not establish full native evidence.
 
 On Windows PowerShell use .\gradlew.bat and pass an absolute new directory via "-PspatialProfileNative=$PWD/native-spatial-run", then python tools/verify_native_profile.py native-spatial-run --cycles 3 --os windows. On macOS use the Unix wrapper and --os macos. Ensure the parent directory exists. Actual OS CI and controlled-host comparisons are separate from implementation; unavailable PSS is not a zero value.
+
+### Repeated ECS endurance diagnostics (M9)
+
+```sh
+./gradlew -Pplatforms=none :modules:core:profileEcsMemory --no-daemon --console=plain -PecsProfileCycles=2 -PecsProfileJfr=true -PecsProfileNmt=true
+```
+
+On Windows use gradlew.bat with the same arguments. This separate Test task runs the existing 100,000-entity primitive workload for each MemoryBackend, two cycles by default (1–10 supported). One test worker repeats the same partition routing, migration, snapshot reduction and drain assertions. The ordinary build still runs one cycle per backend without profiling. Each opt-in cycle emits baseline, populated, after-workload, drained and released logical budget and JVM memory observations; zero reserved bytes and tokens are mandatory at release. The diagnostic task disables its own JaCoCo instrumentation only, not the ordinary coverage gate. Optional JFR writes build/ecs-profile/endurance.jfr under modules/core; NMT writes HotSpot exit statistics to the process output, not phase-aligned physical snapshots. Retain console output and JFR summary; a manual ECS memory diagnostics workflow collects these on Linux, Windows and macOS. No EULA required for this headless test. JFR and NMT perturb execution, and the test fixture's own Java objects contribute to JVM observations. No timing or physical leak pass threshold; controlled-host RSS/PSS/working-set evidence and representative simulation remain open.
