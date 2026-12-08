@@ -165,7 +165,8 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.2.3 LRKR v1 repository envelope: 256 frames/32 MiB bounds, deterministic UUID ordering, nested LRKS and outer CRC, typed refusals, transactional staged restoration and duplicate ID rollback tests. CI pending.
     - [x] K1.3.3.1 Shared Foundation AtomicFile, forced temporary sibling and atomic replacement for zone/knowledge archives; bounded file read, missing vs corrupt typed errors, rollback and file lifecycle regression tests. CI pending.
     - [x] K1.3.3.2.1 Shared SpatialZone revision invariant and read-only SampleProvenance classification against the authoritative registry: current/historical/orphaned vs typed conflicts, no silent deletion or ownership transfer. Regression tests; CI pending.
-    - [ ] K1.3.3.2.2 Integrate world startup/save/shutdown with staged provenance validation, explicit historical/orphan authorization policy and failure handling; account temporary heap and profile file I/O.
+    - [x] K1.3.3.2.2.1 Open persisted knowledge on world startup with staged provenance validation, retain compatible historical/orphan evidence without granting access, dirty-only shutdown checkpoint after zone save; shared platform restart/failure tests. CI pending.
+    - [ ] K1.3.3.2.2.2 Add periodic/explicit world checkpoint outside ordinary capture path, coordinate zone and knowledge persistence, crash recovery and oversized metadata admission; profile transient heap and I/O.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.

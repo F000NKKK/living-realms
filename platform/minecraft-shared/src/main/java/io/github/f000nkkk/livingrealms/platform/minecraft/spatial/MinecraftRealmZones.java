@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -72,16 +74,15 @@ public final class MinecraftRealmZones {
     private static final String TARGET_REVISION = "revision";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
+    private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
     private static final int WORLD_LIMIT = 29_999_984;
     private static final int MAX_ZONES = 10_000;
     private static final long MAX_ZONE_VOLUME = 16_777_216L;
     private static final int MAX_SELECTIONS = 256;
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
     private static final long SPATIAL_INDEX_MEMORY_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_ZONES);
-    private static final int SAMPLE_BLOCKS_PER_CAPTURE = 4096;
-    private static final int SAMPLE_BLOCKS_PER_TICK = 8192;
-    private static final int SAMPLE_PALETTE_CAPACITY = 256;
-    private static final int SAMPLE_REPOSITORY_CAPACITY = 256;
+    private static final int SAMPLE_BLOCKS_PER_TICK = 2 * SampleArchiveCodec.MAX_BLOCKS;
+    private static final int SAMPLE_PALETTE_CAPACITY = SampleArchiveCodec.MAX_PALETTE;
     private static final long SAMPLE_MEMORY_BYTES = 4 * 1024 * 1024L;
     private static final long WORLD_PRIMITIVE_MEMORY_BYTES =
             UI_INGRESS_MEMORY_BYTES + SPATIAL_INDEX_MEMORY_BYTES + SAMPLE_MEMORY_BYTES;
@@ -115,6 +116,7 @@ public final class MinecraftRealmZones {
     private UiRequestGate<WandRefreshContext, UiContext> uiRequests;
     private UiIngress uiIngress;
     private SampleCaptureService sampleCapture;
+    private Path knowledgePath;
     private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
@@ -168,9 +170,13 @@ public final class MinecraftRealmZones {
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
-            sampleCapture = new SampleCaptureService(worldBudget.child(SAMPLE_MEMORY_BYTES),
-                    SAMPLE_BLOCKS_PER_CAPTURE, SAMPLE_BLOCKS_PER_TICK, SAMPLE_PALETTE_CAPACITY,
-                    SAMPLE_REPOSITORY_CAPACITY);
+            knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
+            var knowledge = SampleCaptureService.open(knowledgePath, session,
+                    worldBudget.child(SAMPLE_MEMORY_BYTES), SAMPLE_BLOCKS_PER_TICK);
+            if (knowledge instanceof Err(var failure)) {
+                throw new IOException("Cannot restore Living Realms knowledge: " + failure);
+            }
+            sampleCapture = ((Ok<SampleCaptureService, SampleCaptureService.OpenFailure>) knowledge).value();
             selection = new RealmSelection(MAX_SELECTIONS);
             editDraft = new RealmSelection(MAX_SELECTIONS);
             modes = new RealmWandModes(MAX_SELECTIONS);
@@ -251,8 +257,12 @@ public final class MinecraftRealmZones {
         }
         try {
             session.save();
+            var knowledge = sampleCapture.save(knowledgePath);
+            if (knowledge instanceof Err(var failure)) {
+                throw new IOException("Cannot save Living Realms knowledge: " + failure);
+            }
         } catch (IOException failure) {
-            throw new IllegalStateException("Cannot save Living Realms world zones", failure);
+            throw new IllegalStateException("Cannot save Living Realms world data", failure);
         } finally {
             releaseServerState();
         }
@@ -280,6 +290,7 @@ public final class MinecraftRealmZones {
         uiRequests = null;
         uiIngress = null;
         sampleCapture = null;
+        knowledgePath = null;
         deleteConfirmations = null;
         uiPeers = null;
         uiRefresh = null;

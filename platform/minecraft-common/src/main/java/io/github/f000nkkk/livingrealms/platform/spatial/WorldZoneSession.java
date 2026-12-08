@@ -3,9 +3,12 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleProvenance;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepository;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
@@ -68,6 +71,11 @@ public final class WorldZoneSession implements AutoCloseable {
     public PlayerZoneAccess access(UUID player, NamespacedId dimension) {
         registry.revision();
         return new PlayerZoneAccess(registry, player, dimension);
+    }
+
+    /** Validate staged knowledge on the authoritative world owner. */
+    public Result<List<SampleProvenance.Entry>, SampleProvenance.Failure> inspectKnowledge(SampleRepository samples) {
+        return SampleProvenance.inspect(samples, registry);
     }
 
     public boolean isDirty() {
