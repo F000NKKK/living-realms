@@ -138,5 +138,12 @@
   "message.livingrealms.realm.sample_tick_capacity": "Capture quota exhausted for this tick. Try again.",
   "message.livingrealms.realm.sample_memory": "The sample memory budget is exhausted.",
   "message.livingrealms.realm.sample_unavailable": "Some blocks are unavailable or unsupported; no sample was stored.",
-  "message.livingrealms.realm.sample_metadata": "The sample exceeds the supported block-state metadata or palette limits."
+  "message.livingrealms.realm.sample_metadata": "The sample exceeds the supported block-state metadata or palette limits.",
+  "gui.livingrealms.realm.coordinates_title": "Corner coordinates",
+  "gui.livingrealms.realm.coordinates_open": "Corner coordinates  ›  (C)",
+  "gui.livingrealms.realm.coordinates_small": "Increase the GUI area to edit coordinates",
+  "gui.livingrealms.realm.coordinates_back": "Back",
+  "gui.livingrealms.realm.coordinates_apply": "Apply · Enter",
+  "message.livingrealms.realm.coordinates_bounds": "Coordinates exceed dimension bounds or selection volume",
+  "message.livingrealms.realm.coordinates_capacity": "Selection capacity exhausted"
 }

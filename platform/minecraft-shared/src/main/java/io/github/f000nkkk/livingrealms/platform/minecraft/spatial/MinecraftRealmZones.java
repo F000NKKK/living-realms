@@ -661,7 +661,26 @@ public final class MinecraftRealmZones {
                         ? 1 : uiReject(source, "layer_capacity");
             }
             case WandUiAction.Target target -> applyUiTarget(scope, source, target);
+            case WandUiAction.Coordinates coordinates -> applyCoordinates(player, source, coordinates);
         };
+    }
+
+    private int applyCoordinates(ServerPlayer player, CommandSourceStack source, WandUiAction.Coordinates action) {
+        var level = player.level();
+        var world = dimension(level);
+        var bounds = Cuboid.between(action.first(), action.second());
+        var allowed = new Cuboid(new BlockPoint(-WORLD_LIMIT, level.getMinY(), -WORLD_LIMIT),
+                new BlockPoint(WORLD_LIMIT, level.getMinY() + level.getHeight() - 1, WORLD_LIMIT));
+        if (!allowed.contains(bounds.min()) || !allowed.contains(bounds.max()) || !bounds.fitsVolume(MAX_ZONE_VOLUME)) {
+            return uiReject(source, "coordinates_bounds");
+        }
+        var mode = mode(player);
+        if (mode == RealmWandMode.EDIT && !hasEditDraft(player)) {
+            return uiReject(source, "edit_begin_required");
+        }
+        var destination = mode == RealmWandMode.EDIT ? editDraft : selection;
+        return destination.replace(player.getUUID(), world, action.first(), action.second())
+                ? 1 : uiReject(source, "coordinates_capacity");
     }
 
     private int applyUiType(ServerPlayer player, CommandSourceStack source, WandUiAction.Type type) {

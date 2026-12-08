@@ -138,5 +138,12 @@
   "message.livingrealms.realm.sample_tick_capacity": "Квота захвата на этот тик исчерпана. Повторите попытку.",
   "message.livingrealms.realm.sample_memory": "Бюджет памяти образцов исчерпан.",
   "message.livingrealms.realm.sample_unavailable": "Некоторые блоки недоступны или не поддерживаются; образец не сохранён.",
-  "message.livingrealms.realm.sample_metadata": "Превышен лимит палитры или метаданных состояний блоков."
+  "message.livingrealms.realm.sample_metadata": "Превышен лимит палитры или метаданных состояний блоков.",
+  "gui.livingrealms.realm.coordinates_title": "Координаты точек",
+  "gui.livingrealms.realm.coordinates_open": "Координаты точек  ›  (C)",
+  "gui.livingrealms.realm.coordinates_small": "Увеличьте доступную область интерфейса",
+  "gui.livingrealms.realm.coordinates_back": "Назад",
+  "gui.livingrealms.realm.coordinates_apply": "Применить · Enter",
+  "message.livingrealms.realm.coordinates_bounds": "Координаты выходят за границы измерения или допустимый объём",
+  "message.livingrealms.realm.coordinates_capacity": "Исчерпан лимит выделений"
 }

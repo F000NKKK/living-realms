@@ -15,7 +15,15 @@ public final class WandUiLayout {
     private final UiGridLayout grid;
 
     public WandUiLayout(WandUiState state, int viewportWidth, int viewportHeight, UiMetrics metrics) {
-        actions = requireNonNull(state).availableActions();
+        this(requireNonNull(state).availableActions(), viewportWidth, viewportHeight, metrics);
+    }
+
+    public static WandUiLayout advanced(WandUiState state, int viewportWidth, int viewportHeight, UiMetrics metrics) {
+        return new WandUiLayout(requireNonNull(state).advancedActions(), viewportWidth, viewportHeight, metrics);
+    }
+
+    private WandUiLayout(List<WandUiAction> actions, int viewportWidth, int viewportHeight, UiMetrics metrics) {
+        this.actions = List.copyOf(actions);
         requireNonNull(metrics);
         grid = new UiGridLayout(viewportWidth, viewportHeight, actions.size(),
                 metrics.minimumActionWidth(), metrics.actionHeight(), metrics.gap());

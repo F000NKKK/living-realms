@@ -45,6 +45,31 @@ final class WandUiStateTest {
     }
 
     @Test
+    void advancedActionsAndParameterizedCoordinatesAreIndependentOfHud() {
+        var coords = new WandUiAction.Coordinates(BOUNDS.min(), BOUNDS.max());
+        var create = state(RealmWandMode.CREATE, none(), false, none(), none());
+        assertTrue(create.permits(coords));
+        assertTrue(create.coordinatesAvailable());
+        assertTrue(create.advancedActions().isEmpty());
+        assertTrue(create.permits(new WandUiAction.Mode(RealmWandMode.VIEW)));
+        assertFalse(create.permits(WandUiAction.Simple.CREATE));
+        var view = state(RealmWandMode.VIEW, none(), false, some(TARGET), none());
+        assertFalse(view.permits(coords));
+        assertEquals(List.of(TARGET.action(WandUiAction.Operation.CAPTURE_SAMPLE),
+                TARGET.action(WandUiAction.Operation.REQUEST_DELETE)), view.advancedActions());
+        var edit = state(RealmWandMode.EDIT, none(), false, some(TARGET), none());
+        assertFalse(edit.permits(coords));
+        var draft = some(new WandUiState.Draft(HOUSE, BOUNDS));
+        assertFalse(state(RealmWandMode.EDIT, none(), false, none(), draft).permits(coords));
+        assertTrue(state(RealmWandMode.EDIT, none(), false, some(TARGET), draft).permits(coords));
+        var confirm = new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, TYPES, LAYERS,
+                none(), false, some(TARGET), none(), true);
+        assertFalse(confirm.permits(coords));
+        assertEquals(confirm.availableActions(), confirm.advancedActions());
+        assertThrows(NullPointerException.class, () -> create.permits(null));
+    }
+
+    @Test
     void creationShowsOnlyApplicableControls() {
         var empty = state(RealmWandMode.CREATE, none(), false, none(), none());
         assertEquals(List.of(new WandUiAction.Mode(RealmWandMode.VIEW),

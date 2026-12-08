@@ -22,6 +22,7 @@ public final class WandUiActionPolicy {
             case WandUiAction.Mode ignored -> true;
             case WandUiAction.Type type -> mode == (type.draft() ? RealmWandMode.EDIT : RealmWandMode.CREATE);
             case WandUiAction.Layer ignored -> true;
+            case WandUiAction.Coordinates ignored -> mode != RealmWandMode.VIEW;
             case WandUiAction.Target target -> switch (target.operation()) {
                 case INSPECT -> mode != RealmWandMode.CREATE;
                 case BEGIN_EDIT, CANCEL_EDIT, CONFIRM_EDIT -> mode == RealmWandMode.EDIT;

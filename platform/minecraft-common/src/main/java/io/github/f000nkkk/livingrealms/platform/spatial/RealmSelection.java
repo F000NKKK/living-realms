@@ -61,10 +61,20 @@ public final class RealmSelection {
         requireNonNull(player);
         requireNonNull(dimension);
         requireNonNull(bounds);
+        return replace(player, dimension, bounds.min(), bounds.max());
+    }
+
+    /** Preserve logical corner order when entering coordinates or crossing axes. */
+    public boolean replace(UUID player, NamespacedId dimension, BlockPoint first, BlockPoint second) {
+        checkOwner();
+        requireNonNull(player);
+        requireNonNull(dimension);
+        requireNonNull(first);
+        requireNonNull(second);
         if (!selections.containsKey(player) && selections.size() >= capacity) {
             return false;
         }
-        selections.put(player, new Corners(dimension, bounds.min(), some(bounds.max())));
+        selections.put(player, new Corners(dimension, first, some(second)));
         return true;
     }
 

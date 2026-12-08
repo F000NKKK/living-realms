@@ -26,6 +26,7 @@ public final class WandHudControls {
             case WandUiAction.Mode ignored -> true;
             case WandUiAction.Type ignored -> true;
             case WandUiAction.Layer ignored -> true;
+            case WandUiAction.Coordinates ignored -> false;
             case WandUiAction.Simple simple -> switch (simple) {
                 case CREATE, CLEAR_SELECTION, CLEAR_TARGET, RESET_LAYERS -> true;
                 case OPEN, CLOSE, HELLO, RECOVER, HUD_OPEN, ADVANCED_OPEN -> false;

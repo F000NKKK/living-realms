@@ -4,6 +4,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
+import org.lwjgl.glfw.GLFW;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -25,8 +27,14 @@ import static java.util.Objects.requireNonNull;
 /** Custom wand presentation and physical input; server state remains authoritative. */
 public final class WandScreen extends Screen {
 
-    private static final int MAX_PANEL_WIDTH = 440;
-    private static final int MAX_SUMMARY_ROWS = 6;
+    private static final int MAX_PANEL_WIDTH = 320;
+    private static final int MAX_PANEL_HEIGHT = 208;
+    private static final int COMPACT_PANEL_HEIGHT = 112;
+    private static final int FORM_PANEL_HEIGHT = 112;
+    private static final int MAX_SUMMARY_ROWS = 3;
+    private static final int COORDINATE_ROWS = 6;
+    private static final String[] AXES = {"X", "Y", "Z"};
+    private static final String KEY = "gui.livingrealms.realm.";
     private static final int SCROLL_INDICATOR_WIDTH = 4;
 
     private record Panel(int x, int y, int width, int height, int contentX, int contentY,
@@ -69,6 +77,8 @@ public final class WandScreen extends Screen {
     private boolean confirmationReadable;
     private boolean detailsOpen;
     private boolean opened;
+    private Option<WandCoordinateEditor> coordinates = none();
+    private Option<WandUiState> coordinateSource = none();
 
     public WandScreen(WandClientUi ui) {
         super(WandUiText.title());
@@ -99,7 +109,9 @@ public final class WandScreen extends Screen {
         var metrics = ui.theme().metrics();
         int padding = metrics.panelPadding();
         int panelWidth = Math.min(MAX_PANEL_WIDTH, width - 2 * padding);
-        int panelHeight = height - 2 * padding;
+        int preferredHeight = confirming() || detailsOpen ? MAX_PANEL_HEIGHT
+                : coordinates.isSome() ? FORM_PANEL_HEIGHT : COMPACT_PANEL_HEIGHT;
+        int panelHeight = Math.min(preferredHeight, height - 2 * padding);
         int contentWidth = panelWidth - 2 * padding;
         int lineHeight = font.lineHeight + metrics.gap();
         int innerHeight = panelHeight - 2 * padding;
@@ -110,7 +122,8 @@ public final class WandScreen extends Screen {
         }
         int panelX = (width - panelWidth) / 2;
         int contentX = panelX + padding;
-        int contentY = padding + padding;
+        int panelY = (height - panelHeight) / 2;
+        int contentY = panelY + padding;
         int maxSummaryRows = Math.max(0, (innerHeight - 2 * lineHeight - metrics.actionHeight()) / lineHeight);
         int reservedRows = confirming() ? maxSummaryRows : Math.min(maxSummaryRows, MAX_SUMMARY_ROWS);
         int actionY = contentY + (reservedRows + 1) * lineHeight;
@@ -118,7 +131,7 @@ public final class WandScreen extends Screen {
         int indicatorWidth = (long) contentWidth > SCROLL_INDICATOR_WIDTH + (long) metrics.gap()
                 ? SCROLL_INDICATOR_WIDTH : 0;
         int actionWidth = indicatorWidth == 0 ? contentWidth : contentWidth - indicatorWidth - metrics.gap();
-        return some(new Panel(panelX, padding, panelWidth, panelHeight, contentX, contentY,
+        return some(new Panel(panelX, panelY, panelWidth, panelHeight, contentX, contentY,
                 contentWidth, lineHeight, innerHeight, reservedRows, actionY, actionHeight,
                 actionWidth, indicatorWidth));
     }
@@ -148,6 +161,7 @@ public final class WandScreen extends Screen {
             int mouseX, int mouseY) {
         var theme = ui.theme();
         updateSummary();
+        validateCoordinates();
         painter.panel(graphics, panel.x(), panel.y(), panel.width(), panel.height());
         var projection = projection(panel);
         if (confirming()) {
@@ -155,13 +169,17 @@ public final class WandScreen extends Screen {
             paintConfirmation(graphics, painter, panel, projection, mouseX, mouseY);
             return;
         }
+        if (coordinates.isSome()) {
+            coordinates.inspect(editor -> paintCoordinates(graphics, painter, panel, editor));
+            return;
+        }
         if (detailsOpen) {
             paintDetails(graphics, painter, panel);
             return;
         }
-        painter.textLine(graphics, WandUiText.detailsTitle(), panel.contentX(), panel.contentY(),
+        painter.textLine(graphics, coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle(), panel.contentX(), panel.contentY(),
                 panel.contentWidth(), theme.accent());
-        if (panel.containsLine(mouseX, mouseY, panel.contentY())) {
+        if (!coordinatesAvailable() && panel.containsLine(mouseX, mouseY, panel.contentY())) {
             painter.tooltip(graphics, summary.isEmpty() ? List.of(title, WandUiText.status(ui)) : summary,
                     mouseX, mouseY);
         }
@@ -193,6 +211,154 @@ public final class WandScreen extends Screen {
         if (panel.containsLine(mouseX, mouseY, statusY)) {
             painter.tooltip(graphics, List.of(status), mouseX, mouseY);
         }
+    }
+
+    private static Component label(String key) {
+        return Component.translatable(KEY + key);
+    }
+
+    private boolean coordinatesAvailable() {
+        return ui.state().isSomeAnd(WandUiState::coordinatesAvailable);
+    }
+
+    private void openCoordinates() {
+        ui.state().filter(WandUiState::coordinatesAvailable).inspect(state -> {
+            var bounds = state.draft().map(WandUiState.Draft::bounds).orElse(state::selectionPreview);
+            var first = bounds.map(value -> value.min());
+            Option<io.github.f000nkkk.livingrealms.core.spatial.BlockPoint> second = state.draft().isSome() || state.selectionComplete()
+                    ? bounds.map(value -> value.max()) : none();
+            coordinates = some(new WandCoordinateEditor(first, second));
+            coordinateSource = some(state);
+            paintedView = none();
+            detailsOpen = false;
+        });
+    }
+
+    private void closeCoordinates() {
+        coordinates = none();
+        coordinateSource = none();
+        paintedView = none();
+    }
+
+    /** Do not apply a form opened against another mode, target, draft or selection. */
+    private void validateCoordinates() {
+        if (coordinates.isSome() && !coordinateSource.isSomeAnd(source ->
+                ui.state().isSomeAnd(current -> current.coordinatesAvailable()
+                        && source.dimension().equals(current.dimension())
+                        && source.mode() == current.mode()
+                        && source.target().equals(current.target())
+                        && source.draft().equals(current.draft())
+                        && source.selectionPreview().equals(current.selectionPreview())
+                        && source.selectionComplete() == current.selectionComplete()))) {
+            closeCoordinates();
+        }
+    }
+
+    private boolean formFits(Panel panel) {
+        return panel.innerHeight() >= COORDINATE_ROWS * panel.lineHeight()
+                && panel.contentWidth() >= 3 * 42;
+    }
+
+    private int fieldWidth(Panel panel) {
+        return (panel.contentWidth() - 2 * ui.theme().metrics().gap()) / WandCoordinateEditor.AXES;
+    }
+
+    private int fieldX(Panel panel, int index) {
+        return panel.contentX() + (index % WandCoordinateEditor.AXES)
+                * (fieldWidth(panel) + ui.theme().metrics().gap());
+    }
+
+    private int fieldY(Panel panel, int index) {
+        return panel.contentY() + (2 + 2 * (index / WandCoordinateEditor.AXES)) * panel.lineHeight();
+    }
+
+    private void paintCoordinates(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
+            WandCoordinateEditor editor) {
+        var theme = ui.theme();
+        painter.textLine(graphics, label("coordinates_title"), panel.contentX(), panel.contentY(),
+                panel.contentWidth(), theme.accent());
+        if (!formFits(panel)) {
+            painter.textLine(graphics, label("coordinates_small"), panel.contentX(), panel.contentY() + panel.lineHeight(),
+                    panel.contentWidth(), theme.warning());
+            return;
+        }
+        for (int index = 0; index < WandCoordinateEditor.FIELDS; index++) {
+            int x = fieldX(panel, index);
+            int y = fieldY(panel, index);
+            String axis = AXES[index % WandCoordinateEditor.AXES];
+            var name = Component.literal((index / WandCoordinateEditor.AXES + 1) + " · " + axis);
+            painter.textLine(graphics, name, x, y - panel.lineHeight(), fieldWidth(panel), theme.mutedText());
+            var value = Component.literal(editor.value(index).isEmpty() ? "—" : editor.value(index));
+            painter.control(graphics, value, x, y, fieldWidth(panel), panel.lineHeight(), editor.focus() == index);
+        }
+        int y = panel.contentY() + 5 * panel.lineHeight();
+        int half = (panel.contentWidth() - theme.metrics().gap()) / 2;
+        painter.control(graphics, label("coordinates_back"), panel.contentX(), y, half, panel.lineHeight(), false);
+        painter.control(graphics, label("coordinates_apply"), panel.contentX() + half + theme.metrics().gap(),
+                y, half, panel.lineHeight(), editor.action().isSome() && !ui.awaitingState());
+    }
+
+    private boolean applyCoordinates() {
+        validateCoordinates();
+        if (ui.awaitingState()) {
+            return false;
+        }
+        boolean sent = coordinates.isSomeAnd(editor -> editor.action().isSomeAnd(action ->
+                ui.state().isSomeAnd(state -> ui.submit(state.ticket(), action))));
+        if (sent) {
+            closeCoordinates();
+        }
+        return sent;
+    }
+
+    private boolean clickCoordinates(Panel panel, WandCoordinateEditor editor, double x, double y) {
+        if (!formFits(panel)) {
+            return true;
+        }
+        for (int index = 0; index < WandCoordinateEditor.FIELDS; index++) {
+            int left = fieldX(panel, index);
+            int top = fieldY(panel, index);
+            if (x >= left && x < left + fieldWidth(panel) && y >= top && y < top + panel.lineHeight()) {
+                editor.focus(index);
+                return true;
+            }
+        }
+        int top = panel.contentY() + 5 * panel.lineHeight();
+        if (y >= top && y < top + panel.lineHeight() && x >= panel.contentX()
+                && x < panel.contentX() + panel.contentWidth()) {
+            if (x < panel.contentX() + panel.contentWidth() / 2) {
+                closeCoordinates();
+            } else {
+                applyCoordinates();
+            }
+        }
+        return true;
+    }
+
+    private boolean coordinateKey(KeyEvent event, WandCoordinateEditor editor) {
+        int key = event.key();
+        if (key == InputConstants.KEY_ESCAPE) {
+            if (heldKeys.add(key)) {
+                closeCoordinates();
+            }
+        } else if (event.isCycleFocus()) {
+            if (heldKeys.add(key)) {
+                editor.step(!event.hasShiftDown());
+            }
+        } else if (event.isConfirmation()) {
+            if (heldKeys.add(key) && panel().isSomeAnd(this::formFits)) {
+                applyCoordinates();
+            }
+        } else if (key == GLFW.GLFW_KEY_BACKSPACE || key == GLFW.GLFW_KEY_DELETE) {
+            editor.erase();
+        } else if (key >= GLFW.GLFW_KEY_0 && key <= GLFW.GLFW_KEY_9) {
+            editor.type((char) ('0' + key - GLFW.GLFW_KEY_0));
+        } else if (key >= GLFW.GLFW_KEY_KP_0 && key <= GLFW.GLFW_KEY_KP_9) {
+            editor.type((char) ('0' + key - GLFW.GLFW_KEY_KP_0));
+        } else if (key == GLFW.GLFW_KEY_MINUS || key == GLFW.GLFW_KEY_KP_SUBTRACT) {
+            editor.type('-');
+        }
+        return true;
     }
 
     private void paintConfirmation(GuiGraphicsExtractor graphics, MinecraftUiRenderer painter, Panel panel,
@@ -270,7 +436,7 @@ public final class WandScreen extends Screen {
 
     @Override
     public void mouseMoved(double x, double y) {
-        if (detailsOpen && !confirming()) {
+        if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return;
         }
         panel().inspect(layout -> interactiveProjection(layout).inspect(view ->
@@ -280,6 +446,13 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        validateCoordinates();
+        if (coordinates.isSome()) {
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                panel().inspect(layout -> coordinates.inspect(editor -> clickCoordinates(layout, editor, event.x(), event.y())));
+            }
+            return true;
+        }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (confirming() && doubleClick) {
                 panel().inspect(layout -> interactiveProjection(layout).inspect(view -> view.input().setEnabled(false)));
@@ -288,7 +461,11 @@ public final class WandScreen extends Screen {
             if (!confirming() && panel().isSomeAnd(layout -> layout.containsLine(
                     (int) Math.floor(event.x()), (int) Math.floor(event.y()), layout.contentY()))) {
                 if (!doubleClick) {
-                    toggleDetails();
+                    if (!detailsOpen && coordinatesAvailable()) {
+                        openCoordinates();
+                    } else {
+                        toggleDetails();
+                    }
                 }
                 return true;
             }
@@ -307,7 +484,7 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (detailsOpen && !confirming()) {
+        if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return true;
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
@@ -321,7 +498,7 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
-        if (detailsOpen && !confirming()) {
+        if ((detailsOpen || coordinates.isSome()) && !confirming()) {
             return true;
         }
         if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
@@ -336,6 +513,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+        if (coordinates.isSome()) {
+            return true;
+        }
         if (detailsOpen && !confirming()) {
             scrollDetails((int) Math.copySign(Math.ceil(Math.abs(scrollY)), -scrollY));
             return true;
@@ -355,6 +535,19 @@ public final class WandScreen extends Screen {
 
     @Override
     public boolean keyPressed(KeyEvent event) {
+        validateCoordinates();
+        if (coordinates.isSome()) {
+            return coordinates.isSomeAnd(editor -> coordinateKey(event, editor));
+        }
+        if (event.key() == InputConstants.KEY_ESCAPE && heldKeys.contains(event.key())) {
+            return true;
+        }
+        if (event.key() == GLFW.GLFW_KEY_C && coordinatesAvailable()) {
+            if (heldKeys.add(event.key())) {
+                openCoordinates();
+            }
+            return true;
+        }
         if (confirming() && event.key() == InputConstants.KEY_I) {
             heldKeys.add(event.key());
             return true;
@@ -410,8 +603,8 @@ public final class WandScreen extends Screen {
     private void updateSummary() {
         ui.state().match(state -> {
             if (!summaryTicket.isSomeAnd(state.ticket()::equals)) {
-                summary = WandUiText.summary(state);
-                details = WandUiText.details(state, summary);
+                summary = WandUiText.advancedSummary(state);
+                details = WandUiText.details(state, WandUiText.summary(state));
                 summaryTicket = some(state.ticket());
             }
             return true;
@@ -441,6 +634,7 @@ public final class WandScreen extends Screen {
         details = List.of();
         reader = none();
         detailsOpen = false;
+        closeCoordinates();
         super.removed();
     }
 }

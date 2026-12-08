@@ -5,6 +5,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
 
 import java.util.UUID;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -13,7 +14,7 @@ import static java.util.Objects.requireNonNull;
 
 /** Closed client intent vocabulary; player and dimension are resolved on the server. */
 public sealed interface WandUiAction extends UiAction permits WandUiAction.Simple, WandUiAction.Mode,
-        WandUiAction.Type, WandUiAction.Layer, WandUiAction.Target {
+        WandUiAction.Type, WandUiAction.Layer, WandUiAction.Target, WandUiAction.Coordinates {
 
     /** Reserved UUID field for the connection-level capability announcement. */
     UUID HELLO_TICKET = new UUID(0, 0);
@@ -38,6 +39,14 @@ public sealed interface WandUiAction extends UiAction permits WandUiAction.Simpl
     record Layer(NamespacedId id, boolean visible) implements WandUiAction {
         public Layer {
             requireNonNull(id);
+        }
+    }
+
+    /** Both logical corners are replaced atomically; the server resolves mode and dimension. */
+    record Coordinates(BlockPoint first, BlockPoint second) implements WandUiAction {
+        public Coordinates {
+            requireNonNull(first);
+            requireNonNull(second);
         }
     }
 

@@ -11,4 +11,9 @@ public interface UiState<A extends UiAction, C> {
     C context();
 
     List<A> availableActions();
+
+    /** Parameterized form intents may override this without enumerating every possible value. */
+    default boolean permits(A action) {
+        return availableActions().contains(action);
+    }
 }

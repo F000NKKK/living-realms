@@ -74,6 +74,7 @@ final class WandHudControlsTest {
         assertTrue(WandHudControls.allows(new WandUiAction.Type(ROAD, false)));
         assertTrue(WandHudControls.allows(new WandUiAction.Layer(ROAD, true)));
         assertTrue(WandHudControls.allows(new WandUiAction.Layer(ROAD, false)));
+        assertEquals(false, WandHudControls.allows(new WandUiAction.Coordinates(BOUNDS.min(), BOUNDS.max())));
         for (var action : WandUiAction.Simple.values()) {
             boolean expected = List.of(WandUiAction.Simple.CREATE, WandUiAction.Simple.CLEAR_SELECTION,
                     WandUiAction.Simple.CLEAR_TARGET, WandUiAction.Simple.RESET_LAYERS).contains(action);

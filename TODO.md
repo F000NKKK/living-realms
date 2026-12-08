@@ -187,3 +187,6 @@ Before ending a development increment, reconcile known limitations in changed co
 ## Reference implementations
 
 For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader and its mods (Yog-Modlist, HexMod-Yog, Yog-VLSI, Yog-Pipes) as references. Do not introduce a Yog dependency or assume API parity. For scrollbar capture, see Yog-Mod-Loader `rust/crates/yog-ui/src/interaction/scroll.rs` and the Minecraft 26.2 `YogUIScreen` event bridge; Living Realms retains typed Java actions and its own snapshot lifecycle.
+
+- [x] Wand M redesign: advanced-only actions, common HUD glass surface, signed XYZ form for both corners, token-bound atomic selection/draft update, dimension and volume validation, localized strings and protocol tests. CI and in-game acceptance pending.
+- [ ] Verify M glass appearance, keyboard input, both corners in air, crossing axes, stale ticket/held-wand and edit draft across all loaders; clipboard/caret editing and exact logical corner prefill remain follow-ups.

@@ -10,17 +10,17 @@ public final class RealmUiThemes {
     private static final int BORDER_WIDTH = 1;
     private static final int TEXT_PADDING = 4;
 
-    private static final int PANEL = 0xFF20262B;
-    private static final int BORDER = 0xFF53616B;
-    private static final int TEXT = 0xFFF2F4F5;
-    private static final int MUTED = 0xFFABB8C0;
-    private static final int ACCENT = 0xFF84C8B2;
+    private static final int PANEL = 0xD9202024;
+    private static final int BORDER = 0xFF51515A;
+    private static final int TEXT = 0xFFF5F5F7;
+    private static final int MUTED = 0xFFB7B7C0;
+    private static final int ACCENT = 0xFF93C5FD;
     private static final int WARNING = 0xFFFFC078;
-    private static final int NORMAL = 0xFF303A42;
-    private static final int HOVER = 0xFF40515A;
-    private static final int FOCUS = 0xFF384A45;
-    private static final int PRESSED = 0xFF25372F;
-    private static final int DISABLED = 0xFF282E33;
+    private static final int NORMAL = 0xCC303036;
+    private static final int HOVER = 0xDD40404A;
+    private static final int FOCUS = 0xDD354458;
+    private static final int PRESSED = 0xDD26364A;
+    private static final int DISABLED = 0xCC28282D;
     private static final int DISABLED_TEXT = 0xFF85919A;
 
     public static final UiTheme DEFAULT = new UiTheme(

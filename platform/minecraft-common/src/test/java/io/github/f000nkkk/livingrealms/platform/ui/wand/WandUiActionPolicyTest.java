@@ -39,6 +39,8 @@ final class WandUiActionPolicyTest {
             assertEquals(mode != CREATE, WandUiActionPolicy.allows(mode, WandUiAction.Simple.CLEAR_TARGET));
             assertTrue(WandUiActionPolicy.allows(mode, new WandUiAction.Mode(EDIT)));
             assertTrue(WandUiActionPolicy.allows(mode, new WandUiAction.Layer(WORLD, true)));
+            var point = new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 0, 0);
+            assertEquals(mode != VIEW, WandUiActionPolicy.allows(mode, new WandUiAction.Coordinates(point, point)));
             assertEquals(mode == CREATE, WandUiActionPolicy.allows(mode, new WandUiAction.Type(WORLD, false)));
             assertEquals(mode == EDIT, WandUiActionPolicy.allows(mode, new WandUiAction.Type(WORLD, true)));
             for (var operation : WandUiAction.Operation.values()) {

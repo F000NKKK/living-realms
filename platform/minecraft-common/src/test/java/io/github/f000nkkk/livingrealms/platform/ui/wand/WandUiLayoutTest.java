@@ -23,6 +23,9 @@ final class WandUiLayoutTest {
         var road = new NamespacedId("test", "road");
         var state = new WandUiState(new UUID(0, 1), new NamespacedId("test", "world"),
                 RealmWandMode.CREATE, road, List.of(road), List.of(), none(), false, none(), none());
+        var advanced = WandUiLayout.advanced(state, 120, 40, RealmUiThemes.DEFAULT.metrics());
+        assertTrue(advanced.actions().isEmpty());
+        assertTrue(state.coordinatesAvailable());
         var narrow = new WandUiLayout(state, 120, 40, RealmUiThemes.DEFAULT.metrics());
         var wide = new WandUiLayout(state, 240, 40, RealmUiThemes.DEFAULT.metrics());
         assertEquals(state.availableActions(), narrow.actions());

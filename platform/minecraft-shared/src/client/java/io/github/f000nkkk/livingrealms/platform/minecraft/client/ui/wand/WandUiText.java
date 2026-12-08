@@ -43,7 +43,7 @@ final class WandUiText {
     static List<Component> details(WandUiState state, List<Component> summary) {
         var lines = new ArrayList<>(summary);
         lines.add(message("screen_reader_actions"));
-        state.availableActions().forEach(action -> lines.add(action(action)));
+        state.advancedActions().forEach(action -> lines.add(action(action)));
         return List.copyOf(lines);
     }
 
@@ -92,6 +92,7 @@ final class WandUiText {
 
     static Component action(WandUiAction action) {
         return switch (action) {
+            case WandUiAction.Coordinates ignored -> message("coordinates_title");
             case WandUiAction.Mode change -> mode(change.mode());
             case WandUiAction.Type type -> label(TYPE_KEY, type.id());
             case WandUiAction.Layer layer -> message(layer.visible() ? "show_layer" : "hide_layer",
@@ -168,6 +169,16 @@ final class WandUiText {
     static Component hudNotice(WandUiState state) {
         return WandHudControls.currentType(state).match(type ->
                 message("hud_notice", mode(state.mode()), label(TYPE_KEY, type)), () -> mode(state.mode()));
+    }
+
+    static List<Component> advancedSummary(WandUiState state) {
+        var lines = summary(state);
+        return switch (state.mode()) {
+            case CREATE -> List.of(lines.get(0), lines.get(1), lines.get(2));
+            case VIEW -> List.of(lines.get(0), lines.get(3), lines.getLast());
+            case EDIT -> state.draft().isSome() ? List.of(lines.get(0), lines.get(3), lines.get(4))
+                    : List.of(lines.get(0), lines.get(3));
+        };
     }
 
     static List<Component> summary(WandUiState state) {

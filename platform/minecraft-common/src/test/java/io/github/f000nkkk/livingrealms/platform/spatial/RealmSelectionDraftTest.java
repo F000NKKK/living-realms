@@ -74,6 +74,18 @@ final class RealmSelectionDraftTest {
     }
 
     @Test
+    void numericReplacementPreservesLogicalOrderAcrossCrossedAxes() {
+        var selection = new RealmSelection(1);
+        assertTrue(selection.replace(OWNER, WORLD, HIGH, LOW));
+        assertTrue(selection.bounds(OWNER, WORLD).isSomeAnd(ORIGINAL::equals));
+        assertFalse(selection.replace(OTHER, WORLD, LOW, HIGH));
+        assertTrue(selection.moveFirst(OWNER, WORLD, MOVED));
+        assertTrue(selection.bounds(OWNER, WORLD).isSomeAnd(Cuboid.between(MOVED, LOW)::equals));
+        assertThrows(NullPointerException.class, () -> selection.replace(OWNER, WORLD, null, HIGH));
+        assertThrows(NullPointerException.class, () -> selection.replace(OWNER, WORLD, LOW, null));
+    }
+
+    @Test
     void handlesIncompleteSelectionAndRejectsNullInput() {
         var selection = new RealmSelection(1);
         assertTrue(selection.first(OWNER, WORLD, LOW));

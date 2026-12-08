@@ -71,6 +71,8 @@ final class WandUiRequestCodecTest {
         bytes[17] = 24;
         assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         bytes[17] = 25;
+        assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        bytes[17] = 26;
         assertTrue(WandUiRequestCodec.decodeResult(bytes).isErrAnd(e -> e == UiError.PACKET_TAG));
         var target = new UiRequest<WandUiAction>(TICKET, new WandUiAction.Target(
                 WandUiAction.Operation.INSPECT, new UUID(7, 9), new Revision(42)));

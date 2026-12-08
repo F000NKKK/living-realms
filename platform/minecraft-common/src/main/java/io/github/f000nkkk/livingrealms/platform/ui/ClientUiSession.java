@@ -90,7 +90,7 @@ public final class ClientUiSession<A extends UiAction, C, S extends UiState<A, C
         if (awaitingState || timedOut) {
             return none();
         }
-        Option<UiRequest<A>> request = state.filter(current -> current.availableActions().contains(action))
+        Option<UiRequest<A>> request = state.filter(current -> current.permits(action))
                 .map(current -> new UiRequest<>(current.ticket(), action));
         awaitingState = request.isSome();
         return request;

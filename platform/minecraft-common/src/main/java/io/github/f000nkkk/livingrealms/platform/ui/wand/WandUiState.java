@@ -108,6 +108,26 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
         return List.copyOf(actions);
     }
 
+    public boolean coordinatesAvailable() {
+        return !deleteConfirmation && (mode == RealmWandMode.CREATE
+                || (mode == RealmWandMode.EDIT && target.isSome() && draft.isSome()));
+    }
+
+    @Override
+    public boolean permits(WandUiAction action) {
+        requireNonNull(action);
+        return action instanceof WandUiAction.Coordinates ? coordinatesAvailable()
+                : UiState.super.permits(action);
+    }
+
+    /** M contains only actions not available through the HUD, apart from modal cancellation. */
+    public List<WandUiAction> advancedActions() {
+        if (deleteConfirmation) {
+            return availableActions();
+        }
+        return availableActions().stream().filter(action -> !WandHudControls.allows(action)).toList();
+    }
+
     private List<WandUiAction> creationActions() {
         var actions = new ArrayList<WandUiAction>();
         addTypes(actions, selectedType, false);

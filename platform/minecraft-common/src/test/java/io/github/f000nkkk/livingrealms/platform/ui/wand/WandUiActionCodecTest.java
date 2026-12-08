@@ -77,6 +77,21 @@ final class WandUiActionCodecTest {
     }
 
     @Test
+    void coordinateActionPreservesSignedLogicalCornersAndRejectsMalformedLength() {
+        var first = new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(Integer.MIN_VALUE, -64, 42);
+        var second = new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(Integer.MAX_VALUE, 319, -17);
+        var action = new WandUiAction.Coordinates(first, second);
+        var bytes = WandUiActionCodec.encode(action);
+        assertArrayEquals(ByteBuffer.allocate(26).put((byte) 1).put((byte) 25)
+                .putInt(Integer.MIN_VALUE).putInt(-64).putInt(42).putInt(Integer.MAX_VALUE).putInt(319).putInt(-17).array(), bytes);
+        assertEquals(action, WandUiActionCodec.decode(bytes));
+        assertTrue(WandUiActionCodec.decodeResult(Arrays.copyOf(bytes, 25)).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertTrue(WandUiActionCodec.decodeResult(Arrays.copyOf(bytes, 27)).isErrAnd(e -> e == UiError.PACKET_LENGTH));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Coordinates(null, second));
+        assertThrows(NullPointerException.class, () -> new WandUiAction.Coordinates(first, null));
+    }
+
+    @Test
     void validatesMaximumLengthAndRejectsMalformedRequests() {
         var max = new WandUiAction.Type(new NamespacedId("x", "a".repeat(253)), false);
         assertEquals(257, WandUiActionCodec.MAX_BYTES);
@@ -87,7 +102,7 @@ final class WandUiActionCodecTest {
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[1]));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[258]));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{2, 0}));
-        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 25}));
+        assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 26}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 0, 0}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 8}));
         assertThrows(IllegalArgumentException.class, () -> WandUiActionCodec.decode(new byte[]{1, 9, -1}));
@@ -103,7 +118,7 @@ final class WandUiActionCodecTest {
         assertTrue(WandUiActionCodec.decodeResult(null).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{2, 0}).isErrAnd(e -> e == UiError.PACKET_VERSION));
-        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 25}).isErrAnd(e -> e == UiError.PACKET_TAG));
+        assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 26}).isErrAnd(e -> e == UiError.PACKET_TAG));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 0, 0}).isErrAnd(e -> e == UiError.PACKET_LENGTH));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 8}).isErrAnd(e -> e == UiError.PACKET_ID));
         assertTrue(WandUiActionCodec.decodeResult(new byte[]{1, 10, -1}).isErrAnd(e -> e == UiError.PACKET_ID));

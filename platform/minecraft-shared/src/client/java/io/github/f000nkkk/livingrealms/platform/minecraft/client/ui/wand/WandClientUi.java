@@ -179,7 +179,7 @@ public final class WandClientUi {
         validateContext(Minecraft.getInstance());
         return screen.synchronize(state(), viewportWidth, viewportHeight, !awaitingState(),
                 snapshot -> {
-                    var input = new WandUiLayout(snapshot, viewportWidth, viewportHeight, theme.metrics()).interaction();
+                    var input = WandUiLayout.advanced(snapshot, viewportWidth, viewportHeight, theme.metrics()).interaction();
                     if (snapshot.deleteConfirmation()) {
                         input.moveFocus(true); // The first action is cancellation, never deletion.
                     }

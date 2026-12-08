@@ -5,6 +5,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -50,6 +51,8 @@ public final class WandUiActionCodec {
     private static final int HUD_OPEN = 22;
     private static final int ADVANCED_OPEN = 23;
     private static final int CAPTURE_SAMPLE = 24;
+    private static final int COORDINATES = 25;
+    private static final int COORDINATE_BYTES = 6 * Integer.BYTES;
 
     private WandUiActionCodec() {}
 
@@ -76,6 +79,7 @@ public final class WandUiActionCodec {
             case WandUiAction.Type type -> WandUiWireIds.length(type.id());
             case WandUiAction.Layer layer -> WandUiWireIds.length(layer.id());
             case WandUiAction.Target ignored -> TARGET_BYTES;
+            case WandUiAction.Coordinates ignored -> COORDINATE_BYTES;
         };
         return payload > MAX_ID_BYTES ? err(UiError.PACKET_ID) : ok(HEADER_BYTES + payload);
     }
@@ -107,6 +111,11 @@ public final class WandUiActionCodec {
             case WandUiAction.Layer layer -> {
                 buffer.put((byte) (layer.visible() ? SHOW_LAYER : HIDE_LAYER));
                 WandUiWireIds.write(buffer, layer.id());
+            }
+            case WandUiAction.Coordinates coordinates -> {
+                buffer.put((byte) COORDINATES);
+                writePoint(buffer, coordinates.first());
+                writePoint(buffer, coordinates.second());
             }
             case WandUiAction.Target target -> {
                 buffer.put((byte) switch (target.operation()) {
@@ -180,8 +189,25 @@ public final class WandUiActionCodec {
             case REQUEST_DELETE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.REQUEST_DELETE);
             case DELETE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.DELETE);
             case CAPTURE_SAMPLE -> readTarget(bytes, payloadOffset, payloadLength, WandUiAction.Operation.CAPTURE_SAMPLE);
+            case COORDINATES -> readCoordinates(bytes, payloadOffset, payloadLength);
             default -> err(UiError.PACKET_TAG);
         };
+    }
+
+    private static void writePoint(ByteBuffer buffer, BlockPoint point) {
+        buffer.putInt(point.x()).putInt(point.y()).putInt(point.z());
+    }
+
+    private static BlockPoint readPoint(ByteBuffer buffer) {
+        return new BlockPoint(buffer.getInt(), buffer.getInt(), buffer.getInt());
+    }
+
+    private static Result<WandUiAction, UiError> readCoordinates(byte[] bytes, int offset, int length) {
+        if (length != COORDINATE_BYTES) {
+            return err(UiError.PACKET_LENGTH);
+        }
+        var buffer = ByteBuffer.wrap(bytes, offset, length);
+        return ok(new WandUiAction.Coordinates(readPoint(buffer), readPoint(buffer)));
     }
 
     private static Result<WandUiAction, UiError> fixed(WandUiAction action, int length) {

@@ -22,6 +22,9 @@ import static java.util.Objects.requireNonNull;
 /** Shared client-only GUI extraction; the feature supplies localized labels and input state. */
 public final class MinecraftUiRenderer {
 
+    private static final int CONTROL_RADIUS = 6;
+    private static final io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences SCREEN_GLASS =
+            new io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences(1.0f, 0.82f);
     private static final String ELLIPSIS = "\u2026";
 
     private final Font font;
@@ -34,7 +37,8 @@ public final class MinecraftUiRenderer {
 
     /** Paint a rectangular panel. Empty bounds deliberately produce no geometry. */
     public void panel(GuiGraphicsExtractor graphics, int x, int y, int width, int height) {
-        framed(graphics, x, y, width, height, theme.panelBackground(), theme.panelBorder());
+        MinecraftGlassSurface.paint(graphics, x, y, width, height,
+                SCREEN_GLASS);
     }
 
     /** Extract visible buttons only. The scissor also clips partially visible rows. */
@@ -104,9 +108,10 @@ public final class MinecraftUiRenderer {
         int right = Math.addExact(x, width);
         int bottom = Math.addExact(y, height);
         int inset = theme.metrics().borderWidth();
-        graphics.fill(x, y, right, bottom, border);
+        MinecraftRoundedSurface.fill(graphics, x, y, width, height, CONTROL_RADIUS, border);
         if (2L * inset < width && 2L * inset < height) {
-            graphics.fill(x + inset, y + inset, right - inset, bottom - inset, background);
+            MinecraftRoundedSurface.fill(graphics, x + inset, y + inset, width - 2 * inset,
+                    height - 2 * inset, Math.max(0, CONTROL_RADIUS - inset), background);
         }
     }
 
@@ -114,6 +119,13 @@ public final class MinecraftUiRenderer {
     public void textLine(GuiGraphicsExtractor graphics, Component text, int x, int y, int width, int color) {
         fittedText(requireNonNull(text), width).inspect(visual ->
                 graphics.text(font, visual, x, y, color, false));
+    }
+
+    /** Shared rounded control used by parameter forms as well as action grids. */
+    public void control(GuiGraphicsExtractor graphics, Component label, int x, int y, int width,
+            int height, boolean active) {
+        framed(graphics, x, y, width, height, theme.panelBackground(), active ? theme.accent() : theme.panelBorder());
+        centeredLabel(graphics, label, x, y, width, height, active ? theme.accent() : theme.text());
     }
 
     private void centeredLabel(GuiGraphicsExtractor graphics, Component label, int x, int y,
