@@ -96,7 +96,8 @@ public final class WandCoordinateEditor {
         focus(Math.floorMod(focus + (forward ? 1 : -1), FIELDS));
     }
 
-    public void type(char character) {
+    /** Accept actual Unicode input events; reject non-ASCII digits before narrowing. */
+    public void type(int character) {
         if (character != '-' && (character < '0' || character > '9')) {
             return;
         }
@@ -113,7 +114,7 @@ public final class WandCoordinateEditor {
         } else if (position == 0 && current.startsWith("-")) {
             return;
         }
-        edit(current.substring(0, position) + character + current.substring(position), position + 1);
+        edit(current.substring(0, position) + (char) character + current.substring(position), position + 1);
     }
 
     /**

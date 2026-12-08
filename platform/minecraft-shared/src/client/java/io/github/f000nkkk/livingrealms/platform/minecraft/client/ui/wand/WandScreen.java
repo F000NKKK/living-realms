@@ -24,6 +24,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiScreenSession;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextCaret;
+import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -41,8 +42,6 @@ public final class WandScreen extends Screen {
     private static final int MAX_SUMMARY_ROWS = 3;
     private static final int NORMAL_NUDGE = 1;
     private static final int FAST_NUDGE = 10;
-    // GLFW keyboard ABI; this keypad key has no exported InputConstants constant in the current mappings.
-    private static final int KEYPAD_SUBTRACT_KEY = 333;
     private static final String[] AXES = {"X", "Y", "Z"};
     private static final String KEY = "gui.livingrealms.realm.";
     private static final int SCROLL_INDICATOR_WIDTH = 4;
@@ -459,16 +458,8 @@ public final class WandScreen extends Screen {
         } else if (key == InputConstants.KEY_DELETE) {
             coordinateEditRejected = false;
             editor.eraseForward();
-        } else if (key >= InputConstants.KEY_0 && key <= InputConstants.KEY_9) {
-            coordinateEditRejected = false;
-            editor.type((char) ('0' + key - InputConstants.KEY_0));
-        } else if (key >= InputConstants.KEY_NUMPAD0 && key <= InputConstants.KEY_NUMPAD9) {
-            coordinateEditRejected = false;
-            editor.type((char) ('0' + key - InputConstants.KEY_NUMPAD0));
-        } else if (key == InputConstants.KEY_MINUS || key == KEYPAD_SUBTRACT_KEY) {
-            coordinateEditRejected = false;
-            editor.type('-');
         }
+        // Printable characters arrive only via charTyped; physical keys handle navigation/shortcuts.
         return true;
     }
 
@@ -643,6 +634,31 @@ public final class WandScreen extends Screen {
                     view.input().scrollBy(pixels);
                     return true;
                 }));
+    }
+
+    /** Minecraft 26.3 needs an explicit text capture for this custom, non-vanilla input form. */
+    @Override
+    public boolean isInputCaptured() {
+        return coordinates.isSome() || super.isInputCaptured();
+    }
+
+    @Override
+    public boolean charTyped(CharacterEvent event) {
+        validateCoordinates();
+        if (coordinates.isNone()) {
+            return super.charTyped(event);
+        }
+        coordinates.inspect(editor -> {
+            coordinateEditRejected = false;
+            editor.type(event.codepoint());
+        });
+        return true;
+    }
+
+    /** Keep the world readable behind the glass, including the live coordinate preview. */
+    @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+        // The shared glass panel is the only background; do not blur or dim the whole world.
     }
 
     @Override

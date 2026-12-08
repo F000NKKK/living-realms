@@ -132,6 +132,33 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void acceptsActualTextCodepointsWithoutTruncatingUnicodeIntoDigits() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(1, 2, 3)), some(new BlockPoint(4, 5, 6)));
+        input.type((int) '-');
+        for (int digit = '0'; digit <= '9'; digit++) {
+            input.type(digit);
+        }
+        assertEquals("-0123456789", input.value(0));
+        input.type('0');
+        assertEquals("-0123456789", input.value(0));
+        input.focus(1);
+        input.type(0x10000 + '7');
+        input.type(0x0667);
+        input.type(-1);
+        assertEquals("2", input.value(1));
+        assertTrue(input.selectedAll());
+        input.type((int) '0');
+        input.type((int) '7');
+        assertEquals("07", input.value(1));
+        input.focus(2);
+        input.type((int) '-');
+        input.type((int) '9');
+        assertEquals("-9", input.value(2));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(-123456789, 7, -9),
+                new BlockPoint(4, 5, 6))), input.action());
+    }
+
+    @Test
     void pointerCaretClampsToFieldAndDoesNotMutateValue() {
         var input = new WandCoordinateEditor(some(new BlockPoint(-123, 2, 3)), some(new BlockPoint(4, 5, 6)));
         var action = input.action();
