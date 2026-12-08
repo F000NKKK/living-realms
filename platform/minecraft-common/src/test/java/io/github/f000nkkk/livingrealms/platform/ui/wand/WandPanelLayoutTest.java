@@ -40,16 +40,16 @@ final class WandPanelLayoutTest {
         var cache = new WandPanelLayout();
         var menu = cache.resolve(input(420, 260, 9, 220, 75, 2, 0, WandPanelLayout.Mode.MENU))
                 .toOptional().orElseThrow();
-        assertEquals(new WandPanelLayout.Panel(88, 90, 244, 79, 96, 98, 228, 13, 20, 63,
-                2, 148, 0, 228, 0, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), menu);
+        assertEquals(new WandPanelLayout.Panel(88, 80, 244, 100, 96, 88, 228, 20, 20, 84,
+                2, 152, 0, 228, 0, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), menu);
         var actions = cache.resolve(input(420, 260, 9, 290, 75, 2, 3, WandPanelLayout.Mode.MENU))
                 .toOptional().orElseThrow();
-        assertEquals(new WandPanelLayout.Panel(53, 66, 314, 127, 61, 74, 298, 13, 20, 111,
-                2, 124, 44, 290, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), actions);
+        assertEquals(new WandPanelLayout.Panel(53, 56, 314, 148, 61, 64, 298, 20, 20, 132,
+                2, 128, 44, 290, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), actions);
         var scroll = cache.resolve(input(420, 260, 9, 120, 75, 3, 8, WandPanelLayout.Mode.MENU))
                 .toOptional().orElseThrow();
-        assertEquals(new WandPanelLayout.Panel(88, 26, 244, 208, 96, 34, 228, 13, 20, 192,
-                3, 97, 112, 220, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), scroll);
+        assertEquals(new WandPanelLayout.Panel(88, 8, 244, 244, 96, 16, 228, 20, 20, 228,
+                3, 100, 120, 220, 4, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), scroll);
     }
 
     @Test
@@ -85,17 +85,17 @@ final class WandPanelLayoutTest {
         var cache = new WandPanelLayout();
         assertTrue(cache.resolve(input(32, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isNone());
         assertTrue(cache.resolve(input(33, 260, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isSome());
-        assertTrue(cache.resolve(input(420, 68, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isNone());
-        var header = cache.resolve(input(420, 69, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU))
+        assertTrue(cache.resolve(input(420, 75, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU)).isNone());
+        var header = cache.resolve(input(420, 76, 9, 120, 75, 0, 0, WandPanelLayout.Mode.MENU))
                 .toOptional().orElseThrow();
-        assertEquals(37, header.innerHeight());
-        assertEquals(53, header.height());
+        assertEquals(44, header.innerHeight());
+        assertEquals(60, header.height());
         assertEquals(0, header.summaryRows());
         assertEquals(0, header.actionHeight());
-        var before = cache.resolve(input(420, 92, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU))
+        var before = cache.resolve(input(420, 99, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU))
                 .toOptional().orElseThrow();
         assertEquals(0, before.actionHeight());
-        var first = cache.resolve(input(420, 93, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU))
+        var first = cache.resolve(input(420, 100, 9, 120, 75, 3, 2, WandPanelLayout.Mode.MENU))
                 .toOptional().orElseThrow();
         assertEquals(20, first.actionHeight());
         assertEquals(0, first.summaryRows());
@@ -109,6 +109,33 @@ final class WandPanelLayoutTest {
         assertEquals(9, wider.contentWidth());
         assertEquals(4, wider.indicatorWidth());
         assertEquals(1, wider.actionWidth());
+    }
+
+    @Test
+    void comfortableMenuMetricsAndSelectorGaps() {
+        var metrics = WandPanelLayout.advancedMetrics(METRICS);
+        assertEquals(148, metrics.minimumActionWidth());
+        assertEquals(26, metrics.actionHeight());
+        assertEquals(6, metrics.gap());
+        assertEquals(10, metrics.panelPadding());
+        assertEquals(METRICS.borderWidth(), metrics.borderWidth());
+        assertEquals(METRICS.textPadding(), metrics.textPadding());
+        var larger = new io.github.f000nkkk.livingrealms.platform.ui.theme.UiMetrics(180, 34, 8, 14, 2, 6);
+        assertEquals(larger, WandPanelLayout.advancedMetrics(larger));
+        var panel = new WandPanelLayout().resolve(new WandPanelLayout.Input(600, 400, 9, 320, 75,
+                4, 8, WandPanelLayout.Mode.MENU, metrics)).toOptional().orElseThrow();
+        assertTrue(panel.width() >= 348);
+        assertEquals(26, panel.lineHeight());
+        assertEquals(26, panel.headerHeight());
+        assertEquals(4, panel.summaryRows());
+        int top = panel.contentY() + panel.headerHeight() + metrics.gap();
+        int last = top + panel.lineHeight() - metrics.gap() - 1;
+        assertTrue(panel.containsSelector(panel.contentX(), top, top, metrics.gap()));
+        assertTrue(panel.containsSelector(panel.contentX(), last, top, metrics.gap()));
+        assertFalse(panel.containsSelector(panel.contentX(), last + 1, top, metrics.gap()));
+        assertFalse(panel.containsSelector(panel.contentX()-1, top, top, metrics.gap()));
+        assertTrue(panel.actionHeight() >= metrics.actionHeight());
+        assertTrue(panel.actionY()+panel.actionHeight() <= panel.contentY()+panel.innerHeight()-panel.lineHeight());
     }
 
     @Test

@@ -15,7 +15,7 @@ public record UiDropdown<A extends UiAction>(int x, int y, int width, int height
         int contentX, int contentY, int actionY, int actionWidth, int actionHeight,
         int indicatorWidth, UiActionGrid<A> input) {
 
-    private static final int MAX_WIDTH = 280;
+    private static final int MAX_WIDTH = 380;
     private static final int MAX_ROWS = 6;
     private static final int INDICATOR_WIDTH = 4;
 
@@ -29,9 +29,10 @@ public record UiDropdown<A extends UiAction>(int x, int y, int width, int height
         int gap = metrics.gap();
         int row = metrics.actionHeight();
         int width = Math.min(Math.min(preferredWidth, MAX_WIDTH), viewportWidth - 2 * pad);
-        int actionWidth = width - 2 * pad - gap - INDICATOR_WIDTH;
         int available = viewportHeight - 4 * pad - row - gap;
         int rows = Math.min(Math.min(MAX_ROWS, choices.size()), (available + gap) / (row + gap));
+        int indicator = choices.size() > rows ? INDICATOR_WIDTH : 0;
+        int actionWidth = width - 2 * pad - (indicator == 0 ? 0 : gap + indicator);
         if (actionWidth < metrics.minimumActionWidth() || rows <= 0) {
             return none();
         }
@@ -41,7 +42,26 @@ public record UiDropdown<A extends UiAction>(int x, int y, int width, int height
         int y = Math.clamp(anchorY, pad, viewportHeight - height - pad);
         var layout = new UiGridLayout(actionWidth, actionHeight, choices.size(), actionWidth, row, gap);
         return some(new UiDropdown<>(x, y, width, height, x + pad, y + pad, y + pad + row + gap,
-                actionWidth, actionHeight, INDICATOR_WIDTH, new UiActionGrid<>(choices, layout)));
+                actionWidth, actionHeight, indicator, new UiActionGrid<>(choices, layout)));
+    }
+
+    /** Prefer directly below the trigger, then above, then a viewport-clamped overlay. */
+    public static <A extends UiAction> Option<UiDropdown<A>> fitAnchored(List<A> choices, int viewportWidth,
+            int viewportHeight, int anchorX, int triggerTop, int triggerBottom, int preferredWidth,
+            UiMetrics metrics) {
+        return fit(choices, viewportWidth, viewportHeight, anchorX, triggerBottom, preferredWidth, metrics)
+                .map(popup -> {
+                    int pad = metrics.panelPadding();
+                    if ((long) triggerBottom + popup.height <= viewportHeight - pad
+                            || (long) triggerTop - popup.height < pad) {
+                        return popup;
+                    }
+                    int y = triggerTop - popup.height;
+                    int dy = y - popup.y;
+                    return new UiDropdown<>(popup.x, y, popup.width, popup.height, popup.contentX,
+                            popup.contentY + dy, popup.actionY + dy, popup.actionWidth, popup.actionHeight,
+                            popup.indicatorWidth, popup.input);
+                });
     }
 
     public boolean contains(double px, double py) {

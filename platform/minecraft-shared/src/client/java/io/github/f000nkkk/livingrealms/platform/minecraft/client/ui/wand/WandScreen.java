@@ -53,6 +53,7 @@ public final class WandScreen extends Screen {
     private WandCoordinateStep coordinateStep = WandCoordinateStep.ONE;
     private WandCoordinateStep savedCoordinateStep = WandCoordinateStep.ONE;
     private static final String[] AXES = {"X", "Y", "Z"};
+    private static final int PREFERRED_MENU_TEXT_WIDTH = 320;
     private static final String KEY = "gui.livingrealms.realm.";
     private final WandPanelLayout panelLayout = new WandPanelLayout();
     private final WandPanelPlacement panelPlacement = new WandPanelPlacement();
@@ -132,6 +133,7 @@ public final class WandScreen extends Screen {
         renderer.inspect(painter -> panel().inspect(layout -> {
             if (selector.isSome()) {
                 paint(graphics, painter, layout, Integer.MIN_VALUE, Integer.MIN_VALUE);
+                paintedView.inspect(view -> view.input().setEnabled(false));
                 paintedView = none();
                 selector.inspect(popup -> popup.paint(graphics, painter, ui, mouseX, mouseY));
             } else {
@@ -171,10 +173,11 @@ public final class WandScreen extends Screen {
 
     private Option<Panel> panel() {
         updateSummary();
-        var metrics = ui.theme().metrics();
         var mode = confirming() ? WandPanelLayout.Mode.CONFIRMATION
                 : coordinates.isSome() ? WandPanelLayout.Mode.FORM
                 : detailsOpen ? WandPanelLayout.Mode.DETAILS : WandPanelLayout.Mode.MENU;
+        var metrics = mode == WandPanelLayout.Mode.MENU || mode == WandPanelLayout.Mode.CONFIRMATION
+                ? ui.advancedMetrics() : ui.theme().metrics();
         int widest = 0;
         if (mode == WandPanelLayout.Mode.MENU) {
             widest = font.width(coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle())
@@ -182,7 +185,7 @@ public final class WandScreen extends Screen {
             for (var line : summary) {
                 widest = Math.max(widest, font.width(line));
             }
-            widest = Math.max(widest, font.width(WandUiText.status(ui)));
+            widest = Math.max(PREFERRED_MENU_TEXT_WIDTH, Math.max(widest, font.width(WandUiText.status(ui))));
         }
         int minimumFieldWidth = mode == WandPanelLayout.Mode.FORM
                 ? font.width("-2147483648") + 2 + 2 * (metrics.borderWidth() + metrics.textPadding()) : 0;
@@ -237,7 +240,7 @@ public final class WandScreen extends Screen {
         boolean settingsHover = panel.containsHeader(mouseX, mouseY) && mouseX >= split;
         boolean headerHover = panel.containsHeader(mouseX, mouseY) && !settingsHover;
         painter.styledControl(graphics, coordinatesAvailable() ? label("coordinates_open") : WandUiText.detailsTitle(),
-                panel.contentX(), panel.contentY(), Math.max(0, split - panel.contentX() - theme.metrics().gap()),
+                panel.contentX(), panel.contentY(), Math.max(0, split - panel.contentX() - ui.advancedMetrics().gap()),
                 panel.headerHeight(), UiGlassControls.secondary(headerHover));
         painter.styledControl(graphics, label("hud_settings"), split, panel.contentY(),
                 panel.contentX() + panel.contentWidth() - split, panel.headerHeight(),
@@ -250,16 +253,20 @@ public final class WandScreen extends Screen {
                     mouseX, mouseY);
         }
         for (int row = 0; row < Math.min(summary.size(), panel.summaryRows()); row++) {
-            int rowY = panel.contentY() + panel.headerHeight() + theme.metrics().gap() + row * panel.lineHeight();
+            int rowY = summaryY(panel, row);
+            int gap = ui.advancedMetrics().gap();
             var line = summary.get(row);
             boolean selectable = !ui.awaitingState() && selectorKind(row).isSome();
+            boolean hovered = selectable ? panel.containsSelector(mouseX, mouseY, rowY, gap)
+                    : panel.containsLine(mouseX, mouseY, rowY);
             if (selectable) {
                 painter.dropdownControl(graphics, line, panel.contentX(), rowY, panel.contentWidth(),
-                        panel.lineHeight(), UiGlassControls.secondary(panel.containsLine(mouseX, mouseY, rowY)));
+                        panel.lineHeight() - gap, UiGlassControls.secondary(hovered));
             } else {
-                painter.textLine(graphics, line, panel.contentX(), rowY, panel.contentWidth(), theme.text());
+                painter.textLine(graphics, line, panel.contentX(), rowY + (panel.lineHeight()-font.lineHeight)/2,
+                        panel.contentWidth(), theme.text());
             }
-            if (panel.containsLine(mouseX, mouseY, rowY)) {
+            if (hovered) {
                 painter.tooltip(graphics, selectable ? List.of(line, label("selector_help")) : List.of(line), mouseX, mouseY);
             }
         }
@@ -684,7 +691,7 @@ public final class WandScreen extends Screen {
     }
 
     private int summaryY(Panel panel, int row) {
-        return panel.contentY() + panel.headerHeight() + ui.theme().metrics().gap() + row * panel.lineHeight();
+        return panel.contentY() + panel.headerHeight() + ui.advancedMetrics().gap() + row * panel.lineHeight();
     }
 
     private boolean openSelector(Panel panel, Kind kind) {
@@ -693,10 +700,11 @@ public final class WandScreen extends Screen {
         }
         return interactiveProjection(panel).isSomeAnd(view -> selectorChoices.isSomeAnd(choices -> {
             int row = choices.row(kind);
-            int anchor = summaryY(panel, Math.max(0, row)) + panel.lineHeight();
-            return UiDropdown.fit(choices.options(kind), width, height, panel.contentX(), anchor,
-                    Math.max(panel.contentWidth(), UiDropdown.minimumWidth(ui.theme().metrics())),
-                    ui.theme().metrics()).isSomeAnd(dropdown -> {
+            int top = summaryY(panel, Math.max(0, Math.min(row, panel.summaryRows()-1)));
+            int bottom = top + panel.lineHeight();
+            return UiDropdown.fitAnchored(choices.options(kind), width, height, panel.contentX(), top, bottom,
+                    Math.max(panel.contentWidth(), UiDropdown.minimumWidth(ui.advancedMetrics())),
+                    ui.advancedMetrics()).isSomeAnd(dropdown -> {
                         view.input().setEnabled(false);
                         paintedView = none();
                         selector = some(new WandSelectorPopup(view.ticket(), kind, dropdown));
@@ -707,7 +715,8 @@ public final class WandScreen extends Screen {
 
     private boolean clickSelector(Panel panel, MouseButtonEvent event) {
         for (int row = 0; row < Math.min(summary.size(), panel.summaryRows()); row++) {
-            if (panel.containsLine((int) Math.floor(event.x()), (int) Math.floor(event.y()), summaryY(panel, row))
+            if (panel.containsSelector((int) Math.floor(event.x()), (int) Math.floor(event.y()), summaryY(panel, row),
+                    ui.advancedMetrics().gap())
                     && selectorKind(row).isSomeAnd(kind -> openSelector(panel, kind))) {
                 return true;
             }
@@ -977,7 +986,7 @@ public final class WandScreen extends Screen {
         }
         return panel().filter(layout -> layout.containsAction(x, y) || layout.containsScrollbar(x, y)).isSomeAnd(layout ->
                 interactiveProjection(layout).isSomeAnd(view -> {
-                    var metrics = ui.theme().metrics();
+                    var metrics = ui.advancedMetrics();
                     int step = metrics.actionHeight() + metrics.gap();
                     int pixels = (int) Math.copySign(Math.ceil(Math.abs(scrollY) * step), -scrollY);
                     view.input().scrollBy(pixels);

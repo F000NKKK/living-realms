@@ -25,6 +25,8 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiSnapshotRecovery;
 import io.github.f000nkkk.livingrealms.platform.ui.UiHudReacquisition;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
+import io.github.f000nkkk.livingrealms.platform.ui.theme.UiMetrics;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiHudPreferences;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Unit;
@@ -77,6 +79,7 @@ public final class WandClientUi {
     private final UiReadinessRetry readiness = new UiReadinessRetry(READINESS_INTERVAL_TICKS);
     private final Predicate<UiRequest<WandUiAction>> sender;
     private final UiTheme theme;
+    private final UiMetrics advancedMetrics;
     private Option<UiHudPreferences> hudPreferences = none();
 
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender) {
@@ -86,6 +89,7 @@ public final class WandClientUi {
     public WandClientUi(Predicate<UiRequest<WandUiAction>> sender, UiTheme theme) {
         this.sender = requireNonNull(sender);
         this.theme = requireNonNull(theme);
+        this.advancedMetrics = WandPanelLayout.advancedMetrics(theme.metrics());
     }
 
     private static void reportTransportFailure(String message, RuntimeException failure) {
@@ -109,6 +113,8 @@ public final class WandClientUi {
         return WandHudConfig.save(Minecraft.getInstance().gameDirectory.toPath(), next)
                 .inspect(ignored -> hudPreferences = some(next));
     }
+
+    UiMetrics advancedMetrics() { return advancedMetrics; }
 
     public UiTheme theme() {
         return theme;
@@ -206,7 +212,7 @@ public final class WandClientUi {
         validateContext(Minecraft.getInstance());
         return screen.synchronize(state(), viewportWidth, viewportHeight, !awaitingState(),
                 snapshot -> {
-                    var input = WandUiLayout.advanced(snapshot, viewportWidth, viewportHeight, theme.metrics()).interaction();
+                    var input = WandUiLayout.advanced(snapshot, viewportWidth, viewportHeight, advancedMetrics).interaction();
                     if (snapshot.deleteConfirmation()) {
                         input.moveFocus(true); // The first action is cancellation, never deletion.
                     }

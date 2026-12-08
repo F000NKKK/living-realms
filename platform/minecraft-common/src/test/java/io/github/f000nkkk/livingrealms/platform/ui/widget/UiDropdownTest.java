@@ -24,7 +24,7 @@ final class UiDropdownTest {
         assertTrue(UiDropdown.fit(List.<Choice>of(), 400, 400, 0, 0, 200, metrics).isNone());
         var popup = UiDropdown.fit(choices, 400, 400, 900, 900, 1000, metrics)
                 .unwrapOrElse(() -> { throw new AssertionError(); });
-        assertEquals(280, popup.width());
+        assertEquals(380, popup.width());
         assertEquals(400 - 8 - popup.width(), popup.x());
         assertEquals(400 - 8 - popup.height(), popup.y());
         assertEquals(6 * 20 + 5 * 4, popup.actionHeight());
@@ -65,6 +65,29 @@ final class UiDropdownTest {
         assertEquals(20, small.actionHeight());
         assertEquals(200, small.width());
         assertEquals(1, small.input().actions().size());
+        assertEquals(0, small.indicatorWidth());
+        assertEquals(184, small.actionWidth());
+        assertFalse(small.scrollbar(small.contentX()+small.actionWidth()-1, small.actionY()));
+    }
+
+    @Test
+    void anchoredMenuPrefersBelowThenAboveAndClampsWhenNeitherFits() {
+        var metrics = RealmUiThemes.DEFAULT.metrics();
+        var choices = List.of(new Choice(1), new Choice(2), new Choice(3));
+        var below = UiDropdown.fitAnchored(choices,400,400,50,40,60,220,metrics).toOptional().orElseThrow();
+        assertEquals(60,below.y());
+        assertEquals(50,below.x());
+        assertEquals(0,below.indicatorWidth());
+        assertEquals(204,below.actionWidth());
+        var above = UiDropdown.fitAnchored(choices,400,400,50,300,320,220,metrics).toOptional().orElseThrow();
+        assertEquals(300-above.height(),above.y());
+        assertEquals(below.actionY()-below.y(),above.actionY()-above.y());
+        assertTrue(above.contains(above.contentX(),above.actionY()));
+        assertTrue(above.input().press(above.relativeX(above.contentX()),above.relativeY(above.actionY())));
+        assertTrue(above.input().release(0,0).isSomeAnd(new Choice(1)::equals));
+        var clamped = UiDropdown.fitAnchored(choices,400,170,50,60,80,220,metrics).toOptional().orElseThrow();
+        assertEquals(170-8-clamped.height(),clamped.y());
+        assertTrue(UiDropdown.fitAnchored(choices,50,50,0,0,10,220,metrics).isNone());
     }
 
     @Test

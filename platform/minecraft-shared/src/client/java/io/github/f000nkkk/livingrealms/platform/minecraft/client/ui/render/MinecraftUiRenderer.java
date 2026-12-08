@@ -28,7 +28,7 @@ public final class MinecraftUiRenderer {
 
     private static final int CONTROL_RADIUS = 6;
     private static final UiHudPreferences SCREEN_GLASS = new UiHudPreferences(1.0f, 0.48f);
-    private static final UiHudPreferences POPUP_GLASS = new UiHudPreferences(1.0f, 0.88f);
+    private static final UiHudPreferences POPUP_GLASS = new UiHudPreferences(1.0f, 1.0f);
     private static final int SELECTION_COLOR = 0x805B9ADD;
     private static final int CARET_WIDTH = 1;
     private static final String ELLIPSIS = "\u2026";
@@ -50,8 +50,9 @@ public final class MinecraftUiRenderer {
     /** Exclusive popup stratum; never invoke Minecraft's full-frame menu blur. */
     public void popupPanel(GuiGraphicsExtractor graphics, int x, int y, int width, int height) {
         graphics.nextStratum();
-        MinecraftGlassSurface.paintPanel(graphics, x, y, width, height, POPUP_GLASS,
-                MinecraftGlassSurface.FULL_BACKDROP_ALPHA);
+        // A popup is an exclusive foreground list, not a second translucent view of the world.
+        // Its opaque interior prevents underlying menu labels from bleeding through on fallback.
+        MinecraftGlassSurface.paint(graphics, x, y, width, height, POPUP_GLASS);
     }
 
     /** Extract visible buttons only. The scissor also clips partially visible rows. */

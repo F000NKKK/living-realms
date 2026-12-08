@@ -10,12 +10,25 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Client-thread cache of immutable panel geometry shared by extraction and input. */
 public final class WandPanelLayout {
     private static final int MAX_WIDTH = 320;
+    private static final int MAX_MENU_WIDTH = 380;
+    private static final int MAX_MENU_HEIGHT = 280;
+    private static final int MENU_ACTION_WIDTH = 148;
+    private static final int MENU_ACTION_HEIGHT = 26;
+    private static final int MENU_GAP = 6;
+    private static final int MENU_PADDING = 10;
     private static final int MIN_MENU_WIDTH = 184;
     private static final int MAX_HEIGHT = 208;
     private static final int MAX_SUMMARY_ROWS = 4;
     private static final int INDICATOR_WIDTH = 4;
 
     public enum Mode { MENU, FORM, DETAILS, CONFIRMATION }
+
+    /** Larger screen controls without changing the compact HUD or coordinate form. */
+    public static UiMetrics advancedMetrics(UiMetrics base) {
+        return new UiMetrics(Math.max(base.minimumActionWidth(), MENU_ACTION_WIDTH),
+                Math.max(base.actionHeight(), MENU_ACTION_HEIGHT), Math.max(base.gap(), MENU_GAP),
+                Math.max(base.panelPadding(), MENU_PADDING), base.borderWidth(), base.textPadding());
+    }
 
     public record Input(int width, int height, int fontHeight, int widestText,
             int minimumFieldWidth, int summaryCount, int actionCount, Mode mode, UiMetrics metrics) {}
@@ -46,6 +59,11 @@ public final class WandPanelLayout {
                     && mouseY >= rowY && mouseY < (long) rowY + lineHeight;
         }
 
+        /** Selector rectangles exclude the visible gap below each row. */
+        public boolean containsSelector(int mouseX, int mouseY, int rowY, int gap) {
+            return containsLine(mouseX, mouseY, rowY) && mouseY < (long) rowY + lineHeight - gap;
+        }
+
         public boolean containsHeader(double x, double y) {
             return x >= contentX && x < (long) contentX + contentWidth
                     && y >= contentY && y < (long) contentY + headerHeight;
@@ -70,13 +88,14 @@ public final class WandPanelLayout {
         var metrics = input.metrics();
         int padding = metrics.panelPadding();
         int gap = metrics.gap();
-        int lineHeight = input.fontHeight() + gap;
         boolean menu = input.mode() == Mode.MENU;
+        int lineHeight = menu ? Math.max(input.fontHeight() + gap, metrics.actionHeight())
+                : input.fontHeight() + gap;
         int desiredWidth = MAX_WIDTH;
         if (menu) {
             int minimum = input.actionCount() > 0
                     ? 2 * metrics.minimumActionWidth() + gap + 2 * padding : MIN_MENU_WIDTH;
-            desiredWidth = Math.min(MAX_WIDTH,
+            desiredWidth = Math.min(MAX_MENU_WIDTH,
                     Math.max(minimum, input.widestText() + 2 * padding + 2 * metrics.textPadding()));
         }
         int width = Math.min(desiredWidth, input.width() - 2 * padding);
@@ -98,7 +117,7 @@ public final class WandPanelLayout {
                 ? WandCoordinateLayout.fit(contentWidth, available, input.fontHeight(),
                         input.minimumFieldWidth(), metrics)
                 : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.<WandCoordinateLayout>none();
-        int maxInner = Math.max(headerSpace + lineHeight, MAX_HEIGHT - 2 * padding);
+        int maxInner = Math.max(headerSpace + lineHeight, (menu ? MAX_MENU_HEIGHT : MAX_HEIGHT) - 2 * padding);
         int preferred = switch (input.mode()) {
             case MENU -> Math.min(maxInner, headerSpace + (summaryCount + 1) * lineHeight
                     + (actionContent == 0 ? 0 : actionContent + gap));
