@@ -91,6 +91,28 @@ final class WandHudSettingsLayoutTest {
     }
 
     @Test
+    void largeFontControlsKeepTextClearanceInBothLayouts() {
+        var metrics = RealmUiThemes.DEFAULT.metrics();
+        int fontHeight = 24;
+        assertTrue(WandHudSettingsLayout.fit(400, 297, fontHeight, metrics).isNone());
+        for (int height : new int[]{298, 335, 336, 400}) {
+            var layout = WandHudSettingsLayout.fit(400, height, fontHeight, metrics)
+                    .toOptional().orElseThrow();
+            int padding = height < 336 ? 4 : metrics.panelPadding();
+            assertEquals(padding, layout.title().x() - layout.panel().x());
+            for (var control : Control.values()) {
+                var rect = layout.control(control);
+                assertEquals(28, rect.height());
+                assertTrue(layout.panel().contains(rect.x(), rect.y()));
+                assertTrue(layout.panel().contains(rect.x() + rect.width() - 1, rect.y() + rect.height() - 1));
+                assertTrue(layout.hit(rect.x(), rect.y()).isSomeAnd(control::equals));
+                assertTrue(layout.hit(rect.x(), rect.y() + rect.height()).isNone());
+            }
+            assertTrue(layout.preview().y() + layout.preview().height() <= height);
+        }
+    }
+
+    @Test
     void keyboardTraversalWrapsAndOnlyNumericControlsAreSliders() {
         var values = Control.values();
         for (int i = 0; i < values.length; i++) {

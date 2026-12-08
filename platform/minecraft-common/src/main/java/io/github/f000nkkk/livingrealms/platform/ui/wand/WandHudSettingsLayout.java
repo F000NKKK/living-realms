@@ -37,15 +37,16 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
     }
 
     public static Option<WandHudSettingsLayout> fit(int width, int height, int fontHeight, UiMetrics metrics) {
+        int minimumControlHeight = fontHeight + CONTROL_TEXT_CLEARANCE;
         var normal = fit(width, height, fontHeight, metrics.panelPadding(), metrics.gap(),
-                metrics.actionHeight());
+                Math.max(metrics.actionHeight(), minimumControlHeight));
         if (normal.isSome()) {
             return normal;
         }
         // Keep every setting, including the preview and explicit save/cancel, accessible
         // when a high game GUI scale reduces the logical viewport.
         return fit(width, height, fontHeight, COMPACT_PADDING, COMPACT_GAP,
-                Math.max(COMPACT_CONTROL_HEIGHT, fontHeight + CONTROL_TEXT_CLEARANCE));
+                Math.max(COMPACT_CONTROL_HEIGHT, minimumControlHeight));
     }
 
     private static Option<WandHudSettingsLayout> fit(int width, int height, int fontHeight,
