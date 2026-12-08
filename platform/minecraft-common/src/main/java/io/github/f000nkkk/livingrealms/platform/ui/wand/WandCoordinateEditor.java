@@ -6,6 +6,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextSelection;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextHistory;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -30,8 +31,10 @@ public final class WandCoordinateEditor {
     private static final double DRAG_PIXELS_PER_STEP = 6.0;
     private AxisDrag axisDrag;
     private long axisDragDelta;
+    private Option<WorldDrag> worldDrag = none();
 
-    private record AxisDrag(int field, double origin, int step, boolean both,
+    private record WorldDrag(BlockPoint anchor, SpatialAxisManipulator.Axis axis) {}
+    private record AxisDrag(int field, double origin, double unitsPerStep, int step, boolean both,
             int active, int opposite, String originalActive, String originalOpposite) {}
 
     public WandCoordinateEditor(Option<BlockPoint> first, Option<BlockPoint> second) {
@@ -271,6 +274,33 @@ public final class WandCoordinateEditor {
 
     /** Begin a bounded gesture. The caller ends it before routing any unrelated input. */
     public boolean beginAxisDrag(double pointerX, WandCoordinateStep step, boolean fast, boolean both) {
+        return beginDrag(pointerX, DRAG_PIXELS_PER_STEP, step.amount(fast), both);
+    }
+
+    /** Pick a guide on the active logical point; subsequent rays use the original anchor. */
+    public boolean beginWorldDrag(SpatialAxisManipulator.Ray ray, WandCoordinateStep step, boolean fast, boolean both) {
+        if (axisDrag != null || !(action() instanceof Some<WandUiAction.Coordinates>(var corners))) {
+            return false;
+        }
+        boolean second = focus >= AXES;
+        var anchor = second ? corners.second() : corners.first();
+        var axis = SpatialAxisManipulator.Axis.values()[focus % AXES];
+        if (!(SpatialAxisManipulator.pick(ray, anchor, axis) instanceof Some<SpatialAxisManipulator.Hit>(var hit))) {
+            return false;
+        }
+        focus((second ? AXES : 0) + hit.axis().ordinal());
+        int amount = step.amount(fast);
+        worldDrag = some(new WorldDrag(anchor, hit.axis()));
+        return beginDrag(hit.coordinate(), amount, amount, both);
+    }
+
+    /** World-space movement is snapped to the configured increment, not to screen pixels. */
+    public boolean dragWorld(SpatialAxisManipulator.Ray ray) {
+        return worldDrag.isSomeAnd(drag -> SpatialAxisManipulator.project(ray, drag.anchor(), drag.axis())
+                .isSomeAnd(this::dragAxis));
+    }
+
+    private boolean beginDrag(double pointerX, double unitsPerStep, int amount, boolean both) {
         if (axisDrag != null || !Double.isFinite(pointerX)
                 || !(parse(values[focus]) instanceof Some<Integer>(var active))) {
             return false;
@@ -283,7 +313,7 @@ public final class WandCoordinateEditor {
             }
             opposite = number;
         }
-        axisDrag = new AxisDrag(focus, pointerX, step.amount(fast), both,
+        axisDrag = new AxisDrag(focus, pointerX, unitsPerStep, amount, both,
                 active, opposite, values[focus], values[other]);
         axisDragDelta = 0;
         return true;
@@ -295,7 +325,7 @@ public final class WandCoordinateEditor {
         if (drag == null || !Double.isFinite(pointerX)) {
             return false;
         }
-        double ticks = (pointerX - drag.origin()) / DRAG_PIXELS_PER_STEP;
+        double ticks = (pointerX - drag.origin()) / drag.unitsPerStep();
         double integral = ticks < 0 ? Math.ceil(ticks) : Math.floor(ticks);
         if (integral < -0xffffffffL || integral > 0xffffffffL) {
             return false;
@@ -331,6 +361,7 @@ public final class WandCoordinateEditor {
             return false;
         }
         axisDrag = null;
+        worldDrag = none();
         if (commit) {
             recordEdit();
         } else if (axisDragDelta != 0) {

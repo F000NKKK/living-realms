@@ -5,13 +5,12 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
 
 /** Three signed world axes around the active logical corner, independent of camera or loader APIs. */
 public final class WandAxisGuides {
     private static final int[] COLORS = {0xffff7b7b, 0xff70e0a1, 0xff79aaff};
-    private static final double IDLE_LENGTH = 1.15;
-    private static final double ACTIVE_LENGTH = 1.65;
-    private static final double IDLE_RADIUS = 0.035;
+     private static final double IDLE_RADIUS = 0.035;
     private static final double ACTIVE_RADIUS = 0.075;
     private static final int FILL_ALPHA = 0x50000000;
     private ZoneRenderGeometry source = WandCoordinatePreview.EMPTY;
@@ -50,7 +49,7 @@ public final class WandAxisGuides {
 
     private static ZoneRenderGeometry.Box guide(BlockPoint point, int axis, boolean active) {
         double radius = active ? ACTIVE_RADIUS : IDLE_RADIUS;
-        double length = active ? ACTIVE_LENGTH : IDLE_LENGTH;
+        double length = active ? SpatialAxisManipulator.ACTIVE_LENGTH : SpatialAxisManipulator.IDLE_LENGTH;
         double x = point.x() + 0.5;
         double y = point.y() + 0.5;
         double z = point.z() + 0.5;

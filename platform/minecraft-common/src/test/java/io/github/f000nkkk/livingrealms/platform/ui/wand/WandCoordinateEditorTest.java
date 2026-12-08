@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -481,6 +482,55 @@ final class WandCoordinateEditorTest {
         var extreme = input.action();
         assertFalse(input.scrollAxis(0, 1, WandCoordinateStep.ONE, false, true));
         assertSame(extreme, input.action());
+    }
+
+    private static SpatialAxisManipulator.Ray worldRay(double x, double y, double z, double dx, double dy, double dz) {
+        return new SpatialAxisManipulator.Ray(
+                new SpatialAxisManipulator.Vector(x, y, z),
+                new SpatialAxisManipulator.Vector(dx, dy, dz));
+    }
+
+    @Test
+    void worldRayGestureSnapsFromOriginalAnchorAndCommitsSingleUndo() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
+        var original = input.action();
+        assertFalse(input.dragWorld(worldRay(1.5, 0.5, 5, 0, 0, -1)));
+        assertFalse(input.beginWorldDrag(worldRay(5, 5, 5, 0, 0, -1), WandCoordinateStep.FIVE, false, false));
+        assertTrue(input.beginWorldDrag(worldRay(1.5, 0.5, 5, 0, 0, -1), WandCoordinateStep.FIVE, false, true));
+        assertFalse(input.beginWorldDrag(worldRay(1.5, 0.5, 5, 0, 0, -1), WandCoordinateStep.ONE, false, false));
+        assertTrue(input.dragWorld(worldRay(5.5, 0.5, 5, 0, 0, -1)));
+        assertSame(original, input.action());
+        assertTrue(input.dragWorld(worldRay(6.5, 0.5, 5, 0, 0, -1)));
+        var moved = some(new WandUiAction.Coordinates(new BlockPoint(5, 0, 0), new BlockPoint(15, 10, 10)));
+        assertEquals(moved, input.action());
+        assertFalse(input.dragWorld(worldRay(6.5, 0.5, 5, 1, 0, 0)));
+        assertEquals(moved, input.action());
+        assertTrue(input.dragWorld(worldRay(11.5, 0.5, 5, 0, 0, -1)));
+        assertEquals("10", input.value(0));
+        assertTrue(input.endAxisDrag(true));
+        assertTrue(input.undo());
+        assertEquals(original, input.action());
+        assertFalse(input.undo());
+        assertFalse(input.dragWorld(worldRay(1.5, 0.5, 5, 0, 0, -1)));
+    }
+
+    @Test
+    void worldRaySelectsAxisOnSecondPointAndCancelsExactly() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(10, 10, 10)));
+        input.focus(3);
+        assertTrue(input.paste("010"));
+        var original = input.action();
+        assertTrue(input.beginWorldDrag(worldRay(10.5, 11.5, 20, 0, 0, -1), WandCoordinateStep.ONE, true, false));
+        assertEquals(4, input.focus());
+        assertTrue(input.dragWorld(worldRay(10.5, -8.5, 20, 0, 0, -1)));
+        assertEquals("-10", input.value(4));
+        assertEquals("0", input.value(1));
+        assertTrue(input.endAxisDrag(false));
+        assertEquals(original, input.action());
+        assertEquals("010", input.value(3));
+        input.focus(4);
+        input.erase();
+        assertFalse(input.beginWorldDrag(worldRay(10.5, 11.5, 20, 0, 0, -1), WandCoordinateStep.ONE, false, false));
     }
 
     @Test

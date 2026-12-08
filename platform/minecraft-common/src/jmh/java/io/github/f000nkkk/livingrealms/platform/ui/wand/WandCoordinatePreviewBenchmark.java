@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.ui.wand;
 import java.util.concurrent.TimeUnit;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
+import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
 import org.openjdk.jmh.annotations.Benchmark;
 import org.openjdk.jmh.annotations.BenchmarkMode;
 import org.openjdk.jmh.annotations.Mode;
@@ -20,6 +21,13 @@ public class WandCoordinatePreviewBenchmark {
     private static final int MIN_Y = -64;
     private static final int MAX_Y = 319;
     private static final String PASTE = "-120 64 200; -100 80 220";
+    private static final SpatialAxisManipulator.Ray WORLD_START = worldRay(-118.5);
+    private static final SpatialAxisManipulator.Ray WORLD_MOVE = worldRay(-117.5);
+    private static SpatialAxisManipulator.Ray worldRay(double x) {
+        return new SpatialAxisManipulator.Ray(new SpatialAxisManipulator.Vector(x, 64.5, 210),
+                new SpatialAxisManipulator.Vector(0, 0, -1));
+    }
+
     private WandCoordinateEditor editor;
     private WandCoordinatePreview preview;
     private WandCornerMarkers markers;
@@ -99,6 +107,15 @@ public class WandCoordinatePreviewBenchmark {
         editor.beginAxisDrag(0, WandCoordinateStep.ONE, false, true);
         editor.dragAxis(6);
         editor.dragAxis(7);
+        var frame = cachedAxisGuides();
+        editor.endAxisDrag(false);
+        return frame;
+    }
+
+    @Benchmark
+    public ZoneRenderGeometry worldAxisDragPreview() {
+        editor.beginWorldDrag(WORLD_START, WandCoordinateStep.ONE, false, true);
+        editor.dragWorld(WORLD_MOVE);
         var frame = cachedAxisGuides();
         editor.endAxisDrag(false);
         return frame;
