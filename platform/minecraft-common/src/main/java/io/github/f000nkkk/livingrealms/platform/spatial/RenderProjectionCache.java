@@ -52,6 +52,15 @@ public final class RenderProjectionCache<T> {
         return factory.apply(box);
     }
 
+    /** Drop a channel's old native references even when render submission is suspended. */
+    public boolean discardIfEmpty(ZoneRenderGeometry geometry) {
+        if (!geometry.boxes().isEmpty()) {
+            return false;
+        }
+        clear();
+        return true;
+    }
+
     public void clear() {
         source = null;
         values = List.of();

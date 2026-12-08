@@ -99,6 +99,39 @@ final class ZoneRenderGeometryTest {
     }
 
     @Test
+    void worldIdentitySeparatesEqualDimensionSessionsAndExpiryKeepsLiveScope() {
+        var cache = new ClientZoneOverlay();
+        var firstWorld = new String("same-dimension");
+        var secondWorld = new String("same-dimension");
+        assertEquals(firstWorld, secondWorld);
+        assertNotSame(firstWorld, secondWorld);
+        assertThrows(NullPointerException.class, () -> cache.enterWorld(null));
+        assertTrue(cache.enterWorld(firstWorld));
+        var packet = new ZoneOverlayFrame(WORLD, OVERLAY);
+        cache.accept(packet);
+        var first = cache.geometry();
+        assertTrue(!cache.enterWorld(firstWorld));
+        assertSame(first, cache.geometry());
+        assertTrue(cache.enterWorld(secondWorld));
+        assertTrue(cache.geometry().boxes().isEmpty());
+        assertTrue(cache.visible().outlines().isEmpty());
+        cache.accept(packet);
+        var second = cache.geometry();
+        assertEquals(first, second);
+        assertNotSame(first.boxes().getFirst(), second.boxes().getFirst());
+        for (int i = 0; i < ClientZoneOverlay.TTL_TICKS; i++) {
+            cache.tick(WORLD, true);
+        }
+        assertTrue(cache.geometry().boxes().isEmpty());
+        assertTrue(!cache.enterWorld(secondWorld));
+        cache.accept(packet);
+        assertNotSame(second.boxes().getFirst(), cache.geometry().boxes().getFirst());
+        cache.clear();
+        assertTrue(cache.enterWorld(secondWorld));
+        assertTrue(cache.geometry().boxes().isEmpty());
+    }
+
+    @Test
     void identicalFramesReuseRenderGeometryButResetExpiry() {
         var cache = new ClientZoneOverlay();
         var empty = cache.geometry();

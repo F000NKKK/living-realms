@@ -21,12 +21,19 @@ public final class RealmClientOverlay {
             clear();
             return;
         }
+        enterWorld(client);
         overlay.accept(frame);
     }
 
     public void clear() {
         overlay.clear();
         renderer.clear();
+    }
+
+    private void enterWorld(Minecraft client) {
+        if (overlay.enterWorld(client.level)) {
+            renderer.clear();
+        }
     }
 
     private static boolean holdingWand(Minecraft client) {
@@ -38,6 +45,7 @@ public final class RealmClientOverlay {
             clear();
             return;
         }
+        enterWorld(client);
         var dimension = NamespacedId.parse(client.level.dimension().identifier().toString());
         dimension.match(id -> {
             overlay.tick(id, true);

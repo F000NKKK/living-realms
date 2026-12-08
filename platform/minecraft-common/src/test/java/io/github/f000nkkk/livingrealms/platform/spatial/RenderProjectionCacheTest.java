@@ -105,6 +105,37 @@ final class RenderProjectionCacheTest {
     }
 
     @Test
+    void emptyChannelReleasesNativeReferencesWithoutDisturbingIndependentLiveChannel() {
+        var calls = new AtomicInteger();
+        var overlay = new RenderProjectionCache<NativeValue>(box -> {
+            calls.incrementAndGet();
+            return new NativeValue(box);
+        });
+        var preview = new RenderProjectionCache<NativeValue>(box -> {
+            calls.incrementAndGet();
+            return new NativeValue(box);
+        });
+        var geometry = ZoneRenderGeometry.from(frame(WORLD, FIRST).overlay());
+        var empty = new ZoneRenderGeometry(List.of());
+        var first = overlay.prepare(geometry);
+        var draft = preview.prepare(geometry);
+        assertEquals(2, calls.get());
+        assertTrue(!overlay.discardIfEmpty(geometry));
+        assertTrue(!preview.discardIfEmpty(geometry));
+        assertSame(first, overlay.prepare(geometry));
+        assertSame(draft, preview.prepare(geometry));
+        assertTrue(preview.discardIfEmpty(empty));
+        assertTrue(preview.discardIfEmpty(empty));
+        assertSame(first, overlay.prepare(geometry));
+        assertNotSame(draft.getFirst(), preview.prepare(geometry).getFirst());
+        assertEquals(3, calls.get());
+        assertEquals(1, draft.size());
+        assertTrue(overlay.discardIfEmpty(empty));
+        assertNotSame(first.getFirst(), overlay.prepare(geometry).getFirst());
+        assertEquals(4, calls.get());
+    }
+
+    @Test
     void invalidFactoryAndFailedProjectionNeverPublishPartialState() {
         assertThrows(NullPointerException.class, () -> new RenderProjectionCache<>(null));
         var original = ZoneRenderGeometry.from(frame(WORLD, FIRST).overlay());

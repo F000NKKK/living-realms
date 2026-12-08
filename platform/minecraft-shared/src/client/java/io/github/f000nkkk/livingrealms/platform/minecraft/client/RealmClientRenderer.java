@@ -21,16 +21,18 @@ final class RealmClientRenderer {
     }
 
     void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
-        if (geometry.boxes().isEmpty() && preview.boxes().isEmpty()) {
+        if (client.level == null) {
             clear();
             return;
         }
-        // Frozen level ticks may not drain the vanilla collector. Do not accumulate submissions.
-        if (client.level == null || !client.level.tickRateManager().runsNormally()) {
+        // Release expired/closed channels even when frozen level ticks cannot drain the collector.
+        boolean noGeometry = cache.discardIfEmpty(geometry);
+        boolean noPreview = previewCache.discardIfEmpty(preview);
+        if ((noGeometry && noPreview) || !client.level.tickRateManager().runsNormally()) {
             return;
         }
-        var boxes = cache.prepare(geometry);
-        var draft = previewCache.prepare(preview);
+        var boxes = noGeometry ? java.util.List.<NativeBox>of() : cache.prepare(geometry);
+        var draft = noPreview ? java.util.List.<NativeBox>of() : previewCache.prepare(preview);
         try (var ignored = client.collectPerTickGizmos()) {
             draw(boxes);
             draw(draft);

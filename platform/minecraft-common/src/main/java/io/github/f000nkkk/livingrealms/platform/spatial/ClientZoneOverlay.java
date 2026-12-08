@@ -14,9 +14,21 @@ public final class ClientZoneOverlay {
 
     private static final ZoneRenderGeometry EMPTY_GEOMETRY = ZoneRenderGeometry.from(EMPTY);
 
+    private Object worldIdentity;
     private ZoneOverlayFrame frame;
     private ZoneRenderGeometry geometry = EMPTY_GEOMETRY;
     private int remaining;
+
+    /** Actual client world identity, not merely its dimension ID. Returns true on a scope transition. */
+    public boolean enterWorld(Object world) {
+        requireNonNull(world);
+        if (worldIdentity == world) {
+            return false;
+        }
+        clearFrame();
+        worldIdentity = world;
+        return true;
+    }
 
     public void accept(ZoneOverlayFrame next) {
         requireNonNull(next);
@@ -34,7 +46,7 @@ public final class ClientZoneOverlay {
             return;
         }
         if (!holdingWand || !frame.dimension().equals(dimension) || --remaining <= 0) {
-            clear();
+            clearFrame();
         }
     }
 
@@ -47,6 +59,11 @@ public final class ClientZoneOverlay {
     }
 
     public void clear() {
+        worldIdentity = null;
+        clearFrame();
+    }
+
+    private void clearFrame() {
         frame = null;
         geometry = EMPTY_GEOMETRY;
         remaining = 0;
