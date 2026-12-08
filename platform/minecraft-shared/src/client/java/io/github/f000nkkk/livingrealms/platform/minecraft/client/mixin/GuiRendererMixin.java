@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Client-only bridge. The default path does not create any backdrop resources. */
+/** Client-only bridge. GPU resources are allocated only for visible eligible panels. */
 @Mixin(GuiRenderer.class)
 abstract class GuiRendererMixin {
     @Shadow @Final private GuiRenderState renderState;

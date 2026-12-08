@@ -10,13 +10,13 @@ import com.mojang.renderpearl.api.GpuFormat;
 import com.mojang.renderpearl.api.commands.GpuFence;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
-import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.logging.LogEvent;
 import io.github.f000nkkk.livingrealms.foundation.logging.LogLevel;
 import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropOptions;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropResourceGate;
 import net.minecraft.client.Minecraft;
@@ -28,11 +28,12 @@ import net.minecraft.resources.Identifier;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
-/** Experimental render-stage integration. One generation; retirement never overlaps a replacement. */
+/** Render-stage integration. One generation; retirement never overlaps a replacement. */
 public final class MinecraftBackdropFrame implements AutoCloseable {
-    public static final boolean ENABLED = ExperimentalFeatures.enabled();
-    private static final String FLIP_PROPERTY = "livingrealms.backdrop.flipV";
-    private static final boolean FLIP_V = Boolean.getBoolean(FLIP_PROPERTY);
+    private static final UiBackdropOptions OPTIONS = UiBackdropOptions.fromProperties(
+            System.getProperty(UiBackdropOptions.DISABLE_PROPERTY),
+            System.getProperty(UiBackdropOptions.FLIP_PROPERTY));
+    public static final boolean ENABLED = OPTIONS.enabled();
     private static final String CHAIN_PATH = "post_effect/backdrop_blur.json";
     private static final Identifier CHAIN_RESOURCE = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, CHAIN_PATH);
     private static final String PACKAGED_CHAIN = "/assets/" + LivingRealmsCore.MOD_ID + "/" + CHAIN_PATH;
@@ -135,7 +136,7 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
                         RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
                 state.forEachElement(element -> {
                     if (element instanceof MinecraftBackdropComposite.Quad quad) {
-                        quad.bind(texture, FLIP_V);
+                        quad.bind(texture, OPTIONS);
                     }
                 }, GuiRenderState.TraverseRange.ALL);
             });
@@ -147,7 +148,7 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
                     quad.reset();
                 }
             }, GuiRenderState.TraverseRange.ALL);
-            warn("Experimental backdrop disabled after render failure", failure);
+            warn("Backdrop disabled after render failure", failure);
             // Do not release potentially referenced targets here; retire on the next safe render boundary.
         }
     }

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiCornerCoverage;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropProjectedRegion;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropOptions;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -76,9 +77,9 @@ final class MinecraftBackdropComposite {
             delegate = fallback;
         }
 
-        void bind(TextureSetup texture, boolean flipV) {
+        void bind(TextureSetup texture, UiBackdropOptions options) {
             delegate = new BlitRenderState(RenderPipelines.GUI_TEXTURED, texture, pose,
-                    left,top,right,bottom,u0,u1,flipV ? 1f-v0 : v0,flipV ? 1f-v1 : v1,color,scissor,bounds);
+                    left,top,right,bottom,u0,u1,options.textureV(v0),options.textureV(v1),color,scissor,bounds);
         }
 
         @Override public RenderPipeline pipeline() { return delegate.pipeline(); }
