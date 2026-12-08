@@ -31,8 +31,36 @@ tasks.named('jacocoTestCoverageVerification') {
         }
     }
 }
+// Guard the packaged GPU pass graph without starting Minecraft or allocating textures.
+def backdropConfig = rootProject.file('modules/core/src/main/resources/assets/livingrealms/post_effect/backdrop_blur.json')
+tasks.register('verifyBackdropChain') {
+    inputs.file(backdropConfig)
+    doLast {
+        def config = new groovy.json.JsonSlurper().parse(backdropConfig)
+        assert config.targets == [:] : 'Backdrop must use only LRMS-owned external targets'
+        assert config.passes.size() == 2
+        def expected = [
+            ['livingrealms:backdrop_scene', 'livingrealms:backdrop_horizontal', [1, 0], 12],
+            ['livingrealms:backdrop_horizontal', 'livingrealms:backdrop_vertical', [0, 1], 6]
+        ]
+        config.passes.eachWithIndex { pass, index ->
+            def spec = expected[index]
+            assert pass.vertex_shader == 'minecraft:core/screenquad'
+            assert pass.fragment_shader == 'minecraft:post/box_blur'
+            assert pass.inputs.size() == 1
+            assert pass.inputs[0] == [sampler_name: 'In', target: spec[0], bilinear: true]
+            assert pass.output == spec[1]
+            assert pass.output != pass.inputs[0].target
+            assert pass.uniforms.keySet() == (['BlurConfig'] as Set)
+            assert pass.uniforms.BlurConfig == [
+                [name: 'BlurDir', type: 'vec2', value: spec[2]],
+                [name: 'Radius', type: 'float', value: spec[3]]
+            ]
+        }
+    }
+}
 tasks.named('check') {
-    dependsOn jacocoTestReport, jacocoTestCoverageVerification
+    dependsOn jacocoTestReport, jacocoTestCoverageVerification, verifyBackdropChain
 }
 
 pitest {

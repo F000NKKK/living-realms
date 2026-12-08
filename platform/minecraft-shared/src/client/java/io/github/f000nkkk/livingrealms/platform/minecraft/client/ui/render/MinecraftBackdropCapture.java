@@ -5,8 +5,15 @@ import com.mojang.renderpearl.api.GpuFormat;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import net.minecraft.client.renderer.ShaderManager;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropTargets;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
 
 /**
  * Render-stage scene capture primitive. Construct, capture and close only on the render thread,
@@ -48,6 +55,22 @@ final class MinecraftBackdropCapture implements AutoCloseable {
             throw new IllegalArgumentException("Backdrop source dimensions changed");
         }
         return targets.prepare(plan).inspect(value -> value.scene().copyColorFrom(source));
+    }
+
+    /**
+     * Produce a borrowed filtered texture, not a change to the scene target.
+     * The owner must use it before retirement; missing shader resources fall back
+     * to ordinary glass without allocating a new generation.
+     */
+    Result<Option<Surface>, MemoryError> filter(RenderTarget source, UiBackdropPlan plan, ShaderManager shaders) {
+        var chain = MinecraftBackdropFilter.resolve(requireNonNull(shaders));
+        if (chain == null) {
+            return ok(none());
+        }
+        return capture(source, plan).map(value -> {
+            MinecraftBackdropFilter.apply(chain, value);
+            return some(value.vertical());
+        });
     }
 
     @Override

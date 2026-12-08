@@ -1,0 +1,63 @@
+{
+  "targets": {},
+  "passes": [
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "minecraft:post/box_blur",
+      "inputs": [
+        {
+          "sampler_name": "In",
+          "target": "livingrealms:backdrop_scene",
+          "bilinear": true
+        }
+      ],
+      "output": "livingrealms:backdrop_horizontal",
+      "uniforms": {
+        "BlurConfig": [
+          {
+            "name": "BlurDir",
+            "type": "vec2",
+            "value": [
+              1,
+              0
+            ]
+          },
+          {
+            "name": "Radius",
+            "type": "float",
+            "value": 12
+          }
+        ]
+      }
+    },
+    {
+      "vertex_shader": "minecraft:core/screenquad",
+      "fragment_shader": "minecraft:post/box_blur",
+      "inputs": [
+        {
+          "sampler_name": "In",
+          "target": "livingrealms:backdrop_horizontal",
+          "bilinear": true
+        }
+      ],
+      "output": "livingrealms:backdrop_vertical",
+      "uniforms": {
+        "BlurConfig": [
+          {
+            "name": "BlurDir",
+            "type": "vec2",
+            "value": [
+              0,
+              1
+            ]
+          },
+          {
+            "name": "Radius",
+            "type": "float",
+            "value": 6
+          }
+        ]
+      }
+    }
+  ]
+}
