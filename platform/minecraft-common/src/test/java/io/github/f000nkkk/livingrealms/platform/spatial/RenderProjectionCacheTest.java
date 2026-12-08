@@ -74,6 +74,37 @@ final class RenderProjectionCacheTest {
     }
 
     @Test
+    void stableSlotsAndReorderedSlotsReuseOnlyCurrentFrameNativeValues() {
+        var calls = new AtomicInteger();
+        var cache = new RenderProjectionCache<NativeValue>(box -> {
+            calls.incrementAndGet();
+            return new NativeValue(box);
+        });
+        var a = ZoneRenderGeometry.from(frame(WORLD, FIRST).overlay()).boxes().getFirst();
+        var b = ZoneRenderGeometry.from(frame(WORLD, SECOND).overlay()).boxes().getFirst();
+        var c = new ZoneRenderGeometry.Box(2, 3, 4, 5, 6, 7, 0xffffffff, 0x10ffffff, 4);
+        var first = cache.prepare(new ZoneRenderGeometry(List.of(a, b, c)));
+        assertEquals(3, calls.get());
+        var next = cache.prepare(new ZoneRenderGeometry(List.of(a, c, b, a)));
+        assertEquals(3, calls.get());
+        assertSame(first.get(0), next.get(0));
+        assertSame(first.get(2), next.get(1));
+        assertSame(first.get(1), next.get(2));
+        assertSame(first.get(0), next.get(3));
+        var equalButNew = new ZoneRenderGeometry.Box(2, 3, 4, 5, 6, 7, 0xffffffff, 0x10ffffff, 4);
+        var edited = cache.prepare(new ZoneRenderGeometry(List.of(a, equalButNew, b, a)));
+        assertEquals(4, calls.get());
+        assertSame(next.get(0), edited.get(0));
+        assertNotSame(next.get(1), edited.get(1));
+        assertEquals(next.get(1), edited.get(1));
+        assertSame(next.get(2), edited.get(2));
+        assertSame(next.get(3), edited.get(3));
+        assertEquals(3, first.size());
+        assertEquals(4, next.size());
+        assertThrows(UnsupportedOperationException.class, () -> edited.set(0, first.get(1)));
+    }
+
+    @Test
     void invalidFactoryAndFailedProjectionNeverPublishPartialState() {
         assertThrows(NullPointerException.class, () -> new RenderProjectionCache<>(null));
         var original = ZoneRenderGeometry.from(frame(WORLD, FIRST).overlay());

@@ -62,6 +62,32 @@ final class WandCornerMarkersTest {
     }
 
     @Test
+    void sourceOnlyChangeAndEqualPointValuesReuseBothHandles() {
+        var first = new BlockPoint(14, -5, -12);
+        var second = new BlockPoint(-7, 8, 31);
+        var points = some(new WandUiAction.Coordinates(first, second));
+        var markers = new WandCornerMarkers();
+        var region = region(first, second);
+        var before = markers.update(region, points, 0);
+        var equalPoints = some(new WandUiAction.Coordinates(
+                new BlockPoint(14, -5, -12), new BlockPoint(-7, 8, 31)));
+        assertSame(before, markers.update(region, equalPoints, 1));
+        var replacement = new ZoneRenderGeometry(region.boxes());
+        var next = markers.update(replacement, equalPoints, 2);
+        assertNotSame(before, next);
+        assertSame(before.boxes().get(1), next.boxes().get(1));
+        assertSame(before.boxes().get(2), next.boxes().get(2));
+        assertSame(next, markers.update(replacement, points, 0));
+        assertEquals(3, before.boxes().size());
+        assertEquals(before, next);
+        markers.clear();
+        // Clear after first-corner focus (sameFocus is true but both point identities are gone).
+        var restored = markers.update(replacement, points, 0);
+        assertNotSame(next.boxes().get(1), restored.boxes().get(1));
+        assertNotSame(next.boxes().get(2), restored.boxes().get(2));
+    }
+
+    @Test
     void singletonUsesNestedHandlesAndInvalidDraftClearsAllCachedObjects() {
         var point = new BlockPoint(-29_999_984, 319, 29_999_984);
         var region = region(point, point);

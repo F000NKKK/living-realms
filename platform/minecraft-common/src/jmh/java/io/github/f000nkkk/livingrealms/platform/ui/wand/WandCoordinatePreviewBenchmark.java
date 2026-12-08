@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.ui.wand;
 import java.util.concurrent.TimeUnit;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
+import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialAxisManipulator;
 import io.github.f000nkkk.livingrealms.platform.spatial.SpatialViewportRay;
 import org.openjdk.jmh.annotations.Benchmark;
@@ -39,6 +40,8 @@ public class WandCoordinatePreviewBenchmark {
     private WandCoordinatePreview preview;
     private WandCornerMarkers markers;
     private WandAxisGuides guides;
+    private RenderProjectionCache<ProjectedBox> nativeProjection;
+    private record ProjectedBox(ZoneRenderGeometry.Box source) {}
     private WandAxisHover hover;
     private WandPanelPlacement placement;
     private io.github.f000nkkk.livingrealms.foundation.types.Option<WandPanelLayout.Panel> panel;
@@ -55,6 +58,7 @@ public class WandCoordinatePreviewBenchmark {
         preview = new WandCoordinatePreview();
         markers = new WandCornerMarkers();
         guides = new WandAxisGuides();
+        nativeProjection = new RenderProjectionCache<>(ProjectedBox::new);
         hover = new WandAxisHover();
         placement = new WandPanelPlacement();
         panel = new WandPanelLayout().resolve(new WandPanelLayout.Input(800, 400, 9, 100, 75, 0, 0,
@@ -137,6 +141,19 @@ public class WandCoordinatePreviewBenchmark {
     public ZoneRenderGeometry cachedAxisGuides() {
         return guides.update(markers.update(cachedPreview(), editor.action(), editor.focus()),
                 editor.action(), editor.focus());
+    }
+
+    @Benchmark
+    public Object partialNativeProjection() {
+        editor.focus(WandCoordinateEditor.AXES);
+        editor.nudge(direction, false);
+        direction = -direction;
+        return nativeProjection.prepare(cachedAxisGuides());
+    }
+
+    @Benchmark
+    public Object cachedNativeProjection() {
+        return nativeProjection.prepare(cachedAxisGuides());
     }
 
     @Benchmark

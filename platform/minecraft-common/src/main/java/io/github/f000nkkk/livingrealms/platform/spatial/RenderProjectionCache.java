@@ -27,9 +27,10 @@ public final class RenderProjectionCache<T> {
             return values;
         }
         var previous = source == null ? List.<ZoneRenderGeometry.Box>of() : source.boxes();
-        var prepared = new ArrayList<T>(geometry.boxes().size());
-        for (var box : geometry.boxes()) {
-            prepared.add(reuseOrCreate(box, previous));
+        var current = geometry.boxes();
+        var prepared = new ArrayList<T>(current.size());
+        for (int i = 0; i < current.size(); i++) {
+            prepared.add(reuseOrCreate(current.get(i), i, previous));
         }
         // Publish only after all conversions succeed.
         values = List.copyOf(prepared);
@@ -37,7 +38,12 @@ public final class RenderProjectionCache<T> {
         return values;
     }
 
-    private T reuseOrCreate(ZoneRenderGeometry.Box box, List<ZoneRenderGeometry.Box> previous) {
+    private T reuseOrCreate(ZoneRenderGeometry.Box box, int index, List<ZoneRenderGeometry.Box> previous) {
+        // Most interactive edits retain both order and identity. Check the original slot
+        // before scanning for reordered/duplicated boxes; do not allocate an identity map.
+        if (index < previous.size() && previous.get(index) == box) {
+            return values.get(index);
+        }
         for (int i = 0; i < previous.size(); i++) {
             if (previous.get(i) == box) {
                 return values.get(i);
