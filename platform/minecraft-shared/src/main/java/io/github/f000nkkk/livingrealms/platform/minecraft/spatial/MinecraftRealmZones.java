@@ -29,6 +29,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Ok;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmSelection;
+import io.github.f000nkkk.livingrealms.platform.spatial.CornerOrder;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmLayerVisibility;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiAction;
@@ -96,7 +97,8 @@ public final class MinecraftRealmZones {
 
     private record UiContext(RealmWandMode mode, NamespacedId type, Option<Cuboid> selectionPreview,
             Option<Cuboid> selectionBounds, Option<SpatialZone> target, Option<Cuboid> draftBounds,
-            Option<NamespacedId> draftType, Set<NamespacedId> visibleLayers, boolean deleteConfirmation) {}
+            Option<NamespacedId> draftType, Set<NamespacedId> visibleLayers, boolean deleteConfirmation,
+            CornerOrder selectionOrder, CornerOrder draftOrder) {}
     private static final NamespacedId INFRASTRUCTURE = id("infrastructure");
     private static final NamespacedId FUNCTIONAL = id("functional");
     private static final NamespacedId DEFAULT_TYPE = id("roadway");
@@ -487,9 +489,14 @@ public final class MinecraftRealmZones {
         var target = context.target().map(WandUiState.Target::from);
         var draft = target.andThen(zone -> context.draftBounds().andThen(bounds ->
                 context.draftType().map(type -> new WandUiState.Draft(type, bounds))));
+        var order = switch (context.mode()) {
+            case CREATE -> context.selectionOrder();
+            case EDIT -> draft.isSome() ? context.draftOrder() : CornerOrder.NORMAL;
+            case VIEW -> CornerOrder.NORMAL;
+        };
         return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new WandUiState(token, world,
                 context.mode(), context.type(), types, layers, context.selectionPreview(),
-                context.selectionBounds().isSome(), target, draft, context.deleteConfirmation()));
+                context.selectionBounds().isSome(), target, draft, context.deleteConfirmation(), order));
     }
 
     /** Reject a replay or changed screen before calling the domain action dispatcher. */
@@ -614,7 +621,8 @@ public final class MinecraftRealmZones {
                 .map(zone -> new RealmZoneTargets.Target(zone.id(), world, zone.revision()));
         boolean confirmation = deleteConfirmations.active(id, scope, eligible, uiTick);
         return new UiContext(mode, selectedType(player), selection.preview(id, world),
-                selection.bounds(id, world), target, draft, activeDraftType(player), visible, confirmation);
+                selection.bounds(id, world), target, draft, activeDraftType(player), visible, confirmation,
+                selection.order(id, world), editDraft.order(id, world));
     }
 
     /**

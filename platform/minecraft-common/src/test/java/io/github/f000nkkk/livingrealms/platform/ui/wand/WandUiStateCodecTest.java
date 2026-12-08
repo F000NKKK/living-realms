@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.CornerOrder;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -65,7 +66,7 @@ final class WandUiStateCodecTest {
 
     @Test
     void stableHeaderAndAllOptionalFields() {
-        assertArrayEquals(ByteBuffer.allocate(29).put((byte) 2)
+        assertArrayEquals(ByteBuffer.allocate(29).put((byte) 3)
                 .putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).put((byte) 0)
                 .put((byte) 3).put(new byte[]{'t', ':', 'w'})
                 .put((byte) 3).put(new byte[]{'t', ':', 'r'})
@@ -79,6 +80,38 @@ final class WandUiStateCodecTest {
         roundTrip(new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, TYPES, LAYERS,
                 none(), false, some(TARGET), none()));
         roundTrip(full());
+    }
+
+    @Test
+    void orientationRoundTripsInExistingFlagByteAndRequiresActiveCompleteGeometry() {
+        for (var order : CornerOrder.values()) {
+            var create = new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD, List.of(), List.of(),
+                    some(BOUNDS), true, none(), none(), false, order);
+            var edit = new WandUiState(TICKET, WORLD, RealmWandMode.EDIT, ROAD, List.of(), List.of(),
+                    none(), false, some(TARGET), some(DRAFT), false, order);
+            roundTrip(create);
+            roundTrip(edit);
+            var bytes = WandUiStateCodec.encode(create);
+            assertEquals(29 + 24, bytes.length);
+            assertEquals(3 | (order.bits() << 5), Byte.toUnsignedInt(bytes[EMPTY_FLAGS_OFFSET]));
+        }
+        var incomplete = new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD, List.of(), List.of(),
+                some(BOUNDS), false, none(), none());
+        var editWithoutDraft = new WandUiState(TICKET, WORLD, RealmWandMode.EDIT, ROAD, List.of(), List.of(),
+                none(), false, some(TARGET), none());
+        var view = new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD, List.of(), List.of(),
+                none(), false, some(TARGET), none());
+        for (var invalid : List.of(incomplete, editWithoutDraft, view)) {
+            var bytes = WandUiStateCodec.encode(invalid);
+            assertTrue(WandUiStateCodec.decodeResult(change(bytes, EMPTY_FLAGS_OFFSET,
+                    Byte.toUnsignedInt(bytes[EMPTY_FLAGS_OFFSET]) | 32)).isErrAnd(e -> e == UiError.PACKET_FLAGS));
+            var bad = new WandUiState(invalid.ticket(), invalid.dimension(), invalid.mode(), invalid.selectedType(),
+                    invalid.types(), invalid.layers(), invalid.selectionPreview(), invalid.selectionComplete(),
+                    invalid.target(), invalid.draft(), false, CornerOrder.X);
+            assertTrue(WandUiStateCodec.encodeResult(bad).isErrAnd(e -> e == UiError.PACKET_FLAGS));
+        }
+        assertTrue(WandUiStateCodec.decodeResult(change(WandUiStateCodec.encode(incomplete), 0, 2))
+                .isErrAnd(e -> e == UiError.PACKET_VERSION));
     }
 
     @Test

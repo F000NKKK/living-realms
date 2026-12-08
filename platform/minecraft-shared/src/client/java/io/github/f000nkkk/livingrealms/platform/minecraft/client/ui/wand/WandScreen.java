@@ -225,11 +225,7 @@ public final class WandScreen extends Screen {
 
     private void openCoordinates() {
         ui.state().filter(WandUiState::coordinatesAvailable).inspect(state -> {
-            var bounds = state.draft().map(WandUiState.Draft::bounds).orElse(state::selectionPreview);
-            var first = bounds.map(value -> value.min());
-            Option<io.github.f000nkkk.livingrealms.core.spatial.BlockPoint> second = state.draft().isSome() || state.selectionComplete()
-                    ? bounds.map(value -> value.max()) : none();
-            coordinates = some(new WandCoordinateEditor(first, second));
+            coordinates = some(new WandCoordinateEditor(state.firstCoordinate(), state.secondCoordinate()));
             coordinateSource = some(state);
             paintedView = none();
             detailsOpen = false;
@@ -252,7 +248,8 @@ public final class WandScreen extends Screen {
                         && source.target().equals(current.target())
                         && source.draft().equals(current.draft())
                         && source.selectionPreview().equals(current.selectionPreview())
-                        && source.selectionComplete() == current.selectionComplete()))) {
+                        && source.selectionComplete() == current.selectionComplete()
+                        && source.coordinateOrder() == current.coordinateOrder()))) {
             closeCoordinates();
         }
     }

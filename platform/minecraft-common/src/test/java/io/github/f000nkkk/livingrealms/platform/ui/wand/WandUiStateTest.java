@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.CornerOrder;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -67,6 +68,35 @@ final class WandUiStateTest {
         assertFalse(confirm.permits(coords));
         assertEquals(confirm.availableActions(), confirm.advancedActions());
         assertThrows(NullPointerException.class, () -> create.permits(null));
+    }
+
+    @Test
+    void coordinatePrefillUsesActiveModeAndLogicalOrder() {
+        var draftBounds = Cuboid.between(new BlockPoint(10, 20, 30), new BlockPoint(40, 50, 60));
+        var draft = some(new WandUiState.Draft(HOUSE, draftBounds));
+        for (var order : CornerOrder.values()) {
+            var create = new WandUiState(TICKET, WORLD, RealmWandMode.CREATE, ROAD, TYPES, LAYERS,
+                    some(BOUNDS), true, some(TARGET), draft, false, order);
+            assertEquals(some(order.first(BOUNDS)), create.firstCoordinate());
+            assertEquals(some(order.second(BOUNDS)), create.secondCoordinate());
+            var edit = new WandUiState(TICKET, WORLD, RealmWandMode.EDIT, ROAD, TYPES, LAYERS,
+                    some(BOUNDS), true, some(TARGET), draft, false, order);
+            assertEquals(some(order.first(draftBounds)), edit.firstCoordinate());
+            assertEquals(some(order.second(draftBounds)), edit.secondCoordinate());
+        }
+        var partial = state(RealmWandMode.CREATE, some(BOUNDS), false, some(TARGET), draft);
+        assertEquals(some(BOUNDS.min()), partial.firstCoordinate());
+        assertTrue(partial.secondCoordinate().isNone());
+        for (var missing : List.of(
+                state(RealmWandMode.CREATE, none(), false, none(), none()),
+                state(RealmWandMode.VIEW, some(BOUNDS), true, some(TARGET), draft),
+                state(RealmWandMode.EDIT, some(BOUNDS), true, none(), draft),
+                state(RealmWandMode.EDIT, some(BOUNDS), true, some(TARGET), none()))) {
+            assertTrue(missing.firstCoordinate().isNone());
+            assertTrue(missing.secondCoordinate().isNone());
+        }
+        assertThrows(NullPointerException.class, () -> new WandUiState(TICKET, WORLD, RealmWandMode.CREATE,
+                ROAD, TYPES, LAYERS, none(), false, none(), none(), false, null));
     }
 
     @Test

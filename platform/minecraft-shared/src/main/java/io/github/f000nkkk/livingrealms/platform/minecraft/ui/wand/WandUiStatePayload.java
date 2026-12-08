@@ -11,7 +11,7 @@ import net.minecraft.resources.Identifier;
 /** Private S2C screen snapshot, registered in the play phase by each loader. */
 public record WandUiStatePayload(WandUiDelivery delivery) implements CustomPacketPayload {
 
-    private static final String PATH = "realm_ui_state_v9";
+    private static final String PATH = "realm_ui_state_v10";
     public static final Type<WandUiStatePayload> TYPE = new Type<>(
             Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, PATH));
 

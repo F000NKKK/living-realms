@@ -86,6 +86,20 @@ final class RealmSelectionDraftTest {
     }
 
     @Test
+    void exposesOrientationOnlyForCompleteSelectionInItsOwnDimension() {
+        var selection = new RealmSelection(1);
+        assertTrue(selection.order(OWNER, WORLD) == CornerOrder.NORMAL);
+        assertTrue(selection.first(OWNER, WORLD, HIGH));
+        assertTrue(selection.order(OWNER, WORLD) == CornerOrder.NORMAL);
+        assertTrue(selection.second(OWNER, WORLD, LOW));
+        assertTrue(selection.order(OWNER, WORLD) == CornerOrder.XYZ);
+        assertTrue(selection.moveFirst(OWNER, WORLD, new BlockPoint(-5, 6, -5)));
+        assertTrue(selection.order(OWNER, WORLD) == CornerOrder.Y);
+        assertTrue(selection.order(OWNER, ELSEWHERE) == CornerOrder.NORMAL);
+        assertTrue(selection.preview(OWNER, WORLD).isNone());
+    }
+
+    @Test
     void handlesIncompleteSelectionAndRejectsNullInput() {
         var selection = new RealmSelection(1);
         assertTrue(selection.first(OWNER, WORLD, LOW));

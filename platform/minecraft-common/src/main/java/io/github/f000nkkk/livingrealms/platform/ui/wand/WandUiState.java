@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.CornerOrder;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
 import io.github.f000nkkk.livingrealms.platform.ui.UiState;
 
@@ -15,12 +17,13 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
 /** Private immutable server projection for a wand screen; never carries the owner's identity. */
 public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
         NamespacedId selectedType, List<NamespacedId> types, List<Layer> layers,
         Option<Cuboid> selectionPreview, boolean selectionComplete,
-        Option<Target> target, Option<Draft> draft, boolean deleteConfirmation) implements UiState<WandUiAction, NamespacedId> {
+        Option<Target> target, Option<Draft> draft, boolean deleteConfirmation, CornerOrder coordinateOrder) implements UiState<WandUiAction, NamespacedId> {
 
     public record Layer(NamespacedId id, boolean visible) {
         public Layer {
@@ -66,6 +69,7 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
         requireNonNull(selectionPreview);
         requireNonNull(target);
         requireNonNull(draft);
+        requireNonNull(coordinateOrder);
         if (deleteConfirmation && (mode != RealmWandMode.VIEW || target.isNone() || draft.isSome())) {
             throw new IllegalArgumentException("Delete confirmation requires a visible view target without draft");
         }
@@ -76,6 +80,32 @@ public record WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mod
             Option<Cuboid> selectionPreview, boolean selectionComplete, Option<Target> target, Option<Draft> draft) {
         this(ticket, dimension, mode, selectedType, types, layers, selectionPreview, selectionComplete,
                 target, draft, false);
+    }
+
+    public WandUiState(UUID ticket, NamespacedId dimension, RealmWandMode mode,
+            NamespacedId selectedType, List<NamespacedId> types, List<Layer> layers,
+            Option<Cuboid> selectionPreview, boolean selectionComplete, Option<Target> target, Option<Draft> draft,
+            boolean deleteConfirmation) {
+        this(ticket, dimension, mode, selectedType, types, layers, selectionPreview, selectionComplete,
+                target, draft, deleteConfirmation, CornerOrder.NORMAL);
+    }
+
+    /** In CREATE, never prefill from an inactive draft retained from another mode. */
+    private Option<Cuboid> coordinateBounds() {
+        return switch (mode) {
+            case CREATE -> selectionPreview;
+            case VIEW -> none();
+            case EDIT -> target.andThen(zone -> draft.map(Draft::bounds));
+        };
+    }
+
+    public Option<BlockPoint> firstCoordinate() {
+        return coordinateBounds().map(coordinateOrder::first);
+    }
+
+    public Option<BlockPoint> secondCoordinate() {
+        return mode == RealmWandMode.CREATE && !selectionComplete
+                ? none() : coordinateBounds().map(coordinateOrder::second);
     }
 
     @Override

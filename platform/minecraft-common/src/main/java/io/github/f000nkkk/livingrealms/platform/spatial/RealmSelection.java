@@ -96,6 +96,14 @@ public final class RealmSelection {
         return previous == null ? none() : previous.second().map(point -> Cuboid.between(previous.first(), point));
     }
 
+    /** Snapshot logical orientation without allocating a second copy of the bounds. */
+    public CornerOrder order(UUID player, NamespacedId dimension) {
+        checkOwner();
+        var previous = current(player, dimension);
+        return previous == null ? CornerOrder.NORMAL : previous.second()
+                .map(point -> CornerOrder.between(previous.first(), point)).unwrapOr(CornerOrder.NORMAL);
+    }
+
     /** Render the first block while waiting for the second corner. */
     public Option<Cuboid> preview(UUID player, NamespacedId dimension) {
         checkOwner();

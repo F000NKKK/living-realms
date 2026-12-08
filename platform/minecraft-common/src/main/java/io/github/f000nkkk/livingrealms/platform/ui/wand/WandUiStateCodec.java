@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.ui.wand;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandMode;
+import io.github.f000nkkk.livingrealms.platform.spatial.CornerOrder;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 /** Bounded, versioned S2C state projection; no Java object serialization. */
 public final class WandUiStateCodec {
 
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final int CREATE = 0;
     private static final int VIEW = 1;
     private static final int EDIT = 2;
@@ -36,7 +37,7 @@ public final class WandUiStateCodec {
     private static final int TARGET = 4;
     private static final int DRAFT = 8;
     private static final int DELETE_CONFIRMATION = 16;
-    private static final int FLAGS = PREVIEW | COMPLETE | TARGET | DRAFT | DELETE_CONFIRMATION;
+    private static final int ORDER_SHIFT = 5;
     private static final int MAX_ID_BYTES = WandUiWireIds.MAX_BYTES;
     private static final int ID_BYTES = 1 + MAX_ID_BYTES;
     private static final int UUID_BYTES = 2 * Long.BYTES;
@@ -71,7 +72,7 @@ public final class WandUiStateCodec {
         if (state.types().size() > MAX_CATALOG_ENTRIES || state.layers().size() > MAX_CATALOG_ENTRIES) {
             return err(UiError.PACKET_CATALOG);
         }
-        if (!validFlags(flags(state))) {
+        if (!validFlags(flags(state), state.mode())) {
             return err(UiError.PACKET_FLAGS);
         }
         int dimensionLength = WandUiWireIds.length(state.dimension());
@@ -142,7 +143,8 @@ public final class WandUiStateCodec {
                 | (state.selectionComplete() ? COMPLETE : 0)
                 | (state.target().isSome() ? TARGET : 0)
                 | (state.draft().isSome() ? DRAFT : 0)
-                | (state.deleteConfirmation() ? DELETE_CONFIRMATION : 0);
+                | (state.deleteConfirmation() ? DELETE_CONFIRMATION : 0)
+                | (state.coordinateOrder().bits() << ORDER_SHIFT);
     }
 
     /** Compatibility bridge for Minecraft's exception-based transport. */
@@ -231,7 +233,7 @@ public final class WandUiStateCodec {
             return err(UiError.PACKET_LENGTH);
         }
         int flags = Byte.toUnsignedInt(buffer.get());
-        if (!validFlags(flags)) {
+        if (!validFlags(flags, selectedMode)) {
             return err(UiError.PACKET_FLAGS);
         }
         if (has(flags, DELETE_CONFIRMATION) && (selectedMode != RealmWandMode.VIEW
@@ -272,7 +274,8 @@ public final class WandUiStateCodec {
         }
         return ok(new WandUiState(ticket, ((Ok<NamespacedId, UiError>) dimension).value(), selectedMode,
                 ((Ok<NamespacedId, UiError>) selectedType).value(), types, layers,
-                preview, has(flags, COMPLETE), target, draft, has(flags, DELETE_CONFIRMATION)));
+                preview, has(flags, COMPLETE), target, draft, has(flags, DELETE_CONFIRMATION),
+                CornerOrder.fromLowBits(flags >>> ORDER_SHIFT)));
     }
 
     private static Result<WandUiState.Target, UiError> readTarget(ByteBuffer buffer) {
@@ -307,9 +310,19 @@ public final class WandUiStateCodec {
         return (flags & bit) != 0;
     }
 
-    private static boolean validFlags(int flags) {
-        return (flags & ~FLAGS) == 0 && (!has(flags, COMPLETE) || has(flags, PREVIEW))
-                && (!has(flags, DRAFT) || has(flags, TARGET));
+    private static boolean validFlags(int flags, RealmWandMode mode) {
+        if ((has(flags, COMPLETE) && !has(flags, PREVIEW))
+                || (has(flags, DRAFT) && !has(flags, TARGET))) {
+            return false;
+        }
+        if ((flags >>> ORDER_SHIFT) == 0) {
+            return true;
+        }
+        return switch (mode) {
+            case CREATE -> has(flags, COMPLETE);
+            case EDIT -> has(flags, DRAFT);
+            case VIEW -> false;
+        };
     }
 
     private static void writeId(ByteBuffer buffer, NamespacedId id) {
