@@ -15,6 +15,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -314,5 +315,75 @@ final class RepeatingSampleProfileTest {
             assertEquals(24, memory.reservedBytes());
         }
         assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void inspectsBoundedRangesAndDistinguishesUnavailableFromAir() {
+        var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+        var caveAir = new SampleBlockState(new NamespacedId("minecraft", "cave_air"), Map.of());
+        var stone = state(0, 0, 0);
+        var other = state(1, 0, 0);
+        for (var axis : SampleRepeat.Axis.values()) {
+            boolean x = axis == SampleRepeat.Axis.X;
+            var anchor = new BlockPoint(-7, 40, -8);
+            var source = new SpatialZone(new UUID(0, 1), new UUID(0, 2),
+                    new ZoneDefinition(WORLD, ROAD, new Cuboid(anchor,
+                            new BlockPoint(anchor.x() + (x ? 3 : 0), anchor.y(), anchor.z() + (x ? 0 : 3)))),
+                    new Revision(2), new Revision(1), new Revision(2));
+            var memory = new MemoryBudget(32);
+            try (var sample = BlockSample.capture(source,
+                    (bx, by, bz) -> some(((x ? bx - anchor.x() : bz - anchor.z()) % 2 == 0) ? stone : air),
+                    4, 2, memory).unwrapOrElse(error -> { throw new AssertionError(error); });
+                    var profile = RepeatingSampleProfile.extract(sample, axis, memory)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                int length = 8;
+                var allowed = new Cuboid(anchor, new BlockPoint(anchor.x() + (x ? 7 : 0),
+                        anchor.y(), anchor.z() + (x ? 0 : 7)));
+                var plan = StraightSamplePlan.create(profile, anchor, length, allowed, length)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var visited = new java.util.ArrayList<BlockPoint>();
+                BlockSample.Reader reader = (bx, by, bz) -> {
+                    visited.add(new BlockPoint(bx, by, bz));
+                    int index = x ? bx - anchor.x() : bz - anchor.z();
+                    return switch (index) {
+                        case 0 -> some(stone); // exact
+                        case 1 -> some(stone); // clearance conflict
+                        case 2 -> some(air); // placement candidate
+                        case 3 -> none(); // unavailable
+                        case 4 -> some(other); // unequal properties
+                        case 5 -> some(caveAir); // distinct air state
+                        case 6 -> none(); // unavailable desired solid
+                        case 7 -> some(air); // exact air
+                        default -> throw new AssertionError(index);
+                    };
+                };
+                java.util.function.Predicate<SampleBlockState> isAir =
+                        value -> value.equals(air) || value.equals(caveAir);
+                var first = plan.inspect(0, 4, reader, isAir)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                assertEquals(new StraightSamplePlan.Inspection(0, 4, 1, 1, 1, 0, 1), first);
+                assertEquals(4, visited.size());
+                var last = plan.inspect(first.next(), Integer.MAX_VALUE, reader, isAir)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                assertEquals(new StraightSamplePlan.Inspection(4, 8, 1, 0, 0, 2, 1), last);
+                assertEquals(8, visited.size());
+                for (int i = 0; i < length; i++) {
+                    assertEquals(plan.cellAt(i).position(), visited.get(i));
+                }
+                assertTrue(plan.inspect(-1, 4, reader, isAir)
+                        .isErrAnd(StraightSamplePlan.InspectionError.INVALID_START::equals));
+                assertTrue(plan.inspect(length, 4, reader, isAir)
+                        .isErrAnd(StraightSamplePlan.InspectionError.INVALID_START::equals));
+                assertThrows(IllegalArgumentException.class, () -> plan.inspect(0, 0, reader, isAir));
+                assertThrows(NullPointerException.class, () -> plan.inspect(0, 1, null, isAir));
+                assertThrows(NullPointerException.class, () -> plan.inspect(0, 1, reader, null));
+                assertThrows(NullPointerException.class, () -> plan.inspect(0, 1, (a, b, c) -> null, isAir));
+                assertEquals(8, visited.size());
+                assertEquals(24, memory.reservedBytes());
+                profile.close();
+                assertThrows(IllegalStateException.class, () -> plan.inspect(0, 1, reader, isAir));
+            }
+            assertEquals(0, memory.reservedBytes());
+        }
     }
 }

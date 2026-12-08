@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -8,6 +9,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
@@ -23,6 +25,15 @@ public final class StraightSamplePlan {
     public enum Error { INVALID_LENGTH, VOLUME_EXCEEDED, OUTSIDE_BOUNDS }
 
     public record Cell(BlockPoint position, SampleBlockState state) {}
+
+    public enum InspectionError { INVALID_START }
+
+    /**
+     * Observations for [start, next). Counts partition that range exactly.
+     * Candidates and conflicts are descriptions, never authorization to modify blocks.
+     */
+    public record Inspection(int start, int next, int matching, int placementCandidates,
+            int clearanceConflicts, int otherMismatches, int unavailable) {}
 
     private final RepeatingSampleProfile profile;
     private final Cuboid bounds;
@@ -87,6 +98,55 @@ public final class StraightSamplePlan {
      */
     public Result<List<RepeatingSampleProfile.StateCount>, MemoryError> stateCounts(MemoryBudget scratchBudget) {
         return profile.stateCounts(length, requireNonNull(scratchBudget));
+    }
+
+    /**
+     * Inspect at most maxReads cells on the profile owner. The trusted reader must
+     * enforce the source dimension, authorization and loaded-only access. None
+     * means unavailable, never air. isAir is a trusted platform capability.
+     * Results are observational, not a consistent world snapshot or approval.
+     * The caller owns scheduling and must revalidate before any later mutation.
+     */
+    public Result<Inspection, InspectionError> inspect(int start, int maxReads,
+            BlockSample.Reader reader, Predicate<SampleBlockState> isAir) {
+        profile.checkOpen();
+        requireNonNull(reader);
+        requireNonNull(isAir);
+        if (maxReads <= 0) {
+            throw new IllegalArgumentException("Invalid trusted inspection quota");
+        }
+        if (start < 0 || start >= cellCount) {
+            return err(InspectionError.INVALID_START);
+        }
+        int next = start + Math.min(maxReads, cellCount - start);
+        int matching = 0;
+        int placement = 0;
+        int clearance = 0;
+        int other = 0;
+        int unavailable = 0;
+        for (int index = start; index < next; index++) {
+            var cell = cellAt(index);
+            var position = cell.position();
+            var observed = requireNonNull(reader.read(position.x(), position.y(), position.z()));
+            if (!(observed instanceof Some<SampleBlockState>(var actual))) {
+                unavailable++;
+            } else if (cell.state().equals(actual)) {
+                matching++;
+            } else {
+                boolean desiredAir = isAir.test(cell.state());
+                boolean actualAir = isAir.test(actual);
+                if (desiredAir == actualAir) {
+                    other++;
+                } else if (actualAir) {
+                    placement++;
+                } else {
+                    clearance++;
+                }
+            }
+        }
+        // A trusted callback must not retire the borrowed profile mid-inspection.
+        profile.checkOpen();
+        return ok(new Inspection(start, next, matching, placement, clearance, other, unavailable));
     }
 
     /** Longitudinal varies fastest, then transverse, then vertical. No bulk cell list is allocated. */
