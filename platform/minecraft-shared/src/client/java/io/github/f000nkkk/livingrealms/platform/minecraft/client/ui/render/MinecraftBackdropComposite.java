@@ -3,7 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiCornerCoverage;
-import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropRegion;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropProjectedRegion;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -18,23 +18,28 @@ import static java.util.Objects.requireNonNull;
 
 /** Frame-owned GUI markers: extraction has no texture reference or GPU work. */
 final class MinecraftBackdropComposite {
-    private static final int MAX_ALPHA = 255;
     private static final int TRANSPARENT = 0;
     private MinecraftBackdropComposite() {}
 
-    static void request(GuiGraphicsExtractor graphics, GuiRenderState state, int x, int y, int width, int height) {
+    static void request(GuiGraphicsExtractor graphics, GuiRenderState state, int x, int y, int width, int height,
+            int alpha) {
         requireNonNull(graphics);
         requireNonNull(state);
-        // Initial integration intentionally accepts only untransformed Advanced UI panels.
-        // Screen panels call this outside any scissor. Scaled HUD is not opted in.
-        var identity = new Matrix3x2f();
-        if (!graphics.pose().equals(identity)) {
+        // Snapshot the stack before the caller restores it. Only panel call sites outside
+        // nested scissors are admitted; the viewport scissor is in screen coordinates.
+        var pose = new Matrix3x2f(graphics.pose());
+        if (!UiBackdropProjectedRegion.supported(pose.m00(), pose.m01(), pose.m10(), pose.m11(),
+                pose.m20(), pose.m21())) {
             return;
         }
-        UiBackdropRegion.emit(x, y, width, height, UiCornerCoverage.MAX_RADIUS, MAX_ALPHA,
-                graphics.guiWidth(), graphics.guiHeight(), false,
-                (l,t,r,b,u0,u1,v0,v1,color) -> state.addGuiElement(
-                        new Quad(identity,l,t,r,b,u0,u1,v0,v1,color)));
+        int viewportWidth = graphics.guiWidth();
+        int viewportHeight = graphics.guiHeight();
+        var scissor = new ScreenRectangle(0, 0, viewportWidth, viewportHeight);
+        UiBackdropProjectedRegion.emit(x, y, width, height, UiCornerCoverage.MAX_RADIUS, alpha,
+                viewportWidth, viewportHeight, pose.m00(), pose.m20(), pose.m21(),
+                (l,t,r,b,bl,bt,br,bb,u0,u1,v0,v1,color) -> state.addGuiElement(
+                        new Quad(pose,l,t,r,b,u0,u1,v0,v1,color,scissor,
+                                new ScreenRectangle(bl,bt,br-bl,bb-bt))));
     }
 
     /** Changes only the draw delegate before GuiRenderer.prepare sorts and builds meshes. */
@@ -43,11 +48,13 @@ final class MinecraftBackdropComposite {
         private final int left, top, right, bottom, color;
         private final float u0, u1, v0, v1;
         private final ScreenRectangle bounds;
+        private final ScreenRectangle scissor;
         private final GuiElementRenderState fallback;
         private GuiElementRenderState delegate;
 
         Quad(Matrix3x2f pose, int left, int top, int right, int bottom,
-                float u0, float u1, float v0, float v1, int color) {
+                float u0, float u1, float v0, float v1, int color,
+                ScreenRectangle scissor, ScreenRectangle bounds) {
             this.pose = pose;
             this.left = left;
             this.top = top;
@@ -58,9 +65,10 @@ final class MinecraftBackdropComposite {
             this.v0 = v0;
             this.v1 = v1;
             this.color = color;
-            bounds = new ScreenRectangle(left, top, right-left, bottom-top);
+            this.bounds = bounds;
+            this.scissor = scissor;
             fallback = new ColoredRectangleRenderState(RenderPipelines.GUI, TextureSetup.noTexture(), pose,
-                    left, top, right, bottom, TRANSPARENT, TRANSPARENT, null, bounds);
+                    left, top, right, bottom, TRANSPARENT, TRANSPARENT, scissor, bounds);
             delegate = fallback;
         }
 
@@ -70,13 +78,13 @@ final class MinecraftBackdropComposite {
 
         void bind(TextureSetup texture, boolean flipV) {
             delegate = new BlitRenderState(RenderPipelines.GUI_TEXTURED, texture, pose,
-                    left,top,right,bottom,u0,u1,flipV ? 1f-v0 : v0,flipV ? 1f-v1 : v1,color,null,bounds);
+                    left,top,right,bottom,u0,u1,flipV ? 1f-v0 : v0,flipV ? 1f-v1 : v1,color,scissor,bounds);
         }
 
         @Override public RenderPipeline pipeline() { return delegate.pipeline(); }
         @Override public TextureSetup textureSetup() { return delegate.textureSetup(); }
         @Override public void buildVertices(VertexConsumer consumer) { delegate.buildVertices(consumer); }
-        @Override public ScreenRectangle scissorArea() { return null; }
+        @Override public ScreenRectangle scissorArea() { return scissor; }
         @Override public ScreenRectangle bounds() { return bounds; }
     }
 }

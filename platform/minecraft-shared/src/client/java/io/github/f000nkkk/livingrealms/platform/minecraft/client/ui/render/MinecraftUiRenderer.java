@@ -13,7 +13,6 @@ import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiTextMeasurements;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
@@ -44,25 +43,15 @@ public final class MinecraftUiRenderer {
 
     /** Paint a rectangular panel. Empty bounds deliberately produce no geometry. */
     public void panel(GuiGraphicsExtractor graphics, int x, int y, int width, int height) {
-        if (MinecraftBackdropFrame.ENABLED) {
-            // Isolate texture markers below the panel tint and text, even when batching reorders elements.
-            graphics.nextStratum();
-            MinecraftBackdropComposite.request(graphics,
-                    Minecraft.getInstance().gameRenderer.gameRenderState().guiRenderState, x, y, width, height);
-            graphics.nextStratum();
-        }
-        MinecraftGlassSurface.paint(graphics, x, y, width, height, SCREEN_GLASS);
+        MinecraftGlassSurface.paintPanel(graphics, x, y, width, height, SCREEN_GLASS,
+                MinecraftGlassSurface.FULL_BACKDROP_ALPHA);
     }
 
     /** Exclusive popup stratum; never invoke Minecraft's full-frame menu blur. */
     public void popupPanel(GuiGraphicsExtractor graphics, int x, int y, int width, int height) {
         graphics.nextStratum();
-        if (MinecraftBackdropFrame.ENABLED) {
-            MinecraftBackdropComposite.request(graphics,
-                    Minecraft.getInstance().gameRenderer.gameRenderState().guiRenderState, x, y, width, height);
-            graphics.nextStratum();
-        }
-        MinecraftGlassSurface.paint(graphics, x, y, width, height, POPUP_GLASS);
+        MinecraftGlassSurface.paintPanel(graphics, x, y, width, height, POPUP_GLASS,
+                MinecraftGlassSurface.FULL_BACKDROP_ALPHA);
     }
 
     /** Extract visible buttons only. The scissor also clips partially visible rows. */

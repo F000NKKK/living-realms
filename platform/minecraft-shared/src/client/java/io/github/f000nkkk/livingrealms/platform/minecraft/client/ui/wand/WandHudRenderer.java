@@ -171,7 +171,8 @@ public final class WandHudRenderer {
         int width = card.width();
         int height = UiPeripheralHudLayout.cardHeight(card.rows(), lineHeight);
         int rows = Math.min(lines.size(), card.rows() - (status ? 1 : 0));
-        MinecraftGlassSurface.paint(graphics, x, y, width, height, display);
+        int backdropAlpha = Math.round(display.panelOpacity() * MinecraftGlassSurface.FULL_BACKDROP_ALPHA);
+        MinecraftGlassSurface.paintPanel(graphics, x, y, width, height, display, backdropAlpha);
         int textWidth = width - 2 * PADDING;
         for (int i = 0; i < rows; i++) {
             renderer.textLine(graphics, lines.get(i), x + PADDING, y + PADDING + i * lineHeight,
