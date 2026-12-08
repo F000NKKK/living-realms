@@ -39,6 +39,7 @@ import static java.util.Objects.requireNonNull;
 public final class WandScreen extends Screen {
 
     private WandCoordinateStep coordinateStep = WandCoordinateStep.ONE;
+    private WandCoordinateStep savedCoordinateStep = WandCoordinateStep.ONE;
     private static final String[] AXES = {"X", "Y", "Z"};
     private static final String KEY = "gui.livingrealms.realm.";
     private final WandPanelLayout panelLayout = new WandPanelLayout();
@@ -74,6 +75,8 @@ public final class WandScreen extends Screen {
         renderer = some(new MinecraftUiRenderer(font, ui.theme()));
         reader = some(new MinecraftTextReader(font));
         if (!opened) {
+            coordinateStep = WandCoordinateConfig.load(Minecraft.getInstance().gameDirectory.toPath());
+            savedCoordinateStep = coordinateStep;
             ui.openScreen();
             opened = true;
         }
@@ -734,6 +737,9 @@ public final class WandScreen extends Screen {
 
     @Override
     public void removed() {
+        if (opened && coordinateStep != savedCoordinateStep) {
+            WandCoordinateConfig.save(Minecraft.getInstance().gameDirectory.toPath(), coordinateStep);
+        }
         ui.closeScreen();
         heldKeys.clear();
         paintedView = none();

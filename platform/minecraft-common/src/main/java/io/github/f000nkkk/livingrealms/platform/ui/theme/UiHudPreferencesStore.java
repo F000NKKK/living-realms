@@ -1,124 +1,42 @@
 package io.github.f000nkkk.livingrealms.platform.ui.theme;
 
-import java.io.ByteArrayInputStream;
-import java.io.DataInputStream;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.util.Properties;
-
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import io.github.f000nkkk.livingrealms.platform.ui.UiError;
 
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
-/** File-backed preferences; JDK exceptions stop at this boundary. */
+/** Typed HUD adapter over the shared bounded, atomic client properties store. */
 public final class UiHudPreferencesStore {
-
     private static final String DESCRIPTION = "Living Realms HUD: scale 0.25..1.0; panel opacity 0.0..1.0.";
-    private static final String TEMP_PREFIX = ".livingrealms-hud-";
-    private static final String TEMP_SUFFIX = ".tmp";
-    public static final int MAX_CONFIG_BYTES = 16 * 1024;
-    private static final int READ_CAPACITY = MAX_CONFIG_BYTES + 1;
-    private static final MemoryBudget READ_BUDGET = new MemoryBudget(READ_CAPACITY);
+    public static final int MAX_CONFIG_BYTES = UiPropertiesStore.MAX_CONFIG_BYTES;
 
     private UiHudPreferencesStore() {}
 
-    /** Bound even a concurrently growing file, and account for the input buffer through LRMS. */
     public static Result<UiHudPreferences, UiError> load(Path path) {
-        return load(path, READ_BUDGET);
+        return UiPropertiesStore.load(path).map(UiHudPreferences::fromProperties);
     }
 
-    /** Explicit budget dependency permits shared admission and deterministic capacity tests. */
     static Result<UiHudPreferences, UiError> load(Path path, MemoryBudget budget) {
-        requireNonNull(path);
-        return requireNonNull(budget).reserve(READ_CAPACITY).mapErr(error -> UiError.CONFIG_READ_BUSY)
-                .andThen(reservation -> {
-                    try (var input = new DataInputStream(Files.newInputStream(path))) {
-                        byte[] bytes = new byte[READ_CAPACITY];
-                        int length = input.readNBytes(bytes, 0, bytes.length);
-                        if (length > MAX_CONFIG_BYTES) {
-                            return err(UiError.CONFIG_TOO_LARGE);
-                        }
-                        var properties = new Properties();
-                        try (var reader = new InputStreamReader(new ByteArrayInputStream(bytes, 0, length), StandardCharsets.UTF_8)) {
-                            properties.load(reader);
-                        }
-                        return ok(UiHudPreferences.fromProperties(properties));
-                    } catch (NoSuchFileException missing) {
-                        return err(UiError.CONFIG_MISSING);
-                    } catch (IllegalArgumentException invalid) {
-                        return err(UiError.CONFIG_INVALID);
-                    } catch (IOException | SecurityException failure) {
-                        return err(UiError.CONFIG_READ_FAILED);
-                    } finally {
-                        reservation.close();
-                    }
-                });
+        return UiPropertiesStore.load(path, budget).map(UiHudPreferences::fromProperties);
     }
 
-    /** Do not overwrite another process's file while creating defaults. */
     public static Result<Unit, UiError> createDefaults(Path path) {
-        var target = requireNonNull(path).toAbsolutePath();
-        try {
-            Files.createDirectories(target.getParent());
-            try (var writer = Files.newBufferedWriter(target, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
-                UiHudPreferences.DEFAULT.toProperties().store(writer, DESCRIPTION);
-            } catch (java.nio.file.FileAlreadyExistsException exists) {
-                // A concurrent creator is benign only at the target, not in the parent path.
-                return Files.isRegularFile(target) ? ok() : err(UiError.CONFIG_WRITE_FAILED);
-            }
-            return ok();
-        } catch (IOException | SecurityException failure) {
-            return err(UiError.CONFIG_WRITE_FAILED);
-        }
+        return UiPropertiesStore.createDefaults(path, UiHudPreferences.DEFAULT.toProperties(), DESCRIPTION);
     }
 
-    /** Fail safely if atomic replacement is unsupported; never truncate the live file. */
     public static Result<Unit, UiError> save(Path path, UiHudPreferences preferences) {
-        return save(path, preferences, UiHudPreferencesStore::replaceAtomically);
+        return UiPropertiesStore.save(path, requireNonNull(preferences).toProperties(), DESCRIPTION);
     }
 
     @FunctionalInterface
     interface AtomicReplacement {
-        void replace(Path temporary, Path target) throws IOException;
+        void replace(Path temporary, Path target) throws java.io.IOException;
     }
 
-    private static void replaceAtomically(Path temporary, Path target) throws IOException {
-        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    }
-
-    /** The replacement dependency is the JDK filesystem boundary, not a fallback to a non-atomic move. */
     static Result<Unit, UiError> save(Path path, UiHudPreferences preferences, AtomicReplacement replacement) {
-        var target = requireNonNull(path).toAbsolutePath();
-        requireNonNull(preferences);
-        requireNonNull(replacement);
-        try {
-            Files.createDirectories(target.getParent());
-            var temporary = Files.createTempFile(target.getParent(), TEMP_PREFIX, TEMP_SUFFIX);
-            try {
-                try (var writer = Files.newBufferedWriter(temporary)) {
-                    preferences.toProperties().store(writer, DESCRIPTION);
-                }
-                replacement.replace(temporary, target);
-                return ok();
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-        } catch (AtomicMoveNotSupportedException unsupported) {
-            return err(UiError.CONFIG_ATOMIC_UNSUPPORTED);
-        } catch (IOException | SecurityException failure) {
-            return err(UiError.CONFIG_WRITE_FAILED);
-        }
+        return UiPropertiesStore.save(path, requireNonNull(preferences).toProperties(), DESCRIPTION, replacement::replace);
     }
 }
