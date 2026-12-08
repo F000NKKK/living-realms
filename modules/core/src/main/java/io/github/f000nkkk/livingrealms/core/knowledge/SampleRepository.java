@@ -47,14 +47,35 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
 
     private final Thread owner = Thread.currentThread();
     private final int capacity;
-    private final Map<UUID, BlockSample> samples = new HashMap<>();
+    private record Stored(BlockSample sample, int framedBytes) {}
+
+    private final Map<UUID, Stored> samples = new HashMap<>();
+    private final int archiveByteLimit;
+    private int archiveBytes = KnowledgeArchiveCodec.MIN_BYTES;
     private boolean closed;
 
     public SampleRepository(int capacity) {
+        this(capacity, 0);
+    }
+
+    /** Persistent repositories enforce the exact LRKR aggregate byte ceiling on publication. */
+    public static SampleRepository persistent() {
+        return persistent(KnowledgeArchiveCodec.MAX_BYTES);
+    }
+
+    static SampleRepository persistent(int byteLimit) {
+        if (byteLimit < KnowledgeArchiveCodec.MIN_BYTES || byteLimit > KnowledgeArchiveCodec.MAX_BYTES) {
+            throw new IllegalArgumentException("Invalid trusted archive byte limit");
+        }
+        return new SampleRepository(KnowledgeArchiveCodec.MAX_SAMPLES, byteLimit);
+    }
+
+    private SampleRepository(int capacity, int archiveByteLimit) {
         if (capacity <= 0) {
             throw new IllegalArgumentException("Invalid trusted sample repository capacity");
         }
         this.capacity = capacity;
+        this.archiveByteLimit = archiveByteLimit;
     }
 
     /**
@@ -68,17 +89,30 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         var source = sample.source();
         var previous = samples.get(source.id());
         if (previous != null) {
-            if (source.revision().compareTo(previous.source().revision()) <= 0) {
+            if (source.revision().compareTo(previous.sample().source().revision()) <= 0) {
                 return err(StoreError.STALE_REVISION);
             }
         } else if (samples.size() >= capacity) {
             return err(StoreError.CAPACITY);
         }
+        int framedBytes = 0;
+        int previousBytes = previous == null ? 0 : previous.framedBytes();
+        if (archiveByteLimit != 0) {
+            var measured = SampleArchiveCodec.encodedSize(sample);
+            if (!(measured.ok() instanceof io.github.f000nkkk.livingrealms.foundation.types.Some<Integer>(var bytes))) {
+                return err(StoreError.CAPACITY);
+            }
+            framedBytes = Integer.BYTES + bytes;
+            if (framedBytes > archiveByteLimit - archiveBytes + previousBytes) {
+                return err(StoreError.CAPACITY);
+            }
+        }
         Result<SpatialZone, StoreError> outcome = ok(source);
         if (previous != null) {
-            previous.close();
+            previous.sample().close();
         }
-        samples.put(source.id(), sample);
+        samples.put(source.id(), new Stored(sample, framedBytes));
+        archiveBytes += framedBytes - previousBytes;
         return outcome;
     }
 
@@ -94,7 +128,10 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
     /** Codec-only owner-confined borrowed references, ordered independently of insertion order. */
     List<BlockSample> archiveSamples() {
         checkOpen();
-        var ordered = new ArrayList<>(samples.values());
+        var ordered = new ArrayList<BlockSample>(samples.size());
+        for (var stored : samples.values()) {
+            ordered.add(stored.sample());
+        }
         ordered.sort(Comparator.comparing(sample -> sample.source().id()));
         return ordered;
     }
@@ -116,17 +153,17 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         if (sample == null) {
             return ok(none());
         }
-        var source = sample.source();
+        var source = sample.sample().source();
         return ok(some(new VersionedEntity<>(source.id(), source, source.revision())));
     }
 
     public Option<SampleBlockState> stateAt(UUID zone, int index) {
         checkOpen();
         var sample = samples.get(requireNonNull(zone));
-        if (sample == null || index < 0 || index >= sample.blockCount()) {
+        if (sample == null || index < 0 || index >= sample.sample().blockCount()) {
             return none();
         }
-        return some(sample.stateAt(index));
+        return some(sample.sample().stateAt(index));
     }
 
     public boolean remove(UUID zone) {
@@ -135,7 +172,8 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
         if (sample == null) {
             return false;
         }
-        sample.close();
+        sample.sample().close();
+        archiveBytes -= sample.framedBytes();
         samples.remove(zone);
         return true;
     }
@@ -147,9 +185,10 @@ public final class SampleRepository implements RepositoryReader<UUID, SpatialZon
             return;
         }
         for (var sample : samples.values()) {
-            sample.close();
+            sample.sample().close();
         }
         samples.clear();
+        archiveBytes = KnowledgeArchiveCodec.MIN_BYTES;
         closed = true;
     }
 

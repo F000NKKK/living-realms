@@ -3,7 +3,9 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
@@ -18,7 +20,7 @@ public final class KnowledgeArchiveCodec {
     private static final int VERSION = 1;
     private static final int HEADER_BYTES = 3 * Integer.BYTES;
     private static final int FOOTER_BYTES = Integer.BYTES;
-    private static final int MIN_BYTES = HEADER_BYTES + FOOTER_BYTES;
+    static final int MIN_BYTES = HEADER_BYTES + FOOTER_BYTES;
     public static final int MAX_SAMPLES = 256;
     public static final int MAX_BYTES = 32 * 1024 * 1024;
 
@@ -91,7 +93,7 @@ public final class KnowledgeArchiveCodec {
             return err(ArchiveError.LIMIT);
         }
 
-        var staged = new SampleRepository(MAX_SAMPLES);
+        var staged = SampleRepository.persistent();
         boolean retained = false;
         try {
             for (int i = 0; i < count; i++) {
@@ -109,8 +111,8 @@ public final class KnowledgeArchiveCodec {
                     return err(decoded.isErrAnd(error -> error == SampleArchiveCodec.ArchiveError.MEMORY_CAPACITY)
                             ? ArchiveError.MEMORY_CAPACITY : ArchiveError.INVALID_FRAME);
                 }
-                if (!insert(staged, sample)) {
-                    return err(ArchiveError.DUPLICATE_ID);
+                if (insert(staged, sample) instanceof Err<SpatialZone, ArchiveError>(var failure)) {
+                    return err(failure);
                 }
             }
             if (input.hasRemaining()) {
@@ -126,11 +128,13 @@ public final class KnowledgeArchiveCodec {
         }
     }
 
-    private static boolean insert(SampleRepository repository, BlockSample sample) {
+    static Result<SpatialZone, ArchiveError> insert(SampleRepository repository, BlockSample sample) {
         boolean retained = false;
         try {
-            retained = repository.insertRestored(sample).isOk();
-            return retained;
+            var stored = repository.insertRestored(sample);
+            retained = stored.isOk();
+            return stored.mapErr(error -> error == SampleRepository.StoreError.STALE_REVISION
+                    ? ArchiveError.DUPLICATE_ID : ArchiveError.LIMIT);
         } finally {
             if (!retained) {
                 sample.close();

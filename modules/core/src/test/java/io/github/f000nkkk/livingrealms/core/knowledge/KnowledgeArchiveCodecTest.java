@@ -160,6 +160,53 @@ final class KnowledgeArchiveCodecTest {
     }
 
     @Test
+    void restoredFrameCapacityRefusalClosesUntransferredSample() {
+        var budget = new MemoryBudget(4);
+        try (var repository = SampleRepository.persistent(ENVELOPE_BYTES)) {
+            var rejected = sample(FIRST, 1, WORLD, budget);
+            assertTrue(KnowledgeArchiveCodec.insert(repository, rejected)
+                    .isErrAnd(KnowledgeArchiveCodec.ArchiveError.LIMIT::equals));
+            assertEquals(0L, budget.reservedBytes());
+            assertEquals(0L, budget.snapshot().activeReservations());
+            assertTrue(repository.provenance().isEmpty());
+        }
+    }
+
+    @Test
+    void persistentAdmissionAccountsForReplacementRemovalAndExactFrameLimit() {
+        var budget = new MemoryBudget(16);
+        int limit = ENVELOPE_BYTES + Integer.BYTES + frame(FIRST, 1).length;
+        assertThrows(IllegalArgumentException.class, () -> SampleRepository.persistent(ENVELOPE_BYTES - 1));
+        assertThrows(IllegalArgumentException.class, () -> SampleRepository.persistent(KnowledgeArchiveCodec.MAX_BYTES + 1));
+        try (var repository = SampleRepository.persistent(limit)) {
+            assertTrue(repository.store(sample(FIRST, 1, WORLD, budget)).isOk());
+            assertEquals(limit, encode(repository).length);
+            try (var extra = sample(SECOND, 2, WORLD, budget)) {
+                assertTrue(repository.store(extra).isErrAnd(SampleRepository.StoreError.CAPACITY::equals));
+                assertEquals(STONE, extra.stateAt(0));
+            }
+            var largerWorld = new NamespacedId("test", "longer_world");
+            try (var larger = sample(FIRST, 2, largerWorld, budget)) {
+                assertTrue(repository.store(larger).isErrAnd(SampleRepository.StoreError.CAPACITY::equals));
+            }
+            try (var invalid = sample(FIRST, 2, new NamespacedId("test", "x".repeat(256)), budget)) {
+                assertTrue(repository.store(invalid).isErrAnd(SampleRepository.StoreError.CAPACITY::equals));
+            }
+            assertEquals(4L, budget.reservedBytes());
+            assertArrayEquals(raw(MAGIC, VERSION, 1, frames(frame(FIRST, 1))), encode(repository));
+            assertTrue(repository.store(sample(FIRST, 2, WORLD, budget)).isOk());
+            assertEquals(limit, encode(repository).length);
+            assertEquals(4L, budget.reservedBytes());
+            assertTrue(repository.remove(FIRST));
+            assertEquals(0L, budget.reservedBytes());
+            assertTrue(repository.store(sample(SECOND, 3, WORLD, budget)).isOk());
+            assertEquals(limit, encode(repository).length);
+        }
+        assertEquals(0L, budget.reservedBytes());
+        assertEquals(0L, budget.snapshot().activeReservations());
+    }
+
+    @Test
     void encoderRefusesLimitsAndInvalidNestedFramesWithoutMutatingRepository() {
         assertThrows(NullPointerException.class, () -> KnowledgeArchiveCodec.encode(null));
         var budget = new MemoryBudget((KnowledgeArchiveCodec.MAX_SAMPLES + 1L) * 4);

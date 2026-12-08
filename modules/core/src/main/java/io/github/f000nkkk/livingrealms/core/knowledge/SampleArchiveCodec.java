@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.TreeMap;
 import java.util.zip.CRC32C;
+import java.util.zip.CheckedOutputStream;
 
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRecordCodec;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -38,17 +39,60 @@ public final class SampleArchiveCodec {
 
     private SampleArchiveCodec() {}
 
+    /** Exact encoded frame bytes, without allocating a frame or traversing its cells. */
+    public static Result<Integer, ArchiveError> encodedSize(BlockSample sample) {
+        requireNonNull(sample);
+        var palette = sample.palette();
+        int count = sample.blockCount();
+        if (!fitsFrame(count, palette.size())) {
+            return err(ArchiveError.LIMIT);
+        }
+        if (!(SpatialZoneRecordCodec.encodedSize(sample.source()) instanceof Some<Integer>(var provenance))) {
+            return err(ArchiveError.INVALID_DATA);
+        }
+        int bytes = HEADER_BYTES + FOOTER_BYTES + provenance + 2 * Integer.BYTES + count;
+        for (var state : palette) {
+            bytes += Short.BYTES + state.block().namespace().length() + 1 + state.block().path().length()
+                    + Integer.BYTES;
+            for (var property : state.properties().entrySet()) {
+                bytes += modifiedUtfSize(property.getKey()) + modifiedUtfSize(property.getValue());
+            }
+        }
+        // Validated palette metadata and the format limits bound this sum below MAX_BYTES.
+        return ok(bytes);
+    }
+
+    private static boolean fitsFrame(int count, int paletteSize) {
+        return count <= MAX_BLOCKS && paletteSize <= MAX_PALETTE;
+    }
+
+    private static int modifiedUtfSize(String value) {
+        int bytes = Short.BYTES;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= 1 && c <= 0x7f) {
+                bytes++;
+            } else if (c <= 0x7ff) {
+                bytes += 2;
+            } else {
+                bytes += 3;
+            }
+        }
+        return bytes;
+    }
+
     /** Caller owns the returned bytes. All palette entries originate in validated samples. */
     public static Result<byte[], ArchiveError> encode(BlockSample sample) {
         requireNonNull(sample);
         var palette = sample.palette();
         int count = sample.blockCount();
-        if (count > MAX_BLOCKS || palette.size() > MAX_PALETTE) {
+        if (!fitsFrame(count, palette.size())) {
             return err(ArchiveError.LIMIT);
         }
         try {
             var output = new ByteArrayOutputStream();
-            var data = new DataOutputStream(output);
+            var crc = new CRC32C();
+            var data = new DataOutputStream(new CheckedOutputStream(output, crc));
             data.writeInt(MAGIC);
             data.writeInt(VERSION);
             SpatialZoneRecordCodec.write(data, sample.source());
@@ -65,8 +109,7 @@ public final class SampleArchiveCodec {
             for (int i = 0; i < count; i++) {
                 data.writeByte(sample.paletteIndexAt(i));
             }
-            byte[] payload = output.toByteArray();
-            data.writeInt(checksum(payload, payload.length));
+            new DataOutputStream(output).writeInt((int) crc.getValue());
             return ok(output.toByteArray());
         } catch (IOException invalid) {
             // Existing shared provenance codec and JDK stream API are exception-based boundaries.

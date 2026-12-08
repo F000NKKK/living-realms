@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.BlockSample;
-import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleProvenance;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
@@ -81,7 +80,7 @@ public final class SampleCaptureService implements AutoCloseable {
                 SampleArchiveCodec.MAX_PALETTE);
         return KnowledgeArchiveFile.load(path, budget).<OpenFailure>mapErr(FileFailure::new)
                 .andThen(loaded -> {
-                    var staged = loaded.unwrapOrElse(() -> new SampleRepository(KnowledgeArchiveCodec.MAX_SAMPLES));
+                    var staged = loaded.unwrapOrElse(SampleRepository::persistent);
                     boolean retained = false;
                     try {
                         var validation = zones.inspectKnowledge(staged);

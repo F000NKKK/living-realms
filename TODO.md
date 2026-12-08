@@ -167,7 +167,8 @@ For each development increment, update this file in the same commit, split the a
     - [x] K1.3.3.2.1 Shared SpatialZone revision invariant and read-only SampleProvenance classification against the authoritative registry: current/historical/orphaned vs typed conflicts, no silent deletion or ownership transfer. Regression tests; CI pending.
     - [x] K1.3.3.2.2.1 Open persisted knowledge on world startup with staged provenance validation, retain compatible historical/orphan evidence without granting access, dirty-only shutdown checkpoint after zone save; shared platform restart/failure tests. CI pending.
     - [x] K1.3.3.2.2.2.1 Coordinate periodic and shutdown checkpoints through WorldZoneSession, existing 1200-tick cadence, zone-first write ordering, independent dirty flags and retry regression tests. Synchronous periodic I/O; CI pending.
-    - [ ] K1.3.3.2.2.2.2 Enforce serializable aggregate metadata admission, explicit checkpoint integration, bounded asynchronous immutable snapshot/file I/O and crash recovery; profile transient heap and I/O.
+    - [x] K1.3.3.2.2.2.2.1 Exact LRKS encoded-size accounting (modified UTF, shared provenance), persistent LRKR repository admission before ownership transfer, replacement/removal accounting, streaming CRC removes one payload copy. Regression tests; CI pending.
+    - [ ] K1.3.3.2.2.2.2.2 Explicit checkpoint integration, bounded asynchronous immutable snapshot/file I/O and crash recovery; profile transient heap and I/O.
   - [ ] K1.4 End-to-end Realm Wand capture UX, offline analysis and acceptance.
 - [ ] Road intelligence: roadway/curb/sidewalk example, generation, preview and approval.
 - [ ] Simulation/construction: persistent citizens, bounded event scheduler, physical work crew, materials and construction, save/reload.

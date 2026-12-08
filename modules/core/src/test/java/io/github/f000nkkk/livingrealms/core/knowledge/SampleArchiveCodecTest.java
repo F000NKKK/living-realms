@@ -28,7 +28,7 @@ final class SampleArchiveCodecTest {
     private static final NamespacedId WORLD = new NamespacedId("test", "world");
     private static final NamespacedId TYPE = new NamespacedId("test", "road");
     private static final NamespacedId BLOCK = new NamespacedId("test", "stone");
-    private static final SampleBlockState STATE = new SampleBlockState(BLOCK, Map.of("b", "ß", "a", "x"));
+    private static final SampleBlockState STATE = new SampleBlockState(BLOCK, Map.of("b", "ß\u0000€😀", "a", "x"));
     private static final int MAGIC = 0x4c524b53;
     private static final int VERSION = 1;
 
@@ -95,6 +95,7 @@ final class SampleArchiveCodecTest {
         var budget = new MemoryBudget(24);
         try (var original = sample(source, palette, indices, budget)) {
             var bytes = encode(original);
+            assertEquals(bytes.length, SampleArchiveCodec.encodedSize(original).unwrapOrElse(error -> { throw new AssertionError(error); }));
             try (var restored = SampleArchiveCodec.decode(bytes, budget)
                     .unwrapOrElse(error -> { throw new AssertionError(error); })) {
                 assertEquals(source, restored.source());
@@ -173,6 +174,32 @@ final class SampleArchiveCodecTest {
             writeState(data, BLOCK.toString(), 0);
             data.writeInt(1); data.writeByte(1);
         }), SampleArchiveCodec.ArchiveError.INVALID_DATA);
+    }
+
+    @Test
+    void exactSizeRejectsInvalidLimitsAndBothProvenanceIdentifiers() {
+        int count = SampleArchiveCodec.MAX_BLOCKS + 1;
+        try (var large = sample(zone(count, WORLD), List.of(STATE), new int[count], new MemoryBudget(count * 4L))) {
+            assertTrue(SampleArchiveCodec.encodedSize(large).isErrAnd(SampleArchiveCodec.ArchiveError.LIMIT::equals));
+        }
+        var palette = new ArrayList<SampleBlockState>();
+        for (int i = 0; i <= SampleArchiveCodec.MAX_PALETTE; i++) {
+            palette.add(new SampleBlockState(BLOCK, Map.of("variant", Integer.toString(i))));
+        }
+        try (var many = sample(zone(1, WORLD), palette, new int[]{0}, new MemoryBudget(4))) {
+            assertTrue(SampleArchiveCodec.encodedSize(many).isErrAnd(SampleArchiveCodec.ArchiveError.LIMIT::equals));
+        }
+        var oversized = new NamespacedId("test", "x".repeat(256));
+        var base = zone(1, WORLD);
+        for (var source : List.of(zone(1, oversized), new SpatialZone(base.id(), base.owner(),
+                new ZoneDefinition(WORLD, oversized, base.definition().bounds()), base.revision(),
+                base.geometryRevision(), base.contentRevision()))) {
+            try (var invalid = sample(source, List.of(STATE), new int[]{0}, new MemoryBudget(4))) {
+                assertTrue(SampleArchiveCodec.encodedSize(invalid)
+                        .isErrAnd(SampleArchiveCodec.ArchiveError.INVALID_DATA::equals));
+            }
+        }
+        assertThrows(NullPointerException.class, () -> SampleArchiveCodec.encodedSize(null));
     }
 
     @Test

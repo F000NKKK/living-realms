@@ -7,6 +7,10 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Shared stable provenance record; envelope integrity belongs to the archive codec. */
 public final class SpatialZoneRecordCodec {
@@ -14,6 +18,21 @@ public final class SpatialZoneRecordCodec {
     private static final int MAX_IDENTIFIER_LENGTH = 255;
 
     private SpatialZoneRecordCodec() {}
+
+    /** Exact v1 record size; canonical resource identifiers contain only ASCII characters. */
+    public static Option<Integer> encodedSize(SpatialZone zone) {
+        int dimension = identifierLength(zone.definition().dimension());
+        int type = identifierLength(zone.definition().type());
+        if (dimension > MAX_IDENTIFIER_LENGTH || type > MAX_IDENTIFIER_LENGTH) {
+            return none();
+        }
+        // Two UUIDs, two points, three revisions and two UTF length prefixes.
+        return some(7 * Long.BYTES + 6 * Integer.BYTES + 2 * Short.BYTES + dimension + type);
+    }
+
+    private static int identifierLength(NamespacedId id) {
+        return id.namespace().length() + 1 + id.path().length();
+    }
 
     public static void write(DataOutputStream data, SpatialZone zone) throws IOException {
         writeUuid(data, zone.id());
