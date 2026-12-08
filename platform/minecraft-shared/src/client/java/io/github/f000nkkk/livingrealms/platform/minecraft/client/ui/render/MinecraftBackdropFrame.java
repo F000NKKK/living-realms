@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropOptions;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropResourceGate;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropRetirement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.PostChain;
@@ -182,14 +183,14 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
         if (retirement == null) {
             return true;
         }
-        if (!retirement.awaitCompletion(timeout)) {
-            return false;
-        }
-        // Keep capture/charge on failed cleanup rather than claiming release.
         try {
-            capture.close();
-            retirement.close();
+            if (!UiBackdropRetirement.finish(() -> retirement.awaitCompletion(timeout),
+                    retirement::close, capture::close)) {
+                return false;
+            }
         } catch (RuntimeException failure) {
+            // An uncertain GPU operation is not a normal timeout. Do not retry or replace
+            // this generation; the existing LRMS target scope retains any uncertain charge.
             cleanupFailed = true;
             throw failure;
         }
