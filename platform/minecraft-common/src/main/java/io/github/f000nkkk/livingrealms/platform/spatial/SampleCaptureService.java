@@ -297,22 +297,13 @@ public final class SampleCaptureService implements AutoCloseable {
         return withSurveyPlan(actor, dimension, expected, destination, visible, axis, length, true,
                 (profile, plan, target, access, world) -> PlanInspectionMap.create(plan, budget)
                         .<PreviewFailure>mapErr(PreviewMemory::new)
-                        .map(map -> {
-                            try {
-                                closeCompletedSurvey();
-                                var initial = new Survey(plan.cellCount(),
-                                        new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0));
-                                activeSurvey = some(new ActiveSurvey(profile, plan, target, world, axis, length, map));
-                                return initial;
-                            } catch (RuntimeException | Error failure) {
-                                try {
-                                    map.close();
-                                } catch (RuntimeException | Error cleanup) {
-                                    failure.addSuppressed(cleanup);
-                                }
-                                throw failure;
-                            }
-                        }));
+                        .map(map -> SurveyMapTransfer.retain(map, owned -> {
+                            closeCompletedSurvey();
+                            var initial = new Survey(plan.cellCount(),
+                                    new StraightSamplePlan.Inspection(0, 0, 0, 0, 0, 0, 0));
+                            activeSurvey = some(new ActiveSurvey(profile, plan, target, world, axis, length, owned));
+                            return initial;
+                        }, PlanInspectionMap::close)));
     }
 
     /** Owner tick entry; a successful complete result or any failed batch retires the motif. */
@@ -404,10 +395,8 @@ public final class SampleCaptureService implements AutoCloseable {
             int count = Math.min(limit, total - start);
             var observations = new ArrayList<StraightSamplePlan.Observation>(count);
             for (int offset = 0; offset < count; offset++) {
-                if (!(entry.map().observationAt(start + offset) instanceof Some<StraightSamplePlan.Observation>(var observation))) {
-                    return err(PreviewAdmission.SURVEY_UNAVAILABLE);
-                }
-                observations.add(observation);
+                // CompletedEntry is published only after the entire prefix is committed.
+                observations.add(entry.map().observationAt(start + offset).toOptional().orElseThrow());
             }
             return ok(new CompletedPage(entry.surveyId(), entry.value(), start, observations));
         });
