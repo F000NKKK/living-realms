@@ -40,13 +40,16 @@ final class UiSessionLoadTest {
                     var ticket = new UUID(scope + 1, player.getLeastSignificantBits());
                     assertTrue(opened.admit(player));
                     assertFalse(opened.admit(player));
+                    assertTrue(gate.canIssue(player, tick));
                     assertTrue(gate.issue(player, scope, ticket, CONTEXT, tick));
+                    assertFalse(gate.canIssue(player, tick + DELAY - 1));
                     assertTrue(gate.consume(player, scope, ticket, CONTEXT, tick));
                     assertFalse(gate.consume(player, scope, ticket, CONTEXT, tick));
                     assertTrue(feedback.record(player, scope, ticket, ACCEPTED).isOk());
                     assertTrue(queue.schedule(player, scope, tick));
                 }
                 assertFalse(opened.admit(overflow));
+                assertFalse(gate.canIssue(overflow, tick));
                 assertFalse(gate.issue(overflow, scope, new UUID(1, CAPACITY), CONTEXT, tick));
                 assertFalse(queue.schedule(overflow, scope, tick));
                 assertTrue(feedback.record(overflow, scope, overflow, ACCEPTED).isErr());

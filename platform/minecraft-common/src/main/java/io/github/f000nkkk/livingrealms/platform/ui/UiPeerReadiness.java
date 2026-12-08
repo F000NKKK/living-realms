@@ -39,7 +39,7 @@ public final class UiPeerReadiness<S> {
     public boolean ready(UUID player, S scope) {
         checkOwner();
         requireNonNull(scope);
-        return scope.equals(peers.get(requireNonNull(player)));
+        return scope == peers.get(requireNonNull(player));
     }
 
     public void retain(BiPredicate<UUID, S> live) {

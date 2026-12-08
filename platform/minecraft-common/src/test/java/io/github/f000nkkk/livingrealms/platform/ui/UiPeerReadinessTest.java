@@ -38,6 +38,19 @@ final class UiPeerReadinessTest {
     }
 
     @Test
+    void readinessRequiresExactConnectionNotEqualValue() {
+        var peers = new UiPeerReadiness<String>(1);
+        var first = new String("connection");
+        var replacement = new String("connection");
+        assertTrue(peers.mark(FIRST, first));
+        assertTrue(peers.ready(FIRST, first));
+        assertFalse(peers.ready(FIRST, replacement));
+        assertTrue(peers.mark(FIRST, replacement));
+        assertFalse(peers.ready(FIRST, first));
+        assertTrue(peers.ready(FIRST, replacement));
+    }
+
+    @Test
     void validatesContractsAndOwnerThread() throws InterruptedException {
         assertThrows(IllegalArgumentException.class, () -> new UiPeerReadiness<>(0));
         assertThrows(IllegalArgumentException.class, () -> new UiPeerReadiness<>(-1));

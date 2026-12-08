@@ -51,6 +51,26 @@ final class UiRequestGateTest {
     }
 
     @Test
+    void preflightDoesNotSpendTicketsOrReserveCapacityAndMatchesIssueLimits() {
+        var gate = gate();
+        assertTrue(gate.canIssue(PLAYER, 5));
+        assertTrue(gate.canIssue(OTHER, 5));
+        assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 5));
+        assertFalse(gate.canIssue(OTHER, 100));
+        assertFalse(gate.canIssue(PLAYER, 4));
+        assertFalse(gate.canIssue(PLAYER, 5));
+        assertFalse(gate.canIssue(PLAYER, 6));
+        assertTrue(gate.canIssue(PLAYER, 7));
+        assertTrue(gate.consume(PLAYER, WORLD, TOKEN, "draft", 7));
+        assertTrue(gate.canIssue(PLAYER, 7));
+        assertFalse(gate.issue(PLAYER, WORLD, TOKEN, "draft", 7));
+        assertTrue(gate.issue(PLAYER, WORLD, NEXT, "draft", 7));
+        assertFalse(gate.canIssue(PLAYER, 8));
+        assertTrue(gate.close(PLAYER, WORLD));
+        assertTrue(gate.canIssue(OTHER, 8));
+    }
+
+    @Test
     void staleContextDimensionAndExpirySpendMatchingTicket() {
         var gate = gate();
         assertTrue(gate.issue(PLAYER, WORLD, TOKEN, "draft", 5));
@@ -266,6 +286,9 @@ final class UiRequestGateTest {
         assertThrows(NullPointerException.class, () -> gate.retain(null));
         assertThrows(NullPointerException.class, () -> gate.visitRefreshCandidates(0, null));
         assertThrows(IllegalArgumentException.class, () -> gate.visitRefreshCandidates(-1, (p, s) -> {}));
+        assertThrows(NullPointerException.class, () -> gate.canIssue(null, 0));
+        assertThrows(IllegalArgumentException.class, () -> gate.canIssue(PLAYER, -1));
+        assertWrongThread(() -> gate.canIssue(PLAYER, 0));
         assertWrongThread(() -> gate.issue(PLAYER, WORLD, TOKEN, "draft", 0));
         assertWrongThread(() -> gate.consume(PLAYER, WORLD, TOKEN, "draft", 0));
         assertWrongThread(() -> gate.invalidate(PLAYER));

@@ -477,6 +477,9 @@ public final class MinecraftRealmZones {
                 || !uiPeers.ready(player.getUUID(), player.connection)) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
+        if (!uiRequests.canIssue(player.getUUID(), uiTick)) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
         var context = uiContext(scope);
         var world = dimension(player.level());
         var token = UUID.randomUUID();
