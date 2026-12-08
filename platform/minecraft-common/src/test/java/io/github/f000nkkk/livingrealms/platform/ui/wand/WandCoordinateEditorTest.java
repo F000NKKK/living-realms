@@ -484,6 +484,118 @@ final class WandCoordinateEditorTest {
     }
 
     @Test
+    void exactDimensionsKeepOppositeCornerAndUndoAllAxesTogether() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
+        var original = input.action();
+        assertTrue(input.paste("size 21 16 31"));
+        var changed = some(new WandUiAction.Coordinates(new BlockPoint(-20, 35, -30), new BlockPoint(-40, 50, -60)));
+        assertEquals(changed, input.action());
+        assertEquals(21L * 16 * 31, input.bounds().toOptional().orElseThrow().volume());
+        assertTrue(input.undo());
+        assertEquals(original, input.action());
+        assertTrue(input.redo());
+        assertEquals(changed, input.action());
+        var cached = input.action();
+        assertTrue(input.resizeTo(21, 16, 31));
+        assertSame(cached, input.action());
+        input.focus(4);
+        assertTrue(input.resizeTo(2, 1, 4));
+        assertEquals(some(new WandUiAction.Coordinates(new BlockPoint(-20, 35, -30), new BlockPoint(-21, 35, -33))), input.action());
+        assertTrue(input.paste("size 2 3 4"));
+        assertEquals("37", input.value(4));
+        assertTrue(input.undo());
+        assertEquals("35", input.value(4));
+        input.focus(1);
+        assertTrue(input.resizeTo(2, 3, 4));
+        assertEquals("33", input.value(1));
+    }
+
+    @Test
+    void exactSizeRejectsInvalidInputAndOverflowWithoutChangingHistory() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(0, 0, 0)), some(new BlockPoint(1, 1, 1)));
+        assertTrue(input.paste("000"));
+        var original = input.action();
+        assertTrue(input.resizeTo(2, 2, 2));
+        assertSame(original, input.action());
+        assertEquals("000", input.value(0));
+        for (String invalid : new String[]{"size 0 1 1", "size -1 1 1", "size +1 1 1",
+                "size 1 x 1", "size 1 / 1", "size 1 1 4294967297", "size 1 1 99999999999",
+                "size,1,1,", "size 1 1 4294967296", "size 1 1 2147483651"}) {
+            assertFalse(input.paste(invalid), invalid);
+            assertSame(original, input.action());
+        }
+        assertFalse(input.resizeTo(Long.MIN_VALUE, 1, 1));
+        assertFalse(input.resizeTo(1, Long.MAX_VALUE, 1));
+        assertSame(original, input.action());
+        assertTrue(input.undo());
+        assertEquals("0", input.value(0));
+        assertTrue(input.redo());
+        input.focus(5);
+        assertFalse(input.resizeTo(1, 1, 4294967296L));
+        input.erase();
+        var incomplete = input.action();
+        assertFalse(input.resizeTo(1, 1, 1));
+        input.focus(2);
+        assertFalse(input.resizeTo(1, 1, 1));
+        assertSame(incomplete, input.action());
+    }
+
+    @Test
+    void exactSizeSupportsFullSignedExtentWithoutVolumeOverflow() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(Integer.MIN_VALUE, 0, 0)),
+                some(new BlockPoint(Integer.MAX_VALUE, 0, 0)));
+        assertTrue(input.paste("size 4294967296 1 1"));
+        assertEquals(4294967296L, input.bounds().toOptional().orElseThrow().volume());
+        assertTrue(input.resizeTo(1, 1, 1));
+        assertEquals("2147483647", input.value(0));
+        assertTrue(input.resizeTo(4294967296L, 1, 1));
+        assertEquals("-2147483648", input.value(0));
+        input.focus(3);
+        assertTrue(input.resizeTo(1, 1, 1));
+        assertTrue(input.resizeTo(4294967296L, 1, 1));
+        assertEquals("2147483647", input.value(3));
+        assertFalse(input.resizeTo(4294967296L, 4294967296L, 1));
+    }
+
+    @Test
+    void copyBothCornersRoundTripsSignedTextAndRejectsIncompleteForm() {
+        var input = new WandCoordinateEditor(some(new BlockPoint(-10, 0, 7)), some(new BlockPoint(9, -64, 42)));
+        assertEquals(some("-10 0 7 9 -64 42"), input.copyCoordinates());
+        var other = new WandCoordinateEditor(none(), none());
+        assertTrue(other.copyCoordinates().isNone());
+        assertTrue(other.paste(input.copyCoordinates().toOptional().orElseThrow()));
+        assertEquals(input.action(), other.action());
+        input.focus(5);
+        input.erase();
+        assertTrue(input.copyCoordinates().isNone());
+    }
+
+    @Test
+    void randomizedExactExtentsPreserveAnchorAcrossOrientations() {
+        var random = new java.util.Random(0x513E);
+        for (int i = 0; i < 512; i++) {
+            var a = new BlockPoint(random.nextInt(21)-10, random.nextInt(21)-10, random.nextInt(21)-10);
+            var b = new BlockPoint(random.nextInt(21)-10, random.nextInt(21)-10, random.nextInt(21)-10);
+            var input = new WandCoordinateEditor(some(a), some(b));
+            boolean second = random.nextBoolean();
+            input.focus(second ? 5 : 1);
+            long x = random.nextInt(64)+1, y = random.nextInt(64)+1, z = random.nextInt(64)+1;
+            var old = input.action();
+            assertTrue(input.resizeTo(x, y, z));
+            var changed = input.action().toOptional().orElseThrow();
+            assertEquals(second ? a : b, second ? changed.first() : changed.second());
+            var bounds = input.bounds().toOptional().orElseThrow();
+            assertEquals(x, (long) bounds.max().x() - bounds.min().x() + 1);
+            assertEquals(y, (long) bounds.max().y() - bounds.min().y() + 1);
+            assertEquals(z, (long) bounds.max().z() - bounds.min().z() + 1);
+            if (!old.equals(input.action())) {
+                assertTrue(input.undo());
+                assertEquals(old, input.action());
+            }
+        }
+    }
+
+    @Test
     void resizeUsesInclusiveExtentAndAnchorsOppositeLogicalCorner() {
         var input = new WandCoordinateEditor(some(new BlockPoint(10, -20, 30)), some(new BlockPoint(-40, 50, -60)));
         var original = input.action();

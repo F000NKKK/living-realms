@@ -73,6 +73,13 @@ public class WandCoordinatePreviewBenchmark {
     }
 
     @Benchmark
+    public ZoneRenderGeometry exactSizePreview() {
+        editor.resizeTo(direction > 0 ? 21 : 22, 16, 21);
+        direction = -direction;
+        return cachedPreview();
+    }
+
+    @Benchmark
     public ZoneRenderGeometry undoRedoPreview() {
         editor.nudge(1, true);
         editor.undo();

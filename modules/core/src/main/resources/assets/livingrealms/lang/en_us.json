@@ -157,6 +157,8 @@
   "gui.livingrealms.realm.coordinates_step": "Step: %s · click to change · more…",
   "gui.livingrealms.realm.coordinates_step_help": "↑↓: ±%s · Ctrl: ±%s · Shift: both · Ctrl+←/→: step",
   "gui.livingrealms.realm.coordinates_resize_help": "Ctrl+Home/End: shrink/grow focused axis; opposite corner stays fixed",
+  "gui.livingrealms.realm.coordinates_size_help": "Ctrl+V: size 21 16 21 sets XYZ extents; opposite point stays fixed",
+  "gui.livingrealms.realm.coordinates_copy_help": "Ctrl+Shift+C: copy both complete XYZ points",
   "gui.livingrealms.realm.coordinates_history_help": "Ctrl+Z: undo · Ctrl+Y / Ctrl+Shift+Z: redo",
   "gui.livingrealms.realm.coordinates_wheel_help": "Wheel over axis: move · Ctrl: faster · Shift: both · wheel over step: choose",
   "gui.livingrealms.realm.coordinates_capture_help": "Ctrl+P: capture aimed block · Ctrl+Shift+P: player block position",

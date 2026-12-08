@@ -17,6 +17,9 @@ public final class WandCoordinateEditor {
     public static final int FIELDS = 2 * AXES;
     private static final int MAX_CHARS = 11;
     private static final int MAX_PASTE_CHARS = 256;
+    private static final String SIZE_COMMAND = "size";
+    private static final long MAX_EXTENT = 1L << Integer.SIZE;
+    private static final int MAX_EXTENT_CHARS = 10;
     private final String[] values = new String[FIELDS];
     private int focus;
     private final UiTextSelection selection = new UiTextSelection();
@@ -57,6 +60,11 @@ public final class WandCoordinateEditor {
     /** Preserve whole-axis copy when no range is selected. */
     public String copyText() {
         return selection.hasRange() ? values[focus].substring(selection.start(), selection.end()) : values[focus];
+    }
+
+    /** Export both complete logical points in the same format accepted by paste. */
+    public Option<String> copyCoordinates() {
+        return action().map(ignored -> String.join(" ", values));
     }
 
     public void selectAll() {
@@ -159,6 +167,9 @@ public final class WandCoordinateEditor {
         if (!(tokens(clipboard) instanceof Some<String[]>(var tokens))) {
             return false;
         }
+        if (tokens.length == AXES + 1 && tokens[0].equals(SIZE_COMMAND)) {
+            return pasteSize(tokens);
+        }
         int start = switch (tokens.length) {
             case 1 -> focus;
             case AXES -> focus / AXES * AXES;
@@ -179,6 +190,32 @@ public final class WandCoordinateEditor {
         recordEdit();
         selectAll();
         return true;
+    }
+
+    private boolean pasteSize(String[] tokens) {
+        long[] sizes = new long[AXES];
+        for (int i = 0; i < AXES; i++) {
+            if (!(parseExtent(tokens[i + 1]) instanceof Some<Long>(var size))) {
+                return false;
+            }
+            sizes[i] = size;
+        }
+        return resizeTo(sizes[0], sizes[1], sizes[2]);
+    }
+
+    private static Option<Long> parseExtent(String text) {
+        if (text.isEmpty() || text.length() > MAX_EXTENT_CHARS) {
+            return none();
+        }
+        long size = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char digit = text.charAt(i);
+            if (digit < '0' || digit > '9') {
+                return none();
+            }
+            size = size * 10 + digit - '0';
+        }
+        return size > 0 && size <= MAX_EXTENT ? some(size) : none();
     }
 
     private static Option<String[]> tokens(String clipboard) {
@@ -371,15 +408,41 @@ public final class WandCoordinateEditor {
         if (distance < 0) {
             return false;
         }
-        boolean positive = difference > 0 || (difference == 0 && focus >= AXES);
-        long next = positive ? (long) anchor + distance : (long) anchor - distance;
-        if (next < Integer.MIN_VALUE || next > Integer.MAX_VALUE) {
+        if (!(resized(active, anchor, distance, focus >= AXES) instanceof Some<Integer>(var next))) {
             return false;
         }
-        String text = Long.toString(next);
+        String text = Integer.toString(next);
         edit(text, text.length());
         selectAll();
         return true;
+    }
+
+    /** Set inclusive XYZ extents in one history operation, anchoring the opposite logical point. */
+    public boolean resizeTo(long x, long y, long z) {
+        long[] sizes = {x, y, z};
+        String[] result = new String[AXES];
+        int moving = focus / AXES * AXES;
+        int fixed = (moving + AXES) % FIELDS;
+        for (int i = 0; i < AXES; i++) {
+            long size = sizes[i];
+            if (size <= 0 || size > MAX_EXTENT
+                    || !(parse(values[moving + i]) instanceof Some<Integer>(var active))
+                    || !(parse(values[fixed + i]) instanceof Some<Integer>(var anchor))
+                    || !(resized(active, anchor, size - 1, moving == AXES) instanceof Some<Integer>(var next))) {
+                return false;
+            }
+            result[i] = next == active ? values[moving + i] : Integer.toString(next);
+        }
+        System.arraycopy(result, 0, values, moving, AXES);
+        recordEdit();
+        selectAll();
+        return true;
+    }
+
+    private static Option<Integer> resized(int active, int anchor, long distance, boolean second) {
+        boolean positive = active > anchor || (active == anchor && second);
+        long next = positive ? (long) anchor + distance : (long) anchor - distance;
+        return next < Integer.MIN_VALUE || next > Integer.MAX_VALUE ? none() : some((int) next);
     }
 
     private static Option<Integer> shifted(String text, int delta) {
