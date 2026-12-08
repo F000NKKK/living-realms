@@ -254,8 +254,7 @@ public final class WandScreen extends Screen {
             var line = summary.get(row);
             boolean selectable = !ui.awaitingState() && selectorKind(row).isSome();
             if (selectable) {
-                var text = Component.translatable(KEY + "selector_value", line);
-                painter.styledControl(graphics, text, panel.contentX(), rowY, panel.contentWidth(),
+                painter.dropdownControl(graphics, line, panel.contentX(), rowY, panel.contentWidth(),
                         panel.lineHeight(), UiGlassControls.secondary(panel.containsLine(mouseX, mouseY, rowY)));
             } else {
                 painter.textLine(graphics, line, panel.contentX(), rowY, panel.contentWidth(), theme.text());
@@ -1038,11 +1037,15 @@ public final class WandScreen extends Screen {
         if (event.key() == InputConstants.KEY_ESCAPE && heldKeys.contains(event.key())) {
             return true;
         }
-        if ((event.key() == InputConstants.KEY_R || event.key() == InputConstants.KEY_T)
-                && !confirming() && !detailsOpen) {
+        if ((event.key() == InputConstants.KEY_R || event.key() == InputConstants.KEY_T
+                || event.key() == InputConstants.KEY_L) && !confirming() && !detailsOpen) {
             if (heldKeys.add(event.key())) {
                 panel().inspect(layout -> openSelector(layout,
-                        event.key() == InputConstants.KEY_R ? Kind.MODE : Kind.TYPE));
+                        switch (event.key()) {
+                            case InputConstants.KEY_R -> Kind.MODE;
+                            case InputConstants.KEY_T -> Kind.TYPE;
+                            default -> Kind.LAYER;
+                        }));
             }
             return true;
         }

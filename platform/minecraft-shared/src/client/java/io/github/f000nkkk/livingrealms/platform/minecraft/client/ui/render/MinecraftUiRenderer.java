@@ -6,6 +6,7 @@ import java.util.function.Function;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.ui.UiAction;
 import io.github.f000nkkk.livingrealms.platform.ui.layout.UiScrollThumb;
+import io.github.f000nkkk.livingrealms.platform.ui.layout.UiDropdownIndicator;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiTheme;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.UiButtonStyle;
 import io.github.f000nkkk.livingrealms.platform.ui.widget.UiActionGrid;
@@ -135,6 +136,27 @@ public final class MinecraftUiRenderer {
             int height, UiButtonStyle style) {
         framed(graphics, x, y, width, height, style.background(), style.border());
         centeredLabel(graphics, label, x, y, width, height, style.text());
+    }
+
+    /** Separate rasterized indicator: independent of the font, glyph coverage and localization. */
+    public void dropdownControl(GuiGraphicsExtractor graphics, Component label, int x, int y, int width,
+            int height, UiButtonStyle style) {
+        framed(graphics, x, y, width, height, style.background(), style.border());
+        var metrics = theme.metrics();
+        int inset = metrics.borderWidth() + metrics.textPadding();
+        UiDropdownIndicator.fit(width, height, inset).match(indicator -> {
+            centeredLabel(graphics, label, x, y, indicator.labelWidth(), height, style.text());
+            for (int row = 0; row < UiDropdownIndicator.HEIGHT; row++) {
+                int half = UiDropdownIndicator.HEIGHT - 1 - row;
+                int left = x + indicator.centerX() - half;
+                int top = y + indicator.top() + row;
+                graphics.fill(left, top, left + 2 * half + 1, top + 1, style.text());
+            }
+            return true;
+        }, () -> {
+            centeredLabel(graphics, label, x, y, width, height, style.text());
+            return false;
+        });
     }
 
     /** Numeric/text field surface with separately drawn caret and selection; no fake glyph in the value. */

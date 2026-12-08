@@ -174,10 +174,10 @@ final class WandUiText {
     static List<Component> advancedSummary(WandUiState state) {
         var lines = summary(state);
         return switch (state.mode()) {
-            case CREATE -> List.of(lines.get(0), lines.get(1), lines.get(2));
+            case CREATE -> List.of(lines.get(0), lines.get(1), lines.get(2), lines.getLast());
             case VIEW -> List.of(lines.get(0), lines.get(3), lines.getLast());
-            case EDIT -> state.draft().isSome() ? List.of(lines.get(0), lines.get(3), lines.get(4))
-                    : List.of(lines.get(0), lines.get(3));
+            case EDIT -> state.draft().isSome() ? List.of(lines.get(0), lines.get(3), lines.get(4), lines.getLast())
+                    : List.of(lines.get(0), lines.get(3), lines.getLast());
         };
     }
 

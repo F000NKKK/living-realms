@@ -38,7 +38,11 @@ final class WandSelectorPopup {
         var d = dropdown;
         var theme = ui.theme();
         painter.panel(graphics, d.x(), d.y(), d.width(), d.height());
-        var title = Component.translatable(KEY + (kind == Kind.MODE ? "selector_mode" : "selector_type"));
+        var title = Component.translatable(KEY + switch (kind) {
+            case MODE -> "selector_mode";
+            case TYPE -> "selector_type";
+            case LAYER -> "selector_layer";
+        });
         painter.textLine(graphics, title, d.contentX(), d.contentY(), d.actionWidth(), theme.accent());
         d.input().movePointer(d.relativeX(x), d.relativeY(y));
         painter.actionGrid(graphics, d.input(), d.contentX(), d.actionY(), d.actionWidth(), d.actionHeight(),

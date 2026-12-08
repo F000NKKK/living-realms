@@ -53,12 +53,27 @@ final class WandPanelLayoutTest {
     }
 
     @Test
+    void fourthSummaryRowFitsWithoutCoveringActionsOrFooter() {
+        var cache = new WandPanelLayout();
+        var menu = cache.resolve(input(420, 260, 9, 220, 75, 4, 2, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertEquals(4, menu.summaryRows());
+        assertEquals(menu.contentY() + menu.headerHeight() + METRICS.gap() + 4 * menu.lineHeight(),
+                menu.actionY());
+        assertTrue(menu.actionY() + menu.actionHeight() <= menu.contentY() + menu.innerHeight() - menu.lineHeight());
+        var shortMenu = cache.resolve(input(420, 110, 9, 220, 75, 4, 2, WandPanelLayout.Mode.MENU))
+                .toOptional().orElseThrow();
+        assertTrue(shortMenu.summaryRows() < 4);
+        assertTrue(shortMenu.actionHeight() >= METRICS.actionHeight());
+    }
+
+    @Test
     void exactReaderAndConfirmationLayoutsKeepActionSpaceSeparate() {
         var cache = new WandPanelLayout();
         var details = cache.resolve(input(420, 260, 9, 120, 75, 5, 2, WandPanelLayout.Mode.DETAILS))
                 .toOptional().orElseThrow();
         assertEquals(new WandPanelLayout.Panel(50, 26, 320, 208, 58, 34, 304, 13, 13, 192,
-                3, 86, 0, 304, 0, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), details);
+                4, 99, 0, 304, 0, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()), details);
         var confirmation = cache.resolve(input(420, 260, 9, 120, 75, 5, 2, WandPanelLayout.Mode.CONFIRMATION))
                 .toOptional().orElseThrow();
         assertEquals(new WandPanelLayout.Panel(50, 26, 320, 208, 58, 34, 304, 13, 13, 192,

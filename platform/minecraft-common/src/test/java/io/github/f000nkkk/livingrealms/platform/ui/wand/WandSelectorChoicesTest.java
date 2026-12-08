@@ -24,6 +24,44 @@ final class WandSelectorChoicesTest {
             Revision.INITIAL, Revision.INITIAL, Revision.INITIAL);
 
     @Test
+    void layerOptionsUseExplicitVisibilityAndResetAcrossModes() {
+        var visible = new WandUiState.Layer(ROAD, true);
+        var hidden = new WandUiState.Layer(HOUSE, false);
+        var layerActions = List.of(new WandUiAction.Layer(ROAD, false),
+                new WandUiAction.Layer(HOUSE, true), WandUiAction.Simple.RESET_LAYERS);
+        for (var mode : RealmWandMode.values()) {
+            var state = new WandUiState(new UUID(0, 1), WORLD, mode, ROAD, List.of(ROAD, HOUSE),
+                    List.of(visible, hidden), none(), false, some(TARGET), none());
+            var choices = WandSelectorChoices.from(state);
+            int row = mode == RealmWandMode.CREATE ? 3 : 2;
+            assertEquals(row, choices.row(Kind.LAYER));
+            assertEquals(some(Kind.LAYER), choices.atRow(row));
+            assertEquals(layerActions, choices.options(Kind.LAYER));
+            assertEquals(none(), choices.atRow(4));
+            for (var action : choices.options(Kind.LAYER)) {
+                assertTrue(state.permits(action));
+            }
+            assertThrows(UnsupportedOperationException.class, () -> choices.options(Kind.LAYER).clear());
+        }
+        var draft = new WandUiState(new UUID(0, 1), WORLD, RealmWandMode.EDIT, ROAD,
+                List.of(ROAD, HOUSE), List.of(visible, hidden), none(), false, some(TARGET),
+                some(new WandUiState.Draft(HOUSE, BOUNDS)));
+        var draftChoices = WandSelectorChoices.from(draft);
+        assertEquals(3, draftChoices.row(Kind.LAYER));
+        assertEquals(some(Kind.TYPE), draftChoices.atRow(2));
+        assertEquals(some(Kind.LAYER), draftChoices.atRow(3));
+        var confirmation = WandSelectorChoices.from(new WandUiState(new UUID(0, 1), WORLD,
+                RealmWandMode.VIEW, ROAD, List.of(ROAD, HOUSE), List.of(visible, hidden),
+                none(), false, some(TARGET), none(), true));
+        assertTrue(confirmation.options(Kind.LAYER).isEmpty());
+        assertEquals(none(), confirmation.atRow(2));
+        var empty = WandSelectorChoices.from(new WandUiState(new UUID(0, 1), WORLD,
+                RealmWandMode.CREATE, ROAD, List.of(ROAD), List.of(), none(), false, none(), none()));
+        assertTrue(empty.options(Kind.LAYER).isEmpty());
+        assertEquals(none(), empty.atRow(3));
+    }
+
+    @Test
     void choicesAreAuthoritativeAlternativesAndConfirmationHasNone() {
         for (var mode : RealmWandMode.values()) {
             var draft = mode == RealmWandMode.EDIT ? some(new WandUiState.Draft(HOUSE, BOUNDS))

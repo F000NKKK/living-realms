@@ -182,6 +182,6 @@
   "gui.livingrealms.realm.hud_settings_small": "Window too small · Esc to return",
   "gui.livingrealms.realm.selector_mode": "Choose mode",
   "gui.livingrealms.realm.selector_type": "Choose zone type",
-  "gui.livingrealms.realm.selector_value": "%s  ▾",
-  "gui.livingrealms.realm.selector_help": "Click to choose · R mode / T type"
+  "gui.livingrealms.realm.selector_help": "Choose · R mode / T type / L layers",
+  "gui.livingrealms.realm.selector_layer": "Layer visibility"
 }

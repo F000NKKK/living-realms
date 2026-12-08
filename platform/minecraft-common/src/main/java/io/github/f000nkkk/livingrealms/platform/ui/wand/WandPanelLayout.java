@@ -12,7 +12,7 @@ public final class WandPanelLayout {
     private static final int MAX_WIDTH = 320;
     private static final int MIN_MENU_WIDTH = 184;
     private static final int MAX_HEIGHT = 208;
-    private static final int MAX_SUMMARY_ROWS = 3;
+    private static final int MAX_SUMMARY_ROWS = 4;
     private static final int INDICATOR_WIDTH = 4;
 
     public enum Mode { MENU, FORM, DETAILS, CONFIRMATION }
