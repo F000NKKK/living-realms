@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.UUID;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateStep;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandNumericKeys;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandPanelLayout.Panel;
@@ -429,6 +430,8 @@ public final class WandScreen extends Screen {
                     coordinateEditRejected = false;
                 }
             }
+        } else if (WandNumericKeys.type(editor, key)) {
+            coordinateEditRejected = false;
         } else if (event.isCycleFocus()) {
             if (heldKeys.add(key)) {
                 coordinateEditRejected = false;
@@ -449,7 +452,7 @@ public final class WandScreen extends Screen {
             coordinateEditRejected = false;
             editor.eraseForward();
         }
-        // Printable characters arrive only via charTyped; physical keys handle navigation/shortcuts.
+        // Numeric physical keys above own insertion; a later CharacterEvent must not duplicate it.
         return true;
     }
 
@@ -650,10 +653,8 @@ public final class WandScreen extends Screen {
         if (coordinates.isNone()) {
             return super.charTyped(event);
         }
-        coordinates.inspect(editor -> {
-            coordinateEditRejected = false;
-            editor.type(event.codepoint());
-        });
+        // SDL text input is not guaranteed for a custom screen. Consume any delivered text
+        // without inserting it a second time; signed numeric input is handled in keyPressed.
         return true;
     }
 
