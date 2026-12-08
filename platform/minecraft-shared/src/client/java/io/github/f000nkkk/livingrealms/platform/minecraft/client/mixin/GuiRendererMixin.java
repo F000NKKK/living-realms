@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.mixin;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftBackdropFrame;
+import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropRendererSession;
 import net.minecraft.client.gui.render.GuiRenderer;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import org.spongepowered.asm.mixin.Final;
@@ -15,23 +16,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(GuiRenderer.class)
 abstract class GuiRendererMixin {
     @Shadow @Final private GuiRenderState renderState;
-    @Unique private MinecraftBackdropFrame livingrealms$backdrop;
+    @Unique private final UiBackdropRendererSession<MinecraftBackdropFrame> livingrealms$backdrop =
+            new UiBackdropRendererSession<>();
 
     @Inject(method = "render", at = @At("HEAD"), require = 0)
     private void livingrealms$prepareBackdrop(CallbackInfo ci) {
         if (MinecraftBackdropFrame.ENABLED) {
-            if (livingrealms$backdrop == null) {
-                livingrealms$backdrop = new MinecraftBackdropFrame();
-            }
-            livingrealms$backdrop.prepare(renderState);
+            livingrealms$backdrop.acquire(MinecraftBackdropFrame::new)
+                    .inspect(frame -> frame.prepare(renderState));
         }
     }
 
     @Inject(method = "close", at = @At("HEAD"), require = 0)
     private void livingrealms$closeBackdrop(CallbackInfo ci) {
-        if (livingrealms$backdrop != null) {
-            livingrealms$backdrop.close();
-            livingrealms$backdrop = null;
-        }
+        livingrealms$backdrop.close(MinecraftBackdropFrame::close);
     }
 }

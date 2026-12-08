@@ -184,7 +184,14 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
 
     private void retire() {
         if (capture != null && retirement == null) {
-            retirement = RenderSystem.getDevice().createCommandEncoder().createFence();
+            try {
+                retirement = RenderSystem.getDevice().createCommandEncoder().createFence();
+            } catch (RuntimeException failure) {
+                // Fence creation can fail after submitting foreign GPU work.
+                // Keep the generation charged instead of repeating an uncertain operation.
+                cleanupFailed = true;
+                throw failure;
+            }
         }
     }
 
