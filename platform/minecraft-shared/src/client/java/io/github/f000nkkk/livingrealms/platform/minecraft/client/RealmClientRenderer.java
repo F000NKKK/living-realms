@@ -2,6 +2,10 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyNativeProjection;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyRenderInstances;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyViewWindow;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
@@ -23,6 +27,10 @@ final class RealmClientRenderer {
                     || strokeArgb == SurveyRenderInstances.CLEARANCE_ARGB;
         }
 
+        boolean inView(SurveyViewWindow.Window window) {
+            return window.includes(bounds.minX, bounds.minY, bounds.minZ);
+        }
+
         boolean sameMarker(NativeBox other) {
             return strokeArgb == other.strokeArgb && bounds.equals(other.bounds);
         }
@@ -41,7 +49,7 @@ final class RealmClientRenderer {
 
     void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
         surveyCache.clear();
-        submitPrepared(client, geometry, preview);
+        submitPrepared(client, geometry, preview, none());
     }
 
     /** Survey caller owns live connection/world/feature validation. */
@@ -49,13 +57,15 @@ final class RealmClientRenderer {
             RealmClientSurveyFeature survey) {
         if (client.level == null || !client.level.tickRateManager().runsNormally()) {
             surveyCache.clear();
-        } else {
-            survey.prepare(client, surveyCache);
+            submitPrepared(client, geometry, preview, none());
+            return;
         }
-        submitPrepared(client, geometry, preview);
+        var visible = survey.prepare(client, surveyCache);
+        submitPrepared(client, geometry, preview, visible);
     }
 
-    private void submitPrepared(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
+    private void submitPrepared(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview,
+            Option<SurveyViewWindow.Window> visible) {
         if (client.level == null) {
             clear();
             return;
@@ -69,20 +79,25 @@ final class RealmClientRenderer {
         var boxes = noGeometry ? java.util.List.<NativeBox>of() : cache.prepare(geometry);
         var draft = noPreview ? java.util.List.<NativeBox>of() : previewCache.prepare(preview);
         try (var ignored = client.collectPerTickGizmos()) {
-            drawOverlay(boxes);
+            drawOverlay(boxes, visible);
             draw(draft);
-            for (int i = 0; i < surveyCache.size(); i++) {
-                var box = surveyCache.get(i);
-                Gizmos.cuboid(box.bounds(), box.style());
-            }
+            visible.inspect(window -> {
+                for (int i = 0; i < surveyCache.size(); i++) {
+                    var box = surveyCache.get(i);
+                    if (box.inView(window)) {
+                        Gizmos.cuboid(box.bounds(), box.style());
+                    }
+                }
+            });
         }
     }
 
     /** Only suppress an exact representative already present in native detailed geometry. */
-    private void drawOverlay(java.util.List<NativeBox> boxes) {
+    private void drawOverlay(java.util.List<NativeBox> boxes, Option<SurveyViewWindow.Window> visible) {
         for (int i = 0; i < boxes.size(); i++) {
             var box = boxes.get(i);
-            if (!box.representative() || !surveyCache.anyMatch(box::sameMarker)) {
+            if (!box.representative() || !visible.isSomeAnd(box::inView)
+                    || !surveyCache.anyMatch(box::sameMarker)) {
                 Gizmos.cuboid(box.bounds(), box.style());
             }
         }

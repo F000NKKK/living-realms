@@ -11,16 +11,18 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandCli
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveyDownload;
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientZoneOverlay;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyNativeProjection;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyViewWindow;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlay;
 import net.minecraft.client.Minecraft;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Created on the client tick thread, with one owned LRMS download and no packet queue. */
 final class RealmClientSurveyFeature {
 
     private static final long CLIENT_BYTES = 14L * SampleArchiveCodec.MAX_BLOCKS;
-    private static final int VIEW_RADIUS = 16;
+    private final SurveyViewWindow viewWindow = new SurveyViewWindow();
 
     private final RealmClientSurveyChannel channel;
     private final ClientSurveyDownload download = new ClientSurveyDownload(new MemoryBudget(CLIENT_BYTES));
@@ -51,6 +53,7 @@ final class RealmClientSurveyFeature {
         current = ui.surveyEnabled() ? hint.andThen(ignored -> ui.surveyContext(client)) : none();
         if (download.synchronize(current)) {
             channel.clear();
+            viewWindow.clear();
         }
     }
 
@@ -81,21 +84,22 @@ final class RealmClientSurveyFeature {
         ui.updateSurveyStatus(current, download.status());
     }
 
-    <T> void prepare(Minecraft client, SurveyNativeProjection<T> projection) {
-        if (client.player == null) {
+    <T> Option<SurveyViewWindow.Window> prepare(Minecraft client, SurveyNativeProjection<T> projection) {
+        if (client.player == null || current.isNone()) {
+            viewWindow.clear();
             projection.clear();
-            return;
+            return none();
         }
         var pos = client.player.blockPosition();
-        var view = new Cuboid(new BlockPoint(pos.getX() - VIEW_RADIUS, pos.getY() - VIEW_RADIUS,
-                pos.getZ() - VIEW_RADIUS), new BlockPoint(pos.getX() + VIEW_RADIUS, pos.getY() + VIEW_RADIUS,
-                pos.getZ() + VIEW_RADIUS));
-        download.prepareRender(current, projection, view);
+        var window = viewWindow.update(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()));
+        download.prepareRender(current, projection, window.retained());
+        return some(window);
     }
 
     void clear() {
         channel.clear();
         download.clear();
+        viewWindow.clear();
         project = none();
         current = none();
     }

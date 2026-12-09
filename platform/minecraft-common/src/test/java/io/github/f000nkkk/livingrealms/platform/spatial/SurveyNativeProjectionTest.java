@@ -119,6 +119,40 @@ final class SurveyNativeProjectionTest {
     }
 
     @Test
+    void retainedWindowAvoidsNativeRebuildWhileExactSubmissionChanges() {
+        var context = context(40);
+        var view = new SurveyViewWindow();
+        var calls = new AtomicInteger();
+        var projection = new SurveyNativeProjection<Box>((x, y, z, color) -> {
+            calls.incrementAndGet();
+            return new Box(x, y, z, color);
+        });
+        try (var session = new ClientSurveySession(new MemoryBudget(14L * 40))) {
+            assertTrue(session.begin(context).isOk());
+            accept(session, context, 0, Collections.nCopies(40, Observation.PLACEMENT));
+            var first = view.update(new BlockPoint(0, 0, 0));
+            projection.prepare(session, first.retained());
+            assertEquals(21, projection.size());
+            assertEquals(21, calls.get());
+            var original = projection.get(0);
+            var identity = session.renderGeneration();
+            assertFalse(first.includes(20, -2, 3));
+            var moved = view.update(new BlockPoint(4, 0, 0));
+            assertTrue(moved.includes(20, -2, 3));
+            projection.prepare(session, moved.retained());
+            assertEquals(21, calls.get());
+            assertSame(original, projection.get(0));
+            assertEquals(identity, session.renderGeneration());
+            var shifted = view.update(new BlockPoint(5, 0, 0));
+            projection.prepare(session, shifted.retained());
+            assertEquals(26, projection.size());
+            assertEquals(47, calls.get());
+            assertNotSame(original, projection.get(0));
+            assertNotEquals(identity, session.renderGeneration());
+        }
+    }
+
+    @Test
     void admissionFailureAndFactoryFailureDoNotPublishPartialNativeBatch() {
         var context = context(2);
         var view = context.scope().bounds();
