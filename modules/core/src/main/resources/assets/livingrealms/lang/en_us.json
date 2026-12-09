@@ -1,5 +1,6 @@
 {
   "block.livingrealms.capital_block": "Capital Block",
+  "block.livingrealms.settlement_block": "Settlement Block",
   "gui.livingrealms.realm.begin": "Begin editing",
   "gui.livingrealms.realm.cancel": "Discard draft",
   "gui.livingrealms.realm.capture_sample": "Capture sample",

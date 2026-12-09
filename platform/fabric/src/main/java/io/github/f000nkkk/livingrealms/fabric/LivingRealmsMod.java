@@ -14,7 +14,7 @@ import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycl
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
-import io.github.f000nkkk.livingrealms.platform.minecraft.item.CapitalBlock;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import net.fabricmc.api.ModInitializer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
@@ -65,10 +65,16 @@ public final class LivingRealmsMod implements ModInitializer {
                     (packet, context) -> surveyRequests.accept(context.player(), listener, packet.request()));
         });
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
-        var capital = Registry.register(BuiltInRegistries.BLOCK, CapitalBlock.BLOCK_KEY, CapitalBlock.create());
-        var capitalItem = Registry.register(BuiltInRegistries.ITEM, CapitalBlock.ITEM_KEY, CapitalBlock.item(capital));
+        var capital = Registry.register(BuiltInRegistries.BLOCK, FoundingBlocks.CAPITAL.blockKey(),
+                FoundingBlocks.CAPITAL.create());
+        var capitalItem = Registry.register(BuiltInRegistries.ITEM, FoundingBlocks.CAPITAL.itemKey(),
+                FoundingBlocks.CAPITAL.item(capital));
+        var settlement = Registry.register(BuiltInRegistries.BLOCK, FoundingBlocks.SETTLEMENT.blockKey(),
+                FoundingBlocks.SETTLEMENT.create());
+        var settlementItem = Registry.register(BuiltInRegistries.ITEM, FoundingBlocks.SETTLEMENT.itemKey(),
+                FoundingBlocks.SETTLEMENT.item(settlement));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, RealmCreativeTab.KEY,
-                RealmCreativeTab.create(FabricCreativeModeTab.builder(), () -> wand, () -> capitalItem));
+                RealmCreativeTab.create(FabricCreativeModeTab.builder(), () -> wand, () -> capitalItem, () -> settlementItem));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             zones.start(server);

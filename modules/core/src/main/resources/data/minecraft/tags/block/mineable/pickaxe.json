@@ -1,6 +1,7 @@
 {
   "replace": false,
   "values": [
-    "livingrealms:capital_block"
+    "livingrealms:capital_block",
+    "livingrealms:settlement_block"
   ]
 }

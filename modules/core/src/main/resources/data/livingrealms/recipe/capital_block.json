@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "building",
+  "pattern": [
+    "GGG",
+    "SES",
+    "SSS"
+  ],
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "S": "minecraft:stone_bricks",
+    "E": "minecraft:emerald"
+  },
+  "result": {
+    "id": "livingrealms:capital_block",
+    "count": 1
+  }
+}

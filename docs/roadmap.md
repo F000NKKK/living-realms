@@ -24,7 +24,7 @@ See [M0–M9 acceptance](specifications/foundation-acceptance.md) for implemente
 
 The slice must let a player establish a settlement, teach a road example, request a road, see colonists build it and reload the saved world. Neural training is not required for this first slice.
 
-Gameplay UX: craft and place a dedicated Capital Block to establish the first city of a polity. Subsequent settlements branch from that polity through separate founding actions. Founding a settlement and setting goals should be the normal player actions. Automatically discover eligible storage and production blocks, infer functional areas and derive citizen work from demand. Do not require per-container or per-building manual zoning, or diagnostic commands, as routine gameplay. Realm Wand remains available for deliberate architectural plans, teaching examples and overrides. Automatic discovery never grants inventory access: enforce settlement membership, protection and explicit permission boundaries independently.
+Gameplay UX: craft and place a dedicated Capital Block to establish the first city of a polity. Subsequent settlements branch from that polity through a separate crafted Settlement Block (not another capital). Founding a settlement and setting goals should be the normal player actions. Automatically discover eligible storage and production blocks, infer functional areas and derive citizen work from demand. Do not require per-container or per-building manual zoning, or diagnostic commands, as routine gameplay. Realm Wand remains available for deliberate architectural plans, teaching examples and overrides. Automatic discovery never grants inventory access: enforce settlement membership, protection and explicit permission boundaries independently.
 
 ## Expansion
 

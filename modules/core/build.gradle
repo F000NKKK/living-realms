@@ -242,3 +242,58 @@ tasks.register('profileEcsMemory', Test) {
         }
     }
 }
+
+// Static validation of common resource contracts; Minecraft codec/runtime acceptance is separate.
+tasks.register('checkFoundingContent') {
+    def resources = file('src/main/resources')
+    inputs.dir(resources)
+    doLast {
+        def parse = { String path -> new groovy.json.JsonSlurper().parse(new File(resources, path)) }
+        def asset = 'assets/livingrealms/'
+        def data = 'data/livingrealms/'
+        def en = parse(asset + 'lang/en_us.json')
+        def ru = parse(asset + 'lang/ru_ru.json')
+        assert en.keySet() == ru.keySet()
+        assert en.keySet().toList() == en.keySet().toList().sort()
+        assert ru.keySet().toList() == ru.keySet().toList().sort()
+        def expected = [
+            realm_wand: [category: 'equipment', pattern: ['  A', ' G ', 'S  '],
+                         key: [A: 'minecraft:amethyst_shard', G: 'minecraft:gold_ingot', S: 'minecraft:stick']],
+            capital_block: [category: 'building', pattern: ['GGG', 'SES', 'SSS'],
+                            key: [G: 'minecraft:gold_ingot', S: 'minecraft:stone_bricks', E: 'minecraft:emerald']],
+            settlement_block: [category: 'building', pattern: ['III', 'SES', 'SSS'],
+                               key: [I: 'minecraft:iron_ingot', S: 'minecraft:deepslate_bricks', E: 'minecraft:emerald']]
+        ]
+        expected.each { name, fixture ->
+            def id = 'livingrealms:' + name
+            def recipe = parse(data + 'recipe/' + name + '.json')
+            assert recipe.type == 'minecraft:crafting_shaped'
+            assert recipe.category == fixture.category
+            assert recipe.pattern == fixture.pattern
+            assert recipe.key == fixture.key
+            assert recipe.result == [id: id, count: 1]
+            def unlock = parse(data + 'advancement/recipes/' + fixture.category + '/' + name + '.json')
+            assert unlock.rewards.recipes == [id]
+            assert unlock.criteria.has_the_recipe.conditions.recipe == id
+            assert unlock.requirements == [['has_material', 'has_the_recipe']]
+            assert parse(asset + 'items/' + name + '.json').model.model == 'livingrealms:item/' + name
+            assert new File(resources, asset + 'models/item/' + name + '.json').isFile()
+        }
+        ['capital_block', 'settlement_block'].each { name ->
+            def id = 'livingrealms:' + name
+            assert en.containsKey('block.livingrealms.' + name)
+            assert parse(asset + 'blockstates/' + name + '.json').variants[''].model == 'livingrealms:block/' + name
+            def model = parse(asset + 'models/block/' + name + '.json')
+            ['bottom', 'side', 'top'].each { face ->
+                assert model.textures[face] == 'livingrealms:block/' + name + '_' + face
+                def png = javax.imageio.ImageIO.read(new File(resources, asset + 'textures/block/' + name + '_' + face + '.png'))
+                assert png.width == 16 && png.height == 16
+            }
+            assert parse(data + 'loot_table/blocks/' + name + '.json').pools[0].entries[0].name == id
+            assert parse('data/minecraft/tags/block/mineable/pickaxe.json').values.contains(id)
+        }
+    }
+}
+tasks.named('check') {
+    dependsOn tasks.named('checkFoundingContent')
+}

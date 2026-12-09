@@ -189,3 +189,7 @@ For the diagnostic survey GPU pass, check that the first nonempty `Experimental 
 ### Experimental initial citizen crew smoke (pending real game acceptance)
 
 Found a settlement as a non-spectator operator using `/realm settlement_found`. Expect three logical residents without a second command, and `/realm settlement_here` reports three. Repeat `/realm settlement_recruit` as its founder: count remains three. Another operator who is not the founder must be refused recovery. Save/restart experimental world and confirm identical population; inspect the separate `livingrealms-citizens.lrct` archive. In a disposable world, test recovery from a settlement archive saved before the citizen archive using the founder recovery command. No physical NPC is expected yet. Ordinary launch does not load or write the citizen archive. Verify all three loaders and LRMS release on shutdown.
+
+### Founding content smoke (pending real game acceptance)
+
+In each loader, verify recipe book unlock on acquiring amethyst (wand) or emerald (founding markers), craft the three items on a crafting table, confirm output count one, and compare the capital/citadel block faces and item models. Ordinary and experimental worlds both load shared recipes; only experimental creative tab lists founding markers. Break both blocks with a suitable pickaxe and check self-drop. At this stage neither placed marker establishes a polity or grants permissions. Repeat after resource reload and verify dedicated server startup.

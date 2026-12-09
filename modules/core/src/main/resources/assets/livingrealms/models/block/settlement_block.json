@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:block/cube_bottom_top",
+  "textures": {
+    "bottom": "livingrealms:block/settlement_block_bottom",
+    "side": "livingrealms:block/settlement_block_side",
+    "top": "livingrealms:block/settlement_block_top"
+  }
+}

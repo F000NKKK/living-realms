@@ -1,5 +1,6 @@
 {
   "block.livingrealms.capital_block": "Блок столицы",
+  "block.livingrealms.settlement_block": "Блок поселения",
   "gui.livingrealms.realm.begin": "Начать редактирование",
   "gui.livingrealms.realm.cancel": "Отменить черновик",
   "gui.livingrealms.realm.capture_sample": "Захватить образец",
