@@ -20,6 +20,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerRemoval;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -394,6 +395,25 @@ final class WorldCheckpointTest {
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 65, 0)).isNone());
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(1, 64, 0)).isNone());
+                var dependent = new BlockPoint(33, 64, 0);
+                assertEquals(MarkerRemoval.OWNER,
+                        restored.markerRemoval(WORLD, SETTLEMENT_CENTER, some(OWNER)));
+                assertEquals(MarkerRemoval.DENIED,
+                        restored.markerRemoval(WORLD, dependent, none()));
+                assertEquals(MarkerRemoval.DENIED,
+                        restored.markerRemoval(WORLD, dependent, some(ID)));
+                assertTrue(restored.markerPlacementAllowed(WORLD, SETTLEMENT_CENTER, OWNER, true));
+                assertFalse(restored.markerPlacementAllowed(WORLD, SETTLEMENT_CENTER, ID, true));
+                assertFalse(restored.markerPlacementAllowed(WORLD, dependent, OWNER, true));
+                assertTrue(restored.markerPlacementAllowed(WORLD, dependent, OWNER, false));
+                var capitalView = restored.inspectMarker(WORLD, SETTLEMENT_CENTER, OWNER, true).toOptional().orElseThrow();
+                assertEquals(first, capitalView.settlement());
+                assertEquals(ID, capitalView.polity());
+                var dependentView = restored.inspectMarker(WORLD, dependent, OWNER, false).toOptional().orElseThrow();
+                assertEquals(second, dependentView.settlement());
+                assertEquals(ID, dependentView.polity());
+                assertTrue(restored.inspectMarker(WORLD, dependent, ID, false).isNone());
+                assertTrue(restored.inspectMarker(WORLD, dependent, OWNER, true).isNone());
                 assertFalse(restored.isDirty());
             }
         }
