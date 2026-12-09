@@ -31,6 +31,8 @@ final class RealmZoneCommands {
     private static final String TYPE = "type";
     private static final String LENGTH = "length";
     private static final String START = "start";
+    private static final String SURVEY_ID = "survey_id";
+    private static final int MATERIAL_PAGE_SIZE = 20;
     private static final int VIEW_LIMIT = 20;
     private static final String MESSAGE = "message.livingrealms.realm.";
 
@@ -69,6 +71,50 @@ final class RealmZoneCommands {
                                 .executes(context -> mutate(context, zones, true)))));
     }
 
+    /** Registered only in the existing experimental server launch. */
+    static void attachMaterialDemand(LiteralArgumentBuilder<CommandSourceStack> root, MinecraftRealmZones zones) {
+        root.then(Commands.literal("survey_materials")
+                .then(Commands.argument(SURVEY_ID, StringArgumentType.word())
+                        .executes(context -> materialDemand(context, zones, 0))
+                        .then(Commands.argument(START,
+                                IntegerArgumentType.integer(0, SampleArchiveCodec.MAX_PALETTE - 1))
+                                .executes(context -> materialDemand(context, zones,
+                                        IntegerArgumentType.getInteger(context, START))))));
+    }
+
+    private static int materialDemand(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,
+            int start) throws CommandSyntaxException {
+        var source = context.getSource();
+        var player = source.getPlayerOrException();
+        UUID surveyId;
+        try {
+            surveyId = UUID.fromString(StringArgumentType.getString(context, SURVEY_ID));
+        } catch (IllegalArgumentException invalid) {
+            return reject(source, "invalid_id");
+        }
+        return zones.completedMaterialDemand(player, surveyId).match(items -> {
+            if (start != 0 && start >= items.size()) {
+                return reject(source, "survey_materials_offset");
+            }
+            int end = Math.min(start + MATERIAL_PAGE_SIZE, items.size());
+            source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_materials_header",
+                    surveyId.toString(), start, end, items.size()), false);
+            for (int index = start; index < end; index++) {
+                var item = items.get(index);
+                source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_materials_item",
+                        item.item().toString(), item.count()), false);
+            }
+            if (end < items.size()) {
+                source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_materials_next",
+                        surveyId.toString(), end), false);
+            }
+            return 1;
+        }, error -> {
+            source.sendFailure(Component.translatable(MESSAGE + "survey_materials_rejected", error.toString()));
+            return 0;
+        });
+    }
+
     private static LiteralArgumentBuilder<CommandSourceStack> surveyAxis(String name,
             MinecraftRealmZones zones, SampleRepeat.Axis axis) {
         return Commands.literal(name)
@@ -91,7 +137,10 @@ final class RealmZoneCommands {
     private static int completedSurvey(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones)
             throws CommandSyntaxException {
         var source = context.getSource();
-        return zones.completedSurvey(source.getPlayerOrException()).match(value -> {
+        return zones.completedPublication(source.getPlayerOrException()).match(publication -> {
+            var value = publication.survey();
+            source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_result_id",
+                    publication.surveyId().toString()), false);
             source.sendSuccess(() -> Component.translatable(MESSAGE + "survey_result",
                     value.source().id().toString(), value.source().revision().value(),
                     value.destination().id().toString(), value.destination().revision().value(),

@@ -717,6 +717,9 @@ final class PersistentKnowledgeTest {
             PlacementMaterialDemand.Resolver resolver = state -> some(new PlacementMaterialDemand.Cost(state.block(), 1));
             assertEquals(expectedItems, service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
                     publication.surveyId(), resolver).ok().toOptional().orElseThrow());
+            assertTrue(service.completedMaterialDemand(new UUID(0, 99), WORLD, source, ignored -> true,
+                    publication.surveyId(), state -> fail("foreign resolver"))
+                    .isErrAnd(error -> error instanceof SampleCaptureService.MaterialSurveyRejected));
             assertTrue(service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
                     new UUID(0, 99), state -> fail("stale resolver"))
                     .isErrAnd(error -> error instanceof SampleCaptureService.MaterialSurveyRejected));

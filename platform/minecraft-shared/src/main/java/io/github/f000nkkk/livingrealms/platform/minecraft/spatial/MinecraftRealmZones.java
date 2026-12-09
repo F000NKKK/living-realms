@@ -375,6 +375,9 @@ public final class MinecraftRealmZones {
         RealmModeCommands.attach(root, this);
         RealmTypeCommands.attach(root, this);
         RealmLayerCommands.attach(root, this);
+        if (experimental) {
+            RealmZoneCommands.attachMaterialDemand(root, this);
+        }
         dispatcher.register(RealmZoneCommands.attach(root, this));
     }
 
