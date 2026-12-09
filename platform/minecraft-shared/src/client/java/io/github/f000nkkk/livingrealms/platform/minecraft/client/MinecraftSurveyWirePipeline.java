@@ -28,7 +28,7 @@ final class MinecraftSurveyWirePipeline {
 
     private static final Identifier LOCATION = Identifier.fromNamespaceAndPath(
             LivingRealmsCore.MOD_ID, "pipeline/survey_wire");
-    private static final Identifier SHADER = Identifier.fromNamespaceAndPath(
+    static final Identifier SHADER = Identifier.fromNamespaceAndPath(
             LivingRealmsCore.MOD_ID, "core/survey_wire");
 
     private final RenderPipeline pipeline;
