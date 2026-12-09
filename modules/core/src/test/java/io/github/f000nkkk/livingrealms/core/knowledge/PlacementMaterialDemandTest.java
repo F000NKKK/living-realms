@@ -93,6 +93,22 @@ final class PlacementMaterialDemandTest {
     }
 
     @Test
+    void exactPaletteAndIdentifierLimitsRemainAdmitted() {
+        int palette = SampleArchiveCodec.MAX_PALETTE;
+        var budget = new MemoryBudget((long) palette * Integer.BYTES);
+        var input = Collections.nCopies(palette, state(SOLID, 1));
+        String id = "a".repeat(SampleBlockState.MAX_IDENTIFIER_LENGTH);
+        var item = new NamespacedId(id, id);
+        var result = PlacementMaterialDemand.resolve(input,
+                ignored -> some(new PlacementMaterialDemand.Cost(item, 1)), budget)
+                .ok().toOptional().orElseThrow();
+        assertEquals(List.of(new PlacementMaterialDemand.ItemCount(item, palette)), result);
+        assertEquals(0, budget.reservedBytes());
+        assertEquals((long) palette * Integer.BYTES, budget.peakBytes());
+        assertEquals(0, budget.snapshot().activeReservations());
+    }
+
+    @Test
     void maximumCostAndTrustedCostValidation() {
         var budget = new MemoryBudget(Integer.BYTES);
         int max = SampleArchiveCodec.MAX_BLOCKS;

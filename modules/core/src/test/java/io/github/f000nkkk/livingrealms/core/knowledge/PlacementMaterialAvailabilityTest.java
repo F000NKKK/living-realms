@@ -75,6 +75,24 @@ final class PlacementMaterialAvailabilityTest {
     }
 
     @Test
+    void exactPaletteAndIdentifierLimitsRemainAdmitted() {
+        var input = new ArrayList<PlacementMaterialDemand.ItemCount>();
+        String namespace = "n".repeat(SampleBlockState.MAX_IDENTIFIER_LENGTH);
+        int limit = SampleArchiveCodec.MAX_PALETTE;
+        for (int i = 0; i < limit; i++) {
+            var id = new NamespacedId(namespace, "p".repeat(SampleBlockState.MAX_IDENTIFIER_LENGTH - 4)
+                    + String.format(java.util.Locale.ROOT, "%04d", i));
+            input.add(count(id, 1));
+        }
+        var result = PlacementMaterialAvailability.compare(input, ignored -> some(0))
+                .ok().toOptional().orElseThrow();
+        assertEquals(limit, result.size());
+        for (int i = 0; i < limit; i++) {
+            assertEquals(new PlacementMaterialAvailability.Line(input.get(i).item(), 1, 0, 1), result.get(i));
+        }
+    }
+
+    @Test
     void unknownOrNegativeStockRefusesEntireReportAndStopsReading() {
         var input = List.of(count(A, 1), count(B, 2), count(C, 3));
         assertEquals(new PlacementMaterialAvailability.Unavailable(B),
