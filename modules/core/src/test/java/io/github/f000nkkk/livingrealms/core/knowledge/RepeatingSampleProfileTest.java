@@ -292,6 +292,74 @@ final class RepeatingSampleProfileTest {
     }
 
     @Test
+    void countsOnlyCommittedPlacementCandidatesInPlanOrderOnBothAxes() {
+        var anchor = new BlockPoint(-20, 70, 30);
+        var allowed = new Cuboid(anchor, new BlockPoint(100, 100, 100));
+        var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
+        var unrelated = new SampleBlockState(new NamespacedId("test", "unrelated"), Map.of());
+        int length = 9;
+        int total = length * WIDTH * HEIGHT;
+        for (var axis : SampleRepeat.Axis.values()) {
+            var memory = new MemoryBudget(SOURCE_BYTES + MOTIF_BYTES + total);
+            var scratch = new MemoryBudget(MOTIF_BYTES);
+            List<RepeatingSampleProfile.StateCount> retained;
+            try (var sample = sample(axis, false, memory);
+                    var profile = RepeatingSampleProfile.extract(sample, axis, memory)
+                            .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                var plan = StraightSamplePlan.create(profile, anchor, length, allowed, total)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); });
+                var indexes = new HashMap<BlockPoint, Integer>();
+                for (int index = 0; index < total; index++) {
+                    indexes.put(plan.cellAt(index).position(), index);
+                }
+                try (var map = PlanInspectionMap.create(plan, memory)
+                        .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                    assertEquals(List.of(), map.placementCounts(scratch).ok().toOptional().orElseThrow());
+                    var denied = new MemoryBudget(MOTIF_BYTES - 1);
+                    assertTrue(map.placementCounts(denied).isErr());
+                    assertEquals(0, denied.reservedBytes());
+                    assertThrows(NullPointerException.class, () -> map.placementCounts(null));
+                    BlockSample.Reader reader = (x, y, z) -> {
+                        int index = indexes.get(new BlockPoint(x, y, z));
+                        return switch (index % 4) {
+                            case 0 -> some(air);
+                            case 1 -> some(plan.cellAt(index).state());
+                            case 2 -> none();
+                            default -> some(unrelated);
+                        };
+                    };
+                    var expected = new HashMap<SampleBlockState, Integer>();
+                    for (int end : new int[]{7, 31, total}) {
+                        int start = map.committedCells();
+                        assertTrue(map.advance(end - start, reader, air::equals).isOk());
+                        for (int index = start; index < end; index++) {
+                            if (index % 4 == 0) {
+                                expected.merge(plan.cellAt(index).state(), 1, Integer::sum);
+                            }
+                        }
+                        var result = map.placementCounts(scratch).ok().toOptional().orElseThrow();
+                        var actual = new HashMap<SampleBlockState, Integer>();
+                        for (var entry : result) {
+                            assertEquals(null, actual.put(entry.state(), entry.count()));
+                        }
+                        assertEquals(expected, actual);
+                        assertEquals(0, scratch.reservedBytes());
+                    }
+                    retained = map.placementCounts(scratch).ok().toOptional().orElseThrow();
+                    assertThrows(UnsupportedOperationException.class, retained::clear);
+                    profile.close();
+                    assertThrows(IllegalStateException.class, () -> map.placementCounts(scratch));
+                    map.close();
+                    assertThrows(IllegalStateException.class, () -> map.placementCounts(scratch));
+                }
+            }
+            assertEquals(14, retained.stream().mapToInt(RepeatingSampleProfile.StateCount::count).sum());
+            assertEquals(MOTIF_BYTES, scratch.peakBytes());
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
     void countsAirAndDistinctPropertiesEvenForMaximumAdmittedLength() {
         var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
         var slab = new SampleBlockState(new NamespacedId("minecraft", "stone_slab"), Map.of("type", "double"));

@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.List;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.ByteColumn;
@@ -26,14 +27,16 @@ public final class PlanInspectionMap implements AutoCloseable {
 
     private final MemoryScope scope;
     private final ByteColumn cells;
+    private final StraightSamplePlan plan;
     private final PlanInspectionSession session;
     private int committed;
     private boolean advancing;
 
-    private PlanInspectionMap(MemoryScope scope, ByteColumn cells, PlanInspectionSession session) {
+    private PlanInspectionMap(MemoryScope scope, ByteColumn cells, StraightSamplePlan plan) {
         this.scope = scope;
         this.cells = cells;
-        this.session = session;
+        this.plan = plan;
+        this.session = new PlanInspectionSession(plan);
     }
 
     /** Reserve the complete admitted volume before performing any destination reads. */
@@ -45,7 +48,7 @@ public final class PlanInspectionMap implements AutoCloseable {
             var result = scope.allocateArena(plan.cellCount()).map(arena -> {
                 var cells = arena.allocateByteColumn(plan.cellCount())
                         .ok().toOptional().orElseThrow();
-                return new PlanInspectionMap(scope, cells, new PlanInspectionSession(plan));
+                return new PlanInspectionMap(scope, cells, plan);
             });
             retained = result.isOk();
             return result;
@@ -91,6 +94,18 @@ public final class PlanInspectionMap implements AutoCloseable {
         } finally {
             advancing = false;
         }
+    }
+
+    /**
+     * Historical placement candidates in the committed prefix only. Counts
+     * exact desired block states, not inventory items or approved operations.
+     * Call before retiring the borrowed profile. No destination reads.
+     */
+    public Result<List<RepeatingSampleProfile.StateCount>, MemoryError> placementCounts(MemoryBudget scratchBudget) {
+        checkIdle();
+        return plan.selectedStateCounts(committed,
+                index -> cells.get(index) == StraightSamplePlan.Observation.PLACEMENT.ordinal(),
+                requireNonNull(scratchBudget));
     }
 
     /** Example markers are read while the borrowed plan is still open. */

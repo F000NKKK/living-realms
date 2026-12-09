@@ -628,6 +628,11 @@ final class PersistentKnowledgeTest {
                     new StraightSamplePlan.Inspection(0, 2, 1, 0, 0, 0, 1)), completed.survey());
             assertEquals(observation, completed.survey());
             assertEquals(StraightSamplePlan.Markers.EMPTY, completed.markers());
+            var surveyId = service.completedPublication(OWNER, WORLD, source, ignored -> true)
+                    .ok().toOptional().orElseThrow().surveyId();
+            assertTrue(service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, surveyId)
+                    .isErrAnd(error -> error instanceof SampleCaptureService.PreviewMemory));
+            assertTrue(service.completedSurvey(OWNER, WORLD, source, ignored -> true).isOkAnd(completed::equals));
             assertEquals(10, budget.reservedBytes());
             assertEquals(2, budget.snapshot().activeReservations());
             assertEquals(some(StraightSamplePlan.Observation.MATCHING),
@@ -668,7 +673,7 @@ final class PersistentKnowledgeTest {
         var siteId = new UUID(0, 2);
         var site = new Cuboid(new BlockPoint(10, 0, 0), new BlockPoint(609, 0, 0));
         var worldBounds = new Cuboid(BOUNDS.min(), site.max());
-        var budget = new MemoryBudget(612);
+        var budget = new MemoryBudget(616);
         var air = new SampleBlockState(new NamespacedId("minecraft", "air"), Map.of());
         var conflict = new SampleBlockState(new NamespacedId("test", "other"), Map.of());
         try (var zones = WorldZoneSession.open(directory.resolve("markers.lrzn"), Map.of(WORLD, worldBounds),
@@ -704,6 +709,15 @@ final class PersistentKnowledgeTest {
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertEquals(first.surveyId(), publication.surveyId());
             assertEquals(completed, publication.survey());
+            var placements = service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, publication.surveyId())
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(List.of(new RepeatingSampleProfile.StateCount(STONE, 3)), placements);
+            assertThrows(UnsupportedOperationException.class, placements::clear);
+            assertTrue(service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, new UUID(0, 99))
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            assertTrue(service.completedPlacementCounts(new UUID(0, 99), WORLD, source, ignored -> true, publication.surveyId())
+                    .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
+            assertThrows(NullPointerException.class, () -> service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, null));
             assertTrue(service.completedPublication(new UUID(0, 99), WORLD, source, ignored -> true)
                     .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
             var wire = SurveyPageCodec.Page.from(first);

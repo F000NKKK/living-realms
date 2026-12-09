@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntPredicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.memory.IntColumn;
@@ -139,16 +140,40 @@ public final class RepeatingSampleProfile implements AutoCloseable {
                         counts.set(slot, counts.get(slot) + weight);
                     }
                 }
-                var result = new ArrayList<StateCount>(palette.size());
-                for (int slot = 0; slot < palette.size(); slot++) {
-                    int count = counts.get(slot);
-                    if (count != 0) {
-                        result.add(new StateCount(palette.get(slot), count));
-                    }
-                }
-                return List.copyOf(result);
+                return collectCounts(counts);
             });
         }
+    }
+
+    /**
+     * Count a selected prefix in longitudinal/transverse/vertical order.
+     * Only the admitted plan supplies length and committed bounds.
+     */
+    Result<List<StateCount>, MemoryError> selectedStateCounts(int length, int committed,
+            IntPredicate include, MemoryBudget scratchBudget) {
+        checkOpen();
+        try (var scratch = new MemoryScope(scratchBudget, MemoryBackend.HEAP)) {
+            return scratch.allocateIntArray(palette.size()).map(counts -> {
+                for (int index = 0; index < committed; index++) {
+                    if (include.test(index)) {
+                        int slot = cells.get((index / length) * period + (index % length) % period);
+                        counts.set(slot, counts.get(slot) + 1);
+                    }
+                }
+                return collectCounts(counts);
+            });
+        }
+    }
+
+    private List<StateCount> collectCounts(IntColumn counts) {
+        var result = new ArrayList<StateCount>(palette.size());
+        for (int slot = 0; slot < palette.size(); slot++) {
+            int count = counts.get(slot);
+            if (count != 0) {
+                result.add(new StateCount(palette.get(slot), count));
+            }
+        }
+        return List.copyOf(result);
     }
 
     void checkOpen() {

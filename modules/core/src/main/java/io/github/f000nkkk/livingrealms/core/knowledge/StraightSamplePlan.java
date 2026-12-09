@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.IntPredicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -203,6 +204,12 @@ public final class StraightSamplePlan {
         profile.checkOpen();
         return ok(new InspectionDetail(new Inspection(start, next, matching, placement, clearance, other, unavailable),
                 new Markers(firstPlacement, firstConflict)));
+    }
+
+    /** Internal selection over this plan's committed inspection prefix. */
+    Result<List<RepeatingSampleProfile.StateCount>, MemoryError> selectedStateCounts(
+            int committed, IntPredicate include, MemoryBudget scratchBudget) {
+        return profile.selectedStateCounts(length, committed, include, scratchBudget);
     }
 
     void checkOpen() {

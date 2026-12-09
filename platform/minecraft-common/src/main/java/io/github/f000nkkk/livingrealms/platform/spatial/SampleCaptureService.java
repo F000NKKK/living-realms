@@ -118,7 +118,8 @@ public final class SampleCaptureService implements AutoCloseable {
     private boolean busy;
     private boolean previewed;
     private Option<ActiveSurvey> activeSurvey = none();
-    private record CompletedEntry(UUID surveyId, CompletedSurvey value, WorldZoneSession world, PlanInspectionMap map) {}
+    private record CompletedEntry(UUID surveyId, CompletedSurvey value, WorldZoneSession world, PlanInspectionMap map,
+            Result<List<RepeatingSampleProfile.StateCount>, MemoryError> placements) {}
     private Option<CompletedEntry> completedSurvey = none();
 
     private record ActiveSurvey(RepeatingSampleProfile profile, StraightSamplePlan plan,
@@ -336,7 +337,7 @@ public final class SampleCaptureService implements AutoCloseable {
                 result.inspect(value -> {
                     var entry = new CompletedEntry(UUID.randomUUID(), new CompletedSurvey(active.plan().source(),
                             active.destination(), active.plan().bounds(), active.axis(), active.length(), value,
-                            active.map().markers()), active.world(), active.map());
+                            active.map().markers()), active.world(), active.map(), active.map().placementCounts(budget));
                     // Retire the motif before publishing the read-only historical map.
                     active.profile().close();
                     activeSurvey = none();
@@ -371,6 +372,23 @@ public final class SampleCaptureService implements AutoCloseable {
             RealmZoneTargets.Target expected, Predicate<SpatialZone> visible) {
         return validatedCompleted(actor, dimension, expected, visible)
                 .map(entry -> new CompletedPublication(entry.surveyId(), entry.value()));
+    }
+
+    /**
+     * Read historical placement counts for one exact authorized completed survey.
+     * Scratch refusal is distinct from an empty list; it never discards the
+     * completed observation. No inventory conversion or construction approval.
+     */
+    public Result<List<RepeatingSampleProfile.StateCount>, PreviewFailure> completedPlacementCounts(
+            UUID actor, NamespacedId dimension, RealmZoneTargets.Target expected,
+            Predicate<SpatialZone> visible, UUID surveyId) {
+        requireNonNull(surveyId);
+        return validatedCompleted(actor, dimension, expected, visible).andThen(entry -> {
+            if (!surveyId.equals(entry.surveyId())) {
+                return err(PreviewAdmission.SURVEY_UNAVAILABLE);
+            }
+            return entry.placements().<PreviewFailure>mapErr(PreviewMemory::new);
+        });
     }
 
     /** Historical cell query; no raw map or borrowed storage escapes the service. */
