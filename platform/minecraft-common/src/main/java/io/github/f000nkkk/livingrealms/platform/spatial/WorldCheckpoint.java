@@ -39,7 +39,7 @@ public final class WorldCheckpoint {
     private static final Result<Unit, Failure> IDLE = ok();
 
     private record Completion(Option<Revision> zones,
-            Option<SampleCaptureService.Generation> knowledge, Option<Revision> settlements, Option<Integer> citizens,
+            Option<SampleCaptureService.Generation> knowledge, Option<Revision> settlements, Option<Revision> citizens,
             Result<Unit, Failure> outcome) {}
 
     private record Work(Option<WorldZoneSession.Checkpoint> zones,
@@ -70,7 +70,7 @@ public final class WorldCheckpoint {
                         return new Completion(saved, savedKnowledge, none(), none(), err(new SettlementFailure(failure)));
                     }
                 }
-                Option<Integer> savedCitizens = none();
+                Option<Revision> savedCitizens = none();
                 if (citizens instanceof Some<WorldCitizenSession.Checkpoint>(var checkpoint)) {
                     try {
                         savedCitizens = some(checkpoint.write());

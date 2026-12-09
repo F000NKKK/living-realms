@@ -83,14 +83,13 @@ final class CitizenStateArchiveTest {
                     assertThrows(UnsupportedOperationException.class, snapshot::clear);
                     assertTrue(positions.place(settlements, first, WORLD, ORIGIN).isOk());
                     assertEquals(List.of(PLACED, UNPLACED), snapshot);
-                    CitizenArchiveFile.saveStates(path, snapshot);
+                    CitizenArchiveFile.save(path, snapshot);
                 }
                 assertEquals(0, budget.reservedBytes());
                 assertEquals(ENVELOPE_BYTES + PLACED_BYTES + UNPLACED_BYTES, Files.size(path));
-                assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
-                var states = CitizenArchiveFile.loadStates(path);
+                var states = CitizenArchiveFile.load(path);
                 assertEquals(List.of(PLACED, UNPLACED), states);
-                try (var restored = CitizenArchiveFile.restoreStates(states, settlements, budget, backend,
+                try (var restored = CitizenArchiveFile.restore(states, settlements, budget, backend,
                         ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
                     assertEquals(states, new CitizenPosition(restored, catalog).snapshot().ok().toOptional().orElseThrow());
                     assertEquals(List.of(FIRST, SECOND), new CitizenPopulation(restored, catalog)
@@ -102,27 +101,17 @@ final class CitizenStateArchiveTest {
     }
 
     @Test
-    void legacyArchiveMigratesAsUnplacedAndUnknownVersionsRefuse() throws IOException {
+    void obsoleteAndUnknownVersionsRefuseWithoutRewriting() throws IOException {
         var path = directory.resolve("citizens.lrct");
-        CitizenArchiveFile.save(path, List.of(FIRST, SECOND));
-        var legacy = CitizenArchiveFile.loadStates(path);
-        var expected = List.of(new CitizenPosition.State(FIRST, none()), UNPLACED);
-        assertEquals(expected, legacy);
-        var catalog = catalog();
-        var budget = new MemoryBudget(ARENA_BYTES);
-        try (var settlements = settlements();
-                var store = CitizenArchiveFile.restoreStates(legacy, settlements, budget, MemoryBackend.HEAP,
-                        ARENA_BYTES, 2, catalog).ok().toOptional().orElseThrow()) {
-            assertEquals(expected, new CitizenPosition(store, catalog).snapshot().ok().toOptional().orElseThrow());
+        CitizenArchiveFile.save(path, List.of(UNPLACED));
+        var valid = Files.readAllBytes(path);
+        for (int version : new int[]{1, 3}) {
+            var bytes = valid.clone();
+            ByteBuffer.wrap(bytes).putInt(Integer.BYTES, version);
+            Files.write(path, bytes);
+            assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+            assertArrayEquals(bytes, Files.readAllBytes(path));
         }
-        assertEquals(0, budget.reservedBytes());
-        CitizenArchiveFile.saveStates(path, legacy);
-        assertEquals(expected, CitizenArchiveFile.loadStates(path));
-        assertEquals(ENVELOPE_BYTES + 2 * UNPLACED_BYTES, Files.size(path));
-        var bytes = Files.readAllBytes(path);
-        ByteBuffer.wrap(bytes).putInt(Integer.BYTES, 3);
-        Files.write(path, bytes);
-        assertThrows(IOException.class, () -> CitizenArchiveFile.loadStates(path));
         assertThrows(NullPointerException.class, () -> new CitizenPosition.State(null, none()));
         assertThrows(NullPointerException.class, () -> new CitizenPosition.State(FIRST, null));
     }
@@ -130,10 +119,10 @@ final class CitizenStateArchiveTest {
     @Test
     void malformedPositionAndMaximumArchiveBoundary() throws IOException {
         var path = directory.resolve("citizens.lrct");
-        CitizenArchiveFile.saveStates(path, List.of(PLACED));
+        CitizenArchiveFile.save(path, List.of(PLACED));
         byte[] valid = Files.readAllBytes(path);
-        assertThrows(IOException.class, () -> CitizenArchiveFile.saveStates(path, List.of(PLACED, PLACED)));
-        assertThrows(IOException.class, () -> CitizenArchiveFile.saveStates(path,
+        assertThrows(IOException.class, () -> CitizenArchiveFile.save(path, List.of(PLACED, PLACED)));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.save(path,
                 Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, PLACED)));
         assertArrayEquals(valid, Files.readAllBytes(path));
         byte[] invalid = valid.clone();
@@ -142,20 +131,20 @@ final class CitizenStateArchiveTest {
         checksum.update(invalid, 0, invalid.length - Integer.BYTES);
         ByteBuffer.wrap(invalid).putInt(invalid.length - Integer.BYTES, (int) checksum.getValue());
         Files.write(path, invalid);
-        assertThrows(IOException.class, () -> CitizenArchiveFile.loadStates(path));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
         byte[] corrupted = valid.clone();
         corrupted[FLAG_OFFSET + 1] ^= 1;
         Files.write(path, corrupted);
-        assertThrows(IOException.class, () -> CitizenArchiveFile.loadStates(path));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
         Files.write(path, Arrays.copyOf(valid, FLAG_OFFSET + 2));
-        assertThrows(IOException.class, () -> CitizenArchiveFile.loadStates(path));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
         var exact = new ArrayList<CitizenPosition.State>();
         for (int index = 0; index < CitizenPopulation.MAX_ADMISSION_ROWS; index++) {
             exact.add(new CitizenPosition.State(new CitizenPopulation.Identity(new UUID(19, index), SETTLEMENT), some(ORIGIN)));
         }
-        CitizenArchiveFile.saveStates(path, exact);
+        CitizenArchiveFile.save(path, exact);
         assertEquals(ENVELOPE_BYTES + (long) PLACED_BYTES * exact.size(), Files.size(path));
-        assertEquals(exact, CitizenArchiveFile.loadStates(path));
+        assertEquals(exact, CitizenArchiveFile.load(path));
     }
 
     @Test
@@ -164,21 +153,21 @@ final class CitizenStateArchiveTest {
         var budget = new MemoryBudget(ARENA_BYTES);
         try (var settlements = settlements()) {
             var outside = new CitizenPosition.State(SECOND, some(new BlockPoint(17, 64, 0)));
-            assertTrue(CitizenArchiveFile.restoreStates(List.of(PLACED, outside), settlements, budget,
+            assertTrue(CitizenArchiveFile.restore(List.of(PLACED, outside), settlements, budget,
                     MemoryBackend.HEAP, ARENA_BYTES, 4, catalog).isErrAnd(error -> error.equals(
                             new CitizenArchiveFile.PositionRejected(CitizenPosition.Admission.OUTSIDE_TERRITORY))));
             assertEquals(0, budget.reservedBytes());
-            assertTrue(CitizenArchiveFile.restoreStates(List.of(PLACED), settlements, budget, MemoryBackend.HEAP,
+            assertTrue(CitizenArchiveFile.restore(List.of(PLACED), settlements, budget, MemoryBackend.HEAP,
                     80, 1, catalog).isErrAnd(error -> error instanceof CitizenArchiveFile.PositionRejected(var failure)
                             && failure instanceof CitizenPosition.AllocationRejected));
             assertEquals(0, budget.reservedBytes());
-            assertTrue(CitizenArchiveFile.restoreStates(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, PLACED),
+            assertTrue(CitizenArchiveFile.restore(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, PLACED),
                     settlements, budget, MemoryBackend.HEAP, ARENA_BYTES, 4, catalog)
                     .isErrAnd(error -> error.equals(new CitizenArchiveFile.CitizenRejected(CitizenPopulation.Admission.CAPACITY))));
             assertEquals(0, budget.reservedBytes());
             var missing = new ComponentTypeRegistry.Builder();
             assertTrue(missing.register(CitizenPopulation.SCHEMA).isOk());
-            assertThrows(IllegalArgumentException.class, () -> CitizenArchiveFile.restoreStates(List.of(PLACED),
+            assertThrows(IllegalArgumentException.class, () -> CitizenArchiveFile.restore(List.of(PLACED),
                     settlements, budget, MemoryBackend.HEAP, ARENA_BYTES, 4, missing.build(Revision.INITIAL)));
             assertEquals(0, budget.reservedBytes());
         }

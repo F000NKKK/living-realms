@@ -62,7 +62,8 @@ final class WorldCitizenCrewTest {
                 assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(SECOND));
                 var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
                 try (var snapshot = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
-                    assertEquals(2 * WorldCitizenSession.INITIAL_CREW, snapshot.write());
+                    snapshot.write();
+                    assertEquals(2 * WorldCitizenSession.INITIAL_CREW, CitizenArchiveFile.load(path).size());
                 }
                 assertEquals(0, staging.reservedBytes());
             }
@@ -73,7 +74,7 @@ final class WorldCitizenCrewTest {
                 assertFalse(citizens.isDirty());
                 assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
                 for (int index = 0; index < WorldCitizenSession.INITIAL_CREW; index++) {
-                    assertTrue(CitizenArchiveFile.load(path).contains(new CitizenPopulation.Identity(
+                    assertTrue(CitizenArchiveFile.load(path).stream().map(io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State::identity).toList().contains(new CitizenPopulation.Identity(
                             WorldCitizenSession.initialIdentity(FIRST, index), FIRST)));
                 }
             }

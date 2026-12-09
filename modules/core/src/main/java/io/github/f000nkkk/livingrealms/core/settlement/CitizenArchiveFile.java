@@ -35,8 +35,7 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int IDENTITY_VERSION = 1;
-    private static final int STATE_VERSION = 2;
+    private static final int VERSION = 2;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
@@ -51,24 +50,14 @@ public final class CitizenArchiveFile {
     private CitizenArchiveFile() {}
 
     /** A missing or corrupt file is an explicit I/O failure, never an empty population. */
-    public static List<CitizenPopulation.Identity> load(Path path) throws IOException {
-        return read(path, false).stream().map(CitizenPosition.State::identity).toList();
-    }
-
-    /** New reader accepts v1 as explicitly unplaced; legacy reader refuses v2. */
-    public static List<CitizenPosition.State> loadStates(Path path) throws IOException {
-        return read(path, true);
-    }
-
-    private static List<CitizenPosition.State> read(Path path, boolean acceptStates) throws IOException {
+    public static List<CitizenPosition.State> load(Path path) throws IOException {
         try (var input = Files.newInputStream(requireNonNull(path))) {
             var checksum = new CRC32C();
             var data = new DataInputStream(new CheckedInputStream(input, checksum));
             if (data.readInt() != MAGIC) {
                 throw new IOException("Unknown citizen archive magic");
             }
-            int version = data.readInt();
-            if (version != IDENTITY_VERSION && (!acceptStates || version != STATE_VERSION)) {
+            if (data.readInt() != VERSION) {
                 throw new IOException("Unsupported citizen archive version");
             }
             int count = data.readInt();
@@ -76,8 +65,7 @@ public final class CitizenArchiveFile {
             var values = new ArrayList<CitizenPosition.State>(count);
             for (int index = 0; index < count; index++) {
                 var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
-                values.add(new CitizenPosition.State(identity,
-                        version == STATE_VERSION ? readPosition(data) : none()));
+                values.add(new CitizenPosition.State(identity, readPosition(data)));
             }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
                 throw new IOException("Citizen archive checksum mismatch");
@@ -91,34 +79,21 @@ public final class CitizenArchiveFile {
     }
 
     /** Validate detached metadata before creating a temporary file. */
-    public static void save(Path path, List<CitizenPopulation.Identity> identities) throws IOException {
-        requireNonNull(path);
-        checkCount(requireNonNull(identities).size());
-        write(path, identities.stream().map(identity -> new CitizenPosition.State(identity, none())).toList(),
-                IDENTITY_VERSION);
-    }
-
-    /** Version 2 persists optional block coordinates without changing UUID identity. */
-    public static void saveStates(Path path, List<CitizenPosition.State> states) throws IOException {
+    public static void save(Path path, List<CitizenPosition.State> states) throws IOException {
         requireNonNull(path);
         checkCount(requireNonNull(states).size());
-        write(path, List.copyOf(states), STATE_VERSION);
-    }
-
-    private static void write(Path path, List<CitizenPosition.State> values, int version) throws IOException {
+        var values = List.copyOf(states);
         validate(values);
         AtomicFile.replace(path, output -> {
             var checksum = new CRC32C();
             var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
             data.writeInt(MAGIC);
-            data.writeInt(version);
+            data.writeInt(VERSION);
             data.writeInt(values.size());
             for (var state : values) {
                 writeUuid(data, state.identity().citizen());
                 writeUuid(data, state.identity().settlement());
-                if (version == STATE_VERSION) {
-                    writePosition(data, state.position());
-                }
+                writePosition(data, state.position());
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
@@ -129,37 +104,20 @@ public final class CitizenArchiveFile {
      * caller owns the successful store and may attach it only after validation.
      * Trusted lifecycle caller must validate partition/world provenance separately.
      */
-    public static Result<EcsStorage, RestoreFailure> restore(List<CitizenPopulation.Identity> identities,
-            SettlementRegistry settlements, MemoryBudget budget, MemoryBackend backend, int arenaBytes,
-            int entityCapacity, ComponentTypeRegistry catalog) {
-        requireNonNull(settlements);
-        if (requireNonNull(identities).size() > CitizenPopulation.MAX_ADMISSION_ROWS) {
-            return err(new CitizenRejected(CitizenPopulation.Admission.CAPACITY));
-        }
-        return restoreRecords(identities.stream().map(identity -> new CitizenPosition.State(identity, none())).toList(),
-                settlements, budget, backend, arenaBytes, entityCapacity, catalog, false);
-    }
-
-    /** Restore v1/v2 metadata into a fresh store with the position schema registered. */
-    public static Result<EcsStorage, RestoreFailure> restoreStates(List<CitizenPosition.State> states,
+    public static Result<EcsStorage, RestoreFailure> restore(List<CitizenPosition.State> states,
             SettlementRegistry settlements, MemoryBudget budget, MemoryBackend backend, int arenaBytes,
             int entityCapacity, ComponentTypeRegistry catalog) {
         requireNonNull(settlements);
         if (requireNonNull(states).size() > CitizenPopulation.MAX_ADMISSION_ROWS) {
             return err(new CitizenRejected(CitizenPopulation.Admission.CAPACITY));
         }
-        return restoreRecords(List.copyOf(states), settlements, budget, backend, arenaBytes, entityCapacity, catalog, true);
-    }
-
-    private static Result<EcsStorage, RestoreFailure> restoreRecords(List<CitizenPosition.State> values,
-            SettlementRegistry settlements, MemoryBudget budget, MemoryBackend backend, int arenaBytes,
-            int entityCapacity, ComponentTypeRegistry catalog, boolean withPositions) {
+        var values = List.copyOf(states);
         return EcsStorage.open(budget, backend, arenaBytes, entityCapacity, catalog)
                 .<RestoreFailure>mapErr(MemoryRejected::new).andThen(store -> {
                     boolean retained = false;
                     try {
                         var population = new CitizenPopulation(store, catalog);
-                        var positions = withPositions ? new CitizenPosition(store, catalog) : null;
+                        var positions = new CitizenPosition(store, catalog);
                         for (var state : values) {
                             var identity = state.identity();
                             var admission = population.admit(settlements, identity.citizen(), identity.settlement());

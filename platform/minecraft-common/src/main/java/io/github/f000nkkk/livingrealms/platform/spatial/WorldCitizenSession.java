@@ -15,6 +15,9 @@ import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -30,7 +33,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
-/** First-slice, append-only logical population; owner confined, one bounded ECS store. */
+/** First-slice logical population; owner confined, one bounded ECS store. */
 public final class WorldCitizenSession implements AutoCloseable {
 
     public static final int CAPACITY = CitizenPopulation.MAX_ADMISSION_ROWS;
@@ -42,7 +45,9 @@ public final class WorldCitizenSession implements AutoCloseable {
     private final WorldSettlementSession settlements;
     private final EcsStorage storage;
     private final CitizenPopulation population;
-    private int savedCount;
+    private final CitizenPosition positions;
+    private Revision revision = Revision.INITIAL;
+    private Revision savedRevision = Revision.INITIAL;
 
     private WorldCitizenSession(Path path, WorldSettlementSession settlements, EcsStorage storage,
             ComponentTypeRegistry catalog) {
@@ -50,7 +55,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         this.settlements = settlements;
         this.storage = storage;
         population = new CitizenPopulation(storage, catalog);
-        savedCount = storage.size();
+        positions = new CitizenPosition(storage, catalog);
     }
 
     /** Only absent files initialize empty; corrupt or orphaned records fail startup. */
@@ -64,16 +69,17 @@ public final class WorldCitizenSession implements AutoCloseable {
             MemoryBudget budget, MemoryBackend backend, int arenaBytes) throws IOException {
         requireNonNull(path);
         requireNonNull(settlements);
-        List<CitizenPopulation.Identity> identities;
+        List<CitizenPosition.State> states;
         try {
-            identities = CitizenArchiveFile.load(path);
+            states = CitizenArchiveFile.load(path);
         } catch (NoSuchFileException missing) {
-            identities = List.of();
+            states = List.of();
         }
         var builder = new ComponentTypeRegistry.Builder();
         builder.register(CitizenPopulation.SCHEMA);
+        builder.register(CitizenPosition.SCHEMA);
         var catalog = builder.build(Revision.INITIAL);
-        var restored = CitizenArchiveFile.restore(identities, settlements.registry(), budget, backend,
+        var restored = CitizenArchiveFile.restore(states, settlements.registry(), budget, backend,
                 arenaBytes, CAPACITY, catalog);
         if (restored instanceof Err(var failure)) {
             throw new IOException("Cannot restore logical citizens: " + failure);
@@ -84,7 +90,11 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     /** Trusted server action; this session is the only structural admission owner. */
     public Result<EntityRef, CitizenPopulation.Failure> admit(UUID citizen, UUID settlement) {
-        return population.admit(settlements.registry(), citizen, settlement);
+        var next = revision.next().ok().toOptional().orElseThrow();
+        return population.admit(settlements.registry(), citizen, settlement).map(reference -> {
+            revision = next;
+            return reference;
+        });
     }
 
     /** Stable initial identities make an explicit retry safe after a partial save. */
@@ -145,12 +155,26 @@ public final class WorldCitizenSession implements AutoCloseable {
         return population.identity(reference);
     }
 
+    /** Trusted logical placement; physical terrain safety is a separate adapter contract. */
+    public Result<BlockPoint, CitizenPosition.Failure> place(EntityRef reference, NamespacedId dimension, BlockPoint point) {
+        var next = revision.next().ok().toOptional().orElseThrow();
+        return positions.place(settlements.registry(), reference, dimension, point).map(value -> {
+            revision = next;
+            return value;
+        });
+    }
+
+    public Option<BlockPoint> position(EntityRef reference) {
+        return positions.position(reference);
+    }
+
     public int count() {
         return storage.size();
     }
 
     public boolean isDirty() {
-        return count() != savedCount;
+        storage.size(); // Verify owner and lifetime even on a clean revision.
+        return !revision.equals(savedRevision);
     }
 
     boolean belongsTo(WorldSettlementSession session) {
@@ -169,34 +193,37 @@ public final class WorldCitizenSession implements AutoCloseable {
         }
         int count = count();
         return budget.reserve(WorldZoneSession.checkpointMemoryBytes(count)).map(reservation -> {
-            return some(Checkpoint.capture(path, reservation,
-                    () -> population.snapshot().ok().toOptional().orElseThrow()));
+            return some(Checkpoint.capture(path, reservation, revision,
+                    () -> positions.snapshot().ok().toOptional().orElseThrow()));
         });
     }
 
-    /** Append-only count is a monotonic watermark; removal/edit will require revisions. */
-    void acknowledgeCheckpoint(int count) {
-        if (storage.size() == count) {
-            savedCount = count;
+    /** A stale completion cannot clear a later coordinate or population mutation. */
+    void acknowledgeCheckpoint(Revision completed) {
+        storage.size();
+        if (revision.equals(completed)) {
+            savedRevision = completed;
         }
     }
 
     static final class Checkpoint implements AutoCloseable {
         private final Path path;
         private final MemoryReservation reservation;
-        private List<CitizenPopulation.Identity> identities;
+        private final Revision revision;
+        private List<CitizenPosition.State> states;
 
-        private Checkpoint(Path path, MemoryReservation reservation, List<CitizenPopulation.Identity> identities) {
+        private Checkpoint(Path path, MemoryReservation reservation, Revision revision, List<CitizenPosition.State> states) {
             this.path = path;
             this.reservation = reservation;
-            this.identities = identities;
+            this.revision = revision;
+            this.states = states;
         }
 
-        static Checkpoint capture(Path path, MemoryReservation reservation,
-                Supplier<List<CitizenPopulation.Identity>> snapshot) {
+        static Checkpoint capture(Path path, MemoryReservation reservation, Revision revision,
+                Supplier<List<CitizenPosition.State>> snapshot) {
             boolean retained = false;
             try {
-                var result = new Checkpoint(path, reservation, requireNonNull(snapshot.get()));
+                var result = new Checkpoint(path, reservation, revision, requireNonNull(snapshot.get()));
                 retained = true;
                 return result;
             } finally {
@@ -206,17 +233,17 @@ public final class WorldCitizenSession implements AutoCloseable {
             }
         }
 
-        synchronized int write() throws IOException {
-            if (identities == null) {
+        synchronized Revision write() throws IOException {
+            if (states == null) {
                 throw new IllegalStateException("Citizen checkpoint is closed");
             }
-            CitizenArchiveFile.save(path, identities);
-            return identities.size();
+            CitizenArchiveFile.save(path, states);
+            return revision;
         }
 
         @Override
         public synchronized void close() {
-            identities = null;
+            states = null;
             reservation.close();
         }
     }

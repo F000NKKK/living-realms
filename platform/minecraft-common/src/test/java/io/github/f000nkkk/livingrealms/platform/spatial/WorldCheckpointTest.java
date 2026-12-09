@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
@@ -510,6 +511,24 @@ final class WorldCheckpointTest {
             assertFalse(citizens.isDirty());
             assertEquals(2, CitizenArchiveFile.load(citizenPath).size());
             assertEquals(0, staging.reservedBytes());
+            assertTrue(citizens.position(first).isNone());
+            assertTrue(citizens.place(first, WORLD, new BlockPoint(17, 64, 0)).isErr());
+            assertFalse(citizens.isDirty());
+            assertTrue(citizens.place(first, WORLD, SETTLEMENT_CENTER).isOk());
+            assertTrue(citizens.isDirty());
+            assertTrue(checkpoint.requestLatest().isOk());
+            var moved = new BlockPoint(1, 64, 0);
+            assertTrue(citizens.place(first, WORLD, moved).isOk());
+            assertEquals(moved, citizens.position(first).toOptional().orElseThrow());
+            assertEquals(2, citizens.count());
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertTrue(citizens.isDirty());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertTrue(CitizenArchiveFile.load(citizenPath).stream().anyMatch(state ->
+                    state.identity().citizen().equals(firstId) && state.position().isSomeAnd(moved::equals)));
             checkpoint.finish();
         }
         assertEquals(0, memory.reservedBytes());
@@ -575,11 +594,11 @@ final class WorldCheckpointTest {
         var budget = new MemoryBudget(64);
         var path = directory.resolve("citizens.lrct");
         var reservation = budget.reserve(64).ok().toOptional().orElseThrow();
-        assertThrows(IllegalStateException.class, () -> WorldCitizenSession.Checkpoint.capture(path, reservation,
+        assertThrows(IllegalStateException.class, () -> WorldCitizenSession.Checkpoint.capture(path, reservation, Revision.INITIAL,
                 () -> { throw new IllegalStateException("Injected capture failure"); }));
         assertEquals(0, budget.reservedBytes());
         var checkpoint = WorldCitizenSession.Checkpoint.capture(path,
-                budget.reserve(64).ok().toOptional().orElseThrow(), java.util.List::of);
+                budget.reserve(64).ok().toOptional().orElseThrow(), Revision.INITIAL, java.util.List::of);
         checkpoint.close();
         checkpoint.close();
         assertThrows(IllegalStateException.class, checkpoint::write);

@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
 final class CitizenArchiveFileTest {
 
@@ -36,7 +37,7 @@ final class CitizenArchiveFileTest {
     private static final CitizenPopulation.Identity SECOND = new CitizenPopulation.Identity(new UUID(29, 31), SETTLEMENT);
     private static final int ARENA_BYTES = 65536;
     private static final int HEADER_BYTES = 3 * Integer.BYTES;
-    private static final int RECORD_BYTES = 4 * Long.BYTES;
+    private static final int RECORD_BYTES = 4 * Long.BYTES + Byte.BYTES;
 
     @TempDir
     Path directory;
@@ -44,7 +45,12 @@ final class CitizenArchiveFileTest {
     private static ComponentTypeRegistry catalog() {
         var builder = new ComponentTypeRegistry.Builder();
         assertTrue(builder.register(CitizenPopulation.SCHEMA).isOk());
+        assertTrue(builder.register(CitizenPosition.SCHEMA).isOk());
         return builder.build(Revision.INITIAL);
+    }
+
+    private static List<CitizenPosition.State> states(List<CitizenPopulation.Identity> identities) {
+        return identities.stream().map(identity -> new CitizenPosition.State(identity, none())).toList();
     }
 
     private static SettlementRegistry settlements() {
@@ -73,9 +79,9 @@ final class CitizenArchiveFileTest {
                     assertThrows(UnsupportedOperationException.class, detached::clear);
                 }
                 assertEquals(0, budget.reservedBytes());
-                CitizenArchiveFile.save(path, detached);
+                CitizenArchiveFile.save(path, states(detached));
                 assertEquals(HEADER_BYTES + 2 * RECORD_BYTES + Integer.BYTES, Files.size(path));
-                assertEquals(detached, CitizenArchiveFile.load(path));
+                assertEquals(states(detached), CitizenArchiveFile.load(path));
                 try (var restored = CitizenArchiveFile.restore(CitizenArchiveFile.load(path), settlements, budget,
                         backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
                     var population = new CitizenPopulation(restored, catalog);
@@ -93,11 +99,11 @@ final class CitizenArchiveFileTest {
         assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
         CitizenArchiveFile.save(path, List.of());
         assertTrue(CitizenArchiveFile.load(path).isEmpty());
-        CitizenArchiveFile.save(path, List.of(FIRST, SECOND));
+        CitizenArchiveFile.save(path, states(List.of(FIRST, SECOND)));
         byte[] valid = Files.readAllBytes(path);
-        assertThrows(IOException.class, () -> CitizenArchiveFile.save(path, List.of(FIRST, FIRST)));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.save(path, states(List.of(FIRST, FIRST))));
         assertThrows(IOException.class, () -> CitizenArchiveFile.save(path,
-                Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST)));
+                states(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST))));
         assertArrayEquals(valid, Files.readAllBytes(path));
         for (int offset : new int[]{0, Integer.BYTES, valid.length - 1}) {
             byte[] broken = valid.clone();
@@ -126,8 +132,8 @@ final class CitizenArchiveFileTest {
         for (int index = 0; index < CitizenPopulation.MAX_ADMISSION_ROWS; index++) {
             exact.add(new CitizenPopulation.Identity(new UUID(19, index), SETTLEMENT));
         }
-        CitizenArchiveFile.save(path, exact);
-        assertEquals(exact, CitizenArchiveFile.load(path));
+        CitizenArchiveFile.save(path, states(exact));
+        assertEquals(states(exact), CitizenArchiveFile.load(path));
     }
 
     @Test
@@ -137,18 +143,18 @@ final class CitizenArchiveFileTest {
         try (var settlements = settlements()) {
             for (var bad : List.of(List.of(FIRST, FIRST),
                     List.of(FIRST, new CitizenPopulation.Identity(SECOND.citizen(), UNKNOWN)))) {
-                assertTrue(CitizenArchiveFile.restore(bad, settlements, budget, MemoryBackend.HEAP,
+                assertTrue(CitizenArchiveFile.restore(states(bad), settlements, budget, MemoryBackend.HEAP,
                         ARENA_BYTES, 4, catalog).isErrAnd(error -> error instanceof CitizenArchiveFile.CitizenRejected));
                 assertEquals(0, budget.reservedBytes());
             }
-            assertTrue(CitizenArchiveFile.restore(List.of(FIRST, SECOND), settlements, budget, MemoryBackend.HEAP,
+            assertTrue(CitizenArchiveFile.restore(states(List.of(FIRST, SECOND)), settlements, budget, MemoryBackend.HEAP,
                     ARENA_BYTES, 1, catalog).isErrAnd(error -> error.equals(
                             new CitizenArchiveFile.CitizenRejected(CitizenPopulation.Admission.CAPACITY))));
             assertEquals(0, budget.reservedBytes());
-            assertTrue(CitizenArchiveFile.restore(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST),
+            assertTrue(CitizenArchiveFile.restore(states(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST)),
                     settlements, budget, MemoryBackend.HEAP, ARENA_BYTES, 4, catalog)
                     .isErrAnd(error -> error.equals(new CitizenArchiveFile.CitizenRejected(CitizenPopulation.Admission.CAPACITY))));
-            assertTrue(CitizenArchiveFile.restore(List.of(FIRST), settlements, new MemoryBudget(0), MemoryBackend.HEAP,
+            assertTrue(CitizenArchiveFile.restore(states(List.of(FIRST)), settlements, new MemoryBudget(0), MemoryBackend.HEAP,
                     ARENA_BYTES, 4, catalog).isErrAnd(error -> error instanceof CitizenArchiveFile.MemoryRejected));
             assertEquals(0, budget.reservedBytes());
             try (var store = CitizenArchiveFile.restore(List.of(), settlements, budget, MemoryBackend.HEAP,
