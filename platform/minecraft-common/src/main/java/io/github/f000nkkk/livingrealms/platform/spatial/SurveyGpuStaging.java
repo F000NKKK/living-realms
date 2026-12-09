@@ -46,9 +46,11 @@ public final class SurveyGpuStaging implements AutoCloseable {
         return createNative(budget, SurveyGpuBatchEncoder.MAX_BATCH_BYTES);
     }
 
-    /** Retain one entire frame until a foreign completion fence permits reuse. */
+    public static final int FRAME_BYTES = SurveyGpuDeviceBuffer.CAPACITY_BYTES + SurveyGpuWirePlan.MATRIX_BYTES;
+
+    /** Retain one entire frame and its matrix until a foreign completion fence permits reuse. */
     public static Result<SurveyGpuStaging, MemoryError> createFrame(MemoryBudget budget) {
-        return createNative(budget, SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+        return createNative(budget, FRAME_BYTES);
     }
 
     private static Result<SurveyGpuStaging, MemoryError> createNative(MemoryBudget budget, int bytes) {
@@ -124,6 +126,21 @@ public final class SurveyGpuStaging implements AutoCloseable {
         } finally {
             busy = false;
         }
+    }
+
+    /**
+     * The matrix occupies a nonoverlapping tail in frame staging. Call only
+     * from the admitted frame owner, before packing the instance prefix.
+     * The returned read-only view has a distinct position/limit from the prefix.
+     */
+    Result<ByteBuffer, SurveyGpuWirePlan.Error> writeFrameMatrix(float[] columnMajor) {
+        checkIdle();
+        var matrix = buffer.slice(SurveyGpuDeviceBuffer.CAPACITY_BYTES, SurveyGpuWirePlan.MATRIX_BYTES)
+                .order(ByteOrder.nativeOrder());
+        return SurveyGpuWirePlan.writeMatrix(columnMajor, matrix).map(ignored -> {
+            matrix.flip();
+            return matrix.asReadOnlyBuffer().order(ByteOrder.nativeOrder());
+        });
     }
 
     /** Physical release precedes accounting release; failed close retains its charge. */

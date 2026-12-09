@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.nio.ByteBuffer;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -18,10 +19,17 @@ import static java.util.Objects.requireNonNull;
  */
 public final class SurveyGpuFrameUpload<T> {
 
-    public sealed interface Failure permits StagingRejected, DeviceRejected, PackingRejected {}
+    public sealed interface Failure permits StagingRejected, DeviceRejected, PackingRejected, MatrixRejected {}
     public record StagingRejected(MemoryError cause) implements Failure {}
     public record DeviceRejected(SurveyGpuDeviceBuffer.Failure cause) implements Failure {}
     public record PackingRejected(SurveyGpuBatchEncoder.Error cause) implements Failure {}
+    public record MatrixRejected(SurveyGpuWirePlan.Error cause) implements Failure {}
+
+    @FunctionalInterface
+    public interface DrawCommands<T> {
+        /** Enqueue upload and draw before returning; source and matrix remain live until fence. */
+        void submit(T handle, ByteBuffer bytes, int count, ByteBuffer matrix);
+    }
 
     private final MemoryBudget stagingBudget;
     private final SurveyGpuDeviceBuffer<T> device;
@@ -37,6 +45,27 @@ public final class SurveyGpuFrameUpload<T> {
 
     public Result<Integer, Failure> submit(int[] source, int count, BlockPoint anchor,
             SurveyGpuBatchEncoder.Visibility visibility) {
+        return submitFrame(handle -> staging.packFrame(source, count, anchor, visibility,
+                bytes -> upload.accept(handle, bytes)).<Failure>mapErr(PackingRejected::new));
+    }
+
+    /**
+     * Validate and encode the transform inside the same admitted submission as
+     * the instances. Empty or refused frames do not invoke foreign draw commands.
+     */
+    public Result<Integer, Failure> submitDraw(int[] source, int count, BlockPoint anchor,
+            SurveyGpuBatchEncoder.Visibility visibility, float[] columnMajor, DrawCommands<T> commands) {
+        device.state();
+        requireNonNull(commands);
+        return submitFrame(handle -> staging.writeFrameMatrix(columnMajor)
+                .<Failure>mapErr(MatrixRejected::new)
+                .andThen(matrix -> staging.packFrame(source, count, anchor, visibility,
+                        bytes -> commands.submit(handle, bytes,
+                                bytes.remaining() / SurveyGpuBatchEncoder.STRIDE_BYTES, matrix))
+                        .<Failure>mapErr(PackingRejected::new)));
+    }
+
+    private Result<Integer, Failure> submitFrame(Function<T, Result<Integer, Failure>> commands) {
         // Owner check precedes allocation or any access to confined staging memory.
         var state = device.state();
         if (state == SurveyGpuDeviceBuffer.State.RETIRING) {
@@ -52,13 +81,12 @@ public final class SurveyGpuFrameUpload<T> {
             }
             staging = created.ok().toOptional().orElseThrow();
         }
-        var result = device.submitResult(handle -> staging.packFrame(source, count, anchor, visibility,
-                bytes -> upload.accept(handle, bytes)));
+        var result = device.submitResult(commands);
         if (device.state() == SurveyGpuDeviceBuffer.State.EMPTY) {
             releaseStaging();
         }
         return result.<Failure>mapErr(DeviceRejected::new)
-                .andThen(packed -> packed.<Failure>mapErr(PackingRejected::new));
+                .andThen(Function.identity());
     }
 
     public void retire() {

@@ -106,6 +106,24 @@ final class SurveyGpuStagingTest {
     }
 
     @Test
+    void injectedAllocationCanPublishAndReleaseNormally() {
+        var budget = new MemoryBudget(BYTES);
+        var segment = new AtomicReference<MemorySegment>();
+        try (var staging = SurveyGpuStaging.create(budget, Arena::ofConfined, arena -> {
+            var memory = arena.allocate(BYTES, Float.BYTES);
+            segment.set(memory);
+            return memory.asByteBuffer().order(ByteOrder.nativeOrder());
+        }).ok().toOptional().orElseThrow()) {
+            assertEquals(BYTES, budget.reservedBytes());
+            assertTrue(staging.packAndCopy(SOURCE, 2, ZERO, ALL,
+                    bytes -> assertEquals(2 * STRIDE, bytes.remaining())).isOk());
+            assertTrue(segment.get().scope().isAlive());
+        }
+        assertFalse(segment.get().scope().isAlive());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void nativeAllocationFailuresReleaseChargeOnlyAfterConfirmedCleanup() {
         var budget = new MemoryBudget(BYTES);
         var opening = new IllegalStateException("arena open failed");

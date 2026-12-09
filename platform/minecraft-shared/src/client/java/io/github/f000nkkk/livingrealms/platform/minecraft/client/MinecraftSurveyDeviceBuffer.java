@@ -1,6 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
+import java.util.function.Function;
+
 import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuStaging;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuBatchEncoder;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuFrameUpload;
@@ -20,9 +26,9 @@ final class MinecraftSurveyDeviceBuffer {
     private static final String LABEL = "Living Realms survey instances";
     private static final long NON_BLOCKING = 0L;
     // A replacement owner cannot hide an uncertain generation behind a fresh budget.
-    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget(2L * SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget((long) SurveyGpuDeviceBuffer.CAPACITY_BYTES + SurveyGpuStaging.FRAME_BYTES);
     private static final MemoryBudget DEVICE_BUDGET = CLIENT_BUDGET.child(SurveyGpuDeviceBuffer.CAPACITY_BYTES);
-    private static final MemoryBudget STAGING_BUDGET = CLIENT_BUDGET.child(SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+    private static final MemoryBudget STAGING_BUDGET = CLIENT_BUDGET.child(SurveyGpuStaging.FRAME_BYTES);
 
     private final SurveyGpuFrameUpload<GpuBuffer> owner;
 
@@ -35,6 +41,7 @@ final class MinecraftSurveyDeviceBuffer {
         owner = new SurveyGpuFrameUpload<>(STAGING_BUDGET, device, (handle, bytes) -> {
             var encoder = RenderSystem.getDevice().createCommandEncoder();
             encoder.writeToBuffer(new GpuBufferSlice(handle, 0, bytes.remaining()), bytes);
+            encoder.submit();
         });
     }
 
@@ -43,6 +50,30 @@ final class MinecraftSurveyDeviceBuffer {
             SurveyGpuBatchEncoder.Visibility visibility) {
         RenderSystem.assertOnRenderThread();
         return owner.submit(source, count, anchor, visibility);
+    }
+
+    /**
+     * The supplied pass factory must open a compatible pass on this encoder.
+     * Caller retains the compiled pipeline and render attachments through the fence.
+     * Not registered with gameplay.
+     */
+    Result<Integer, SurveyGpuFrameUpload.Failure> draw(int[] source, int count, BlockPoint anchor,
+            SurveyGpuBatchEncoder.Visibility visibility, float[] columnMajor,
+            MinecraftSurveyWirePipeline pipeline, CompiledRenderPipeline compiled,
+            Function<CommandEncoder, RenderPass> openPass) {
+        RenderSystem.assertOnRenderThread();
+        java.util.Objects.requireNonNull(pipeline);
+        java.util.Objects.requireNonNull(compiled);
+        java.util.Objects.requireNonNull(openPass);
+        return owner.submitDraw(source, count, anchor, visibility, columnMajor,
+                (handle, bytes, packed, matrix) -> {
+                    var encoder = RenderSystem.getDevice().createCommandEncoder();
+                    encoder.writeToBuffer(new GpuBufferSlice(handle, 0, bytes.remaining()), bytes);
+                    try (var pass = openPass.apply(encoder)) {
+                        pipeline.draw(pass, compiled, handle, packed, matrix);
+                    }
+                    encoder.submit();
+                });
     }
 
     void retire() {

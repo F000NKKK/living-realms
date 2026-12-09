@@ -15,14 +15,16 @@ import static org.junit.jupiter.api.Assertions.*;
 final class SurveyGpuFrameUploadTest {
 
     private static final int CAP = SurveyGpuDeviceBuffer.CAPACITY_BYTES;
+    private static final int CPU = SurveyGpuStaging.FRAME_BYTES;
+    private static final long TOTAL = (long) CPU + CAP;
     private static final int STRIDE = SurveyGpuBatchEncoder.STRIDE_BYTES;
     private static final BlockPoint ZERO = new BlockPoint(0,0,0);
     private static final SurveyGpuBatchEncoder.Visibility ALL = (x,y,z)->true;
     private static final int[] ONE = {1,2,3,0xff123456};
 
     private static final class Fixture implements SurveyGpuDeviceBuffer.Fence {
-        final MemoryBudget root = new MemoryBudget(2L * CAP);
-        final MemoryBudget cpu = root.child(CAP);
+        final MemoryBudget root = new MemoryBudget(TOTAL);
+        final MemoryBudget cpu = root.child(CPU);
         final MemoryBudget gpu = root.child(CAP);
         final List<String> events = new ArrayList<>();
         final Object handle = new Object();
@@ -65,7 +67,7 @@ final class SurveyGpuFrameUploadTest {
         assertEquals(CAP,f.retained.remaining());
         assertEquals((float)(count-1),f.retained.getFloat((count-1)*STRIDE));
         var retained=f.retained;
-        assertEquals(2L*CAP,f.root.reservedBytes());
+        assertEquals(TOTAL,f.root.reservedBytes());
         assertTrue(f.upload.submit(ONE,1,ZERO,ALL).isErrAnd(error ->
                 error.equals(new SurveyGpuFrameUpload.DeviceRejected(SurveyGpuDeviceBuffer.Admission.IN_FLIGHT))));
         assertSame(retained,f.retained);
@@ -82,7 +84,7 @@ final class SurveyGpuFrameUploadTest {
         assertTrue(f.upload.submit(ONE,1,ZERO,ALL).isErrAnd(error ->
                 error.equals(new SurveyGpuFrameUpload.DeviceRejected(SurveyGpuDeviceBuffer.Admission.RETIRING))));
         assertFalse(f.upload.poll());
-        assertEquals(2L*CAP,f.root.reservedBytes());
+        assertEquals(TOTAL,f.root.reservedBytes());
         assertEquals(1f,retained.getFloat(0));
         f.complete=true;
         assertTrue(f.upload.poll());
@@ -129,9 +131,67 @@ final class SurveyGpuFrameUploadTest {
                 error.equals(new SurveyGpuFrameUpload.DeviceRejected(SurveyGpuDeviceBuffer.Admission.QUARANTINED))));
         f.upload.retire();
         assertFalse(f.upload.poll());
-        assertEquals(2L*CAP,f.root.reservedBytes());
+        assertEquals(TOTAL,f.root.reservedBytes());
         assertEquals(List.of("allocate","upload"),f.events);
         assertEquals(1f,f.retained.getFloat(0));
+    }
+
+    @Test
+    void drawSharesFenceWithSourceAndMatrixAndRejectsBusyFrame() {
+        var f = new Fixture();
+        var retainedMatrix = new AtomicReference<ByteBuffer>();
+        var transform = new float[SurveyGpuWirePlan.MATRIX_ELEMENTS];
+        transform[0] = 3;
+        assertTrue(f.upload.submitDraw(ONE, 1, ZERO, ALL, transform, (handle, bytes, count, matrix) -> {
+            assertSame(f.handle, handle);
+            assertEquals(1, count);
+            assertEquals(STRIDE, bytes.remaining());
+            assertEquals(1f, bytes.getFloat(0));
+            assertEquals(SurveyGpuWirePlan.MATRIX_BYTES, matrix.remaining());
+            assertTrue(matrix.isReadOnly());
+            assertEquals(3f, matrix.getFloat(0));
+            retainedMatrix.set(matrix);
+            f.retained = bytes;
+            f.events.add("draw");
+        }).isOkAnd(n -> n == 1));
+        transform[0] = 9;
+        assertTrue(f.upload.submitDraw(ONE, 1, ZERO, ALL, transform,
+                (handle, bytes, count, matrix) -> fail("Busy draw")).isErrAnd(error ->
+                error.equals(new SurveyGpuFrameUpload.DeviceRejected(SurveyGpuDeviceBuffer.Admission.IN_FLIGHT))));
+        assertEquals(3f, retainedMatrix.get().getFloat(0));
+        assertEquals(List.of("allocate", "draw", "insert", "poll"), f.events);
+        f.complete = true;
+        assertTrue(f.upload.submitDraw(ONE, 1, ZERO, ALL, transform, (handle, bytes, count, matrix) -> {
+            assertEquals(9f, matrix.getFloat(0));
+            assertEquals(1f, bytes.getFloat(0));
+            f.events.add("second draw");
+        }).isOk());
+        assertEquals(List.of("allocate","draw","insert","poll","poll","fence","second draw","insert"), f.events);
+        f.upload.retire();
+        assertTrue(f.upload.poll());
+        assertEquals(0, f.root.reservedBytes());
+        assertThrows(IllegalStateException.class, () -> retainedMatrix.get().get(0));
+    }
+
+    @Test
+    void matrixRefusalEmptyFrameAndDrawFailure() {
+        var f = new Fixture();
+        var matrix = new float[SurveyGpuWirePlan.MATRIX_ELEMENTS];
+        assertThrows(NullPointerException.class, () -> f.upload.submitDraw(ONE,1,ZERO,ALL,matrix,null));
+        assertTrue(f.upload.submitDraw(ONE,1,ZERO,ALL,new float[0],
+                (handle,bytes,count,m)->fail("Invalid matrix")).isErrAnd(error ->
+                error.equals(new SurveyGpuFrameUpload.MatrixRejected(SurveyGpuWirePlan.Error.MATRIX))));
+        f.complete = true;
+        assertTrue(f.upload.submitDraw(ONE,1,ZERO,(x,y,z)->false,matrix,
+                (handle,bytes,count,m)->fail("Empty draw")).isOkAnd(n->n==0));
+        assertTrue(f.upload.submitDraw(ONE,2,ZERO,ALL,matrix,
+                (handle,bytes,count,m)->fail("Invalid instances")).isErrAnd(error ->
+                error.equals(new SurveyGpuFrameUpload.PackingRejected(SurveyGpuBatchEncoder.Error.SOURCE))));
+        assertThrows(IllegalStateException.class, () -> f.upload.submitDraw(ONE,1,ZERO,ALL,matrix,
+                (handle,bytes,count,m)->{throw new IllegalStateException("Draw failed");}));
+        assertEquals(SurveyGpuDeviceBuffer.State.QUARANTINED, f.upload.state());
+        assertEquals(TOTAL,f.root.reservedBytes());
+        assertFalse(f.upload.poll());
     }
 
     @Test
