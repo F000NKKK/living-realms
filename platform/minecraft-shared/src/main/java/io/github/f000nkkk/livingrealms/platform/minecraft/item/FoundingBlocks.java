@@ -39,6 +39,10 @@ public final class FoundingBlocks {
 
     private FoundingBlocks() {}
 
+    public static boolean isMarkerKind(Block block, boolean capital) {
+        return (capital ? CAPITAL : SETTLEMENT).id.equals(BuiltInRegistries.BLOCK.getKey(block));
+    }
+
     public static boolean isMarker(Block block) {
         var id = BuiltInRegistries.BLOCK.getKey(block);
         return CAPITAL.id.equals(id) || SETTLEMENT.id.equals(id);

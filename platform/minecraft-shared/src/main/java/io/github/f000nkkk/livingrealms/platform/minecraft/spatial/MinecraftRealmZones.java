@@ -27,6 +27,7 @@ import java.util.UUID;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.server.level.ServerPlayer;
@@ -102,6 +103,7 @@ public final class MinecraftRealmZones {
     private static final String COMMAND = "realm";
     private static final String TYPE_ARGUMENT = "type";
     private static final String NAME_ARGUMENT = "name";
+    private static final String PAGE_ARGUMENT = "page";
     private static final String TARGET_ID = "zone";
     private static final String TARGET_REVISION = "revision";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
@@ -456,7 +458,11 @@ public final class MinecraftRealmZones {
                             .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
                                     SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
                     .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
-                    .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY));
+                    .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
+                    .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
+                            .then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                                    .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                            .executes(this::openSettlementPage))));
         }
         dispatcher.register(RealmZoneCommands.attach(root, this));
     }
@@ -880,13 +886,63 @@ public final class MinecraftRealmZones {
             return true;
         }
         settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
-            SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
-                    citizens.populationBySettlement(),
-                    settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
-                    settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity());
+            showSettlement(player, view, anchor, 0);
             return 1;
         }, () -> settlementFeedback(player, "marker_access_denied"));
         return true;
+    }
+
+    private void showSettlement(ServerPlayer player, SettlementRegistry.MarkerView view, BlockPoint anchor, int page) {
+        SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
+                citizens.populationBySettlement(),
+                settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
+                settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page);
+    }
+
+    /** Navigation is a new authenticated read, never a cached or client-selected foreign roster. */
+    private int openSettlementPage(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        var player = context.getSource().getPlayerOrException();
+        if (!experimental || !isAvailable() || settlements == null || citizens == null
+                || !activeServer.isSameThread() || !currentUiPlayer(player) || player.isSpectator()) {
+            return settlementFeedback(player, "unavailable");
+        }
+        if (!uiIngress.admit(player.getUUID())) {
+            return settlementFeedback(player, "busy");
+        }
+        UUID id;
+        try {
+            id = UUID.fromString(StringArgumentType.getString(context, TARGET_ID));
+        } catch (IllegalArgumentException invalid) {
+            return settlementFeedback(player, "marker_access_denied");
+        }
+        int page = IntegerArgumentType.getInteger(context, PAGE_ARGUMENT);
+        var position = player.blockPosition();
+        var world = dimension(player.level());
+        return settlements.at(world, new BlockPoint(position.getX(), position.getY(), position.getZ()))
+                .filter(value -> value.id().equals(id) && value.founder().equals(player.getUUID()))
+                .match(value -> {
+                    var members = settlements.ownedPolityMembers(player.getUUID());
+                    for (var member : members) {
+                        if (member.id().equals(id)) {
+                            var anchor = member.anchor();
+                            var marker = new BlockPos(anchor.x(), anchor.y(), anchor.z());
+                            var chunk = player.level().getChunkSource().getChunkNow(Math.floorDiv(anchor.x(), CHUNK_BLOCKS),
+                                    Math.floorDiv(anchor.z(), CHUNK_BLOCKS));
+                            if (chunk == null || !player.level().mayInteract(player, marker)) {
+                                break;
+                            }
+                            boolean capital = members.getFirst().id().equals(id);
+                            if (!FoundingBlocks.isMarkerKind(chunk.getBlockState(marker).getBlock(), capital)) {
+                                break;
+                            }
+                            return settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
+                                showSettlement(player, view, anchor, page);
+                                return 1;
+                            }, () -> settlementFeedback(player, "marker_access_denied"));
+                        }
+                    }
+                    return settlementFeedback(player, "marker_access_denied");
+                }, () -> settlementFeedback(player, "marker_access_denied"));
     }
 
     private record NameEditTarget(UUID id, Revision revision) {}

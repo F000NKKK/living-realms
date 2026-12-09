@@ -14,6 +14,9 @@ import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Polity
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.server.dialog.action.StaticAction;
+import io.github.f000nkkk.livingrealms.platform.ui.settlement.SettlementRosterPage;
 import net.minecraft.server.dialog.CommonDialogData;
 import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.NoticeDialog;
@@ -32,16 +35,16 @@ public final class SettlementDialog {
 
     private static final String KEY = "gui.livingrealms.settlement.";
     private static final int BODY_WIDTH = 260;
-    private static final int MAX_MEMBER_ROWS = 12;
     private static final String SETTLEMENT_INPUT = "settlement_name";
     private static final String STATE_INPUT = "state_name";
     public static final String RENAME_SETTLEMENT = "settlement_name_at";
     public static final String RENAME_POLITY = "state_name_at";
+    public static final String ROSTER_PAGE = "settlement_page";
 
     private SettlementDialog() {}
 
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
-            Map<UUID, Integer> population, String settlementName, String polityName) {
+            Map<UUID, Integer> population, String settlementName, String polityName, int requestedPage) {
         var settlement = view.settlement();
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
         var body = new ArrayList<>(List.of(
@@ -59,13 +62,12 @@ public final class SettlementDialog {
                         line("revision", settlement.revision().value())));
         int total = members.stream().mapToInt(member -> population.getOrDefault(member.id(), 0)).sum();
         body.add(line("polity_summary", members.size(), total));
-        for (var member : members.stream().limit(MAX_MEMBER_ROWS).toList()) {
+        var page = SettlementRosterPage.of(members, requestedPage);
+        body.add(line("roster_page", page.index() + 1, page.pageCount()));
+        for (var member : page.rows()) {
             body.add(line(member.id().equals(view.polity()) ? "member_capital" : "member_dependent",
                     displayName(member.name()), member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
                     population.getOrDefault(member.id(), 0)));
-        }
-        if (members.size() > MAX_MEMBER_ROWS) {
-            body.add(line("member_more", members.size() - MAX_MEMBER_ROWS));
         }
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
@@ -76,10 +78,22 @@ public final class SettlementDialog {
             inputs.add(nameInput(STATE_INPUT, polityName));
             actions.add(renameButton(commandRoot, RENAME_POLITY, STATE_INPUT, view, "save_state_name"));
         }
+        if (page.hasPrevious()) {
+            actions.add(pageButton(commandRoot, view, page.index() - 1, "roster_previous"));
+        }
+        if (page.hasNext()) {
+            actions.add(pageButton(commandRoot, view, page.index() + 1, "roster_next"));
+        }
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
                 List.copyOf(body), List.copyOf(inputs));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    private static ActionButton pageButton(String root, MarkerView view, int index, String label) {
+        var command = "/" + root + " " + ROSTER_PAGE + " " + view.settlement().id() + " " + index;
+        return new ActionButton(new CommonButtonData(Component.translatable(KEY + label), BODY_WIDTH),
+                Optional.of(new StaticAction(new ClickEvent.RunCommand(command))));
     }
 
     private static Input nameInput(String key, String initial) {

@@ -417,6 +417,8 @@ final class WorldCheckpointTest {
                 assertEquals(SETTLEMENT_CENTER, roster.getFirst().anchor());
                 assertEquals(dependent, roster.getLast().anchor());
                 assertTrue(restored.polityMembers(ID, ID).isEmpty());
+                assertEquals(roster, restored.ownedPolityMembers(OWNER));
+                assertTrue(restored.ownedPolityMembers(ID).isEmpty());
                 assertEquals(io.github.f000nkkk.livingrealms.core.settlement.SettlementNames.EMPTY,
                         restored.namesFor(OWNER, ID).toOptional().orElseThrow());
                 assertTrue(restored.inspectMarker(WORLD, dependent, ID, false).isNone());

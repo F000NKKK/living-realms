@@ -81,6 +81,10 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.markerPlacementAllowed(dimension, point, actor, capital);
     }
 
+    public List<SettlementRegistry.PolityMember> ownedPolityMembers(UUID actor) {
+        return registry.capitalOf(actor).match(polity -> registry.polityMembers(actor, polity), List::of);
+    }
+
     public List<SettlementRegistry.PolityMember> polityMembers(UUID actor, UUID polity) {
         return registry.polityMembers(actor, polity);
     }
