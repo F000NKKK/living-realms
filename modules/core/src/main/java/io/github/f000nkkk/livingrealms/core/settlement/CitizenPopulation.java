@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -111,6 +113,26 @@ public final class CitizenPopulation {
                     storage.setLong(handle, component, SETTLEMENT_LOW, settlement.getLeastSignificantBits());
                     return ok(storage.referenceLocal(handle).toOptional().orElseThrow());
                 });
+    }
+
+    /** Bounded cold metadata snapshot, in stable UUID order; never contains ECS handles. */
+    public Result<List<Identity>, Admission> snapshot() {
+        int count = citizens.count();
+        if (count > MAX_ADMISSION_ROWS) {
+            return err(Admission.CAPACITY);
+        }
+        var values = new ArrayList<Identity>(count);
+        citizens.forEachChunk(chunk -> {
+            for (int row = 0; row < chunk.size(); row++) {
+                values.add(new Identity(
+                        new UUID(chunk.getLong(row, component, CITIZEN_HIGH),
+                                chunk.getLong(row, component, CITIZEN_LOW)),
+                        new UUID(chunk.getLong(row, component, SETTLEMENT_HIGH),
+                                chunk.getLong(row, component, SETTLEMENT_LOW))));
+            }
+        });
+        values.sort(Comparator.comparing(Identity::citizen));
+        return ok(List.copyOf(values));
     }
 
     /** Detached identity from a live, registry-qualified citizen reference. */

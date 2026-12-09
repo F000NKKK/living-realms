@@ -1,0 +1,178 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.zip.CRC32C;
+
+import io.github.f000nkkk.livingrealms.core.ecs.ArchetypeLayout;
+import io.github.f000nkkk.livingrealms.core.ecs.ArchetypeSignature;
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
+import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenArchiveFileTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final UUID SETTLEMENT = new UUID(7, 11);
+    private static final UUID UNKNOWN = new UUID(13, 17);
+    private static final CitizenPopulation.Identity FIRST = new CitizenPopulation.Identity(new UUID(19, 23), SETTLEMENT);
+    private static final CitizenPopulation.Identity SECOND = new CitizenPopulation.Identity(new UUID(29, 31), SETTLEMENT);
+    private static final int ARENA_BYTES = 65536;
+    private static final int HEADER_BYTES = 3 * Integer.BYTES;
+    private static final int RECORD_BYTES = 4 * Long.BYTES;
+
+    @TempDir
+    Path directory;
+
+    private static ComponentTypeRegistry catalog() {
+        var builder = new ComponentTypeRegistry.Builder();
+        assertTrue(builder.register(CitizenPopulation.SCHEMA).isOk());
+        return builder.build(Revision.INITIAL);
+    }
+
+    private static SettlementRegistry settlements() {
+        var registry = SettlementRegistry.create(Map.of(WORLD, new Cuboid(new BlockPoint(-100, -64, -100),
+                new BlockPoint(100, 319, 100))), 1, new MemoryBudget(65536)).ok().toOptional().orElseThrow();
+        assertTrue(registry.found(SETTLEMENT, UNKNOWN, WORLD, new BlockPoint(0, 64, 0)).isOk());
+        return registry;
+    }
+
+    @Test
+    void snapshotAndFileRoundTripRestoresStableIdentityNotOldHandles() throws IOException {
+        var path = directory.resolve("citizens.lrct");
+        for (var backend : MemoryBackend.values()) {
+            var catalog = catalog();
+            var budget = new MemoryBudget(ARENA_BYTES);
+            EntityRef previous;
+            List<CitizenPopulation.Identity> detached;
+            try (var settlements = settlements()) {
+                try (var store = EcsStorage.open(budget, backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                    var population = new CitizenPopulation(store, catalog);
+                    assertEquals(List.of(), population.snapshot().ok().toOptional().orElseThrow());
+                    assertTrue(population.admit(settlements, SECOND.citizen(), SETTLEMENT).isOk());
+                    previous = population.admit(settlements, FIRST.citizen(), SETTLEMENT).ok().toOptional().orElseThrow();
+                    detached = population.snapshot().ok().toOptional().orElseThrow();
+                    assertEquals(List.of(FIRST, SECOND), detached);
+                    assertThrows(UnsupportedOperationException.class, detached::clear);
+                }
+                assertEquals(0, budget.reservedBytes());
+                CitizenArchiveFile.save(path, detached);
+                assertEquals(HEADER_BYTES + 2 * RECORD_BYTES + Integer.BYTES, Files.size(path));
+                assertEquals(detached, CitizenArchiveFile.load(path));
+                try (var restored = CitizenArchiveFile.restore(CitizenArchiveFile.load(path), settlements, budget,
+                        backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                    var population = new CitizenPopulation(restored, catalog);
+                    assertEquals(detached, population.snapshot().ok().toOptional().orElseThrow());
+                    assertTrue(population.identity(previous).isNone());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void rejectsCorruptionVersionSizeDuplicateAndTrailingDataWithoutReset() throws IOException {
+        var path = directory.resolve("citizens.lrct");
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        CitizenArchiveFile.save(path, List.of());
+        assertTrue(CitizenArchiveFile.load(path).isEmpty());
+        CitizenArchiveFile.save(path, List.of(FIRST, SECOND));
+        byte[] valid = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.save(path, List.of(FIRST, FIRST)));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.save(path,
+                Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST)));
+        assertArrayEquals(valid, Files.readAllBytes(path));
+        for (int offset : new int[]{0, Integer.BYTES, valid.length - 1}) {
+            byte[] broken = valid.clone();
+            broken[offset] ^= 1;
+            Files.write(path, broken);
+            assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        }
+        for (int count : new int[]{-1, CitizenPopulation.MAX_ADMISSION_ROWS + 1}) {
+            byte[] broken = valid.clone();
+            ByteBuffer.wrap(broken).putInt(2 * Integer.BYTES, count);
+            Files.write(path, broken);
+            assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        }
+        byte[] duplicate = valid.clone();
+        System.arraycopy(duplicate, HEADER_BYTES, duplicate, HEADER_BYTES + RECORD_BYTES, RECORD_BYTES);
+        var crc = new CRC32C();
+        crc.update(duplicate, 0, duplicate.length - Integer.BYTES);
+        ByteBuffer.wrap(duplicate).putInt(duplicate.length - Integer.BYTES, (int) crc.getValue());
+        Files.write(path, duplicate);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        Files.write(path, java.util.Arrays.copyOf(valid, valid.length + 1));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        Files.write(path, java.util.Arrays.copyOf(valid, valid.length - 1));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        var exact = new ArrayList<CitizenPopulation.Identity>();
+        for (int index = 0; index < CitizenPopulation.MAX_ADMISSION_ROWS; index++) {
+            exact.add(new CitizenPopulation.Identity(new UUID(19, index), SETTLEMENT));
+        }
+        CitizenArchiveFile.save(path, exact);
+        assertEquals(exact, CitizenArchiveFile.load(path));
+    }
+
+    @Test
+    void failedRestoreClosesStagedStorageAndNeverPublishesPartialCitizens() {
+        var catalog = catalog();
+        var budget = new MemoryBudget(ARENA_BYTES);
+        try (var settlements = settlements()) {
+            for (var bad : List.of(List.of(FIRST, FIRST),
+                    List.of(FIRST, new CitizenPopulation.Identity(SECOND.citizen(), UNKNOWN)))) {
+                assertTrue(CitizenArchiveFile.restore(bad, settlements, budget, MemoryBackend.HEAP,
+                        ARENA_BYTES, 4, catalog).isErrAnd(error -> error instanceof CitizenArchiveFile.CitizenRejected));
+                assertEquals(0, budget.reservedBytes());
+            }
+            assertTrue(CitizenArchiveFile.restore(List.of(FIRST, SECOND), settlements, budget, MemoryBackend.HEAP,
+                    ARENA_BYTES, 1, catalog).isErrAnd(error -> error.equals(
+                            new CitizenArchiveFile.CitizenRejected(CitizenPopulation.Admission.CAPACITY))));
+            assertEquals(0, budget.reservedBytes());
+            assertTrue(CitizenArchiveFile.restore(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST),
+                    settlements, budget, MemoryBackend.HEAP, ARENA_BYTES, 4, catalog)
+                    .isErrAnd(error -> error.equals(new CitizenArchiveFile.CitizenRejected(CitizenPopulation.Admission.CAPACITY))));
+            assertTrue(CitizenArchiveFile.restore(List.of(FIRST), settlements, new MemoryBudget(0), MemoryBackend.HEAP,
+                    ARENA_BYTES, 4, catalog).isErrAnd(error -> error instanceof CitizenArchiveFile.MemoryRejected));
+            assertEquals(0, budget.reservedBytes());
+            try (var store = CitizenArchiveFile.restore(List.of(), settlements, budget, MemoryBackend.HEAP,
+                    ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                assertEquals(0, store.size());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void snapshotRejectsExternallyOverfilledPartition() {
+        var catalog = catalog();
+        var budget = new MemoryBudget(ARENA_BYTES);
+        int count = CitizenPopulation.MAX_ADMISSION_ROWS + 1;
+        try (var store = EcsStorage.open(budget, MemoryBackend.HEAP, ARENA_BYTES, count, catalog)
+                .ok().toOptional().orElseThrow()) {
+            var layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(CitizenPopulation.SCHEMA.id())));
+            for (int index = 0; index < count; index++) {
+                assertTrue(store.tryCreateLocal(layout, count).isOk());
+            }
+            assertEquals(count, store.size());
+            assertTrue(new CitizenPopulation(store, catalog).snapshot().isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+}
