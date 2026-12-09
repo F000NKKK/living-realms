@@ -32,6 +32,41 @@ final class ExperimentalFeaturesTest {
     }
 
     @Test
+    void surveyGpuRequiresBothExplicitFlagsAndDefaultsOff() {
+        String previousMode = System.getProperty(ExperimentalFeatures.PROPERTY);
+        String previousGpu = System.getProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
+        try {
+            System.clearProperty(ExperimentalFeatures.PROPERTY);
+            System.clearProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
+            assertFalse(ExperimentalFeatures.surveyGpuEnabled());
+            System.setProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY, "true");
+            assertFalse(ExperimentalFeatures.surveyGpuEnabled());
+            System.setProperty(ExperimentalFeatures.PROPERTY, "true");
+            assertTrue(ExperimentalFeatures.surveyGpuEnabled());
+            System.clearProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
+            assertFalse(ExperimentalFeatures.surveyGpuEnabled());
+            assertTrue(ExperimentalFeatures.enabled());
+            for (String invalid : new String[]{"", "false", "1", " true "}) {
+                System.setProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY, invalid);
+                assertFalse(ExperimentalFeatures.surveyGpuEnabled());
+            }
+            System.setProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY, "TRUE");
+            assertTrue(ExperimentalFeatures.surveyGpuEnabled());
+        } finally {
+            if (previousMode == null) {
+                System.clearProperty(ExperimentalFeatures.PROPERTY);
+            } else {
+                System.setProperty(ExperimentalFeatures.PROPERTY, previousMode);
+            }
+            if (previousGpu == null) {
+                System.clearProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
+            } else {
+                System.setProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY, previousGpu);
+            }
+        }
+    }
+
+    @Test
     void obsoleteFeatureFlagsCannotEnableExperimentalMode() {
         for (String legacy : new String[]{"livingrealms.backdrop.experimental", "livingrealms.experimental.surveySnapshots"}) {
             assertLegacyFlagIgnored(legacy);

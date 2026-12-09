@@ -31,7 +31,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
  * Render owner only; one generation survives until its completion is proven.
  */
 public final class MinecraftSurveyWorldFrame {
-    public static final boolean ENABLED = ExperimentalFeatures.enabled();
+    public static final boolean ENABLED = ExperimentalFeatures.surveyGpuEnabled();
     private static final String PASS = "Living Realms survey wire";
     private static final NamespacedId CATEGORY = new NamespacedId(LivingRealmsCore.MOD_ID, "survey/gpu");
     private static final Logger LOGGER = new Slf4jLoggerFactory().get(CATEGORY);

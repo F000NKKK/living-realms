@@ -493,3 +493,7 @@ An owner-only experimental command reuses loaded marker/current-territory author
 ## Stabilization S1 — withdraw uncompiled native proxy
 
 The previous F2b prototype is not a supported runtime feature: CI #470 rejected four Minecraft API assumptions on all three loaders. Remove its adapter and command registration, retain positioned ECS snapshots and archive formats, and add direct referenceFor coverage for empty/missing/matching/reused identities. No new physical entities are created. The user-reported experimental create-world screen crash is unverified and requires a client stack trace; do not conflate it with compilation failures. Prioritize client launch/world creation and save/reopen acceptance before further physical projection work.
+
+## Stabilization S2 — independent survey GPU opt-in
+
+Require the shared experimental gameplay gate and a separate explicit surveyGpu property for survey GPU snapshot generation, shader observation/compiler and native world-frame consumer. Gradle forwards the second property only to client JVMs. Default experimental launches retain normal Gizmos, settlement functionality and existing save formats. This narrows the create-world crash diagnostic surface without claiming a proven cause. Config truth-table regression and new CI/client smoke pending; user log and crash report still needed for exact fault localization.

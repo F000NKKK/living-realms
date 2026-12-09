@@ -16,7 +16,7 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
  * The future renderer may borrow on another thread via the mailbox.
  */
 final class MinecraftSurveySnapshots {
-    static final boolean ENABLED = ExperimentalFeatures.enabled();
+    static final boolean ENABLED = ExperimentalFeatures.surveyGpuEnabled();
     private static final int WORDS = SampleArchiveCodec.MAX_BLOCKS * SurveyRenderInstances.INTS_PER_INSTANCE;
     private static final long SCRATCH_BYTES = (long) WORDS * Integer.BYTES;
     private static final MemoryBudget BUDGET = new MemoryBudget(SCRATCH_BYTES + SurveyFrameMailbox.PAYLOAD_BYTES);

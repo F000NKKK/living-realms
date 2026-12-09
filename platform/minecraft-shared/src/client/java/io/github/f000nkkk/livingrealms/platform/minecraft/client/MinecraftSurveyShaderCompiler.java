@@ -28,7 +28,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
  * Device-buffer retirement must complete before releasing a compiled generation.
  */
 final class MinecraftSurveyShaderCompiler {
-    private static final boolean ENABLED = ExperimentalFeatures.enabled();
+    private static final boolean ENABLED = ExperimentalFeatures.surveyGpuEnabled();
     private static final int MAX_SHADER_BYTES = 16384;
     private static final String VERTEX = "shaders/core/survey_wire.vsh";
     private static final String FRAGMENT = "shaders/core/survey_wire.fsh";

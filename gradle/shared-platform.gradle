@@ -12,9 +12,14 @@ base.archivesName = "living-realms-${project.name}-mc${minecraft_version}"
 // It is not a compiler flag, daemon option or change to a release artifact.
 def experimentalProperty = 'livingrealms.experimental'
 def experimentalMode = providers.gradleProperty(experimentalProperty).map { Boolean.parseBoolean(it) }.orElse(false)
+def surveyGpuProperty = 'livingrealms.experimental.surveyGpu'
+def surveyGpuMode = providers.gradleProperty(surveyGpuProperty).map { Boolean.parseBoolean(it) }.orElse(false)
 tasks.withType(JavaExec).configureEach {
     if (name == 'runClient' || name == 'runServer') {
         systemProperty experimentalProperty, experimentalMode.get().toString()
+        if (name == 'runClient') {
+            systemProperty surveyGpuProperty, surveyGpuMode.get().toString()
+        }
     }
 }
 
