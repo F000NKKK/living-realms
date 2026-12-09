@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlanInspectionSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlanInspectionMap;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
@@ -392,11 +393,13 @@ public final class SampleCaptureService implements AutoCloseable {
         });
     }
 
-    public sealed interface MaterialFailure permits MaterialSurveyRejected, MaterialResolutionRejected {}
+    public sealed interface MaterialFailure permits MaterialSurveyRejected, MaterialResolutionRejected, MaterialStockRejected {}
 
     public record MaterialSurveyRejected(PreviewFailure cause) implements MaterialFailure {}
 
     public record MaterialResolutionRejected(PlacementMaterialDemand.Failure cause) implements MaterialFailure {}
+
+    public record MaterialStockRejected(PlacementMaterialAvailability.Failure cause) implements MaterialFailure {}
 
     /**
      * Trusted owner-thread item-demand query. The resolver is read-only and
@@ -419,6 +422,28 @@ public final class SampleCaptureService implements AutoCloseable {
                     return demand.<MaterialFailure>mapErr(MaterialResolutionRejected::new)
                             .andThen(items -> completedPlacementCounts(actor, dimension, expected, visible, surveyId)
                                     .<MaterialFailure>mapErr(MaterialSurveyRejected::new).map(ignored -> items));
+                });
+    }
+
+    /** Trusted owner-thread comparison against a stable authorized inventory snapshot.
+     * The reader is read-only and nonreentrant. This is not a reservation.
+     */
+    public Result<List<PlacementMaterialAvailability.Line>, MaterialFailure> completedMaterialAvailability(
+            UUID actor, NamespacedId dimension, RealmZoneTargets.Target expected, Predicate<SpatialZone> visible,
+            UUID surveyId, PlacementMaterialDemand.Resolver resolver, PlacementMaterialAvailability.Reader reader) {
+        requireNonNull(reader);
+        return completedMaterialDemand(actor, dimension, expected, visible, surveyId, resolver)
+                .andThen(items -> {
+                    Result<List<PlacementMaterialAvailability.Line>, PlacementMaterialAvailability.Failure> report;
+                    busy = true;
+                    try {
+                        report = PlacementMaterialAvailability.compare(items, reader);
+                    } finally {
+                        busy = false;
+                    }
+                    return report.<MaterialFailure>mapErr(MaterialStockRejected::new)
+                            .andThen(lines -> completedPlacementCounts(actor, dimension, expected, visible, surveyId)
+                                    .<MaterialFailure>mapErr(MaterialSurveyRejected::new).map(ignored -> lines));
                 });
     }
 

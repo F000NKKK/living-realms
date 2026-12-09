@@ -20,6 +20,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
@@ -735,6 +736,25 @@ final class PersistentKnowledgeTest {
                     }));
             assertEquals(expectedItems, service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
                     publication.surveyId(), resolver).ok().toOptional().orElseThrow());
+            var shortage = List.of(new PlacementMaterialAvailability.Line(STONE.block(), 3, 1, 2));
+            assertEquals(shortage, service.completedMaterialAvailability(OWNER, WORLD, source, ignored -> true,
+                    publication.surveyId(), resolver, item -> some(1)).ok().toOptional().orElseThrow());
+            assertTrue(service.completedMaterialAvailability(OWNER, WORLD, source, ignored -> true,
+                    publication.surveyId(), resolver, item -> none())
+                    .isErrAnd(error -> error instanceof SampleCaptureService.MaterialStockRejected));
+            assertTrue(service.completedMaterialAvailability(OWNER, WORLD, source, ignored -> true,
+                    new UUID(0, 99), resolver, item -> fail("stale stock query"))
+                    .isErrAnd(error -> error instanceof SampleCaptureService.MaterialSurveyRejected));
+            assertTrue(service.completedMaterialAvailability(new UUID(0, 99), WORLD, source, ignored -> true,
+                    publication.surveyId(), resolver, item -> fail("foreign stock query"))
+                    .isErrAnd(error -> error instanceof SampleCaptureService.MaterialSurveyRejected));
+            assertThrows(IllegalStateException.class, () -> service.completedMaterialAvailability(
+                    OWNER, WORLD, source, ignored -> true, publication.surveyId(), resolver, item -> {
+                        service.completedPublication(OWNER, WORLD, source, ignored -> true);
+                        return some(1);
+                    }));
+            assertEquals(shortage, service.completedMaterialAvailability(OWNER, WORLD, source, ignored -> true,
+                    publication.surveyId(), resolver, item -> some(1)).ok().toOptional().orElseThrow());
             assertThrows(UnsupportedOperationException.class, placements::clear);
             assertTrue(service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, new UUID(0, 99))
                     .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
