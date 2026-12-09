@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
+import java.lang.foreign.Arena;
+import java.lang.foreign.MemorySegment;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -101,6 +103,49 @@ final class SurveyGpuStagingTest {
             assertTrue(staging.packAndCopy(SOURCE,1,ZERO,ALL,bytes->{}).isOkAnd(count->count==1));
         }
         assertEquals(0,budget.reservedBytes());
+    }
+
+    @Test
+    void nativeAllocationFailuresReleaseChargeOnlyAfterConfirmedCleanup() {
+        var budget = new MemoryBudget(BYTES);
+        var opening = new IllegalStateException("arena open failed");
+        assertSame(opening, assertThrows(IllegalStateException.class, () ->
+                SurveyGpuStaging.create(budget, () -> { throw opening; },
+                        arena -> fail("No arena transferred"))));
+        assertEquals(0, budget.reservedBytes());
+        assertThrows(NullPointerException.class, () ->
+                SurveyGpuStaging.create(budget, () -> null, arena -> fail("No arena transferred")));
+        assertEquals(0, budget.reservedBytes());
+
+        var segment = new AtomicReference<MemorySegment>();
+        var allocation = new IllegalArgumentException("native allocation failed");
+        assertSame(allocation, assertThrows(IllegalArgumentException.class, () ->
+                SurveyGpuStaging.create(budget, Arena::ofConfined, arena -> {
+                    segment.set(arena.allocate(1));
+                    throw allocation;
+                })));
+        assertFalse(segment.get().scope().isAlive());
+        assertEquals(0, budget.reservedBytes());
+        assertThrows(NullPointerException.class, () ->
+                SurveyGpuStaging.create(budget, Arena::ofConfined, arena -> null));
+        assertEquals(0, budget.reservedBytes());
+
+        assertThrows(NullPointerException.class, () ->
+                SurveyGpuStaging.create(budget, null, arena -> fail("Invalid factory")));
+        assertThrows(NullPointerException.class, () ->
+                SurveyGpuStaging.create(budget, Arena::ofConfined, null));
+        assertEquals(0, budget.reservedBytes());
+        // Fault injection violates the allocation contract: the owner cannot
+        // confirm its own release. Keep the reservation rather than double-spend it.
+        var uncertain = new IllegalStateException("foreign allocator closed arena");
+        assertSame(uncertain, assertThrows(IllegalStateException.class, () ->
+                SurveyGpuStaging.create(budget, Arena::ofConfined, arena -> {
+                    arena.close();
+                    throw uncertain;
+                })));
+        assertEquals(1, uncertain.getSuppressed().length);
+        assertEquals(BYTES, budget.reservedBytes());
+        assertTrue(SurveyGpuStaging.create(budget).isErr());
     }
 
     @Test

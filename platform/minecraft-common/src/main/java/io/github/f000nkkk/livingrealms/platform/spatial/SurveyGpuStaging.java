@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.lang.foreign.Arena;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -41,34 +43,32 @@ public final class SurveyGpuStaging implements AutoCloseable {
     }
 
     public static Result<SurveyGpuStaging, MemoryError> create(MemoryBudget budget) {
-        return requireNonNull(budget).reserve(SurveyGpuBatchEncoder.MAX_BATCH_BYTES)
-                .andThen(SurveyGpuStaging::allocate);
+        return create(budget, Arena::ofConfined, arena ->
+                arena.allocate(SurveyGpuBatchEncoder.MAX_BATCH_BYTES, Float.BYTES)
+                        .asByteBuffer().order(ByteOrder.nativeOrder()));
     }
 
-    private static Result<SurveyGpuStaging, MemoryError> allocate(MemoryReservation charge) {
-        // The helper closes the physical allocation before returning its logical charge.
-        Arena arena;
-        try {
-            arena = Arena.ofConfined();
-        } catch (RuntimeException | Error failure) {
-            charge.close();
-            throw failure;
-        }
-        try {
-            var bytes = arena.allocate(SurveyGpuBatchEncoder.MAX_BATCH_BYTES, Float.BYTES)
-                    .asByteBuffer().order(ByteOrder.nativeOrder());
-            return ok(new SurveyGpuStaging(charge, arena, bytes));
-        } catch (RuntimeException | Error failure) {
-            try {
-                arena.close();
-                charge.close();
-            } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) {
-                    failure.addSuppressed(cleanup);
-                }
-            }
-            throw failure;
-        }
+    /** Package-local fault injection at the native allocation boundary. */
+    static Result<SurveyGpuStaging, MemoryError> create(MemoryBudget budget,
+            Supplier<Arena> open, Function<Arena, ByteBuffer> allocate) {
+        requireNonNull(open);
+        requireNonNull(allocate);
+        return requireNonNull(budget).reserve(SurveyGpuBatchEncoder.MAX_BATCH_BYTES)
+                .andThen(charge -> allocate(charge, open, allocate));
+    }
+
+    private static Result<SurveyGpuStaging, MemoryError> allocate(MemoryReservation charge,
+            Supplier<Arena> open, Function<Arena, ByteBuffer> allocate) {
+        // If opening fails, no native allocation has transferred to this owner.
+        Arena arena = SurveyMapTransfer.retain(charge, ignored -> requireNonNull(open.get()),
+                MemoryReservation::close);
+        // Once the arena exists, return the charge only after physical release.
+        return SurveyMapTransfer.retain(arena,
+                owned -> ok(new SurveyGpuStaging(charge, owned, requireNonNull(allocate.apply(owned)))),
+                owned -> {
+                    owned.close();
+                    charge.close();
+                });
     }
 
     /**
