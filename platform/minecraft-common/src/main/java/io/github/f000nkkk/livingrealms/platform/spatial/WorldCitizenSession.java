@@ -56,6 +56,12 @@ public final class WorldCitizenSession implements AutoCloseable {
     /** Only absent files initialize empty; corrupt or orphaned records fail startup. */
     public static WorldCitizenSession open(Path path, WorldSettlementSession settlements,
             MemoryBudget budget, MemoryBackend backend) throws IOException {
+        return open(path, settlements, budget, backend, ARENA_BYTES);
+    }
+
+    /** Explicit arena limit for constrained hosts and allocation-failure regression tests. */
+    static WorldCitizenSession open(Path path, WorldSettlementSession settlements,
+            MemoryBudget budget, MemoryBackend backend, int arenaBytes) throws IOException {
         requireNonNull(path);
         requireNonNull(settlements);
         List<CitizenPopulation.Identity> identities;
@@ -68,7 +74,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         builder.register(CitizenPopulation.SCHEMA);
         var catalog = builder.build(Revision.INITIAL);
         var restored = CitizenArchiveFile.restore(identities, settlements.registry(), budget, backend,
-                ARENA_BYTES, CAPACITY, catalog);
+                arenaBytes, CAPACITY, catalog);
         if (restored instanceof Err(var failure)) {
             throw new IOException("Cannot restore logical citizens: " + failure);
         }

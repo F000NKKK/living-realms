@@ -99,4 +99,31 @@ final class WorldCitizenCrewTest {
         }
         assertEquals(0, memory.reservedBytes());
     }
+
+    @Test
+    void exhaustedArenaRetainsPartialCrewAndRetryDoesNotDuplicate() throws IOException {
+        // Registry: 4 int columns + 1 byte column; locations: int + long.
+        // One 32-row chunk: entity handle and four identity long columns.
+        int chunkRows = 32;
+        int registryBytes = WorldCitizenSession.CAPACITY * (5 * Integer.BYTES + Byte.BYTES + Long.BYTES);
+        int arenaBytes = registryBytes + chunkRows * (Long.BYTES + (int) CitizenPopulation.SCHEMA.rowBytes());
+        var memory = memory();
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("citizens.lrct"), settlements, memory,
+                        MemoryBackend.HEAP, arenaBytes)) {
+            for (int index = 1; index < chunkRows; index++) {
+                assertTrue(citizens.admit(new UUID(0, index), SECOND).isOk());
+            }
+            assertTrue(citizens.ensureInitialCrew(FIRST)
+                    .isErrAnd(error -> error instanceof CitizenPopulation.AllocationRejected));
+            assertEquals(chunkRows, citizens.count());
+            assertEquals(1, citizens.countFor(FIRST));
+            assertTrue(citizens.isDirty());
+            assertTrue(citizens.ensureInitialCrew(FIRST)
+                    .isErrAnd(error -> error instanceof CitizenPopulation.AllocationRejected));
+            assertEquals(chunkRows, citizens.count());
+            assertEquals(1, citizens.countFor(FIRST));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
 }
