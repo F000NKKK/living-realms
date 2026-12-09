@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyFrameMailbox;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuBatchEncoder;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuWirePlan;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyRenderScope;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -42,6 +43,7 @@ public final class MinecraftSurveyWorldFrame {
     private MinecraftSurveyWorldFrame() {}
 
     private static final class Session {
+        final SurveyRenderScope scope;
         final MinecraftSurveyDeviceBuffer device = new MinecraftSurveyDeviceBuffer();
         final MinecraftSurveyWirePipeline pipeline = new MinecraftSurveyWirePipeline(CompareOp.GREATER_THAN_OR_EQUAL);
         final MinecraftSurveyShaderCompiler compiler = new MinecraftSurveyShaderCompiler();
@@ -49,6 +51,11 @@ public final class MinecraftSurveyWorldFrame {
         final float[] matrix = new float[SurveyGpuWirePlan.MATRIX_ELEMENTS];
         boolean retiring;
         boolean reported;
+        boolean retirementFailed;
+
+        Session(SurveyRenderScope scope) {
+            this.scope = scope;
+        }
 
         void draw(LevelRenderState state, SurveyFrameMailbox.Key key, RenderTarget target, int[] source, int count) {
             if (count == 0 || !MinecraftSurveySnapshots.isCurrent(state, key)) {
@@ -71,18 +78,21 @@ public final class MinecraftSurveyWorldFrame {
                 return;
             }
             compiled.inspect(value -> {
-                if (value.isClosed() || !MinecraftSurveySnapshots.isCurrent(state, key)) {
+                var color = target.getColorTextureView();
+                var depth = target.getDepthTextureView();
+                if (value.isClosed() || !MinecraftSurveySnapshots.isCurrent(state, key)
+                        || generation != MinecraftSurveyShaderReload.generation()
+                        || color != scope.colorView() || depth != scope.depthView()
+                        || target.width != scope.width() || target.height != scope.height()) {
                     return;
                 }
                 device.draw(source, count, anchor, ALL, matrix, pipeline, value,
-                        encoder -> encoder.createRenderPass(() -> PASS, target.getColorTextureView(),
-                                Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty()))
+                        encoder -> encoder.createRenderPass(() -> PASS, color,
+                                Optional.empty(), depth, OptionalDouble.empty()))
                         .ok().inspect(packed -> {
                             if (!reported && packed > 0) {
                                 reported = true;
-                                LOGGER.log(LogLevel.INFO, () -> new LogEvent(CATEGORY,
-                                        "Experimental survey draw queued: instances=" + packed,
-                                        Map.of(), none(), none()));
+                                reportBudget("Experimental survey draw queued: instances=" + packed);
                             }
                         });
             });
@@ -90,11 +100,27 @@ public final class MinecraftSurveyWorldFrame {
 
         boolean retireAndPoll() {
             retiring = true;
-            compiler.retire();
-            device.retire();
-            boolean deviceDone = device.poll();
-            boolean pipelineDone = compiler.poll(device);
-            return deviceDone && pipelineDone;
+            if (retirementFailed) {
+                return false;
+            }
+            // Poll the device exactly once per boundary. Only a proven release
+            // allows closing a compiled pipeline or publishing a replacement.
+            try {
+                compiler.retire();
+                device.retire();
+                boolean deviceDone = device.poll();
+                boolean pipelineDone = compiler.pollAfterDevice(deviceDone);
+                if (deviceDone && pipelineDone) {
+                    if (reported) {
+                        reportBudget("Experimental survey resources retired");
+                    }
+                    return true;
+                }
+                return false;
+            } catch (RuntimeException | Error failure) {
+                retirementFailed = true;
+                throw failure;
+            }
         }
     }
 
@@ -111,7 +137,9 @@ public final class MinecraftSurveyWorldFrame {
                 retireActive();
                 return;
             }
-            if (active != null && active.retiring) {
+            var requested = new SurveyRenderScope(key.connection(), key.world(), target,
+                    target.getColorTextureView(), target.getDepthTextureView(), target.width, target.height);
+            if (active != null && (active.retiring || !active.scope.matches(requested))) {
                 retireActive();
                 if (active != null) {
                     return;
@@ -123,7 +151,7 @@ public final class MinecraftSurveyWorldFrame {
                     return;
                 }
                 if (active == null) {
-                    active = new Session();
+                    active = new Session(requested);
                 }
                 active.draw(state, key, target, source, count);
             });
@@ -168,6 +196,19 @@ public final class MinecraftSurveyWorldFrame {
         if (active != null && active.retireAndPoll()) {
             active = null;
         }
+    }
+
+    private static void reportBudget(String message) {
+        LOGGER.log(LogLevel.INFO, () -> {
+            var budget = MinecraftSurveyDeviceBuffer.budgetSnapshot();
+            String evidence = message + " [LRMS reservedBytes=" + budget.reservedBytes()
+                    + ", peakBytes=" + budget.peakBytes()
+                    + ", activeReservations=" + budget.activeReservations() + "]";
+            return new LogEvent(CATEGORY, evidence, Map.of(
+                    "reservedBytes", Long.toString(budget.reservedBytes()),
+                    "peakBytes", Long.toString(budget.peakBytes()),
+                    "activeReservations", Long.toString(budget.activeReservations())), none(), none());
+        });
     }
 
     private static void disable(RuntimeException failure) {

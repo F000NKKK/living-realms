@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuFrameUpload;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudgetSnapshot;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuDeviceBuffer;
 
@@ -71,7 +72,12 @@ final class MinecraftSurveyDeviceBuffer {
                     try (var pass = openPass.apply(encoder)) {
                         pipeline.draw(pass, compiled, handle, packed, matrix);
                     }
-                        });
+                });
+    }
+
+    /** Logical device/staging budget, not physical driver memory. */
+    static MemoryBudgetSnapshot budgetSnapshot() {
+        return CLIENT_BUDGET.snapshot();
     }
 
     void retire() {

@@ -57,6 +57,12 @@ final class MinecraftSurveyShaderCompiler {
         return owner.poll(() -> retireDevice(device));
     }
 
+    /** Session retirement already polled the device at this render boundary. */
+    boolean pollAfterDevice(boolean retired) {
+        RenderSystem.assertOnRenderThread();
+        return owner.poll(() -> retired);
+    }
+
     private static boolean retireDevice(MinecraftSurveyDeviceBuffer device) {
         device.retire();
         return device.poll();
