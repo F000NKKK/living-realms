@@ -15,10 +15,15 @@ public record SettlementArchive(Revision revision, List<Entry> entries) {
         entries = List.copyOf(entries);
     }
 
-    public record Entry(SpatialZone zone, BlockPoint anchor) {
+    public record Entry(SpatialZone zone, BlockPoint anchor, SettlementNames names) {
+        public Entry(SpatialZone zone, BlockPoint anchor) {
+            this(zone, anchor, SettlementNames.EMPTY);
+        }
+
         public Entry {
             requireNonNull(zone);
             requireNonNull(anchor);
+            requireNonNull(names);
         }
     }
 }

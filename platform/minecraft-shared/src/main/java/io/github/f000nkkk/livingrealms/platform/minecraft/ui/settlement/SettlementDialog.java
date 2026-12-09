@@ -27,10 +27,12 @@ public final class SettlementDialog {
     private SettlementDialog() {}
 
     public static void open(ServerPlayer player, MarkerView view, BlockPoint anchor, List<PolityMember> members,
-            Map<UUID, Integer> population) {
+            Map<UUID, Integer> population, String settlementName, String polityName) {
         var settlement = view.settlement();
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
         var body = new ArrayList<>(List.of(
+                        line("settlement_name", displayName(settlementName)),
+                        line("state_name", displayName(polityName)),
                         line("population", population.getOrDefault(settlement.id(), 0)),
                         line("dimension", settlement.dimension().toString()),
                         line("anchor", anchor.x(), anchor.y(), anchor.z()),
@@ -55,6 +57,10 @@ public final class SettlementDialog {
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
                 List.copyOf(body), List.of());
         player.openDialog(Holder.direct(new NoticeDialog(common, NoticeDialog.DEFAULT_ACTION)));
+    }
+
+    private static Component displayName(String name) {
+        return name.isEmpty() ? Component.translatable(KEY + "unnamed") : Component.literal(name);
     }
 
     private static PlainMessage line(String key, Object... args) {

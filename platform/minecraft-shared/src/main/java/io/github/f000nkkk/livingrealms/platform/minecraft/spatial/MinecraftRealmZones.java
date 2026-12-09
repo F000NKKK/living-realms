@@ -33,6 +33,7 @@ import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerRemoval;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -100,6 +101,7 @@ public final class MinecraftRealmZones {
     private static final Logger LOGGER = LoggerFactory.getLogger(MinecraftRealmZones.class);
     private static final String COMMAND = "realm";
     private static final String TYPE_ARGUMENT = "type";
+    private static final String NAME_ARGUMENT = "name";
     private static final String TARGET_ID = "zone";
     private static final String TARGET_REVISION = "revision";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
@@ -446,7 +448,13 @@ public final class MinecraftRealmZones {
                     .then(Commands.literal("settlement_here")
                             .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
                     .then(Commands.literal("settlement_recruit")
-                            .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())));
+                            .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
+                    .then(Commands.literal("settlement_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
+                            .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
+                                    SettlementRegistry.NameTarget.SETTLEMENT, StringArgumentType.getString(context, NAME_ARGUMENT)))))
+                    .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
+                            .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
+                                    SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT)))));
         }
         dispatcher.register(RealmZoneCommands.attach(root, this));
     }
@@ -871,10 +879,30 @@ public final class MinecraftRealmZones {
         }
         settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
             SettlementDialog.open(player, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
-                    citizens.populationBySettlement());
+                    citizens.populationBySettlement(),
+                    settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
+                    settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity());
             return 1;
         }, () -> settlementFeedback(player, "marker_access_denied"));
         return true;
+    }
+
+    private int renameSettlement(ServerPlayer player, SettlementRegistry.NameTarget target, String name) {
+        if (!experimental || !isAvailable() || settlements == null || !activeServer.isSameThread()
+                || !currentUiPlayer(player) || player.isSpectator()) {
+            return settlementFeedback(player, "unavailable");
+        }
+        if (!uiIngress.admit(player.getUUID())) {
+            return settlementFeedback(player, "busy");
+        }
+        var position = player.blockPosition();
+        return settlements.at(dimension(player.level()), new BlockPoint(position.getX(), position.getY(), position.getZ()))
+                .match(value -> settlements.rename(player.getUUID(), value.id(), target, name).match(updated -> {
+                    requestSave();
+                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "name_changed", name));
+                    return 1;
+                }, error -> settlementFeedback(player, "name_rejected", error.toString())),
+                        () -> settlementFeedback(player, "unavailable"));
     }
 
     /** Owner-only lookup; no inventory permission or world protection is implied. */

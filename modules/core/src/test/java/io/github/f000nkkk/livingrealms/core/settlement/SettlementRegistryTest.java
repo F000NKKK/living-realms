@@ -195,6 +195,46 @@ final class SettlementRegistryTest {
     }
 
     @Test
+    void namesAreIndependentOwnerOnlyAndAdvanceRevisionOnlyOnChange() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(3));
+        var diagnosticId = new UUID(0, 5);
+        try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).isOk());
+            assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(33, 64, 0)).isOk());
+            assertTrue(registry.found(diagnosticId, FOUNDER, OTHER, CENTER).isOk());
+            var town = SettlementRegistry.NameTarget.SETTLEMENT;
+            var state = SettlementRegistry.NameTarget.POLITY;
+            assertEquals(SettlementNames.EMPTY, registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
+            assertTrue(registry.namesFor(GUEST, FIRST).isNone());
+            assertTrue(registry.namesFor(FOUNDER, diagnosticId).isNone());
+            assertTrue(registry.rename(GUEST, FIRST, town, "Guest").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(FOUNDER, SECOND, state, "State").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(FOUNDER, diagnosticId, town, "Test").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(FOUNDER, new UUID(0, 8), town, "Test").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            for (var invalid : new String[]{null, "", " ", " padded", "padded ", "a\n", "a\u200f", "a\ud800",
+                    "a\u2028", "a\u2029", "a".repeat(SettlementNames.MAX_LENGTH + 1)}) {
+                assertTrue(registry.rename(FOUNDER, FIRST, town, invalid).isErrAnd(SettlementRegistry.NameFailure.INVALID_NAME::equals));
+            }
+            var before = registry.revision();
+            assertTrue(registry.rename(FOUNDER, FIRST, town, "Столица").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, state, "Республика").isOk());
+            assertTrue(registry.rename(FOUNDER, SECOND, town, "港町").isOk());
+            assertEquals(new Revision(before.value() + 3), registry.revision());
+            assertEquals(new SettlementNames("Столица", "Республика"), registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
+            assertEquals(new SettlementNames("港町", ""), registry.namesFor(FOUNDER, SECOND).toOptional().orElseThrow());
+            var revision = registry.revision();
+            assertTrue(registry.rename(FOUNDER, FIRST, state, "Республика").isOk());
+            assertEquals(revision, registry.revision());
+            assertThrows(NullPointerException.class, () -> registry.rename(null, FIRST, town, "Name"));
+            assertThrows(NullPointerException.class, () -> registry.rename(FOUNDER, FIRST, null, "Name"));
+            assertThrows(NullPointerException.class, () -> registry.namesFor(null, FIRST));
+            assertThrows(NullPointerException.class, () -> new SettlementNames(null, ""));
+            assertThrows(NullPointerException.class, () -> new SettlementNames("", null));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void deniedBudgetAndClosedLifetimeDoNotPublish() {
         var denied = new MemoryBudget(0);
         assertTrue(SettlementRegistry.create(WORLDS, 1, denied).isErr());

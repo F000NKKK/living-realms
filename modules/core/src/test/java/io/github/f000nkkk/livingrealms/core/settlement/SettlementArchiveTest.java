@@ -87,6 +87,41 @@ final class SettlementArchiveTest {
     }
 
     @Test
+    void namedCapitalRoundTripAndVersionOneMigration() throws IOException {
+        var path = directory.resolve("named.lrzn");
+        var budget = budget();
+        try (var registry = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).isOk());
+            var old = registry.archive();
+            // Write the original LRST v1 format independently, including its checksum.
+            try (var output = Files.newOutputStream(path)) {
+                var checksum = new java.util.zip.CRC32C();
+                var data = new java.io.DataOutputStream(new java.util.zip.CheckedOutputStream(output, checksum));
+                data.writeInt(0x4c525354);
+                data.writeInt(1);
+                data.writeLong(old.revision().value());
+                data.writeInt(1);
+                io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRecordCodec.write(data, old.entries().getFirst().zone());
+                data.writeInt(CENTER.x());
+                data.writeInt(CENTER.y());
+                data.writeInt(CENTER.z());
+                new java.io.DataOutputStream(output).writeInt((int) checksum.getValue());
+            }
+            assertEquals(old, SettlementArchiveFile.load(path));
+            assertTrue(registry.rename(FOUNDER, FIRST, SettlementRegistry.NameTarget.SETTLEMENT, "Новый город").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, SettlementRegistry.NameTarget.POLITY, "Республика").isOk());
+            SettlementArchiveFile.save(path, registry.archive());
+        }
+        try (var restored = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            assertEquals(new SettlementNames("Новый город", "Республика"),
+                    restored.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
+            assertEquals(new Revision(3), restored.revision());
+            assertEquals(FIRST, restored.markerAt(WORLD, CENTER).toOptional().orElseThrow().id());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void malformedOrForeignTerritoriesNeverAllocateAnIndex() {
         var budget = budget();
         var unknown = new NamespacedId("test", "unknown");

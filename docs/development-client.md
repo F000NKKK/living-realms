@@ -221,3 +221,7 @@ In experimental launch, right-click each registered marker with both hands empty
 ### State roster overview (F3c)
 
 Found a capital and dependent settlements in multiple dimensions, and a second player's state. Inspect either owned marker with empty hands; verify capital first, registered dependent locations and per-settlement populations, total logical population and number of settlements including capital. Diagnostic territories and other states must not appear. For a state with more than 12 members, verify the omitted count is accurate and totals include all members. Reopen after founding or reload; no mutation or new population should occur on inspection. Check both languages, narrow GUI and all loaders. This is a capped preview, not yet a paginated directory.
+
+### State and settlement names (F3d)
+
+In experimental launch, stand inside your capital and run /realm state_name Republic and /realm settlement_name Capital City. In a dependent territory run /realm settlement_name Harbor. Reopen the marker overview; state and local settlement names must be distinct. Try guest, diagnostic territory, state rename from dependent territory and invalid/overlong input; no mutation. Save/restart and verify names. Load an existing LRST v1 world (backup first); names initially unset, territories and citizens retained. This increment uses commands rather than editable dialog fields. Test all loaders.

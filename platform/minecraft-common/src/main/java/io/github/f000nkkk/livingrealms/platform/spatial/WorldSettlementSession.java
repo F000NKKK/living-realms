@@ -9,6 +9,7 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementArchive;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
@@ -82,6 +83,15 @@ public final class WorldSettlementSession implements AutoCloseable {
 
     public List<SettlementRegistry.PolityMember> polityMembers(UUID actor, UUID polity) {
         return registry.polityMembers(actor, polity);
+    }
+
+    public Result<SettlementNames, SettlementRegistry.NameFailure> rename(UUID actor, UUID id,
+            SettlementRegistry.NameTarget target, String name) {
+        return registry.rename(actor, id, target, name);
+    }
+
+    public Option<SettlementNames> namesFor(UUID actor, UUID id) {
+        return registry.namesFor(actor, id);
     }
 
     public Option<SettlementRegistry.Settlement> at(NamespacedId dimension, BlockPoint position) {

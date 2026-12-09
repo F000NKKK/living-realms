@@ -23,6 +23,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
@@ -44,12 +45,14 @@ public final class SettlementRegistry implements AutoCloseable {
     private final SpatialZoneRegistry territories;
     // Bounded cold reference metadata, one immutable point per admitted territory.
     private final Map<UUID, BlockPoint> anchors;
+    private final Map<UUID, SettlementNames> names;
 
     private SettlementRegistry(Map<NamespacedId, Cuboid> dimensions, SpatialZoneRegistry territories,
-            Map<UUID, BlockPoint> anchors) {
+            Map<UUID, BlockPoint> anchors, Map<UUID, SettlementNames> names) {
         this.dimensions = dimensions;
         this.territories = territories;
         this.anchors = anchors;
+        this.names = names;
     }
 
     /** Settlement territories have a separate semantic index from editable planning zones. */
@@ -57,7 +60,7 @@ public final class SettlementRegistry implements AutoCloseable {
             int capacity, MemoryBudget budget) {
         var worlds = Map.copyOf(dimensions);
         return SpatialZoneRegistry.create(worlds, TYPES, capacity, Long.MAX_VALUE, budget)
-                .map(registry -> new SettlementRegistry(worlds, registry, new HashMap<>()));
+                .map(registry -> new SettlementRegistry(worlds, registry, new HashMap<>(), new HashMap<>()));
     }
 
     /**
@@ -76,6 +79,7 @@ public final class SettlementRegistry implements AutoCloseable {
         var capitalFounders = new HashSet<UUID>();
         var dependentFounders = new HashSet<UUID>();
         var anchors = new HashMap<UUID, BlockPoint>();
+        var names = new HashMap<UUID, SettlementNames>();
         for (var entry : archive.entries()) {
             var zone = entry.zone();
             var definition = zone.definition();
@@ -101,8 +105,16 @@ public final class SettlementRegistry implements AutoCloseable {
             if (anchors.putIfAbsent(zone.id(), anchor) != null) {
                 return err(ZoneMutationError.DUPLICATE_ID);
             }
-            if (!Revision.INITIAL.equals(zone.contentRevision())) {
+            var display = entry.names();
+            if (!display.validStored() || (!display.polity().isEmpty() && !CAPITAL.equals(definition.type()))
+                    || (!display.equals(SettlementNames.EMPTY) && TERRITORY.equals(definition.type()))) {
+                return err(ZoneMutationError.FORBIDDEN);
+            }
+            if (Revision.INITIAL.equals(zone.contentRevision()) != display.equals(SettlementNames.EMPTY)) {
                 return err(ZoneMutationError.INVALID_REVISION);
+            }
+            if (!display.equals(SettlementNames.EMPTY)) {
+                names.put(zone.id(), display);
             }
             if (CAPITAL.equals(definition.type()) && !capitalFounders.add(zone.owner())) {
                 return err(ZoneMutationError.FORBIDDEN);
@@ -117,7 +129,7 @@ public final class SettlementRegistry implements AutoCloseable {
         var zones = new ZoneArchive(archive.revision(), archive.entries().stream()
                 .map(SettlementArchive.Entry::zone).toList());
         return SpatialZoneRegistry.restore(zones, worlds, TYPES, capacity, Long.MAX_VALUE, budget)
-                .map(registry -> new SettlementRegistry(worlds, registry, anchors));
+                .map(registry -> new SettlementRegistry(worlds, registry, anchors, names));
     }
 
     public Revision revision() {
@@ -132,7 +144,7 @@ public final class SettlementRegistry implements AutoCloseable {
     public SettlementArchive archive() {
         var archive = territories.archive();
         return new SettlementArchive(archive.revision(), archive.zones().stream()
-                .map(zone -> new SettlementArchive.Entry(zone, anchors.get(zone.id()))).toList());
+                .map(zone -> new SettlementArchive.Entry(zone, anchors.get(zone.id()), names.getOrDefault(zone.id(), SettlementNames.EMPTY))).toList());
     }
 
     /** Exact founding position, not a territory membership query. */
@@ -210,6 +222,40 @@ public final class SettlementRegistry implements AutoCloseable {
     }
 
     public record PolityMember(UUID id, NamespacedId dimension, BlockPoint anchor) {}
+
+    public enum NameTarget { SETTLEMENT, POLITY }
+
+    public enum NameFailure { INVALID_NAME, FORBIDDEN, REVISION_EXHAUSTED }
+
+    /** Owner-only metadata edit; the state name belongs to its capital record. */
+    public Result<SettlementNames, NameFailure> rename(UUID actor, UUID id, NameTarget target, String name) {
+        requireNonNull(actor);
+        requireNonNull(target);
+        var found = territories.find(id);
+        if (!SettlementNames.validName(name)) {
+            return err(NameFailure.INVALID_NAME);
+        }
+        return found.filter(zone -> zone.owner().equals(actor) && !TERRITORY.equals(zone.definition().type())
+                && (target != NameTarget.POLITY || CAPITAL.equals(zone.definition().type()))).match(zone -> {
+            var old = names.getOrDefault(id, SettlementNames.EMPTY);
+            var next = target == NameTarget.POLITY ? new SettlementNames(old.settlement(), name)
+                    : new SettlementNames(name, old.polity());
+            if (next.equals(old)) {
+                return ok(old);
+            }
+            return territories.refresh(actor, id, zone.revision()).<NameFailure>mapErr(error -> NameFailure.REVISION_EXHAUSTED)
+                    .map(updated -> {
+                        names.put(id, next);
+                        return next;
+                    });
+        }, () -> err(NameFailure.FORBIDDEN));
+    }
+
+    public Option<SettlementNames> namesFor(UUID actor, UUID id) {
+        requireNonNull(actor);
+        return territories.find(id).filter(zone -> zone.owner().equals(actor) && !TERRITORY.equals(zone.definition().type()))
+                .map(zone -> names.getOrDefault(id, SettlementNames.EMPTY));
+    }
 
     /** Owner-only detached roster; capital first, dependents in archive UUID order. */
     public List<PolityMember> polityMembers(UUID actor, UUID polity) {
@@ -311,5 +357,6 @@ public final class SettlementRegistry implements AutoCloseable {
     public void close() {
         territories.close();
         anchors.clear();
+        names.clear();
     }
 }

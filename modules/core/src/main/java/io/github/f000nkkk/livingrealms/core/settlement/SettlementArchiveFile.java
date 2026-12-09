@@ -29,7 +29,8 @@ import static java.util.Objects.requireNonNull;
 public final class SettlementArchiveFile {
 
     private static final int MAGIC = 0x4c525354; // LRST
-    private static final int VERSION = 1;
+    private static final int VERSION_WITHOUT_NAMES = 1;
+    private static final int VERSION = 2;
 
     private SettlementArchiveFile() {}
 
@@ -52,7 +53,8 @@ public final class SettlementArchiveFile {
             if (data.readInt() != MAGIC) {
                 throw new IOException("Unknown settlement archive magic");
             }
-            if (data.readInt() != VERSION) {
+            int version = data.readInt();
+            if (version != VERSION && version != VERSION_WITHOUT_NAMES) {
                 throw new IOException("Unsupported settlement archive version");
             }
             long revision = data.readLong();
@@ -65,7 +67,12 @@ public final class SettlementArchiveFile {
             for (int index = 0; index < count; index++) {
                 var zone = SpatialZoneRecordCodec.read(data);
                 var anchor = new BlockPoint(data.readInt(), data.readInt(), data.readInt());
-                entries.add(new SettlementArchive.Entry(zone, anchor));
+                var names = version == VERSION_WITHOUT_NAMES ? SettlementNames.EMPTY
+                        : new SettlementNames(data.readUTF(), data.readUTF());
+                if (!names.validStored()) {
+                    throw new IOException("Invalid settlement display names");
+                }
+                entries.add(new SettlementArchive.Entry(zone, anchor, names));
             }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
                 throw new IOException("Settlement archive checksum mismatch");
@@ -93,6 +100,11 @@ public final class SettlementArchiveFile {
                 data.writeInt(entry.anchor().x());
                 data.writeInt(entry.anchor().y());
                 data.writeInt(entry.anchor().z());
+                if (!entry.names().validStored()) {
+                    throw new IOException("Invalid settlement display names");
+                }
+                data.writeUTF(entry.names().settlement());
+                data.writeUTF(entry.names().polity());
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
