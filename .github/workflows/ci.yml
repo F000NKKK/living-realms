@@ -22,6 +22,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_server_smoke.py'
       - name: Validate client crash evidence collector
         run: python3 -m unittest discover -s tools -p 'test_client_crash.py'
+      - name: Validate Minecraft resource artifact verifier
+        run: python3 -m unittest discover -s tools -p 'test_minecraft_resources.py'
       - name: Validate backdrop lifecycle evidence analyzer
         run: python3 -m unittest discover -s tools -p 'test_backdrop*.py'
       - name: Validate spatial lifecycle evidence analyzer
@@ -162,6 +164,8 @@ jobs:
       - run: ./gradlew -Pplatforms=${{ matrix.loader }} :platform:${{ matrix.loader }}:build --no-daemon
       - name: Verify scalar loader artifact isolation
         run: python3 tools/verify_foundation_artifacts.py platform/${{ matrix.loader }}/build/libs
+      - name: Verify packaged Minecraft resources
+        run: python3 tools/verify_minecraft_resources.py platform/${{ matrix.loader }}/build/libs
       - uses: actions/upload-artifact@v4
         with:
           name: living-realms-${{ matrix.loader }}-mc26.3
