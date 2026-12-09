@@ -11,6 +11,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.StorageDiscovery;
+import io.github.f000nkkk.livingrealms.core.knowledge.StorageDiscoverySession;
 import java.util.Set;
 import java.util.UUID;
 
@@ -105,6 +107,10 @@ public final class MinecraftRealmZones {
 
     private record ActiveWandSurvey(ServerPlayer player, RealmZoneTargets.Target source) {}
 
+    private record ActiveStorageSurvey(ServerPlayer player, StorageDiscoverySession discovery) {}
+
+    private record CompletedStorageSurvey(ServerPlayer player, StorageDiscoverySession.Completed discovery) {}
+
     private record WandRefreshContext(ServerPlayer player, NamespacedId dimension, UUID sessionId, boolean hud) {}
 
     private record UiContext(RealmWandMode mode, NamespacedId type, Option<Cuboid> selectionPreview,
@@ -136,6 +142,8 @@ public final class MinecraftRealmZones {
     private UiIngress uiIngress;
     private SampleCaptureService sampleCapture;
     private ActiveWandSurvey activeWandSurvey;
+    private ActiveStorageSurvey activeStorageSurvey;
+    private CompletedStorageSurvey completedStorageSurvey;
     private WorldCheckpoint checkpoint;
     private WandDeleteConfirmation<WandRefreshContext> deleteConfirmations;
     private UiPeerReadiness<ServerGamePacketListenerImpl> uiPeers;
@@ -180,7 +188,8 @@ public final class MinecraftRealmZones {
             dimensions.put(dimension(level), new Cuboid(new BlockPoint(-WORLD_LIMIT, minY, -WORLD_LIMIT),
                     new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
         }
-        var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES);
+        var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
+                + (experimental ? StorageDiscoverySession.RESERVED_BYTES : 0));
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
@@ -236,6 +245,9 @@ public final class MinecraftRealmZones {
             uiIngress.nextTick();
             sampleCapture.nextTick();
             tickSurvey();
+            if (experimental) {
+                tickStorageSurvey();
+            }
             uiPeers.retain((id, connection) -> {
                 var player = server.getPlayerList().getPlayer(id);
                 return player != null && player.connection == connection;
@@ -311,8 +323,9 @@ public final class MinecraftRealmZones {
     private void releaseServerState() {
         // Java resource boundary: reverse declaration order, retain suppressed close failures.
         // Partial startup may leave any of these references null; try-with-resources handles that.
-        try (var ingress = uiIngress; var world = session; var samples = sampleCapture) {
-            // Release in the order sample capture -> world session -> LRMS ingress.
+        try (var ingress = uiIngress; var world = session; var samples = sampleCapture;
+                var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery()) {
+            // Release storage discovery -> sample capture -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
             activeServer = null;
@@ -326,6 +339,8 @@ public final class MinecraftRealmZones {
             uiIngress = null;
             sampleCapture = null;
             activeWandSurvey = null;
+            activeStorageSurvey = null;
+            completedStorageSurvey = null;
             checkpoint = null;
             deleteConfirmations = null;
             uiPeers = null;
@@ -377,6 +392,7 @@ public final class MinecraftRealmZones {
         RealmLayerCommands.attach(root, this);
         if (experimental) {
             RealmZoneCommands.attachMaterialDemand(root, this);
+            RealmZoneCommands.attachStorageDiscovery(root, this);
         }
         dispatcher.register(RealmZoneCommands.attach(root, this));
     }
@@ -595,6 +611,114 @@ public final class MinecraftRealmZones {
                         error.toString()));
             }
         });
+    }
+
+    private boolean storageScope(ServerPlayer player) {
+        return experimental && isAvailable() && currentUiPlayer(player) && RealmWandItem.holdingWand(player)
+                && mode(player) == RealmWandMode.VIEW;
+    }
+
+    private boolean storageAuthorized(ServerPlayer player, SpatialZone expected) {
+        return storageScope(player) && currentEditTarget(player).isSomeAnd(expected::equals);
+    }
+
+    /** Explicit diagnostic only; ownership of a zone does not grant inventory rights. */
+    int beginStorageDiscovery(ServerPlayer player) {
+        if (!storageScope(player)) {
+            return storageFeedback(player, "storage_unavailable");
+        }
+        if (activeStorageSurvey != null) {
+            return storageFeedback(player, "storage_busy");
+        }
+        if (!(currentEditTarget(player) instanceof Some<SpatialZone>(var zone))) {
+            return storageFeedback(player, "storage_unavailable");
+        }
+        return StorageDiscoverySession.create(zone, activeWorldBudget.child(StorageDiscoverySession.RESERVED_BYTES))
+                .match(discovery -> {
+                    activeStorageSurvey = new ActiveStorageSurvey(player, discovery);
+                    completedStorageSurvey = null;
+                    player.sendSystemMessage(Component.translatable("message.livingrealms.realm.storage_started",
+                            discovery.progress().total()));
+                    return 1;
+                }, error -> storageFeedback(player, "storage_rejected", error.toString()));
+    }
+
+    int cancelStorageDiscovery(ServerPlayer player) {
+        if (!experimental || !currentUiPlayer(player) || activeStorageSurvey == null
+                || activeStorageSurvey.player() != player) {
+            return storageFeedback(player, "storage_unavailable");
+        }
+        retireStorageDiscovery();
+        player.sendSystemMessage(Component.translatable("message.livingrealms.realm.storage_cancelled"));
+        return 1;
+    }
+
+    Option<StorageDiscoverySession.Completed> completedStorageDiscovery(ServerPlayer player) {
+        var completed = completedStorageSurvey;
+        if (completed == null || completed.player() != player) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
+        if (!storageAuthorized(player, completed.discovery().zone())) {
+            completedStorageSurvey = null;
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+        }
+        return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(completed.discovery());
+    }
+
+    private void retireStorageDiscovery() {
+        var active = activeStorageSurvey;
+        activeStorageSurvey = null;
+        active.discovery().close();
+    }
+
+    private void tickStorageSurvey() {
+        if (completedStorageSurvey != null && !storageAuthorized(completedStorageSurvey.player(),
+                completedStorageSurvey.discovery().zone())) {
+            completedStorageSurvey = null;
+        }
+        var active = activeStorageSurvey;
+        if (active == null) {
+            return;
+        }
+        var player = active.player();
+        if (!storageScope(player)) {
+            retireStorageDiscovery();
+            return;
+        }
+        try {
+            var progress = active.discovery().advance(StorageDiscovery.MAX_READS,
+                    zone -> storageAuthorized(player, zone), new MinecraftStorageDiscovery(player.level()));
+            progress.match(value -> {
+                if (value.next() == value.total()) {
+                    var completed = active.discovery().completed(zone -> storageAuthorized(player, zone));
+                    retireStorageDiscovery();
+                    completed.match(result -> {
+                        completedStorageSurvey = new CompletedStorageSurvey(player, result);
+                        player.sendSystemMessage(Component.translatable("message.livingrealms.realm.storage_complete",
+                                result.candidates().size()));
+                        return 1;
+                    }, error -> storageFeedback(player, "storage_rejected", error.toString()));
+                }
+                return 1;
+            }, error -> {
+                retireStorageDiscovery();
+                return storageFeedback(player, "storage_rejected", error.toString());
+            });
+        } catch (RuntimeException failure) {
+            if (activeStorageSurvey != null) {
+                try {
+                    retireStorageDiscovery();
+                } catch (RuntimeException cleanup) {
+                    failure.addSuppressed(cleanup);
+                }
+            }
+            throw failure;
+        }
+    }
+
+    private static int storageFeedback(ServerPlayer player, String suffix, Object... args) {
+        player.sendSystemMessage(Component.translatable("message.livingrealms.realm." + suffix, args));
+        return 0;
     }
 
     PlayerZoneAccess access(ServerPlayer player) {

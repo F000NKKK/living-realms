@@ -82,6 +82,42 @@ final class RealmZoneCommands {
                                         IntegerArgumentType.getInteger(context, START))))));
     }
 
+    static void attachStorageDiscovery(LiteralArgumentBuilder<CommandSourceStack> root, MinecraftRealmZones zones) {
+        root.then(Commands.literal("storage_begin")
+                        .executes(context -> zones.beginStorageDiscovery(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("storage_cancel")
+                        .executes(context -> zones.cancelStorageDiscovery(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("storage_result")
+                        .executes(context -> storageResult(context, zones, 0))
+                        .then(Commands.argument(START, IntegerArgumentType.integer(0,
+                                io.github.f000nkkk.livingrealms.core.knowledge.StorageDiscoverySession.MAX_SOURCES - 1))
+                                .executes(context -> storageResult(context, zones,
+                                        IntegerArgumentType.getInteger(context, START)))));
+    }
+
+    private static int storageResult(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones, int start)
+            throws CommandSyntaxException {
+        var source = context.getSource();
+        return zones.completedStorageDiscovery(source.getPlayerOrException()).match(result -> {
+            var points = result.candidates();
+            if (start != 0 && start >= points.size()) {
+                return reject(source, "storage_offset");
+            }
+            int end = Math.min(start + VIEW_LIMIT, points.size());
+            source.sendSuccess(() -> Component.translatable(MESSAGE + "storage_result", result.zone().id().toString(),
+                    result.zone().revision().value(), start, end, points.size()), false);
+            for (int index = start; index < end; index++) {
+                var point = points.get(index);
+                source.sendSuccess(() -> Component.translatable(MESSAGE + "storage_position",
+                        point.x(), point.y(), point.z()), false);
+            }
+            if (end < points.size()) {
+                source.sendSuccess(() -> Component.translatable(MESSAGE + "storage_next", end), false);
+            }
+            return 1;
+        }, () -> reject(source, "storage_unavailable"));
+    }
+
     private static int materialDemand(CommandContext<CommandSourceStack> context, MinecraftRealmZones zones,
             int start) throws CommandSyntaxException {
         var source = context.getSource();
