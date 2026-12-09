@@ -95,6 +95,10 @@ final class SurveyFrustumTest {
         var overflow = create(0,0,0, java.util.Collections.nCopies(6, diagonal));
         assertTrue(overflow.includes(Double.MAX_VALUE,Double.MAX_VALUE,0,
                 Double.MAX_VALUE,Double.MAX_VALUE,1));
+        var cancellation = new SurveyFrustum.Plane(1, -1, 0, 0);
+        var finiteSum = create(0,0,0, java.util.Collections.nCopies(6, cancellation));
+        assertTrue(finiteSum.includes(Double.MAX_VALUE,Double.MAX_VALUE,0,
+                Double.MAX_VALUE,Double.MAX_VALUE,1));
         var mixed = new SurveyFrustum.Plane(1, -1, 0, Double.MAX_VALUE);
         var overflowMagnitude = create(0,0,0, java.util.Collections.nCopies(6, mixed));
         assertTrue(overflowMagnitude.includes(-Double.MAX_VALUE,Double.MAX_VALUE,0,
