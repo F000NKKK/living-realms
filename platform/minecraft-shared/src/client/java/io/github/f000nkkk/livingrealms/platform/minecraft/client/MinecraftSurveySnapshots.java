@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 import java.util.function.ToIntFunction;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyFrameMailbox;
@@ -15,7 +16,7 @@ import net.minecraft.client.renderer.state.level.LevelRenderState;
  * The future renderer may borrow on another thread via the mailbox.
  */
 final class MinecraftSurveySnapshots {
-    static final boolean ENABLED = Boolean.getBoolean("livingrealms.experimental.surveySnapshots");
+    static final boolean ENABLED = ExperimentalFeatures.enabled();
     private static final int WORDS = SampleArchiveCodec.MAX_BLOCKS * SurveyRenderInstances.INTS_PER_INSTANCE;
     private static final long SCRATCH_BYTES = (long) WORDS * Integer.BYTES;
     private static final MemoryBudget BUDGET = new MemoryBudget(SCRATCH_BYTES + SurveyFrameMailbox.PAYLOAD_BYTES);
@@ -47,6 +48,9 @@ final class MinecraftSurveySnapshots {
 
     /** Invalidate the previous publication before a reused render state is populated. */
     static void begin(LevelRenderState state) {
+        if (!ENABLED) {
+            return;
+        }
         if ((Object) state instanceof SurveyFrameState carrier) {
             carrier.livingrealms$surveyFrameKey(null);
         }

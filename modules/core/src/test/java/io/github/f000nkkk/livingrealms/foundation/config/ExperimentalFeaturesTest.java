@@ -32,8 +32,13 @@ final class ExperimentalFeaturesTest {
     }
 
     @Test
-    void obsoleteBackdropOnlyFlagCannotEnableExperimentalMode() {
-        String legacy = "livingrealms.backdrop.experimental";
+    void obsoleteFeatureFlagsCannotEnableExperimentalMode() {
+        for (String legacy : new String[]{"livingrealms.backdrop.experimental", "livingrealms.experimental.surveySnapshots"}) {
+            assertLegacyFlagIgnored(legacy);
+        }
+    }
+
+    private static void assertLegacyFlagIgnored(String legacy) {
         String prior = System.getProperty(legacy);
         String previous = System.getProperty(ExperimentalFeatures.PROPERTY);
         try {
