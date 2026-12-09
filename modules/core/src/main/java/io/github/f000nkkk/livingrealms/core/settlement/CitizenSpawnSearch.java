@@ -54,12 +54,12 @@ public final class CitizenSpawnSearch {
             for (long z = minZ; z <= maxZ; z++) {
                 for (long x = minX; x <= maxX; x++) {
                     var point = new BlockPoint((int) x, (int) y, (int) z);
-                    switch (requireNonNull(reader.read(point))) {
-                        case CANDIDATE -> {
-                            return ok(point);
-                        }
-                        case BLOCKED -> {}
-                        case UNAVAILABLE -> incomplete = true;
+                    var observation = requireNonNull(reader.read(point));
+                    if (observation == Observation.CANDIDATE) {
+                        return ok(point);
+                    }
+                    if (observation == Observation.UNAVAILABLE) {
+                        incomplete = true;
                     }
                 }
             }

@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycl
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.CapitalBlock;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -71,11 +72,15 @@ public final class LivingRealmsMod {
                                 requests.accept(player, context.connection(), packet.request());
                             }
                         }));
+        var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
+        var capital = blocks.register(CapitalBlock.PATH, CapitalBlock::create);
+        blocks.register(modBus);
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         var wand = items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
+        var capitalItem = items.register(CapitalBlock.PATH, () -> CapitalBlock.item(capital.get()));
         items.register(modBus);
         var tabs = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, LivingRealmsCore.MOD_ID);
-        tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get));
+        tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get, capitalItem::get));
         tabs.register(modBus);
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> zones.register(event.getDispatcher()));
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> {
