@@ -18,6 +18,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
@@ -31,6 +32,8 @@ import static java.util.Objects.requireNonNull;
 public final class SettlementRegistry implements AutoCloseable {
 
     public static final int INITIAL_RADIUS = 16;
+    // Logical policy allowance for both metadata maps, anchor and bounded display strings.
+    private static final long METADATA_BYTES_PER_SETTLEMENT = 512;
     private static final NamespacedId TERRITORY = new NamespacedId("livingrealms", "settlement_territory");
     private static final NamespacedId CAPITAL = new NamespacedId("livingrealms", "capital_territory");
     private static final NamespacedId DEPENDENT = new NamespacedId("livingrealms", "dependent_territory");
@@ -44,15 +47,22 @@ public final class SettlementRegistry implements AutoCloseable {
     private final Map<NamespacedId, Cuboid> dimensions;
     private final SpatialZoneRegistry territories;
     // Bounded cold reference metadata, one immutable point per admitted territory.
-    private final Map<UUID, BlockPoint> anchors;
-    private final Map<UUID, SettlementNames> names;
+    private Map<UUID, BlockPoint> anchors;
+    private Map<UUID, SettlementNames> names;
+    private final MemoryReservation metadataReservation;
 
     private SettlementRegistry(Map<NamespacedId, Cuboid> dimensions, SpatialZoneRegistry territories,
-            Map<UUID, BlockPoint> anchors, Map<UUID, SettlementNames> names) {
+            Map<UUID, BlockPoint> anchors, Map<UUID, SettlementNames> names, MemoryReservation metadataReservation) {
         this.dimensions = dimensions;
         this.territories = territories;
         this.anchors = anchors;
         this.names = names;
+        this.metadataReservation = metadataReservation;
+    }
+
+    /** Maximum admitted logical bytes for spatial index and live founding/name metadata. */
+    public static long memoryBytes(int capacity) {
+        return SpatialZoneRegistry.indexMemoryBytes(capacity) + METADATA_BYTES_PER_SETTLEMENT * capacity;
     }
 
     /** Settlement territories have a separate semantic index from editable planning zones. */
@@ -60,7 +70,7 @@ public final class SettlementRegistry implements AutoCloseable {
             int capacity, MemoryBudget budget) {
         var worlds = Map.copyOf(dimensions);
         return SpatialZoneRegistry.create(worlds, TYPES, capacity, Long.MAX_VALUE, budget)
-                .map(registry -> new SettlementRegistry(worlds, registry, new HashMap<>(), new HashMap<>()));
+                .andThen(registry -> admitMetadata(worlds, registry, new HashMap<>(), new HashMap<>(), capacity, budget));
     }
 
     /**
@@ -129,7 +139,19 @@ public final class SettlementRegistry implements AutoCloseable {
         var zones = new ZoneArchive(archive.revision(), archive.entries().stream()
                 .map(SettlementArchive.Entry::zone).toList());
         return SpatialZoneRegistry.restore(zones, worlds, TYPES, capacity, Long.MAX_VALUE, budget)
-                .map(registry -> new SettlementRegistry(worlds, registry, anchors, names));
+                .andThen(registry -> admitMetadata(worlds, registry, anchors, names, capacity, budget));
+    }
+
+    /** Transfer both reservations to the published registry, or close the staged spatial index on refusal. */
+    private static Result<SettlementRegistry, ZoneMutationError> admitMetadata(Map<NamespacedId, Cuboid> worlds,
+            SpatialZoneRegistry registry, Map<UUID, BlockPoint> anchors, Map<UUID, SettlementNames> names,
+            int capacity, MemoryBudget budget) {
+        var admitted = budget.reserve(METADATA_BYTES_PER_SETTLEMENT * capacity)
+                .mapErr(error -> ZoneMutationError.CAPACITY_EXCEEDED);
+        if (admitted.isErr()) {
+            registry.close();
+        }
+        return admitted.map(reservation -> new SettlementRegistry(worlds, registry, anchors, names, reservation));
     }
 
     public Revision revision() {
@@ -361,7 +383,8 @@ public final class SettlementRegistry implements AutoCloseable {
     @Override
     public void close() {
         territories.close();
-        anchors.clear();
-        names.clear();
+        anchors = Map.of();
+        names = Map.of();
+        metadataReservation.close();
     }
 }

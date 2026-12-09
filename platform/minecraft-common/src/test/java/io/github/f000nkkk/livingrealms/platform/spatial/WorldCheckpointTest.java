@@ -12,7 +12,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
-import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -362,7 +362,7 @@ final class WorldCheckpointTest {
     @Test
     void settlementCheckpointChargesMetadataAndPreservesNewNameDuringSave() throws IOException {
         var path = directory.resolve("names.lrzn");
-        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         long required = WorldSettlementSession.checkpointMemoryBytes(1);
         assertEquals(WorldZoneSession.checkpointMemoryBytes(1) + 512, required);
         assertEquals(WorldZoneSession.checkpointMemoryBytes(0), WorldSettlementSession.checkpointMemoryBytes(0));
@@ -370,6 +370,7 @@ final class WorldCheckpointTest {
         try (var zones = zones(directory.resolve("zones.lrzn"));
                 var knowledge = knowledge(directory.resolve("knowledge.lrkr"), zones, new MemoryBudget(0));
                 var settlements = settlements(path, memory)) {
+            assertEquals(SettlementRegistry.memoryBytes(2), memory.reservedBytes());
             var capital = settlements.foundCapital(ID, OWNER, WORLD, SETTLEMENT_CENTER).ok().toOptional().orElseThrow();
             assertTrue(settlements.rename(OWNER, ID, capital.revision(),
                     io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.NameTarget.SETTLEMENT, "Old").isOk());
@@ -405,7 +406,7 @@ final class WorldCheckpointTest {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");
         var settlementPath = directory.resolve("settlements.lrzn");
-        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         var staging = new MemoryBudget(4096);
         try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
                 var settlements = settlements(settlementPath, memory)) {
@@ -428,7 +429,7 @@ final class WorldCheckpointTest {
             assertFalse(Files.exists(zonePath));
             assertFalse(Files.exists(knowledgePath));
             checkpoint.finish();
-            try (var restored = settlements(settlementPath, new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2)))) {
+            try (var restored = settlements(settlementPath, new MemoryBudget(SettlementRegistry.memoryBytes(2)))) {
                 assertTrue(restored.at(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
                 assertTrue(restored.at(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
                 assertTrue(restored.markerAt(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
@@ -484,7 +485,7 @@ final class WorldCheckpointTest {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");
         var settlementPath = directory.resolve("missing").resolve("settlements.lrzn");
-        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         var staging = new MemoryBudget(4096);
         var sampleBudget = new MemoryBudget(16);
         try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, sampleBudget);
@@ -526,7 +527,7 @@ final class WorldCheckpointTest {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("missing-knowledge").resolve("knowledge.lrkr");
         var settlementPath = directory.resolve("settlements.lrzn");
-        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         var samples = new MemoryBudget(16);
         var staging = new MemoryBudget(4096);
         try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, samples);
@@ -559,7 +560,7 @@ final class WorldCheckpointTest {
         var knowledgePath = directory.resolve("knowledge.lrkr");
         var settlementPath = directory.resolve("settlements.lrzn");
         var citizenPath = directory.resolve("citizens.lrct");
-        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
         var firstId = new UUID(7, 11);
         var secondId = new UUID(13, 17);
@@ -574,7 +575,7 @@ final class WorldCheckpointTest {
             assertThrows(IllegalArgumentException.class,
                     () -> new WorldCheckpoint(zones, knowledge, knowledgePath, staging, none(), some(citizens)));
             try (var other = settlements(directory.resolve("other.lrzn"),
-                    new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2)))) {
+                    new MemoryBudget(SettlementRegistry.memoryBytes(2)))) {
                 assertThrows(IllegalArgumentException.class,
                         () -> new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(other), some(citizens)));
             }
@@ -631,7 +632,7 @@ final class WorldCheckpointTest {
         var knowledgePath = directory.resolve("knowledge.lrkr");
         var settlementPath = directory.resolve("missing-settlement").resolve("settlements.lrzn");
         var citizenPath = directory.resolve("missing-citizens").resolve("citizens.lrct");
-        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
         try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
                 var settlements = settlements(settlementPath, memory);

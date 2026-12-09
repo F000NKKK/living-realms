@@ -7,7 +7,6 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.core.knowledge.StoragePlacementAdmission;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -34,7 +33,7 @@ final class SettlementRegistryTest {
 
     @Test
     void foundingDerivesExclusiveTerritoryAndFounderMembership() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         SettlementRegistry.Settlement first;
         try (var registry = SettlementRegistry.create(WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
             assertEquals(Revision.INITIAL, registry.revision());
@@ -72,7 +71,7 @@ final class SettlementRegistryTest {
 
     @Test
     void rejectsUnknownDimensionAndAllWorldEdgesBeforePublication() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(1));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(1));
         try (var registry = SettlementRegistry.create(WORLDS, 1, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.found(FIRST, FOUNDER, UNKNOWN, CENTER)
                     .isErrAnd(ZoneMutationError.UNKNOWN_DIMENSION::equals));
@@ -96,7 +95,7 @@ final class SettlementRegistryTest {
 
     @Test
     void markerMiningAndRestorationRequireExactOwnerAndKindWithoutMutatingRegistry() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(3));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(3));
         var dependent = new BlockPoint(33, 64, 0);
         var diagnostic = new BlockPoint(-33, 64, 0);
         try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
@@ -132,7 +131,7 @@ final class SettlementRegistryTest {
 
     @Test
     void markerInspectionIsReadOnlyAndRestrictedToExactOwnerAndKind() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(3));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(3));
         var dependent = new BlockPoint(33, 64, 0);
         var diagnostic = new BlockPoint(-33, 64, 0);
         try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
@@ -160,7 +159,7 @@ final class SettlementRegistryTest {
 
     @Test
     void polityRosterIsOwnerOnlyCapitalFirstAndExcludesDiagnosticsAndOtherStates() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(5));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(5));
         var capitalId = new UUID(0, 10);
         var otherCapital = new UUID(0, 20);
         var diagnosticId = new UUID(0, 30);
@@ -196,7 +195,7 @@ final class SettlementRegistryTest {
 
     @Test
     void namesAreIndependentOwnerOnlyAndAdvanceRevisionOnlyOnChange() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(3));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(3));
         var diagnosticId = new UUID(0, 5);
         try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).isOk());
@@ -239,7 +238,7 @@ final class SettlementRegistryTest {
 
     @Test
     void staleNameEditsCannotOverwriteAndUnrelatedSettlementDoesNotInvalidate() {
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         try (var registry = SettlementRegistry.create(WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
             var capital = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
             var dependent = registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(33, 64, 0))
@@ -280,11 +279,51 @@ final class SettlementRegistryTest {
     }
 
     @Test
+    void liveMetadataAdmissionReservesCapacityAndRollsBackStagedIndex() {
+        int capacity = 2;
+        long index = io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry.indexMemoryBytes(capacity);
+        long total = SettlementRegistry.memoryBytes(capacity);
+        assertEquals(index + 512L * capacity, total);
+        var parent = new MemoryBudget(total);
+        var child = parent.child(total);
+        try (var blocking = parent.reserve(1).ok().toOptional().orElseThrow()) {
+            assertTrue(SettlementRegistry.create(WORLDS, capacity, child)
+                    .isErrAnd(ZoneMutationError.CAPACITY_EXCEEDED::equals));
+            assertEquals(0, child.reservedBytes());
+            assertEquals(1, parent.reservedBytes());
+        }
+        SettlementArchive archive;
+        var registry = SettlementRegistry.create(WORLDS, capacity, child).ok().toOptional().orElseThrow();
+        try (registry) {
+            assertEquals(total, child.reservedBytes());
+            assertEquals(total, parent.reservedBytes());
+            var capital = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            assertTrue(registry.rename(FOUNDER, FIRST, capital.revision(), SettlementRegistry.NameTarget.SETTLEMENT,
+                    "界".repeat(SettlementNames.MAX_LENGTH)).isOk());
+            assertEquals(total, child.reservedBytes());
+            archive = registry.archive();
+        }
+        registry.close();
+        assertEquals(0, child.reservedBytes());
+        assertEquals(0, parent.reservedBytes());
+        var shortBudget = new MemoryBudget(total - 1);
+        assertTrue(SettlementRegistry.restore(archive, WORLDS, capacity, shortBudget)
+                .isErrAnd(ZoneMutationError.CAPACITY_EXCEEDED::equals));
+        assertEquals(0, shortBudget.reservedBytes());
+        try (var restored = SettlementRegistry.restore(archive, WORLDS, capacity, child).ok().toOptional().orElseThrow()) {
+            assertEquals(total, child.reservedBytes());
+            assertEquals(archive, restored.archive());
+        }
+        assertEquals(0, child.reservedBytes());
+        assertEquals(0, parent.reservedBytes());
+    }
+
+    @Test
     void deniedBudgetAndClosedLifetimeDoNotPublish() {
         var denied = new MemoryBudget(0);
         assertTrue(SettlementRegistry.create(WORLDS, 1, denied).isErr());
         assertEquals(0, denied.reservedBytes());
-        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(1));
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(1));
         var registry = SettlementRegistry.create(WORLDS, 1, budget).ok().toOptional().orElseThrow();
         registry.close();
         registry.close();

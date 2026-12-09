@@ -9,7 +9,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -32,7 +32,7 @@ final class WorldCitizenCrewTest {
     Path directory;
 
     private static MemoryBudget memory() {
-        return new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+        return new MemoryBudget(SettlementRegistry.memoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
     }
 
     private WorldSettlementSession settlements(MemoryBudget budget) throws IOException {

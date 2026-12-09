@@ -10,7 +10,6 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
-import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneDefinition;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -39,7 +38,7 @@ final class SettlementArchiveTest {
     Path directory;
 
     private static MemoryBudget budget() {
-        return new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        return new MemoryBudget(SettlementRegistry.memoryBytes(2));
     }
 
     private static SettlementArchive archive(Revision revision, List<SpatialZone> zones) {

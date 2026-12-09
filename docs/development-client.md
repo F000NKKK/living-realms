@@ -241,3 +241,7 @@ Found a state with more than 12 members and inspect an owned marker while inside
 ### Settlement metadata checkpoint accounting (F3h)
 
 The server staging budget uses WorldSettlementSession.checkpointMemoryBytes; each settlement entry adds 512 logical bytes to the existing zone snapshot charge. No archive format change. A pending save retains its original names; a later rename remains dirty until saved. The v2 reader rejects an encoded name length above 144 bytes before allocating that field; verify old v1 and existing v2 worlds load normally. Test long multilingual names, save/restart, interrupted saves and all loaders. Live metadata accounting and in-game acceptance remain pending.
+
+### Live settlement metadata accounting (F3i)
+
+Experimental world settlement registry uses SettlementRegistry.memoryBytes(capacity), including the spatial index and a conservative 512 logical bytes per admitted slot for anchors and bounded names. Admission is capacity-wide, not per rename. If metadata admission fails after staging the index, release the index and refuse world registry initialization. On close discard retained maps and release both reservations; test repeated shutdown and restored worlds. This is a logical policy allowance, not a measured JVM heap bound. Transient restore and UI graph accounting remain open.

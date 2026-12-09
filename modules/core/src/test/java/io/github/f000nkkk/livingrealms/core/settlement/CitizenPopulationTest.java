@@ -11,7 +11,6 @@ import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
 import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -48,7 +47,7 @@ final class CitizenPopulationTest {
     void identityUsesEcsColumnsAndRejectsDuplicateUnknownAndStaleReferences() {
         assertEquals(32, CitizenPopulation.SCHEMA.rowBytes());
         for (var backend : MemoryBackend.values()) {
-            var budget = new MemoryBudget(8192 + SpatialZoneRegistry.indexMemoryBytes(1));
+            var budget = new MemoryBudget(8192 + SettlementRegistry.memoryBytes(1));
             var catalog = catalog();
             try (var settlements = settlements(budget);
                     var store = EcsStorage.open(budget, backend, 4096, 4, catalog).ok().toOptional().orElseThrow();

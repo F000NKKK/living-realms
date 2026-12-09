@@ -118,7 +118,7 @@ public final class MinecraftRealmZones {
     private static final int MAX_SETTLEMENTS = 256;
     private static final int MAX_FOUNDING_PLACEMENTS = 16;
     private static final int CHUNK_BLOCKS = 16;
-    private static final long SETTLEMENT_INDEX_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_SETTLEMENTS);
+    private static final long SETTLEMENT_REGISTRY_BYTES = SettlementRegistry.memoryBytes(MAX_SETTLEMENTS);
     private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldSettlementSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
     private static final long SPATIAL_INDEX_MEMORY_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_ZONES);
@@ -226,7 +226,7 @@ public final class MinecraftRealmZones {
                     new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
         }
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
-                + (experimental ? StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_INDEX_BYTES
+                + (experimental ? StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                         + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
                         + WorldCitizenSession.checkpointMemoryBytes() : 0));
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
@@ -241,7 +241,7 @@ public final class MinecraftRealmZones {
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
             if (experimental) {
                 settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
-                        dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_INDEX_BYTES));
+                        dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
                 citizens = WorldCitizenSession.open(server.getWorldPath(LevelResource.ROOT).resolve(CITIZEN_ARCHIVE),
                         settlements, worldBudget.child(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP);
             }
