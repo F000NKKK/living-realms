@@ -55,6 +55,10 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.at(dimension, position);
     }
 
+    SettlementRegistry registry() {
+        return registry;
+    }
+
     public boolean isDirty() {
         return !registry.revision().equals(savedRevision);
     }

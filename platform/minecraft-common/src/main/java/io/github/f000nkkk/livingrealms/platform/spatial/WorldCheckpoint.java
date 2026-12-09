@@ -25,23 +25,26 @@ import static java.util.Objects.requireNonNull;
 /** One world-owned checkpoint coordinator. Only immutable snapshots cross the worker boundary. */
 public final class WorldCheckpoint {
 
-    public sealed interface Failure permits PreparationFailure, ZonePreparationFailure, ZoneFailure, KnowledgeFailure, SettlementPreparationFailure, SettlementFailure {}
+    public sealed interface Failure permits PreparationFailure, ZonePreparationFailure, ZoneFailure, KnowledgeFailure, SettlementPreparationFailure, SettlementFailure,
+            CitizenPreparationFailure, CitizenFailure {}
     public record PreparationFailure(KnowledgeArchiveCodec.ArchiveError cause) implements Failure {}
     public record ZonePreparationFailure(MemoryError cause) implements Failure {}
     public record ZoneFailure(IOException cause) implements Failure {}
     public record KnowledgeFailure(KnowledgeArchiveFile.Failure cause) implements Failure {}
     public record SettlementPreparationFailure(MemoryError cause) implements Failure {}
     public record SettlementFailure(IOException cause) implements Failure {}
+    public record CitizenPreparationFailure(MemoryError cause) implements Failure {}
+    public record CitizenFailure(IOException cause) implements Failure {}
 
     private static final Result<Unit, Failure> IDLE = ok();
 
     private record Completion(Option<Revision> zones,
-            Option<SampleCaptureService.Generation> knowledge, Option<Revision> settlements,
+            Option<SampleCaptureService.Generation> knowledge, Option<Revision> settlements, Option<Integer> citizens,
             Result<Unit, Failure> outcome) {}
 
     private record Work(Option<WorldZoneSession.Checkpoint> zones,
             Option<SampleCaptureService.Checkpoint> knowledge, Option<WorldZoneSession.Checkpoint> settlements,
-            Path path) {
+            Option<WorldCitizenSession.Checkpoint> citizens, Path path) {
 
         Completion write() {
             try {
@@ -50,12 +53,12 @@ public final class WorldCheckpoint {
                     try {
                         saved = some(checkpoint.write());
                     } catch (IOException failure) {
-                        return new Completion(none(), none(), none(), err(new ZoneFailure(failure)));
+                        return new Completion(none(), none(), none(), none(), err(new ZoneFailure(failure)));
                     }
                 }
                 if (knowledge instanceof Some<SampleCaptureService.Checkpoint>(var checkpoint)) {
                     if (checkpoint.snapshot().write(path) instanceof Err<Unit, KnowledgeArchiveFile.Failure>(var failure)) {
-                        return new Completion(saved, none(), none(), err(new KnowledgeFailure(failure)));
+                        return new Completion(saved, none(), none(), none(), err(new KnowledgeFailure(failure)));
                     }
                 }
                 var savedKnowledge = knowledge.map(SampleCaptureService.Checkpoint::generation);
@@ -64,25 +67,38 @@ public final class WorldCheckpoint {
                     try {
                         savedSettlements = some(checkpoint.write());
                     } catch (IOException failure) {
-                        return new Completion(saved, savedKnowledge, none(), err(new SettlementFailure(failure)));
+                        return new Completion(saved, savedKnowledge, none(), none(), err(new SettlementFailure(failure)));
                     }
                 }
-                return new Completion(saved, savedKnowledge, savedSettlements, IDLE);
+                Option<Integer> savedCitizens = none();
+                if (citizens instanceof Some<WorldCitizenSession.Checkpoint>(var checkpoint)) {
+                    try {
+                        savedCitizens = some(checkpoint.write());
+                    } catch (IOException failure) {
+                        return new Completion(saved, savedKnowledge, savedSettlements, none(), err(new CitizenFailure(failure)));
+                    }
+                }
+                return new Completion(saved, savedKnowledge, savedSettlements, savedCitizens, IDLE);
             } finally {
-                release(zones, knowledge, settlements);
+                release(zones, knowledge, settlements, citizens);
             }
         }
     }
 
     private static void release(Option<WorldZoneSession.Checkpoint> zones,
-            Option<SampleCaptureService.Checkpoint> knowledge, Option<WorldZoneSession.Checkpoint> settlements) {
+            Option<SampleCaptureService.Checkpoint> knowledge, Option<WorldZoneSession.Checkpoint> settlements,
+            Option<WorldCitizenSession.Checkpoint> citizens) {
         try {
-            settlements.inspect(WorldZoneSession.Checkpoint::close);
+            citizens.inspect(WorldCitizenSession.Checkpoint::close);
         } finally {
             try {
-                knowledge.inspect(SampleCaptureService.Checkpoint::close);
+                settlements.inspect(WorldZoneSession.Checkpoint::close);
             } finally {
-                zones.inspect(WorldZoneSession.Checkpoint::close);
+                try {
+                    knowledge.inspect(SampleCaptureService.Checkpoint::close);
+                } finally {
+                    zones.inspect(WorldZoneSession.Checkpoint::close);
+                }
             }
         }
     }
@@ -92,6 +108,7 @@ public final class WorldCheckpoint {
     private final Path path;
     private final MemoryBudget budget;
     private final Option<WorldSettlementSession> settlements;
+    private final Option<WorldCitizenSession> citizens;
     private final SingleFlight<Completion> flight = new SingleFlight<>();
     private boolean followUpRequested;
 
@@ -101,9 +118,18 @@ public final class WorldCheckpoint {
 
     public WorldCheckpoint(WorldZoneSession zones, SampleCaptureService knowledge, Path path, MemoryBudget budget,
             Option<WorldSettlementSession> settlements) {
+        this(zones, knowledge, path, budget, settlements, none());
+    }
+
+    public WorldCheckpoint(WorldZoneSession zones, SampleCaptureService knowledge, Path path, MemoryBudget budget,
+            Option<WorldSettlementSession> settlements, Option<WorldCitizenSession> citizens) {
         this.zones = requireNonNull(zones);
         this.knowledge = requireNonNull(knowledge);
         this.settlements = requireNonNull(settlements);
+        this.citizens = requireNonNull(citizens);
+        if (citizens.isSomeAnd(population -> !settlements.isSomeAnd(population::belongsTo))) {
+            throw new IllegalArgumentException("Citizen checkpoint requires its owning settlement session");
+        }
         this.path = requireNonNull(path);
         this.budget = requireNonNull(budget);
     }
@@ -120,6 +146,7 @@ public final class WorldCheckpoint {
         var zoneSnapshot = ((Ok<Option<WorldZoneSession.Checkpoint>, MemoryError>) zonePrepared).value();
         Option<SampleCaptureService.Checkpoint> sampleSnapshot = none();
         Option<WorldZoneSession.Checkpoint> settlementSnapshot = none();
+        Option<WorldCitizenSession.Checkpoint> citizenSnapshot = none();
         boolean transferred = false;
         try {
             var prepared = knowledge.prepareCheckpoint(budget);
@@ -134,16 +161,24 @@ public final class WorldCheckpoint {
                 }
                 settlementSnapshot = settlementPrepared.ok().toOptional().orElseThrow();
             }
-            if (zoneSnapshot.isNone() && sampleSnapshot.isNone() && settlementSnapshot.isNone()) {
+            if (citizens instanceof Some<WorldCitizenSession>(var session)) {
+                var citizenPrepared = session.prepareCheckpoint(budget);
+                if (citizenPrepared instanceof Err<Option<WorldCitizenSession.Checkpoint>, MemoryError>(var failure)) {
+                    return err(new CitizenPreparationFailure(failure));
+                }
+                citizenSnapshot = citizenPrepared.ok().toOptional().orElseThrow();
+            }
+            if (zoneSnapshot.isNone() && sampleSnapshot.isNone() && settlementSnapshot.isNone()
+                    && citizenSnapshot.isNone()) {
                 return IDLE;
             }
-            var work = new Work(zoneSnapshot, sampleSnapshot, settlementSnapshot, path);
+            var work = new Work(zoneSnapshot, sampleSnapshot, settlementSnapshot, citizenSnapshot, path);
             // Owner-confined SingleFlight was empty above; no other admission can intervene.
             transferred = flight.submit(work::write);
             return IDLE;
         } finally {
             if (!transferred) {
-                release(zoneSnapshot, sampleSnapshot, settlementSnapshot);
+                release(zoneSnapshot, sampleSnapshot, settlementSnapshot, citizenSnapshot);
             }
         }
     }
@@ -173,6 +208,7 @@ public final class WorldCheckpoint {
             result.zones().inspect(zones::acknowledgeCheckpoint);
             result.knowledge().inspect(knowledge::acknowledgeCheckpoint);
             settlements.inspect(session -> result.settlements().inspect(session::acknowledgeCheckpoint));
+            citizens.inspect(session -> result.citizens().inspect(session::acknowledgeCheckpoint));
             boolean followUp = followUpRequested;
             followUpRequested = false;
             // Do not create a tight retry loop on storage failure. The next explicit
@@ -203,6 +239,9 @@ public final class WorldCheckpoint {
                 throw cause;
             }
             if (failure instanceof SettlementFailure(var cause)) {
+                throw cause;
+            }
+            if (failure instanceof CitizenFailure(var cause)) {
                 throw cause;
             }
             throw new IOException("Cannot finish Living Realms checkpoint: " + failure);

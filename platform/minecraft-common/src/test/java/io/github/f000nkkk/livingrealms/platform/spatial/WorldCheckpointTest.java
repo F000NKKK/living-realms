@@ -16,6 +16,10 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -461,5 +465,124 @@ final class WorldCheckpointTest {
         }
         assertEquals(0, memory.reservedBytes());
         assertEquals(0, samples.reservedBytes());
+    }
+
+    @Test
+    void citizensSaveAfterSettlementsAndRetainNewerAdmissions() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("settlements.lrzn");
+        var citizenPath = directory.resolve("citizens.lrct");
+        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var firstId = new UUID(7, 11);
+        var secondId = new UUID(13, 17);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+                var settlements = settlements(settlementPath, memory);
+                var citizens = WorldCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.HEAP)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements), some(citizens));
+            assertEquals(0, citizens.count());
+            assertFalse(citizens.isDirty());
+            assertTrue(checkpoint.request().isOk());
+            assertFalse(Files.exists(citizenPath));
+            assertThrows(IllegalArgumentException.class,
+                    () -> new WorldCheckpoint(zones, knowledge, knowledgePath, staging, none(), some(citizens)));
+            try (var other = settlements(directory.resolve("other.lrzn"),
+                    new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2)))) {
+                assertThrows(IllegalArgumentException.class,
+                        () -> new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(other), some(citizens)));
+            }
+            assertThrows(NullPointerException.class,
+                    () -> new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements), null));
+            assertTrue(citizens.admit(firstId, ID).isErr());
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            var first = citizens.admit(firstId, ID).ok().toOptional().orElseThrow();
+            assertEquals(new CitizenPopulation.Identity(firstId, ID), citizens.identity(first).toOptional().orElseThrow());
+            assertEquals(1, citizens.count());
+            assertTrue(citizens.isDirty());
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(citizens.admit(secondId, ID).isOk());
+            assertTrue(checkpoint.requestLatest().isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertTrue(Files.exists(settlementPath));
+            assertTrue(citizens.isDirty());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(citizens.isDirty());
+            assertEquals(2, CitizenArchiveFile.load(citizenPath).size());
+            assertEquals(0, staging.reservedBytes());
+            checkpoint.finish();
+        }
+        assertEquals(0, memory.reservedBytes());
+        try (var settlements = settlements(settlementPath, memory);
+                var citizens = WorldCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.NATIVE)) {
+            assertEquals(2, citizens.count());
+            assertFalse(citizens.isDirty());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void citizenFailuresKeepDirtyStateAndReleaseAllReservations() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("missing-settlement").resolve("settlements.lrzn");
+        var citizenPath = directory.resolve("missing-citizens").resolve("citizens.lrct");
+        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+                var settlements = settlements(settlementPath, memory);
+                var citizens = WorldCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            assertTrue(citizens.admit(new UUID(7, 11), ID).isOk());
+            var limited = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+            var denied = new WorldCheckpoint(zones, knowledge, knowledgePath, limited, some(settlements), some(citizens));
+            assertTrue(denied.request().isErrAnd(error -> error instanceof WorldCheckpoint.CitizenPreparationFailure));
+            assertEquals(0, limited.reservedBytes());
+            assertFalse(Files.exists(settlementPath));
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements), some(citizens));
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementFailure));
+            assertFalse(Files.exists(citizenPath));
+            assertTrue(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            Files.createDirectory(settlementPath.getParent());
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.CitizenFailure));
+            assertFalse(settlements.isDirty());
+            assertTrue(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertThrows(IOException.class, checkpoint::finish);
+            Files.createDirectory(citizenPath.getParent());
+            checkpoint.finish();
+            assertFalse(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertThrows(NullPointerException.class, () -> citizens.prepareCheckpoint(null));
+            assertThrows(IOException.class, () -> WorldCitizenSession.open(citizenPath, settlements,
+                    new MemoryBudget(0), MemoryBackend.HEAP));
+            assertThrows(NullPointerException.class, () -> WorldCitizenSession.open(null, settlements, memory, MemoryBackend.HEAP));
+            assertThrows(NullPointerException.class, () -> WorldCitizenSession.open(citizenPath, null, memory, MemoryBackend.HEAP));
+        }
+        assertEquals(0, memory.reservedBytes());
+        Files.write(citizenPath, new byte[]{1, 2, 3});
+        try (var settlements = settlements(settlementPath, memory)) {
+            assertThrows(IOException.class, () -> WorldCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.HEAP));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void citizenCheckpointCaptureRollsBackOnFailureAndClosedPayloadCannotWrite() throws IOException {
+        var budget = new MemoryBudget(64);
+        var path = directory.resolve("citizens.lrct");
+        var reservation = budget.reserve(64).ok().toOptional().orElseThrow();
+        assertThrows(IllegalStateException.class, () -> WorldCitizenSession.Checkpoint.capture(path, reservation,
+                () -> { throw new IllegalStateException("Injected capture failure"); }));
+        assertEquals(0, budget.reservedBytes());
+        var checkpoint = WorldCitizenSession.Checkpoint.capture(path,
+                budget.reserve(64).ok().toOptional().orElseThrow(), java.util.List::of);
+        checkpoint.close();
+        checkpoint.close();
+        assertThrows(IllegalStateException.class, checkpoint::write);
+        assertEquals(0, budget.reservedBytes());
     }
 }
