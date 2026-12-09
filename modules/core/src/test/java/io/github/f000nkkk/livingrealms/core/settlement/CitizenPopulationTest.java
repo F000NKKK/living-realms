@@ -56,6 +56,8 @@ final class CitizenPopulationTest {
                 assertTrue(population.admit(settlements, CITIZEN, UNKNOWN)
                         .isErrAnd(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT::equals));
                 assertEquals(0, store.size());
+                assertTrue(population.referenceFor(CITIZEN).isNone());
+                assertThrows(NullPointerException.class, () -> population.referenceFor(null));
                 var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT),
                         population.identity(first).toOptional().orElseThrow());
@@ -67,6 +69,11 @@ final class CitizenPopulationTest {
                         population.identity(second).toOptional().orElseThrow());
                 assertEquals(new CitizenPopulation.Identity(THIRD, SETTLEMENT),
                         population.identity(third).toOptional().orElseThrow());
+                assertEquals(first, population.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertEquals(second, population.referenceFor(SECOND).toOptional().orElseThrow());
+                assertEquals(third, population.referenceFor(THIRD).toOptional().orElseThrow());
+                assertTrue(population.referenceFor(new UUID(19, 999)).isNone());
+                assertTrue(population.referenceFor(UNKNOWN).isNone());
                 var blank = store.tryCreateLocal(new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of())), 1)
                         .ok().toOptional().orElseThrow();
                 assertTrue(population.identity(store.referenceLocal(blank).toOptional().orElseThrow()).isNone());
@@ -77,8 +84,10 @@ final class CitizenPopulationTest {
                 assertTrue(population.identity(other).isNone());
                 assertTrue(store.destroyLocal(first.handle()));
                 assertTrue(population.identity(first).isNone());
+                assertTrue(population.referenceFor(CITIZEN).isNone());
                 var restored = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertNotEquals(first, restored);
+                assertEquals(restored, population.referenceFor(CITIZEN).toOptional().orElseThrow());
                 assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT),
                         population.identity(restored).toOptional().orElseThrow());
                 assertTrue(population.identity(first).isNone());

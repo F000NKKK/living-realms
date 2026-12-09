@@ -459,9 +459,7 @@ public final class MinecraftRealmZones {
                             .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
                                     SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
                     .then(Commands.literal("settlement_place")
-                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException(), false)))
-                    .then(Commands.literal("settlement_project")
-                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException(), true)))
+                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
                     .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                     .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
                     .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
@@ -877,7 +875,7 @@ public final class MinecraftRealmZones {
     }
 
     /** Explicit retry after terrain changes; no new citizen identity or forced chunk load. */
-    private int placeSettlementCrew(ServerPlayer player, boolean project) {
+    private int placeSettlementCrew(ServerPlayer player) {
         if (!experimental || !isAvailable() || settlements == null || citizens == null
                 || !activeServer.isSameThread() || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()) {
             return settlementFeedback(player, "unavailable");
@@ -902,34 +900,11 @@ public final class MinecraftRealmZones {
                                             members.getFirst().id().equals(value.id()))) {
                                 break;
                             }
-                            return project ? projectCrew(player, value.id()) : reportCrewPlacement(player, value.id(), anchor);
+                            return reportCrewPlacement(player, value.id(), anchor);
                         }
                     }
                     return settlementFeedback(player, "marker_unavailable");
                 }, () -> settlementFeedback(player, "unavailable"));
-    }
-
-    private int projectCrew(ServerPlayer player, UUID settlement) {
-        // Never introduce persistent vanilla entities ahead of their authoritative ECS checkpoint.
-        if (settlements.isDirty() || citizens.isDirty()) {
-            requestSave();
-            return settlementFeedback(player, "projection_wait");
-        }
-        var projection = new MinecraftCitizenProjection(player.level(), player);
-        int spawned = 0;
-        int existing = 0;
-        int deferred = 0;
-        for (var state : citizens.positionedCitizens(settlement)) {
-            var outcome = projection.ensure(state.identity().citizen(), state.position().toOptional().orElseThrow(),
-                    spawned < WorldCitizenSession.INITIAL_CREW);
-            switch (outcome) {
-                case CREATED -> spawned++;
-                case PRESENT -> existing++;
-                case DEFERRED -> deferred++;
-            }
-        }
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "projection_report", spawned, existing, deferred));
-        return 1;
     }
 
     private int reportCrewPlacement(ServerPlayer player, UUID settlement, BlockPoint anchor) {

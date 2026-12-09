@@ -1,7 +1,6 @@
 {
   "block.livingrealms.capital_block": "Capital Block",
   "block.livingrealms.settlement_block": "Settlement Block",
-  "entity.livingrealms.citizen_proxy": "Settler (prototype)",
   "gui.livingrealms.realm.begin": "Begin editing",
   "gui.livingrealms.realm.cancel": "Discard draft",
   "gui.livingrealms.realm.capture_sample": "Capture sample",
@@ -223,8 +222,6 @@
   "message.livingrealms.realm.settlement_name_rejected": "Name rejected (%s). Use 1–48 characters without surrounding spaces or control characters.",
   "message.livingrealms.realm.settlement_name_target_changed": "Settlement or revision changed. Return to the settlement and reopen its marker.",
   "message.livingrealms.realm.settlement_population": "Logical population: %s.",
-  "message.livingrealms.realm.settlement_projection_report": "Visible proxies created: %s. Already present: %s. Deferred: %s.",
-  "message.livingrealms.realm.settlement_projection_wait": "Save requested. Retry once settlement and citizen data have been saved.",
   "message.livingrealms.realm.settlement_rejected": "Settlement founding refused: %s",
   "message.livingrealms.realm.settlement_unavailable": "No accessible settlement or founding permission here.",
   "message.livingrealms.realm.storage_busy": "A storage discovery is already active.",
