@@ -31,15 +31,15 @@ final class SurveyGpuFrameUploadTest {
                 value -> { events.add("release"); assertSame(handle,value); }, () -> {
                     events.add("insert"); return this;
                 });
-        final SurveyGpuFrameUpload<Object> upload = new SurveyGpuFrameUpload<>(cpu,device,(value,bytes)->{
-            assertSame(handle,value);
-            events.add("upload");
-            retained=bytes;
-            if (failUpload) throw new IllegalStateException("write failed");
-        });
         ByteBuffer retained;
         boolean complete;
         boolean failUpload;
+        final SurveyGpuFrameUpload<Object> upload = new SurveyGpuFrameUpload<>(cpu,device,(value,bytes)->{
+            assertSame(handle,value);
+            events.add("upload");
+            this.retained=bytes;
+            if (this.failUpload) throw new IllegalStateException("write failed");
+        });
 
         @Override public boolean completed() {
             events.add("poll");

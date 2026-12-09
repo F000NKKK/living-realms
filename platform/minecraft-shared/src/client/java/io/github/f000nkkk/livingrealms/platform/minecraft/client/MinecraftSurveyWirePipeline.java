@@ -12,6 +12,7 @@ import com.mojang.renderpearl.api.pipeline.CompareOp;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuBatchEncoder;
@@ -56,8 +57,13 @@ final class MinecraftSurveyWirePipeline {
                 .build();
     }
 
-    /** Draw one unit-cube wire mesh per instance, without a separate cube vertex/index buffer. */
-    void draw(RenderPass pass, GpuBuffer instances, int count, ByteBuffer matrix) {
+    /** Pipeline description for compilation by the render owner. */
+    RenderPipeline description() {
+        return pipeline;
+    }
+
+    /** Draw with a compiled pipeline from this description; caller owns its lifetime. */
+    void draw(RenderPass pass, CompiledRenderPipeline compiled, GpuBuffer instances, int count, ByteBuffer matrix) {
         RenderSystem.assertOnRenderThread();
         int bytes = SurveyGpuWirePlan.instanceBytes(count).unwrapOrElse(error -> {
             throw new IllegalArgumentException(error.name());
@@ -68,7 +74,7 @@ final class MinecraftSurveyWirePipeline {
         if (matrix.remaining() != SurveyGpuWirePlan.MATRIX_BYTES) {
             throw new IllegalArgumentException("Invalid survey transform length");
         }
-        pass.setPipeline(pipeline);
+        pass.setPipeline(java.util.Objects.requireNonNull(compiled));
         pass.setVertexBuffer(SurveyGpuWirePlan.INSTANCE_BINDING, new GpuBufferSlice(instances, 0, bytes));
         pass.pushConstants(matrix);
         pass.draw(SurveyGpuWirePlan.VERTICES_PER_INSTANCE, count, 0, 0);
