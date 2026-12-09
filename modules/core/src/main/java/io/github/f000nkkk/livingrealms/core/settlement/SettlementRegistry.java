@@ -8,6 +8,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneDefinition;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -44,6 +45,46 @@ public final class SettlementRegistry implements AutoCloseable {
         var worlds = Map.copyOf(dimensions);
         return SpatialZoneRegistry.create(worlds, TYPES, capacity, Long.MAX_VALUE, budget)
                 .map(registry -> new SettlementRegistry(worlds, registry));
+    }
+
+    /**
+     * Restore only founding territories from an independent authoritative archive.
+     * Validate domain shape before allocating the existing LRMS spatial index.
+     */
+    public static Result<SettlementRegistry, ZoneMutationError> restore(ZoneArchive archive,
+            Map<NamespacedId, Cuboid> dimensions, int capacity, MemoryBudget budget) {
+        requireNonNull(archive);
+        requireNonNull(budget);
+        var worlds = Map.copyOf(dimensions);
+        if (archive.zones().size() > capacity) {
+            return err(ZoneMutationError.CAPACITY_EXCEEDED);
+        }
+        for (var zone : archive.zones()) {
+            var definition = zone.definition();
+            if (!TERRITORY.equals(definition.type())) {
+                return err(ZoneMutationError.UNKNOWN_TYPE);
+            }
+            var world = worlds.get(definition.dimension());
+            if (world == null) {
+                return err(ZoneMutationError.UNKNOWN_DIMENSION);
+            }
+            var bounds = definition.bounds();
+            if ((long) bounds.max().x() - bounds.min().x() != 2L * INITIAL_RADIUS
+                    || (long) bounds.max().z() - bounds.min().z() != 2L * INITIAL_RADIUS
+                    || bounds.min().y() != world.min().y() || bounds.max().y() != world.max().y()) {
+                return err(ZoneMutationError.OUT_OF_BOUNDS);
+            }
+            if (!Revision.INITIAL.equals(zone.contentRevision())) {
+                return err(ZoneMutationError.INVALID_REVISION);
+            }
+        }
+        return SpatialZoneRegistry.restore(archive, worlds, TYPES, capacity, Long.MAX_VALUE, budget)
+                .map(registry -> new SettlementRegistry(worlds, registry));
+    }
+
+    /** Immutable metadata only; the spatial index is reconstructed on restore. */
+    public ZoneArchive archive() {
+        return territories.archive();
     }
 
     /**
