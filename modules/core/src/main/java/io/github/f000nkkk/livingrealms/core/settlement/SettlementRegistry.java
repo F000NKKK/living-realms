@@ -221,7 +221,7 @@ public final class SettlementRegistry implements AutoCloseable {
         return foundTerritory(id, founder, dimension, anchor, DEPENDENT);
     }
 
-    public record PolityMember(UUID id, NamespacedId dimension, BlockPoint anchor) {}
+    public record PolityMember(UUID id, NamespacedId dimension, BlockPoint anchor, String name) {}
 
     public enum NameTarget { SETTLEMENT, POLITY }
 
@@ -274,7 +274,8 @@ public final class SettlementRegistry implements AutoCloseable {
     }
 
     private PolityMember polityMember(SpatialZone zone) {
-        return new PolityMember(zone.id(), zone.definition().dimension(), anchors.get(zone.id()));
+        return new PolityMember(zone.id(), zone.definition().dimension(), anchors.get(zone.id()),
+                names.getOrDefault(zone.id(), SettlementNames.EMPTY).settlement());
     }
 
     /** Cold founder lookup; bounded by the existing territory registry capacity. */

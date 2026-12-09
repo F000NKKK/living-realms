@@ -117,6 +117,73 @@ final class SettlementArchiveTest {
                     restored.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
             assertEquals(new Revision(3), restored.revision());
             assertEquals(FIRST, restored.markerAt(WORLD, CENTER).toOptional().orElseThrow().id());
+            assertEquals("Новый город", restored.polityMembers(FOUNDER, FIRST).getFirst().name());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void malformedNamesAreRejectedByArchiveAndRegistryWithoutPublication() throws IOException {
+        var path = directory.resolve("invalid-names.lrzn");
+        var budget = budget();
+        var capitalType = new NamespacedId("livingrealms", "capital_territory");
+        var dependentType = new NamespacedId("livingrealms", "dependent_territory");
+        var capital = entry(FIRST, WORLD, capitalType, BOUNDS, 1, 0);
+        var invalid = new SettlementNames("Invalid\nName", "");
+        var bad = new SettlementArchive(new Revision(1), List.of(new SettlementArchive.Entry(capital, CENTER, invalid)));
+        assertTrue(SettlementRegistry.restore(bad, WORLDS, 2, budget).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
+        var diagnostic = entry(FIRST, WORLD, TERRITORY, BOUNDS, 1, 0);
+        var dependent = entry(FIRST, WORLD, dependentType, BOUNDS, 1, 0);
+        for (var misplaced : List.of(
+                new SettlementArchive.Entry(diagnostic, CENTER, new SettlementNames("Town", "")),
+                new SettlementArchive.Entry(dependent, CENTER, new SettlementNames("", "State")))) {
+            assertTrue(SettlementRegistry.restore(new SettlementArchive(new Revision(1), List.of(misplaced)),
+                    WORLDS, 2, budget).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
+        }
+        var mismatched = new SettlementArchive(new Revision(1), List.of(
+                new SettlementArchive.Entry(capital, CENTER, new SettlementNames("Town", ""))));
+        assertTrue(SettlementRegistry.restore(mismatched, WORLDS, 2, budget)
+                .isErrAnd(ZoneMutationError.INVALID_REVISION::equals));
+        assertEquals(0, budget.peakBytes());
+        var valid = new SettlementArchive(new Revision(1), List.of(new SettlementArchive.Entry(capital, CENTER)));
+        SettlementArchiveFile.save(path, valid);
+        var original = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> SettlementArchiveFile.save(path, bad));
+        assertArrayEquals(original, Files.readAllBytes(path));
+        // Independent, checksummed v2 record containing an invalid name.
+        try (var output = Files.newOutputStream(path)) {
+            var checksum = new java.util.zip.CRC32C();
+            var data = new java.io.DataOutputStream(new java.util.zip.CheckedOutputStream(output, checksum));
+            data.writeInt(0x4c525354);
+            data.writeInt(2);
+            data.writeLong(1);
+            data.writeInt(1);
+            io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRecordCodec.write(data, capital);
+            data.writeInt(CENTER.x());
+            data.writeInt(CENTER.y());
+            data.writeInt(CENTER.z());
+            data.writeUTF(invalid.settlement());
+            data.writeUTF(invalid.polity());
+            new java.io.DataOutputStream(output).writeInt((int) checksum.getValue());
+        }
+        var corrupted = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> SettlementArchiveFile.open(path, WORLDS, 2, budget));
+        assertArrayEquals(corrupted, Files.readAllBytes(path));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void exhaustedRevisionRefusesRenameWithoutPublishing() {
+        var budget = budget();
+        var capitalType = new NamespacedId("livingrealms", "capital_territory");
+        var zone = entry(FIRST, WORLD, capitalType, BOUNDS, Long.MAX_VALUE, 0);
+        var archive = new SettlementArchive(new Revision(Long.MAX_VALUE),
+                List.of(new SettlementArchive.Entry(zone, CENTER)));
+        try (var registry = SettlementRegistry.restore(archive, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.rename(FOUNDER, FIRST, SettlementRegistry.NameTarget.SETTLEMENT, "Town")
+                    .isErrAnd(SettlementRegistry.NameFailure.REVISION_EXHAUSTED::equals));
+            assertEquals(archive, registry.archive());
+            assertEquals(SettlementNames.EMPTY, registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
         }
         assertEquals(0, budget.reservedBytes());
     }

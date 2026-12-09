@@ -47,7 +47,7 @@ public final class SettlementDialog {
         body.add(line("polity_summary", members.size(), total));
         for (var member : members.stream().limit(MAX_MEMBER_ROWS).toList()) {
             body.add(line(member.id().equals(view.polity()) ? "member_capital" : "member_dependent",
-                    member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
+                    displayName(member.name()), member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
                     population.getOrDefault(member.id(), 0)));
         }
         if (members.size() > MAX_MEMBER_ROWS) {

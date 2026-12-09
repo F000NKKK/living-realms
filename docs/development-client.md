@@ -225,3 +225,7 @@ Found a capital and dependent settlements in multiple dimensions, and a second p
 ### State and settlement names (F3d)
 
 In experimental launch, stand inside your capital and run /realm state_name Republic and /realm settlement_name Capital City. In a dependent territory run /realm settlement_name Harbor. Reopen the marker overview; state and local settlement names must be distinct. Try guest, diagnostic territory, state rename from dependent territory and invalid/overlong input; no mutation. Save/restart and verify names. Load an existing LRST v1 world (backup first); names initially unset, territories and citizens retained. This increment uses commands rather than editable dialog fields. Test all loaders.
+
+### Named roster and name archive hardening (F3e)
+
+Name the capital and a dependent settlement, reopen either overview, and verify both local names appear alongside positions and populations. Leave another settlement unnamed and check the localized fallback. Reopen after reload; names must remain literal text and other states must remain excluded. Invalid names, malformed stored fields and revision exhaustion are covered by added domain/archive regressions; game acceptance and fresh CI remain pending.

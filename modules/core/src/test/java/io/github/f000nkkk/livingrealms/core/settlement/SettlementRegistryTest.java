@@ -168,7 +168,7 @@ final class SettlementRegistryTest {
         var diagnostic = new BlockPoint(-33, 64, 0);
         try (var registry = SettlementRegistry.create(WORLDS, 5, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.foundCapital(capitalId, FOUNDER, WORLD, CENTER).isOk());
-            assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER)),
+            assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER, "")),
                     registry.polityMembers(FOUNDER, capitalId));
             assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, dependent).isOk());
             assertTrue(registry.foundDependent(FIRST, FOUNDER, OTHER, CENTER).isOk());
@@ -176,11 +176,11 @@ final class SettlementRegistryTest {
             assertTrue(registry.found(diagnosticId, FOUNDER, WORLD, diagnostic).isOk());
             var revision = registry.revision();
             var roster = registry.polityMembers(FOUNDER, capitalId);
-            assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER),
-                    new SettlementRegistry.PolityMember(FIRST, OTHER, CENTER),
-                    new SettlementRegistry.PolityMember(SECOND, WORLD, dependent)), roster);
+            assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER, ""),
+                    new SettlementRegistry.PolityMember(FIRST, OTHER, CENTER, ""),
+                    new SettlementRegistry.PolityMember(SECOND, WORLD, dependent, "")), roster);
             assertThrows(UnsupportedOperationException.class, roster::clear);
-            assertEquals(List.of(new SettlementRegistry.PolityMember(otherCapital, OTHER, dependent)),
+            assertEquals(List.of(new SettlementRegistry.PolityMember(otherCapital, OTHER, dependent, "")),
                     registry.polityMembers(GUEST, otherCapital));
             assertTrue(registry.polityMembers(GUEST, capitalId).isEmpty());
             assertTrue(registry.polityMembers(FOUNDER, otherCapital).isEmpty());
@@ -222,6 +222,9 @@ final class SettlementRegistryTest {
             assertEquals(new Revision(before.value() + 3), registry.revision());
             assertEquals(new SettlementNames("Столица", "Республика"), registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
             assertEquals(new SettlementNames("港町", ""), registry.namesFor(FOUNDER, SECOND).toOptional().orElseThrow());
+            assertEquals(List.of("Столица", "港町"), registry.polityMembers(FOUNDER, FIRST).stream()
+                    .map(SettlementRegistry.PolityMember::name).toList());
+            assertTrue(registry.polityMembers(GUEST, FIRST).isEmpty());
             var revision = registry.revision();
             assertTrue(registry.rename(FOUNDER, FIRST, state, "Республика").isOk());
             assertEquals(revision, registry.revision());
@@ -232,6 +235,21 @@ final class SettlementRegistryTest {
             assertThrows(NullPointerException.class, () -> new SettlementNames("", null));
         }
         assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void displayValidationRejectsEmbeddedControlsAndInvalidStoredFields() {
+        for (var code : new int[]{0, 10, 0x200f, 0xd800, 0x2028, 0x2029}) {
+            var invalid = "A" + Character.toString((char) code) + "B";
+            assertFalse(SettlementNames.validName(invalid));
+            assertFalse(new SettlementNames(invalid, "").validStored());
+            assertFalse(new SettlementNames("", invalid).validStored());
+        }
+        assertTrue(SettlementNames.validName("A".repeat(SettlementNames.MAX_LENGTH)));
+        assertTrue(SettlementNames.validName("港町 🚢"));
+        assertTrue(new SettlementNames("", "State").validStored());
+        assertTrue(new SettlementNames("Town", "").validStored());
+        assertTrue(SettlementNames.EMPTY.validStored());
     }
 
     @Test
