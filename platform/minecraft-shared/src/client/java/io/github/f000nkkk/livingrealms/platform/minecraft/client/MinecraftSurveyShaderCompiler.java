@@ -3,6 +3,11 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
+import net.minecraft.util.Util;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
@@ -18,11 +23,12 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /**
- * Experimental, inactive render-owner compiler. Compilation is deliberately
- * explicit and synchronous here; never call from per-frame draw or extraction.
+ * Experimental render-owner compiler. RenderPearl prepares shaders on the
+ * game's worker executor; the owner polls completed work and finalizes it.
  * Device-buffer retirement must complete before releasing a compiled generation.
  */
 final class MinecraftSurveyShaderCompiler {
+    private static final boolean ENABLED = ExperimentalFeatures.enabled();
     private static final int MAX_SHADER_BYTES = 16384;
     private static final String VERTEX = "shaders/core/survey_wire.vsh";
     private static final String FRAGMENT = "shaders/core/survey_wire.fsh";
@@ -33,8 +39,11 @@ final class MinecraftSurveyShaderCompiler {
     Option<CompiledRenderPipeline> prepare(MinecraftSurveyWirePipeline pipeline,
             MinecraftSurveyDeviceBuffer device) {
         RenderSystem.assertOnRenderThread();
+        if (!ENABLED) {
+            return none();
+        }
         var token = MinecraftSurveyShaderReload.generation();
-        return owner.prepare(token, MinecraftSurveyShaderReload::generation,
+        return owner.prepareAsync(token, MinecraftSurveyShaderReload::generation,
                 () -> compile(pipeline), () -> retireDevice(device));
     }
 
@@ -53,16 +62,16 @@ final class MinecraftSurveyShaderCompiler {
         return device.poll();
     }
 
-    private static Option<CompiledRenderPipeline> compile(MinecraftSurveyWirePipeline pipeline) {
+    private static CompletableFuture<Supplier<Option<CompiledRenderPipeline>>> compile(MinecraftSurveyWirePipeline pipeline) {
         var vertex = verified(VERTEX);
         var fragment = verified(FRAGMENT);
         if (vertex.isNone() || fragment.isNone()) {
-            return none();
+            return CompletableFuture.completedFuture(() -> none());
         }
         var vs = vertex.toOptional().orElseThrow();
         var fs = fragment.toOptional().orElseThrow();
         // Shader pair is self-contained; no pack-provided includes are accepted.
-        try (ShaderSource source = new ShaderSource() {
+        ShaderSource source = new ShaderSource() {
             @Override public String getShader(Identifier id, ShaderType type) {
                 if (!MinecraftSurveyWirePipeline.SHADER.equals(id)) {
                     return null;
@@ -78,10 +87,19 @@ final class MinecraftSurveyShaderCompiler {
             }
 
             @Override public void close() {}
-        }) {
-            var pending = RenderSystem.getDevice().compilePipeline(pipeline.description(), source, Runnable::run).join();
-            var compiled = pending.finishCompile();
-            return compiled == null ? none() : some(compiled);
+        };
+        // Immutable in-memory source; close is a no-op, but its lifetime still
+        // follows the asynchronous preparation and never the initiating frame.
+        try {
+            return RenderSystem.getDevice().compilePipeline(pipeline.description(), source, Util.backgroundExecutor())
+                    .whenComplete((pending, failure) -> source.close())
+                    .thenApply(pending -> () -> {
+                        var compiled = pending.finishCompile();
+                        return compiled == null ? none() : some(compiled);
+                    });
+        } catch (RuntimeException | Error failure) {
+            source.close();
+            throw failure;
         }
     }
 

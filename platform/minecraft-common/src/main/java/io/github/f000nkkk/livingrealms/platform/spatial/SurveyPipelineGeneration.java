@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -16,13 +17,14 @@ import static java.util.Objects.requireNonNull;
  * Callbacks must not reenter. An uncertain foreign failure forbids replacement.
  */
 public final class SurveyPipelineGeneration<T> {
-    public enum State { EMPTY, REJECTED, READY, RETIRING, QUARANTINED }
+    public enum State { EMPTY, COMPILING, DRAINING, REJECTED, READY, RETIRING, QUARANTINED }
 
     private final Thread owner = Thread.currentThread();
     private final Consumer<T> release;
     private State state = State.EMPTY;
     private Object generation;
     private T pipeline;
+    private CompletableFuture<Supplier<Option<T>>> pending;
 
     public SurveyPipelineGeneration(Consumer<T> release) {
         this.release = requireNonNull(release);
@@ -41,6 +43,18 @@ public final class SurveyPipelineGeneration<T> {
     public Option<T> prepare(Object requested, Supplier<Object> live,
             Supplier<Option<T>> compile, BooleanSupplier retired) {
         checkOwner();
+        requireNonNull(compile);
+        return prepareAsync(requested, live, () -> CompletableFuture.completedFuture(compile), retired);
+    }
+
+    /**
+     * Start at most one asynchronous preparation. The future must return a
+     * finalizer, invoked only on this owner after the future is done. A retired
+     * pending generation is drained, never cancelled or published.
+     */
+    public Option<T> prepareAsync(Object requested, Supplier<Object> live,
+            Supplier<CompletableFuture<Supplier<Option<T>>>> compile, BooleanSupplier retired) {
+        checkOwner();
         requireNonNull(live);
         requireNonNull(compile);
         requireNonNull(retired);
@@ -50,7 +64,7 @@ public final class SurveyPipelineGeneration<T> {
         if (generation != requested || requested != live.get()) {
             retire();
         }
-        if (state == State.RETIRING && !poll(retired)) {
+        if ((state == State.RETIRING || state == State.DRAINING) && !poll(retired)) {
             return none();
         }
         if (requested == null || requested != live.get()) {
@@ -62,32 +76,52 @@ public final class SurveyPipelineGeneration<T> {
         if (state == State.REJECTED) {
             return none();
         }
-        generation = requested;
+        if (state == State.EMPTY) {
+            generation = requested;
+            state = State.QUARANTINED;
+            pending = requireNonNull(compile.get());
+            state = State.COMPILING;
+        }
+        if (!finishPending()) {
+            return none();
+        }
+        if (requested != live.get()) {
+            retire();
+            return none();
+        }
+        return state == State.READY ? some(pipeline) : none();
+    }
+
+    private boolean finishPending() {
+        if (!pending.isDone()) {
+            return false;
+        }
+        // getNow never waits. Unexpected preparation/finalization failures
+        // quarantine the owner and retain any uncertain foreign ownership.
         state = State.QUARANTINED;
-        var compiled = requireNonNull(compile.get());
+        var finalize = requireNonNull(pending.getNow(null));
+        var compiled = requireNonNull(finalize.get());
+        pending = null;
         if (compiled.isNone()) {
             state = State.REJECTED;
-            return none();
+        } else {
+            pipeline = compiled.toOptional().orElseThrow();
+            state = State.READY;
         }
-        pipeline = compiled.toOptional().orElseThrow();
-        if (requested != live.get()) {
-            state = State.RETIRING;
-            return none();
-        }
-        state = State.READY;
-        return some(pipeline);
+        return true;
     }
 
     /** Stop publication immediately; the GPU owner must retire its commands. */
     public void retire() {
         checkOwner();
         switch (state) {
+            case COMPILING -> state = State.DRAINING;
             case READY -> state = State.RETIRING;
             case REJECTED -> {
                 generation = null;
                 state = State.EMPTY;
             }
-            case EMPTY, RETIRING, QUARANTINED -> { }
+            case EMPTY, DRAINING, RETIRING, QUARANTINED -> { }
         }
     }
 
@@ -95,6 +129,12 @@ public final class SurveyPipelineGeneration<T> {
     public boolean poll(BooleanSupplier retired) {
         checkOwner();
         requireNonNull(retired);
+        if (state == State.DRAINING) {
+            if (!finishPending()) {
+                return false;
+            }
+            retire();
+        }
         if (state == State.EMPTY) {
             return true;
         }

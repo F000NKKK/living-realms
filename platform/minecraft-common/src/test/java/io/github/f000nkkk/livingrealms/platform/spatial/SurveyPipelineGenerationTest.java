@@ -1,6 +1,9 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -85,6 +88,81 @@ final class SurveyPipelineGenerationTest {
     }
 
     @Test
+    void pendingPreparationDoesNotWaitOrRepeatAndFinalizesOnOwner() throws InterruptedException {
+        var owner = new SurveyPipelineGeneration<String>(value -> {});
+        var token = new Object();
+        var pending = new CompletableFuture<Supplier<Option<String>>>();
+        var renderThread = Thread.currentThread();
+        assertTrue(owner.prepareAsync(token, () -> token, () -> pending, () -> true).isNone());
+        assertEquals(SurveyPipelineGeneration.State.COMPILING, owner.state());
+        assertFalse(owner.poll(() -> fail("active preparation")));
+        assertTrue(owner.prepareAsync(token, () -> token, () -> fail("duplicate preparation"), () -> true).isNone());
+        var worker = new Thread(() -> pending.complete(() -> {
+            assertSame(renderThread, Thread.currentThread());
+            return some("compiled");
+        }));
+        worker.start();
+        worker.join();
+        assertEquals(some("compiled"), owner.prepareAsync(token, () -> token,
+                () -> fail("duplicate preparation"), () -> true));
+        owner.retire();
+        assertTrue(owner.poll(() -> true));
+    }
+
+    @Test
+    void stalePendingIsDrainedWithoutPublicationOrOverlappingCompilation() {
+        var released = new ArrayList<String>();
+        var owner = new SurveyPipelineGeneration<String>(released::add);
+        var a = new Object();
+        var b = new Object();
+        var live = new AtomicReference<>(a);
+        var pending = new CompletableFuture<Supplier<Option<String>>>();
+        assertTrue(owner.prepareAsync(a, live::get, () -> pending, () -> true).isNone());
+        live.set(b);
+        assertTrue(owner.prepareAsync(b, live::get, () -> fail("overlap"), () -> true).isNone());
+        assertEquals(SurveyPipelineGeneration.State.DRAINING, owner.state());
+        owner.retire();
+        assertFalse(owner.poll(() -> fail("not completed")));
+        pending.complete(() -> some("stale"));
+        assertTrue(owner.prepareAsync(b, live::get, () -> fail("retirement incomplete"), () -> false).isNone());
+        assertEquals(SurveyPipelineGeneration.State.RETIRING, owner.state());
+        assertEquals(some("fresh"), owner.prepare(b, live::get, () -> some("fresh"), () -> true));
+        assertEquals(List.of("stale"), released);
+        owner.retire();
+        assertTrue(owner.poll(() -> true));
+        assertEquals(List.of("stale","fresh"), released);
+        var empty = new CompletableFuture<Supplier<Option<String>>>();
+        assertTrue(owner.prepareAsync(b, live::get, () -> empty, () -> true).isNone());
+        owner.retire();
+        empty.complete(() -> none());
+        assertTrue(owner.poll(() -> fail("no compiled resource")));
+        assertEquals(SurveyPipelineGeneration.State.EMPTY, owner.state());
+    }
+
+    @Test
+    void completedFailureOrInvalidFutureQuarantines() {
+        var token = new Object();
+        var failed = new SurveyPipelineGeneration<String>(value -> fail("unknown resource"));
+        var pending = new CompletableFuture<Supplier<Option<String>>>();
+        assertTrue(failed.prepareAsync(token, () -> token, () -> pending, () -> true).isNone());
+        pending.completeExceptionally(new IllegalStateException("compile failed"));
+        assertThrows(java.util.concurrent.CompletionException.class, () ->
+                failed.prepareAsync(token, () -> token, () -> fail("retry"), () -> true));
+        assertEquals(SurveyPipelineGeneration.State.QUARANTINED, failed.state());
+        var invalid = new SurveyPipelineGeneration<String>(value -> {});
+        assertThrows(NullPointerException.class, () -> invalid.prepareAsync(token, () -> token,
+                () -> CompletableFuture.completedFuture(null), () -> true));
+        assertEquals(SurveyPipelineGeneration.State.QUARANTINED, invalid.state());
+        var missing = new SurveyPipelineGeneration<String>(value -> {});
+        assertThrows(NullPointerException.class, () -> missing.prepareAsync(token, () -> token, () -> null, () -> true));
+        assertEquals(SurveyPipelineGeneration.State.QUARANTINED, missing.state());
+        var changing = new SurveyPipelineGeneration<String>(value -> {});
+        var live = new AtomicReference<>(token);
+        assertTrue(changing.prepare(token, live::get, () -> { live.set(new Object()); return none(); }, () -> true).isNone());
+        assertEquals(SurveyPipelineGeneration.State.EMPTY, changing.state());
+    }
+
+    @Test
     void foreignFailuresQuarantineAndDoNotRetry() {
         for (String phase : List.of("compile","poll","release")) {
             var owner = new SurveyPipelineGeneration<String>(value -> {
@@ -119,6 +197,7 @@ final class SurveyPipelineGenerationTest {
         assertThrows(NullPointerException.class, () -> owner.prepare(token,()->token,null,()->true));
         assertThrows(NullPointerException.class, () -> owner.prepare(token,()->token,()->none(),null));
         assertThrows(NullPointerException.class, () -> owner.poll(null));
+        assertThrows(NullPointerException.class, () -> owner.prepareAsync(token,()->token,null,()->true));
         var failure = new AtomicReference<Throwable>();
         var thread = new Thread(() -> {
             try {
@@ -126,6 +205,7 @@ final class SurveyPipelineGenerationTest {
                 assertThrows(IllegalStateException.class, owner::retire);
                 assertThrows(IllegalStateException.class, () -> owner.poll(() -> true));
                 assertThrows(IllegalStateException.class, () -> owner.prepare(token,()->token,()->none(),()->true));
+                assertThrows(IllegalStateException.class, () -> owner.prepareAsync(token,()->token,()->CompletableFuture.completedFuture(()->none()),()->true));
             } catch (Throwable problem) {
                 failure.set(problem);
             }
