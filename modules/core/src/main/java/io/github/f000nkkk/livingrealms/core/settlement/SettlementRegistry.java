@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.HashSet;
 import java.util.Map;
 import java.util.UUID;
 
@@ -27,7 +28,12 @@ public final class SettlementRegistry implements AutoCloseable {
 
     public static final int INITIAL_RADIUS = 16;
     private static final NamespacedId TERRITORY = new NamespacedId("livingrealms", "settlement_territory");
-    private static final Map<NamespacedId, ZoneType> TYPES = Map.of(TERRITORY, new ZoneType(TERRITORY, true));
+    private static final NamespacedId CAPITAL = new NamespacedId("livingrealms", "capital_territory");
+    private static final NamespacedId DEPENDENT = new NamespacedId("livingrealms", "dependent_territory");
+    private static final Map<NamespacedId, ZoneType> TYPES = Map.of(
+            TERRITORY, new ZoneType(TERRITORY, true),
+            CAPITAL, new ZoneType(CAPITAL, true),
+            DEPENDENT, new ZoneType(DEPENDENT, true));
 
     public record Settlement(UUID id, UUID founder, NamespacedId dimension, Cuboid territory, Revision revision) {}
 
@@ -59,9 +65,12 @@ public final class SettlementRegistry implements AutoCloseable {
         if (archive.zones().size() > capacity) {
             return err(ZoneMutationError.CAPACITY_EXCEEDED);
         }
+        // Cold, capacity-bounded reference sets; no retained second index.
+        var capitalFounders = new HashSet<UUID>();
+        var dependentFounders = new HashSet<UUID>();
         for (var zone : archive.zones()) {
             var definition = zone.definition();
-            if (!TERRITORY.equals(definition.type())) {
+            if (!TYPES.containsKey(definition.type())) {
                 return err(ZoneMutationError.UNKNOWN_TYPE);
             }
             var world = worlds.get(definition.dimension());
@@ -77,6 +86,15 @@ public final class SettlementRegistry implements AutoCloseable {
             if (!Revision.INITIAL.equals(zone.contentRevision())) {
                 return err(ZoneMutationError.INVALID_REVISION);
             }
+            if (CAPITAL.equals(definition.type()) && !capitalFounders.add(zone.owner())) {
+                return err(ZoneMutationError.FORBIDDEN);
+            }
+            if (DEPENDENT.equals(definition.type())) {
+                dependentFounders.add(zone.owner());
+            }
+        }
+        if (!capitalFounders.containsAll(dependentFounders)) {
+            return err(ZoneMutationError.NOT_FOUND);
         }
         return SpatialZoneRegistry.restore(archive, worlds, TYPES, capacity, Long.MAX_VALUE, budget)
                 .map(registry -> new SettlementRegistry(worlds, registry));
@@ -102,6 +120,67 @@ public final class SettlementRegistry implements AutoCloseable {
      */
     public Result<Settlement, ZoneMutationError> found(UUID id, UUID founder, NamespacedId dimension,
             BlockPoint anchor) {
+        return foundTerritory(id, founder, dimension, anchor, TERRITORY);
+    }
+
+    /**
+     * First-slice policy: one capital per authenticated founder. Its stable
+     * settlement UUID is also the polity ID. Diagnostic territories never
+     * establish a polity. All terrain/protection checks belong to the caller.
+     */
+    public Result<Settlement, ZoneMutationError> foundCapital(UUID id, UUID founder, NamespacedId dimension,
+            BlockPoint anchor) {
+        territories.revision();
+        requireNonNull(id);
+        requireNonNull(founder);
+        requireNonNull(dimension);
+        requireNonNull(anchor);
+        if (capitalOf(founder).isSome()) {
+            return err(ZoneMutationError.FORBIDDEN);
+        }
+        return foundTerritory(id, founder, dimension, anchor, CAPITAL);
+    }
+
+    /** Explicit dependent founding; no new polity or implicit membership grant. */
+    public Result<Settlement, ZoneMutationError> foundDependent(UUID id, UUID founder, NamespacedId dimension,
+            BlockPoint anchor) {
+        territories.revision();
+        requireNonNull(id);
+        requireNonNull(founder);
+        requireNonNull(dimension);
+        requireNonNull(anchor);
+        if (capitalOf(founder).isNone()) {
+            return err(ZoneMutationError.NOT_FOUND);
+        }
+        return foundTerritory(id, founder, dimension, anchor, DEPENDENT);
+    }
+
+    /** Cold founder lookup; bounded by the existing territory registry capacity. */
+    public Option<UUID> capitalOf(UUID founder) {
+        requireNonNull(founder);
+        for (var zone : territories.archive().zones()) {
+            if (CAPITAL.equals(zone.definition().type()) && founder.equals(zone.owner())) {
+                return some(zone.id());
+            }
+        }
+        return none();
+    }
+
+    /** Diagnostic territories have no polity; dependent territory resolves to its capital. */
+    public Option<UUID> polityOf(UUID settlementId) {
+        return territories.find(settlementId).andThen(zone -> {
+            if (CAPITAL.equals(zone.definition().type())) {
+                return some(zone.id());
+            }
+            if (DEPENDENT.equals(zone.definition().type())) {
+                return capitalOf(zone.owner());
+            }
+            return none();
+        });
+    }
+
+    private Result<Settlement, ZoneMutationError> foundTerritory(UUID id, UUID founder, NamespacedId dimension,
+            BlockPoint anchor, NamespacedId type) {
         territories.revision(); // Check owner and lifetime before any early rejection.
         requireNonNull(id);
         requireNonNull(founder);
@@ -124,7 +203,7 @@ public final class SettlementRegistry implements AutoCloseable {
         }
         var bounds = new Cuboid(new BlockPoint((int) minX, world.min().y(), (int) minZ),
                 new BlockPoint((int) maxX, world.max().y(), (int) maxZ));
-        return territories.create(founder, id, new ZoneDefinition(dimension, TERRITORY, bounds))
+        return territories.create(founder, id, new ZoneDefinition(dimension, type, bounds))
                 .map(SettlementRegistry::settlement);
     }
 

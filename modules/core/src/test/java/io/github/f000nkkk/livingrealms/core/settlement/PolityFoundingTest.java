@@ -1,0 +1,143 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneDefinition;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class PolityFoundingTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final NamespacedId OTHER = new NamespacedId("minecraft", "the_nether");
+    private static final NamespacedId CAPITAL = new NamespacedId("livingrealms", "capital_territory");
+    private static final NamespacedId DEPENDENT = new NamespacedId("livingrealms", "dependent_territory");
+    private static final UUID OWNER = new UUID(0, 1);
+    private static final UUID GUEST = new UUID(0, 2);
+    private static final UUID FIRST = new UUID(0, 3);
+    private static final UUID CHILD = new UUID(0, 4);
+    private static final UUID OTHER_CAPITAL = new UUID(0, 5);
+    private static final UUID DIAGNOSTIC = new UUID(0, 6);
+    private static final UUID UNKNOWN = new UUID(0, 7);
+    private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
+    private static final BlockPoint NEXT = new BlockPoint(33, 64, 0);
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
+            new BlockPoint(100, 319, 100));
+    private static final Map<NamespacedId, Cuboid> WORLDS = Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS);
+    private static final int CAPACITY = 4;
+
+    @TempDir
+    Path directory;
+
+    private static MemoryBudget budget() {
+        return new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(CAPACITY));
+    }
+
+    @Test
+    void capitalAndDependentFoundingShareIdentityAcrossReload() throws IOException {
+        var budget = budget();
+        var path = directory.resolve("settlements.lrzn");
+        try (var registry = SettlementArchiveFile.open(path, WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.capitalOf(OWNER).isNone());
+            assertTrue(registry.polityOf(UNKNOWN).isNone());
+            assertTrue(registry.found(DIAGNOSTIC, OWNER, OTHER, NEXT).isOk());
+            assertTrue(registry.polityOf(DIAGNOSTIC).isNone());
+            assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, NEXT).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+            assertEquals(1, registry.count());
+            assertTrue(registry.foundCapital(FIRST, OWNER, WORLD, CENTER).isOk());
+            assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
+            assertEquals(FIRST, registry.polityOf(FIRST).toOptional().orElseThrow());
+            assertTrue(registry.capitalOf(GUEST).isNone());
+            assertTrue(registry.foundCapital(UNKNOWN, OWNER, OTHER, CENTER).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
+            assertTrue(registry.foundDependent(CHILD, GUEST, WORLD, NEXT).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+            assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, CENTER).isErrAnd(ZoneMutationError.OVERLAP::equals));
+            assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, NEXT).isOk());
+            assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
+            assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
+            assertTrue(registry.foundCapital(OTHER_CAPITAL, GUEST, OTHER, CENTER).isOk());
+            assertEquals(OTHER_CAPITAL, registry.capitalOf(GUEST).toOptional().orElseThrow());
+            assertEquals(OTHER_CAPITAL, registry.polityOf(OTHER_CAPITAL).toOptional().orElseThrow());
+            assertEquals(CAPACITY, registry.count());
+            assertEquals(new Revision(4), registry.revision());
+            SettlementArchiveFile.save(path, registry.archive());
+        }
+        assertEquals(0, budget.reservedBytes());
+        try (var registry = SettlementArchiveFile.open(path, WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
+            assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
+            assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
+            assertEquals(OTHER_CAPITAL, registry.capitalOf(GUEST).toOptional().orElseThrow());
+            assertTrue(registry.polityOf(DIAGNOSTIC).isNone());
+            assertTrue(registry.foundCapital(UNKNOWN, OWNER, OTHER, CENTER).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
+            assertEquals(new Revision(4), registry.revision());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectsDuplicateCapitalAndOrphanDependentBeforeAllocating() {
+        var budget = budget();
+        var capital = entry(FIRST, OWNER, CAPITAL, CENTER, 1);
+        var duplicate = entry(OTHER_CAPITAL, OWNER, CAPITAL, NEXT, 2);
+        var orphan = entry(CHILD, GUEST, DEPENDENT, NEXT, 2);
+        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, duplicate)),
+                WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
+        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, orphan)),
+                WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
+        assertEquals(0, budget.peakBytes());
+        assertEquals(0, budget.reservedBytes());
+        // Restore is independent of list order; a child may precede its capital.
+        var child = entry(CHILD, OWNER, DEPENDENT, NEXT, 2);
+        try (var registry = SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(child, capital)),
+                WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
+            assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    private static SpatialZone entry(UUID id, UUID founder, NamespacedId type, BlockPoint center, long revision) {
+        int radius = SettlementRegistry.INITIAL_RADIUS;
+        var bounds = new Cuboid(new BlockPoint(center.x() - radius, WORLD_BOUNDS.min().y(), center.z() - radius),
+                new BlockPoint(center.x() + radius, WORLD_BOUNDS.max().y(), center.z() + radius));
+        return new SpatialZone(id, founder, new ZoneDefinition(WORLD, type, bounds),
+                new Revision(revision), new Revision(revision), Revision.INITIAL);
+    }
+
+    @Test
+    void rejectedFoundingDoesNotConsumeIdentityOrRevision() {
+        var budget = budget();
+        try (var registry = SettlementRegistry.create(WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.foundCapital(FIRST, OWNER, WORLD, new BlockPoint(100, 64, 0))
+                    .isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
+            assertTrue(registry.capitalOf(OWNER).isNone());
+            assertEquals(Revision.INITIAL, registry.revision());
+            assertTrue(registry.foundCapital(FIRST, OWNER, WORLD, CENTER).isOk());
+            assertTrue(registry.foundDependent(FIRST, OWNER, WORLD, NEXT).isErrAnd(ZoneMutationError.DUPLICATE_ID::equals));
+            assertEquals(new Revision(1), registry.revision());
+            assertThrows(NullPointerException.class, () -> registry.foundCapital(null, OWNER, WORLD, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.foundCapital(CHILD, null, WORLD, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.foundCapital(CHILD, OWNER, null, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.foundCapital(CHILD, OWNER, WORLD, null));
+            assertThrows(NullPointerException.class, () -> registry.foundDependent(null, OWNER, WORLD, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.foundDependent(CHILD, null, WORLD, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.foundDependent(CHILD, OWNER, null, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.foundDependent(CHILD, OWNER, WORLD, null));
+            assertThrows(NullPointerException.class, () -> registry.capitalOf(null));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+}
