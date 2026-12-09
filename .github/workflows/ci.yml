@@ -20,6 +20,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_foundation_acceptance.py'
       - name: Validate dedicated server smoke harness
         run: python3 -m unittest discover -s tools -p 'test_server_smoke.py'
+      - name: Validate client crash evidence collector
+        run: python3 -m unittest discover -s tools -p 'test_client_crash.py'
       - name: Validate backdrop lifecycle evidence analyzer
         run: python3 -m unittest discover -s tools -p 'test_backdrop*.py'
       - name: Validate spatial lifecycle evidence analyzer

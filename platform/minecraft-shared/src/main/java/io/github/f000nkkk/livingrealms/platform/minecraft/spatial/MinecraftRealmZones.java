@@ -216,6 +216,7 @@ public final class MinecraftRealmZones {
     }
 
     public void start(MinecraftServer server) {
+        LOGGER.info("Living Realms world session initialization begin: experimental={}", experimental);
         if (session != null) {
             throw new IllegalStateException("Zone session already exists");
         }
@@ -410,6 +411,7 @@ public final class MinecraftRealmZones {
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        LOGGER.info("Living Realms command registration begin: experimental={}", experimental);
         var root = Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
@@ -468,6 +470,7 @@ public final class MinecraftRealmZones {
                                             .executes(this::openSettlementPage))));
         }
         dispatcher.register(RealmZoneCommands.attach(root, this));
+        LOGGER.info("Living Realms command registration complete: experimental={}", experimental);
     }
 
     boolean isAvailable() {
