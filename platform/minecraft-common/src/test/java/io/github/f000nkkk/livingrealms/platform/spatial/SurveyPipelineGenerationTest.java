@@ -66,6 +66,25 @@ final class SurveyPipelineGenerationTest {
     }
 
     @Test
+    void sameRequestedGenerationBecomesStaleBeforeAdmission() {
+        var released = new ArrayList<String>();
+        var owner = new SurveyPipelineGeneration<String>(released::add);
+        var token = new Object();
+        var replacement = new Object();
+        var live = new AtomicReference<>(token);
+        assertEquals(some("old"), owner.prepare(token, live::get, () -> some("old"), () -> true));
+        live.set(replacement);
+        assertTrue(owner.prepare(token, live::get, () -> fail("stale compile"),
+                () -> false).isNone());
+        assertEquals(SurveyPipelineGeneration.State.RETIRING, owner.state());
+        assertTrue(released.isEmpty());
+        assertTrue(owner.prepare(token, live::get, () -> fail("stale compile"),
+                () -> true).isNone());
+        assertEquals(List.of("old"), released);
+        assertEquals(SurveyPipelineGeneration.State.EMPTY, owner.state());
+    }
+
+    @Test
     void foreignFailuresQuarantineAndDoNotRetry() {
         for (String phase : List.of("compile","poll","release")) {
             var owner = new SurveyPipelineGeneration<String>(value -> {
