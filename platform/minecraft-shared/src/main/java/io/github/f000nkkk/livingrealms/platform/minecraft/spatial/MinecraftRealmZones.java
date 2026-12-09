@@ -9,6 +9,8 @@ import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import java.util.Set;
 import java.util.UUID;
 
@@ -507,6 +509,23 @@ public final class MinecraftRealmZones {
         }
         return sampleCapture.completedPublication(player.getUUID(), dimension(player.level()), source,
                 zone -> isLayerVisible(player, zone));
+    }
+
+    /** Trusted server entry only; future UI must authenticate and admit its request separately. */
+    Result<List<PlacementMaterialDemand.ItemCount>, SampleCaptureService.MaterialFailure> completedMaterialDemand(
+            ServerPlayer player, UUID surveyId) {
+        if (!experimental) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    new SampleCaptureService.MaterialSurveyRejected(SampleCaptureService.PreviewAdmission.DISABLED));
+        }
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+                || mode(player) != RealmWandMode.VIEW
+                || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var source))) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    new SampleCaptureService.MaterialSurveyRejected(SampleCaptureService.PreviewAdmission.SOURCE_UNAVAILABLE));
+        }
+        return sampleCapture.completedMaterialDemand(player.getUUID(), dimension(player.level()), source,
+                zone -> isLayerVisible(player, zone), surveyId, MinecraftPlacementMaterials::resolve);
     }
 
     /** Read-only survey request, after independent loader-origin authentication. */

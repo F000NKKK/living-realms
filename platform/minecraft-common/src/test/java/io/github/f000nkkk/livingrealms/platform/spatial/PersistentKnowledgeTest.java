@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepository;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
@@ -712,6 +713,25 @@ final class PersistentKnowledgeTest {
             var placements = service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, publication.surveyId())
                     .unwrapOrElse(error -> { throw new AssertionError(error); });
             assertEquals(List.of(new RepeatingSampleProfile.StateCount(STONE, 3)), placements);
+            var expectedItems = List.of(new PlacementMaterialDemand.ItemCount(STONE.block(), 3));
+            PlacementMaterialDemand.Resolver resolver = state -> some(new PlacementMaterialDemand.Cost(state.block(), 1));
+            assertEquals(expectedItems, service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
+                    publication.surveyId(), resolver).ok().toOptional().orElseThrow());
+            assertTrue(service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
+                    new UUID(0, 99), state -> fail("stale resolver"))
+                    .isErrAnd(error -> error instanceof SampleCaptureService.MaterialSurveyRejected));
+            assertTrue(service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
+                    publication.surveyId(), state -> none())
+                    .isErrAnd(error -> error instanceof SampleCaptureService.MaterialResolutionRejected));
+            assertThrows(NullPointerException.class, () -> service.completedMaterialDemand(OWNER, WORLD, source,
+                    ignored -> true, publication.surveyId(), null));
+            assertThrows(IllegalStateException.class, () -> service.completedMaterialDemand(OWNER, WORLD, source,
+                    ignored -> true, publication.surveyId(), state -> {
+                        service.completedPublication(OWNER, WORLD, source, ignored -> true);
+                        return none();
+                    }));
+            assertEquals(expectedItems, service.completedMaterialDemand(OWNER, WORLD, source, ignored -> true,
+                    publication.surveyId(), resolver).ok().toOptional().orElseThrow());
             assertThrows(UnsupportedOperationException.class, placements::clear);
             assertTrue(service.completedPlacementCounts(OWNER, WORLD, source, ignored -> true, new UUID(0, 99))
                     .isErrAnd(SampleCaptureService.PreviewAdmission.SURVEY_UNAVAILABLE::equals));
