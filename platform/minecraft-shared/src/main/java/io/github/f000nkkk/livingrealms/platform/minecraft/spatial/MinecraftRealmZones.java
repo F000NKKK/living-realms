@@ -81,6 +81,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -457,6 +458,8 @@ public final class MinecraftRealmZones {
                     .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
                             .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
                                     SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
+                    .then(Commands.literal("settlement_place")
+                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
                     .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                     .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
                     .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
@@ -808,8 +811,11 @@ public final class MinecraftRealmZones {
         var founded = placement.capital()
                 ? settlements.foundCapital(id, player.getUUID(), dimension, anchor)
                 : settlements.foundDependent(id, player.getUUID(), dimension, anchor);
-        founded.match(value -> finishFounding(player, value),
-                error -> settlementFeedback(player, "rejected", error.toString()));
+        founded.match(value -> {
+            int result = finishFounding(player, value);
+            reportCrewPlacement(player, value.id(), anchor);
+            return result;
+        }, error -> settlementFeedback(player, "rejected", error.toString()));
     }
 
     /** Administrative experimental diagnostic; not the final founding gameplay. */
@@ -866,6 +872,58 @@ public final class MinecraftRealmZones {
                     requestSave();
                     return result;
                 }, () -> settlementFeedback(player, "unavailable"));
+    }
+
+    /** Explicit retry after terrain changes; no new citizen identity or forced chunk load. */
+    private int placeSettlementCrew(ServerPlayer player) {
+        if (!experimental || !isAvailable() || settlements == null || citizens == null
+                || !activeServer.isSameThread() || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()) {
+            return settlementFeedback(player, "unavailable");
+        }
+        if (!uiIngress.admit(player.getUUID())) {
+            return settlementFeedback(player, "busy");
+        }
+        var level = player.level();
+        var pos = player.blockPosition();
+        var world = dimension(level);
+        return settlements.at(world, new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                .filter(value -> value.founder().equals(player.getUUID())).match(value -> {
+                    var members = settlements.ownedPolityMembers(player.getUUID());
+                    for (var member : members) {
+                        if (member.id().equals(value.id())) {
+                            var anchor = member.anchor();
+                            var marker = new BlockPos(anchor.x(), anchor.y(), anchor.z());
+                            var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(anchor.x(), CHUNK_BLOCKS),
+                                    Math.floorDiv(anchor.z(), CHUNK_BLOCKS));
+                            if (chunk == null || !level.mayInteract(player, marker)
+                                    || !FoundingBlocks.isMarkerKind(chunk.getBlockState(marker).getBlock(),
+                                            members.getFirst().id().equals(value.id()))) {
+                                break;
+                            }
+                            return reportCrewPlacement(player, value.id(), anchor);
+                        }
+                    }
+                    return settlementFeedback(player, "marker_unavailable");
+                }, () -> settlementFeedback(player, "unavailable"));
+    }
+
+    private int reportCrewPlacement(ServerPlayer player, UUID settlement, BlockPoint anchor) {
+        var level = player.level();
+        var probe = new MinecraftCitizenSpawnProbe(level);
+        var report = citizens.placeUnassigned(settlement, anchor, feet -> {
+            var position = new BlockPos(feet.x(), feet.y(), feet.z());
+            if (!level.getWorldBorder().isWithinBounds(position) || !level.mayInteract(player, position)
+                    || !level.mayInteract(player, position.above()) || !level.mayInteract(player, position.below())) {
+                return CitizenSpawnSearch.Observation.BLOCKED;
+            }
+            return probe.read(feet);
+        });
+        if (report.placed() > 0) {
+            requestSave();
+        }
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "crew_placed",
+                report.placed(), report.remaining()));
+        return 1;
     }
 
     /** Read-only owner interaction at the actual founding block, not the player's feet. */

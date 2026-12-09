@@ -7,6 +7,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
@@ -82,6 +83,49 @@ final class WorldCitizenCrewTest {
                     assertTrue(CitizenArchiveFile.load(path).stream().map(io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State::identity).toList().contains(new CitizenPopulation.Identity(
                             WorldCitizenSession.initialIdentity(FIRST, index), FIRST)));
                 }
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void placementIsBoundedDistinctRetryableAndPersistent() throws IOException {
+        var memory = memory();
+        var path = directory.resolve("placed.lrct");
+        var anchor = new BlockPoint(0, 64, 0);
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+                assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
+                assertTrue(citizens.admit(new UUID(0, 99), FIRST).isOk());
+                var blocked = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.UNAVAILABLE);
+                assertEquals(new WorldCitizenSession.PlacementReport(0, 4), blocked);
+                var first = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
+                assertEquals(new WorldCitizenSession.PlacementReport(3, 1), first);
+                var second = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
+                assertEquals(new WorldCitizenSession.PlacementReport(1, 0), second);
+                assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
+                        citizens.placeUnassigned(FIRST, anchor, ignored -> { throw new AssertionError("Unexpected probe"); }));
+                var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+                try (var snapshot = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    snapshot.write();
+                }
+                var states = CitizenArchiveFile.load(path);
+                assertEquals(7, states.size());
+                assertEquals(4, states.stream().filter(state -> FIRST.equals(state.identity().settlement()))
+                        .map(state -> state.position().toOptional().orElseThrow()).distinct().count());
+                assertTrue(states.stream().filter(state -> SECOND.equals(state.identity().settlement()))
+                        .allMatch(state -> state.position().isNone()));
+                assertEquals(0, staging.reservedBytes());
+            }
+            try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
+                        restored.placeUnassigned(FIRST, anchor, ignored -> { throw new AssertionError("Unexpected probe"); }));
+                assertFalse(restored.isDirty());
+                assertEquals(7, restored.count());
+                assertThrows(NullPointerException.class, () -> restored.placeUnassigned(null, anchor, ignored -> null));
+                assertThrows(NullPointerException.class, () -> restored.placeUnassigned(FIRST, null, ignored -> null));
+                assertThrows(NullPointerException.class, () -> restored.placeUnassigned(FIRST, anchor, null));
             }
         }
         assertEquals(0, memory.reservedBytes());

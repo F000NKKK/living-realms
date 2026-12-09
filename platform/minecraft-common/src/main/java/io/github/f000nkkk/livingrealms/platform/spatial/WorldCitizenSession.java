@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -17,6 +18,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -159,6 +161,39 @@ public final class WorldCitizenSession implements AutoCloseable {
             counts.merge(identity.settlement(), 1, Integer::sum);
         }
         return Map.copyOf(counts);
+    }
+
+    public record PlacementReport(int placed, int remaining) {}
+
+    /** At most one initial crew per invocation. Caller authenticates the anchor and terrain reader. */
+    public PlacementReport placeUnassigned(UUID settlement, BlockPoint anchor, CitizenSpawnSearch.Reader reader) {
+        requireNonNull(settlement);
+        requireNonNull(anchor);
+        requireNonNull(reader);
+        var territory = settlements.registry().find(settlement).toOptional().orElseThrow();
+        var occupied = new HashSet<BlockPoint>();
+        var missing = new ArrayList<UUID>();
+        for (var state : positions.snapshot().ok().toOptional().orElseThrow()) {
+            if (settlement.equals(state.identity().settlement())) {
+                state.position().match(point -> occupied.add(point), () -> missing.add(state.identity().citizen()));
+            }
+        }
+        int placed = 0;
+        for (var citizen : missing.stream().limit(INITIAL_CREW).toList()) {
+            var candidate = CitizenSpawnSearch.find(territory.territory(), anchor, feet ->
+                    occupied.contains(feet) ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(feet));
+            if (candidate.isErr()) {
+                break;
+            }
+            var point = candidate.ok().toOptional().orElseThrow();
+            var reference = population.referenceFor(citizen).toOptional().orElseThrow();
+            if (place(reference, territory.dimension(), point).isErr()) {
+                break;
+            }
+            occupied.add(point);
+            placed++;
+        }
+        return new PlacementReport(placed, missing.size() - placed);
     }
 
     public Option<CitizenPopulation.Identity> identity(EntityRef reference) {

@@ -204,6 +204,7 @@
   "message.livingrealms.realm.selection_rejected": "Выделение отклонено. Укажите первый угол заново.",
   "message.livingrealms.realm.settlement_busy": "Достигнут лимит запросов поселения за тик.",
   "message.livingrealms.realm.settlement_crew_capacity": "Недостаточно места для начальной группы поселенцев.",
+  "message.livingrealms.realm.settlement_crew_placed": "Назначено логических позиций: %s. Ожидают размещения: %s.",
   "message.livingrealms.realm.settlement_crew_ready": "Начальная логическая группа готова: %s жителей. Физические NPC ещё недоступны.",
   "message.livingrealms.realm.settlement_crew_rejected": "Поселение существует, но заселение отклонено: %s. Основатель-администратор может повторить /realm settlement_recruit здесь.",
   "message.livingrealms.realm.settlement_founded": "Основано поселение %s: от %s до %s. Запрошено сохранение.",

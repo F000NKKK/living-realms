@@ -147,6 +147,21 @@ public final class CitizenPopulation {
         return ok(List.copyOf(values));
     }
 
+    /** Cold bounded lookup by persistent identity; the qualified reference is resolved after traversal. */
+    public Option<EntityRef> referenceFor(UUID citizen) {
+        requireNonNull(citizen);
+        long[] handle = {GenerationalSlots.NO_HANDLE};
+        citizens.forEachChunk(chunk -> {
+            for (int row = 0; row < chunk.size(); row++) {
+                if (chunk.getLong(row, component, CITIZEN_HIGH) == citizen.getMostSignificantBits()
+                        && chunk.getLong(row, component, CITIZEN_LOW) == citizen.getLeastSignificantBits()) {
+                    handle[0] = chunk.handleAt(row);
+                }
+            }
+        });
+        return storage.referenceLocal(handle[0]);
+    }
+
     /** Detached identity from a live, registry-qualified citizen reference. */
     public Option<Identity> identity(EntityRef reference) {
         requireNonNull(reference);
