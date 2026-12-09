@@ -1,0 +1,105 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.List;
+
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentField;
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentSchema;
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
+import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumnType;
+import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
+
+/** Owner-local logical block position; absence means a citizen has not been placed yet. */
+public final class CitizenPosition {
+
+    private static final int CHUNK_ROWS = 32;
+    private static final int X = 0;
+    private static final int Y = 1;
+    private static final int Z = 2;
+
+    public static final ComponentSchema SCHEMA = new ComponentSchema(
+            new NamespacedId("livingrealms", "citizen_position"), 1, List.of(
+                    new ComponentField(new NamespacedId("livingrealms", "position_x"), ArenaColumnType.INT),
+                    new ComponentField(new NamespacedId("livingrealms", "position_y"), ArenaColumnType.INT),
+                    new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT)));
+
+    public sealed interface Failure permits Admission, AllocationRejected {}
+
+    public enum Admission implements Failure { NOT_CITIZEN, UNKNOWN_SETTLEMENT, WRONG_DIMENSION, OUTSIDE_TERRITORY }
+
+    public record AllocationRejected(ScratchError cause) implements Failure {}
+
+    private final EcsStorage storage;
+    private final CitizenPopulation population;
+    private final int component;
+
+    public CitizenPosition(EcsStorage storage, ComponentTypeRegistry catalog) {
+        this.storage = requireNonNull(storage);
+        var type = requireNonNull(catalog).find(SCHEMA.id()).unwrapOrElse(() -> {
+            throw new IllegalArgumentException("Citizen position schema is not registered");
+        });
+        if (!SCHEMA.equals(type.schema())) {
+            throw new IllegalArgumentException("Incompatible citizen position schema");
+        }
+        component = type.ordinal();
+        population = new CitizenPopulation(storage, catalog);
+    }
+
+    /**
+     * Cold owner action: assign or update a logical block position in the citizen's
+     * current settlement. Dimension is implicit in this first-slice component.
+     * The caller must independently verify loaded terrain and physical safety
+     * before spawning or moving a Minecraft entity.
+     */
+    public Result<BlockPoint, Failure> place(SettlementRegistry settlements, EntityRef reference,
+            NamespacedId dimension, BlockPoint point) {
+        requireNonNull(settlements);
+        requireNonNull(dimension);
+        requireNonNull(point);
+        if (!(population.identity(reference) instanceof Some<CitizenPopulation.Identity>(var identity))) {
+            return err(Admission.NOT_CITIZEN);
+        }
+        if (!(settlements.find(identity.settlement()) instanceof Some<SettlementRegistry.Settlement>(var settlement))) {
+            return err(Admission.UNKNOWN_SETTLEMENT);
+        }
+        if (!settlement.dimension().equals(dimension)) {
+            return err(Admission.WRONG_DIMENSION);
+        }
+        if (!settlement.territory().contains(point)) {
+            return err(Admission.OUTSIDE_TERRITORY);
+        }
+        long handle = reference.handle();
+        // Live qualified handle checked above; owner-confined addComponent has no
+        // intervening callbacks and selects an available target. Only MOVED or
+        // UNCHANGED are possible on success; allocation refusal leaves the row intact.
+        return storage.addComponent(handle, component, CHUNK_ROWS)
+                .<Failure>mapErr(AllocationRejected::new)
+                .map(status -> {
+                    storage.setInt(handle, component, X, point.x());
+                    storage.setInt(handle, component, Y, point.y());
+                    storage.setInt(handle, component, Z, point.z());
+                    return point;
+                });
+    }
+
+    /** Detached block position; never return zero-filled coordinates for an absent component. */
+    public Option<BlockPoint> position(EntityRef reference) {
+        if (population.identity(reference).isNone() || !storage.hasComponent(reference.handle(), component)) {
+            return none();
+        }
+        long handle = reference.handle();
+        return some(new BlockPoint(storage.getInt(handle, component, X),
+                storage.getInt(handle, component, Y), storage.getInt(handle, component, Z)));
+    }
+}

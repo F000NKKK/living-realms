@@ -1,0 +1,143 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.ecs.ArchetypeLayout;
+import io.github.f000nkkk.livingrealms.core.ecs.ArchetypeSignature;
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentSchema;
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenPositionTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final NamespacedId OTHER = new NamespacedId("minecraft", "the_nether");
+    private static final UUID SETTLEMENT = new UUID(7, 11);
+    private static final UUID FOUNDER = new UUID(13, 17);
+    private static final UUID CITIZEN = new UUID(19, 23);
+    private static final UUID SECOND = new UUID(29, 31);
+    private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
+    private static final Cuboid BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
+            new BlockPoint(100, 319, 100));
+    private static final int ARENA_BYTES = 4096;
+
+    private static ComponentTypeRegistry catalog(ComponentSchema position) {
+        var builder = new ComponentTypeRegistry.Builder();
+        assertTrue(builder.register(CitizenPopulation.SCHEMA).isOk());
+        assertTrue(builder.register(position).isOk());
+        return builder.build(Revision.INITIAL);
+    }
+
+    private static SettlementRegistry settlements() {
+        var result = SettlementRegistry.create(Map.of(WORLD, BOUNDS, OTHER, BOUNDS), 2, new MemoryBudget(65536));
+        return result.ok().toOptional().orElseThrow();
+    }
+
+    @Test
+    void assignAndUpdateKeepIdentityAcrossArchetypeRelocation() {
+        assertEquals(12, CitizenPosition.SCHEMA.rowBytes());
+        for (var backend : MemoryBackend.values()) {
+            var catalog = catalog(CitizenPosition.SCHEMA);
+            var budget = new MemoryBudget(2L * ARENA_BYTES);
+            try (var settlements = settlements();
+                    var empty = settlements();
+                    var store = EcsStorage.open(budget, backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow();
+                    var foreign = EcsStorage.open(budget, backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                var home = settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+                var population = new CitizenPopulation(store, catalog);
+                var positions = new CitizenPosition(store, catalog);
+                var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
+                var second = population.admit(settlements, SECOND, SETTLEMENT).ok().toOptional().orElseThrow();
+                assertTrue(positions.position(first).isNone());
+                assertTrue(positions.place(empty, first, WORLD, CENTER).isErrAnd(CitizenPosition.Admission.UNKNOWN_SETTLEMENT::equals));
+                assertTrue(positions.place(settlements, first, OTHER, CENTER).isErrAnd(CitizenPosition.Admission.WRONG_DIMENSION::equals));
+                assertTrue(positions.place(settlements, first, WORLD, new BlockPoint(17, 64, 0))
+                        .isErrAnd(CitizenPosition.Admission.OUTSIDE_TERRITORY::equals));
+                assertTrue(positions.position(first).isNone());
+                var origin = new BlockPoint(0, 0, 0);
+                assertEquals(origin, positions.place(settlements, first, WORLD, origin).ok().toOptional().orElseThrow());
+                assertEquals(origin, positions.position(first).toOptional().orElseThrow());
+                assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT), population.identity(first).toOptional().orElseThrow());
+                assertTrue(positions.position(second).isNone());
+                assertEquals(home.territory().min(), positions.place(settlements, first, WORLD, home.territory().min())
+                        .ok().toOptional().orElseThrow());
+                assertEquals(home.territory().min(), positions.position(first).toOptional().orElseThrow());
+                assertTrue(positions.place(settlements, first, WORLD, new BlockPoint(-16, -65, -16))
+                        .isErrAnd(CitizenPosition.Admission.OUTSIDE_TERRITORY::equals));
+                assertEquals(home.territory().min(), positions.position(first).toOptional().orElseThrow());
+                assertTrue(positions.place(settlements, second, WORLD, home.territory().max()).isOk());
+                assertEquals(home.territory().max(), positions.position(second).toOptional().orElseThrow());
+                assertEquals(2, population.snapshot().ok().toOptional().orElseThrow().size());
+                var nonCitizen = store.tryCreateLocal(new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of())), 1)
+                        .ok().toOptional().orElseThrow();
+                var blank = store.referenceLocal(nonCitizen).toOptional().orElseThrow();
+                var outsider = new CitizenPopulation(foreign, catalog).admit(settlements, CITIZEN, SETTLEMENT)
+                        .ok().toOptional().orElseThrow();
+                assertTrue(store.destroyLocal(first.handle()));
+                for (var reference : List.of(blank, outsider, first)) {
+                    assertTrue(positions.position(reference).isNone());
+                    assertTrue(positions.place(settlements, reference, WORLD, CENTER)
+                            .isErrAnd(CitizenPosition.Admission.NOT_CITIZEN::equals));
+                }
+                assertEquals(home.territory().max(), positions.position(second).toOptional().orElseThrow());
+                assertThrows(NullPointerException.class, () -> positions.position(null));
+                assertThrows(NullPointerException.class, () -> positions.place(null, second, WORLD, CENTER));
+                assertThrows(NullPointerException.class, () -> positions.place(settlements, second, null, CENTER));
+                assertThrows(NullPointerException.class, () -> positions.place(settlements, second, WORLD, null));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void allocationRefusalRetainsUnpositionedCitizen() {
+        var catalog = catalog(CitizenPosition.SCHEMA);
+        // Capacity one: registry and location columns use 32 aligned bytes,
+        // identity chunk uses 40. An 80-byte arena cannot add a positioned chunk.
+        int arenaBytes = 80;
+        var budget = new MemoryBudget(arenaBytes);
+        try (var settlements = settlements();
+                var store = EcsStorage.open(budget, MemoryBackend.HEAP, arenaBytes, 1, catalog)
+                        .ok().toOptional().orElseThrow()) {
+            assertTrue(settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).isOk());
+            var population = new CitizenPopulation(store, catalog);
+            var reference = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
+            var positions = new CitizenPosition(store, catalog);
+            assertTrue(positions.place(settlements, reference, WORLD, CENTER)
+                    .isErrAnd(error -> error instanceof CitizenPosition.AllocationRejected));
+            assertTrue(positions.position(reference).isNone());
+            assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT), population.identity(reference).toOptional().orElseThrow());
+            assertEquals(1, store.size());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void requiresRegisteredCompatibleSchemaAndLocalCatalog() {
+        var catalog = catalog(CitizenPosition.SCHEMA);
+        var budget = new MemoryBudget(ARENA_BYTES);
+        try (var store = EcsStorage.open(budget, MemoryBackend.HEAP, ARENA_BYTES, 1, catalog)
+                .ok().toOptional().orElseThrow()) {
+            var missing = new ComponentTypeRegistry.Builder();
+            assertTrue(missing.register(CitizenPopulation.SCHEMA).isOk());
+            assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, missing.build(Revision.INITIAL)));
+            var incompatible = catalog(new ComponentSchema(CitizenPosition.SCHEMA.id(), 2, CitizenPosition.SCHEMA.fields()));
+            assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, incompatible));
+            assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, catalog(CitizenPosition.SCHEMA)));
+            assertThrows(NullPointerException.class, () -> new CitizenPosition(null, catalog));
+            assertThrows(NullPointerException.class, () -> new CitizenPosition(store, null));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+}
