@@ -1,0 +1,82 @@
+package io.github.f000nkkk.livingrealms.platform.spatial;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementArchiveFile;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.types.Err;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
+
+/** One world-owned settlement registry; save through the shared world checkpoint. */
+public final class WorldSettlementSession implements AutoCloseable {
+
+    private final Path path;
+    private final SettlementRegistry registry;
+    private Revision savedRevision;
+
+    private WorldSettlementSession(Path path, SettlementRegistry registry) {
+        this.path = path;
+        this.registry = registry;
+        savedRevision = registry.revision();
+    }
+
+    public static WorldSettlementSession open(Path path, Map<NamespacedId, Cuboid> dimensions,
+            int capacity, MemoryBudget budget) throws IOException {
+        var result = SettlementArchiveFile.open(path, dimensions, capacity, budget);
+        if (result instanceof Err(var failure)) {
+            throw new IOException("World settlement registry rejected: " + failure);
+        }
+        return new WorldSettlementSession(path, result.ok().toOptional().orElseThrow());
+    }
+
+    /** Caller authenticates the founder, placement and founding authorization. */
+    public Result<SettlementRegistry.Settlement, ZoneMutationError> found(UUID id, UUID founder,
+            NamespacedId dimension, BlockPoint anchor) {
+        return registry.found(id, founder, dimension, anchor);
+    }
+
+    public Option<SettlementRegistry.Settlement> at(NamespacedId dimension, BlockPoint position) {
+        return registry.at(dimension, position);
+    }
+
+    public boolean isDirty() {
+        return !registry.revision().equals(savedRevision);
+    }
+
+    /** Same archive format and reservation contract as the existing zone checkpoint. */
+    Result<Option<WorldZoneSession.Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) {
+        requireNonNull(budget);
+        if (!isDirty()) {
+            return ok(none());
+        }
+        return budget.reserve(WorldZoneSession.checkpointMemoryBytes(registry.count()))
+                .map(reservation -> some(WorldZoneSession.Checkpoint.capture(path, reservation, registry::archive)));
+    }
+
+    void acknowledgeCheckpoint(Revision revision) {
+        if (registry.revision().equals(revision)) {
+            savedRevision = revision;
+        }
+    }
+
+    @Override
+    public void close() {
+        registry.close();
+    }
+}

@@ -82,6 +82,14 @@ public final class SettlementRegistry implements AutoCloseable {
                 .map(registry -> new SettlementRegistry(worlds, registry));
     }
 
+    public Revision revision() {
+        return territories.revision();
+    }
+
+    public int count() {
+        return territories.zoneCount();
+    }
+
     /** Immutable metadata only; the spatial index is reconstructed on restore. */
     public ZoneArchive archive() {
         return territories.archive();

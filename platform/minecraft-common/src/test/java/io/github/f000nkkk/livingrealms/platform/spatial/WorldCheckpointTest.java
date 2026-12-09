@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -341,5 +342,86 @@ final class WorldCheckpointTest {
             assertThrows(NullPointerException.class, () -> new WorldCheckpoint(zones, knowledge, knowledgePath, null));
         }
         assertEquals(0L, budget.reservedBytes());
+    }
+
+    private static final Cuboid SETTLEMENT_WORLD = new Cuboid(new BlockPoint(-100, -64, -100),
+            new BlockPoint(100, 319, 100));
+    private static final BlockPoint SETTLEMENT_CENTER = new BlockPoint(0, 64, 0);
+    private static final UUID SECOND_SETTLEMENT = new UUID(0, 3);
+
+    private static WorldSettlementSession settlements(Path path, MemoryBudget budget) throws IOException {
+        return WorldSettlementSession.open(path, Map.of(WORLD, SETTLEMENT_WORLD), 2, budget);
+    }
+
+    @Test
+    void settlementCheckpointsShareFlightAndPreserveNewerRevision() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("settlements.lrzn");
+        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+                var settlements = settlements(settlementPath, memory)) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
+            assertTrue(checkpoint.request().isOk());
+            assertFalse(Files.exists(settlementPath));
+            var first = settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).ok().toOptional().orElseThrow();
+            assertTrue(settlements.isDirty());
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.requestLatest().isOk());
+            var second = settlements.found(SECOND_SETTLEMENT, OWNER, WORLD, new BlockPoint(33, 64, 0))
+                    .ok().toOptional().orElseThrow();
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertTrue(settlements.isDirty());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(settlements.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertFalse(Files.exists(zonePath));
+            assertFalse(Files.exists(knowledgePath));
+            checkpoint.finish();
+            try (var restored = settlements(settlementPath, new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2)))) {
+                assertTrue(restored.at(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
+                assertTrue(restored.at(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
+                assertFalse(restored.isDirty());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
+    void settlementFailureLeavesDirtyAndAcknowledgesEarlierSuccessfulZoneWrite() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("missing").resolve("settlements.lrzn");
+        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+                var settlements = settlements(settlementPath, memory)) {
+            create(zones);
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            var tooSmall = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+            var denied = new WorldCheckpoint(zones, knowledge, knowledgePath, tooSmall, some(settlements));
+            assertTrue(denied.request().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementPreparationFailure));
+            assertEquals(0, tooSmall.reservedBytes());
+            assertFalse(Files.exists(zonePath));
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementFailure));
+            assertFalse(zones.isDirty());
+            assertTrue(settlements.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertThrows(IOException.class, checkpoint::finish);
+            Files.createDirectory(settlementPath.getParent());
+            checkpoint.finish();
+            assertFalse(settlements.isDirty());
+            assertTrue(Files.exists(settlementPath));
+            assertEquals(0, staging.reservedBytes());
+            assertThrows(NullPointerException.class,
+                    () -> new WorldCheckpoint(zones, knowledge, knowledgePath, staging, null));
+            assertThrows(NullPointerException.class, () -> settlements.prepareCheckpoint(null));
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertThrows(IOException.class, () -> settlements(settlementPath, new MemoryBudget(0)));
     }
 }
