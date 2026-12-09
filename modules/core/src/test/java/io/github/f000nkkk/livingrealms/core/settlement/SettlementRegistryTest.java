@@ -1,0 +1,100 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.StoragePlacementAdmission;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class SettlementRegistryTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final NamespacedId OTHER = new NamespacedId("minecraft", "the_nether");
+    private static final NamespacedId UNKNOWN = new NamespacedId("test", "unknown");
+    private static final UUID FIRST = new UUID(0, 1);
+    private static final UUID SECOND = new UUID(0, 2);
+    private static final UUID FOUNDER = new UUID(0, 3);
+    private static final UUID GUEST = new UUID(0, 4);
+    private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
+            new BlockPoint(100, 319, 100));
+    private static final Map<NamespacedId, Cuboid> WORLDS = Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS);
+
+    @Test
+    void foundingDerivesExclusiveTerritoryAndFounderMembership() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        SettlementRegistry.Settlement first;
+        try (var registry = SettlementRegistry.create(WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            first = registry.found(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            assertEquals(new SettlementRegistry.Settlement(FIRST, FOUNDER, WORLD,
+                    new Cuboid(new BlockPoint(-16, -64, -16), new BlockPoint(16, 319, 16)), new Revision(1)), first);
+            assertEquals(first, registry.find(FIRST).toOptional().orElseThrow());
+            assertEquals(first, registry.at(WORLD, first.territory().min()).toOptional().orElseThrow());
+            assertEquals(first, registry.at(WORLD, first.territory().max()).toOptional().orElseThrow());
+            assertTrue(registry.at(WORLD, new BlockPoint(17, 64, 0)).isNone());
+            assertTrue(registry.at(OTHER, CENTER).isNone());
+            assertTrue(registry.find(SECOND).isNone());
+            assertTrue(registry.founderMembershipAt(GUEST, WORLD, CENTER).isNone());
+            assertTrue(registry.founderMembershipAt(FOUNDER, OTHER, CENTER).isNone());
+            var membership = registry.founderMembershipAt(FOUNDER, WORLD, CENTER);
+            assertEquals(FIRST, membership.toOptional().orElseThrow());
+            assertEquals(FIRST, StoragePlacementAdmission.decide(true, registry.at(WORLD, CENTER)
+                    .map(SettlementRegistry.Settlement::id), membership, true, false).ok().toOptional().orElseThrow());
+            assertTrue(registry.found(SECOND, GUEST, WORLD, new BlockPoint(32, 64, 0))
+                    .isErrAnd(ZoneMutationError.OVERLAP::equals));
+            assertTrue(registry.found(FIRST, GUEST, OTHER, CENTER).isErrAnd(ZoneMutationError.DUPLICATE_ID::equals));
+            assertEquals(new Revision(2), registry.found(SECOND, GUEST, OTHER, CENTER)
+                    .ok().toOptional().orElseThrow().revision());
+            assertTrue(registry.found(new UUID(0, 5), FOUNDER, WORLD, new BlockPoint(33, 64, 0))
+                    .isErrAnd(ZoneMutationError.CAPACITY_EXCEEDED::equals));
+        }
+        assertEquals(FIRST, first.id());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectsUnknownDimensionAndAllWorldEdgesBeforePublication() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(1));
+        try (var registry = SettlementRegistry.create(WORLDS, 1, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.found(FIRST, FOUNDER, UNKNOWN, CENTER)
+                    .isErrAnd(ZoneMutationError.UNKNOWN_DIMENSION::equals));
+            for (var point : new BlockPoint[]{new BlockPoint(0, 320, 0), new BlockPoint(-85, 64, 0),
+                    new BlockPoint(85, 64, 0), new BlockPoint(0, 64, -85), new BlockPoint(0, 64, 85)}) {
+                assertTrue(registry.found(FIRST, FOUNDER, WORLD, point).isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
+            }
+            assertTrue(registry.find(FIRST).isNone());
+            var value = registry.found(FIRST, FOUNDER, WORLD, new BlockPoint(84, 319, 84))
+                    .ok().toOptional().orElseThrow();
+            assertEquals(WORLD_BOUNDS.max(), value.territory().max());
+            assertEquals(new Revision(1), value.revision());
+            assertThrows(NullPointerException.class, () -> registry.found(null, FOUNDER, WORLD, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.found(FIRST, null, WORLD, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.found(FIRST, FOUNDER, null, CENTER));
+            assertThrows(NullPointerException.class, () -> registry.found(FIRST, FOUNDER, WORLD, null));
+            assertThrows(NullPointerException.class, () -> registry.founderMembershipAt(null, WORLD, CENTER));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void deniedBudgetAndClosedLifetimeDoNotPublish() {
+        var denied = new MemoryBudget(0);
+        assertTrue(SettlementRegistry.create(WORLDS, 1, denied).isErr());
+        assertEquals(0, denied.reservedBytes());
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(1));
+        var registry = SettlementRegistry.create(WORLDS, 1, budget).ok().toOptional().orElseThrow();
+        registry.close();
+        registry.close();
+        assertThrows(IllegalStateException.class, () -> registry.found(FIRST, FOUNDER, UNKNOWN, CENTER));
+        assertEquals(0, budget.reservedBytes());
+    }
+}
