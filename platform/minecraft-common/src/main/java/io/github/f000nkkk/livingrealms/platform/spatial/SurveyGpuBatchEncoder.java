@@ -4,6 +4,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
@@ -44,9 +45,20 @@ public final class SurveyGpuBatchEncoder {
      */
     public static Result<Integer, Error> encode(int[] source, int count, BlockPoint anchor,
             Visibility visibility, ByteBuffer target) {
+        return encodeBounded(source, count, anchor, visibility, target, SurveyRenderInstances.BATCH_LIMIT);
+    }
+
+    /** Complete bounded frame, sharing the same preflight and byte format. */
+    static Result<Integer, Error> encodeFrame(int[] source, int count, BlockPoint anchor,
+            Visibility visibility, ByteBuffer target) {
+        return encodeBounded(source, count, anchor, visibility, target, SampleArchiveCodec.MAX_BLOCKS);
+    }
+
+    private static Result<Integer, Error> encodeBounded(int[] source, int count, BlockPoint anchor,
+            Visibility visibility, ByteBuffer target, int limit) {
         requireNonNull(anchor);
         requireNonNull(visibility);
-        if (count < 0 || count > SurveyRenderInstances.BATCH_LIMIT) {
+        if (count < 0 || count > limit) {
             return err(Error.COUNT);
         }
         if (source == null || source.length < count * SurveyRenderInstances.INTS_PER_INSTANCE) {

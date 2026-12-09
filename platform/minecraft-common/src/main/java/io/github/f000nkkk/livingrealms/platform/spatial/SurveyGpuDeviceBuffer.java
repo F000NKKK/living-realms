@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
@@ -92,12 +93,22 @@ public final class SurveyGpuDeviceBuffer<T> {
     public Result<Unit, Failure> submit(Consumer<T> commands) {
         checkOwner();
         requireNonNull(commands);
+        return submitResult(handle -> {
+            commands.accept(handle);
+            return Unit.INSTANCE;
+        });
+    }
+
+    /** Package-local composition; even a typed command refusal is fenced. */
+    <R> Result<R, Failure> submitResult(Function<T, R> commands) {
+        checkOwner();
+        requireNonNull(commands);
         return prepare().andThen(handle -> {
             state = State.QUARANTINED;
-            commands.accept(handle);
+            R result = requireNonNull(commands.apply(handle));
             fence = requireNonNull(insertFence.get());
             state = State.IN_FLIGHT;
-            return ok();
+            return ok(result);
         });
     }
 

@@ -1,12 +1,14 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
-import java.util.function.Consumer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuBatchEncoder;
+import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuFrameUpload;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
-import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuDeviceBuffer;
 
 /**
@@ -18,22 +20,29 @@ final class MinecraftSurveyDeviceBuffer {
     private static final String LABEL = "Living Realms survey instances";
     private static final long NON_BLOCKING = 0L;
     // A replacement owner cannot hide an uncertain generation behind a fresh budget.
-    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget(SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget(2L * SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+    private static final MemoryBudget DEVICE_BUDGET = CLIENT_BUDGET.child(SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+    private static final MemoryBudget STAGING_BUDGET = CLIENT_BUDGET.child(SurveyGpuDeviceBuffer.CAPACITY_BYTES);
 
-    private final SurveyGpuDeviceBuffer<GpuBuffer> owner;
+    private final SurveyGpuFrameUpload<GpuBuffer> owner;
 
     MinecraftSurveyDeviceBuffer() {
         RenderSystem.assertOnRenderThread();
-        owner = new SurveyGpuDeviceBuffer<>(CLIENT_BUDGET.child(SurveyGpuDeviceBuffer.CAPACITY_BYTES),
+        var device = new SurveyGpuDeviceBuffer<GpuBuffer>(DEVICE_BUDGET,
                 bytes -> RenderSystem.getDevice().createBuffer(() -> LABEL,
                         GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, bytes),
                 GpuBuffer::close, MinecraftSurveyDeviceBuffer::insertFence);
+        owner = new SurveyGpuFrameUpload<>(STAGING_BUDGET, device, (handle, bytes) -> {
+            var encoder = RenderSystem.getDevice().createCommandEncoder();
+            encoder.writeToBuffer(new GpuBufferSlice(handle, 0, bytes.remaining()), bytes);
+        });
     }
 
-    /** Synchronously submit all copies and draws, then fence; no bare device handle escape. */
-    Result<Unit, SurveyGpuDeviceBuffer.Failure> submit(Consumer<GpuBuffer> commands) {
+    /** Upload only; no live renderer or draw is registered yet. */
+    Result<Integer, SurveyGpuFrameUpload.Failure> upload(int[] source, int count, BlockPoint anchor,
+            SurveyGpuBatchEncoder.Visibility visibility) {
         RenderSystem.assertOnRenderThread();
-        return owner.submit(commands);
+        return owner.submit(source, count, anchor, visibility);
     }
 
     void retire() {
@@ -52,7 +61,10 @@ final class MinecraftSurveyDeviceBuffer {
     }
 
     private static SurveyGpuDeviceBuffer.Fence insertFence() {
-        var fence = RenderSystem.getDevice().createCommandEncoder().createFence();
+        // RenderPearl device supplies its command encoder; fence after the queued write.
+        var encoder = RenderSystem.getDevice().createCommandEncoder();
+        var fence = encoder.createFence();
+        encoder.submit();
         return new SurveyGpuDeviceBuffer.Fence() {
             @Override public boolean completed() {
                 return fence.awaitCompletion(NON_BLOCKING);

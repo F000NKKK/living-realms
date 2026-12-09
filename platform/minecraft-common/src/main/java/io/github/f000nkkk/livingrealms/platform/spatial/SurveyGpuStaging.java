@@ -43,17 +43,30 @@ public final class SurveyGpuStaging implements AutoCloseable {
     }
 
     public static Result<SurveyGpuStaging, MemoryError> create(MemoryBudget budget) {
-        return create(budget, Arena::ofConfined, arena ->
-                arena.allocate(SurveyGpuBatchEncoder.MAX_BATCH_BYTES, Float.BYTES)
-                        .asByteBuffer().order(ByteOrder.nativeOrder()));
+        return createNative(budget, SurveyGpuBatchEncoder.MAX_BATCH_BYTES);
+    }
+
+    /** Retain one entire frame until a foreign completion fence permits reuse. */
+    public static Result<SurveyGpuStaging, MemoryError> createFrame(MemoryBudget budget) {
+        return createNative(budget, SurveyGpuDeviceBuffer.CAPACITY_BYTES);
+    }
+
+    private static Result<SurveyGpuStaging, MemoryError> createNative(MemoryBudget budget, int bytes) {
+        return create(budget, bytes, Arena::ofConfined, arena ->
+                arena.allocate(bytes, Float.BYTES).asByteBuffer().order(ByteOrder.nativeOrder()));
     }
 
     /** Package-local fault injection at the native allocation boundary. */
     static Result<SurveyGpuStaging, MemoryError> create(MemoryBudget budget,
             Supplier<Arena> open, Function<Arena, ByteBuffer> allocate) {
+        return create(budget, SurveyGpuBatchEncoder.MAX_BATCH_BYTES, open, allocate);
+    }
+
+    private static Result<SurveyGpuStaging, MemoryError> create(MemoryBudget budget, int bytes,
+            Supplier<Arena> open, Function<Arena, ByteBuffer> allocate) {
         requireNonNull(open);
         requireNonNull(allocate);
-        return requireNonNull(budget).reserve(SurveyGpuBatchEncoder.MAX_BATCH_BYTES)
+        return requireNonNull(budget).reserve(bytes)
                 .andThen(charge -> allocate(charge, open, allocate));
     }
 
@@ -78,19 +91,36 @@ public final class SurveyGpuStaging implements AutoCloseable {
      */
     public Result<Integer, SurveyGpuBatchEncoder.Error> packAndCopy(int[] source, int count,
             BlockPoint anchor, SurveyGpuBatchEncoder.Visibility visibility, Upload upload) {
+        return pack(source, count, anchor, visibility, upload, false);
+    }
+
+    /**
+     * Frame-owner path. The borrowed view can be referenced by an asynchronous
+     * backend until its submission fence completes. The owner must not call
+     * pack or close while those references may remain. No per-batch overwrite.
+     */
+    Result<Integer, SurveyGpuBatchEncoder.Error> packFrame(int[] source, int count,
+            BlockPoint anchor, SurveyGpuBatchEncoder.Visibility visibility, Upload upload) {
+        return pack(source, count, anchor, visibility, upload, true);
+    }
+
+    private Result<Integer, SurveyGpuBatchEncoder.Error> pack(int[] source, int count,
+            BlockPoint anchor, SurveyGpuBatchEncoder.Visibility visibility, Upload upload, boolean frame) {
         checkIdle();
         requireNonNull(upload);
         busy = true;
         try {
             buffer.clear();
-            return SurveyGpuBatchEncoder.encode(source, count, anchor, visibility, buffer)
-                    .inspect(packed -> {
-                        if (packed > 0) {
-                            readable.clear();
-                            readable.limit(buffer.position());
-                            upload.copy(readable);
-                        }
-                    });
+            var result = frame ? SurveyGpuBatchEncoder.encodeFrame(source, count, anchor, visibility, buffer)
+                    : SurveyGpuBatchEncoder.encode(source, count, anchor, visibility, buffer);
+            return result.inspect(packed -> {
+                if (packed > 0) {
+                    readable.clear();
+                    readable.order(ByteOrder.nativeOrder());
+                    readable.limit(buffer.position());
+                    upload.copy(readable);
+                }
+            });
         } finally {
             busy = false;
         }
