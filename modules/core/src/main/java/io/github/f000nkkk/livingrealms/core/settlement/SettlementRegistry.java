@@ -32,8 +32,8 @@ public final class SettlementRegistry implements AutoCloseable {
     private static final NamespacedId DEPENDENT = new NamespacedId("livingrealms", "dependent_territory");
     private static final Map<NamespacedId, ZoneType> TYPES = Map.of(
             TERRITORY, new ZoneType(TERRITORY, true),
-            CAPITAL, new ZoneType(CAPITAL, true),
-            DEPENDENT, new ZoneType(DEPENDENT, true));
+            CAPITAL, new ZoneType(TERRITORY, true),
+            DEPENDENT, new ZoneType(TERRITORY, true));
 
     public record Settlement(UUID id, UUID founder, NamespacedId dimension, Cuboid territory, Revision revision) {}
 

@@ -69,6 +69,8 @@ final class PolityFoundingTest {
             assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, NEXT).isOk());
             assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
             assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
+            assertTrue(registry.foundCapital(OTHER_CAPITAL, GUEST, WORLD, NEXT).isErrAnd(ZoneMutationError.OVERLAP::equals));
+            assertTrue(registry.foundDependent(OTHER_CAPITAL, OWNER, OTHER, NEXT).isErrAnd(ZoneMutationError.OVERLAP::equals));
             assertTrue(registry.foundCapital(OTHER_CAPITAL, GUEST, OTHER, CENTER).isOk());
             assertEquals(OTHER_CAPITAL, registry.capitalOf(GUEST).toOptional().orElseThrow());
             assertEquals(OTHER_CAPITAL, registry.polityOf(OTHER_CAPITAL).toOptional().orElseThrow());
@@ -99,6 +101,10 @@ final class PolityFoundingTest {
         assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, orphan)),
                 WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
         assertEquals(0, budget.peakBytes());
+        assertEquals(0, budget.reservedBytes());
+        var overlapping = entry(CHILD, OWNER, DEPENDENT, CENTER, 2);
+        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, overlapping)),
+                WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.OVERLAP::equals));
         assertEquals(0, budget.reservedBytes());
         // Restore is independent of list order; a child may precede its capital.
         var child = entry(CHILD, OWNER, DEPENDENT, NEXT, 2);
