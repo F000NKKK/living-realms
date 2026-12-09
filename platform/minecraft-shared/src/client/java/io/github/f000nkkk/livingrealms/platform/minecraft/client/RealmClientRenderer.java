@@ -72,7 +72,7 @@ final class RealmClientRenderer {
             clear();
             return;
         }
-        RealmSurveyFrameBridge.clear();
+        RealmSurveyFrameBridge.clearSource();
         // Release expired/closed channels even when frozen level ticks cannot drain the collector.
         boolean noGeometry = cache.discardIfEmpty(geometry);
         boolean noPreview = previewCache.discardIfEmpty(preview);
