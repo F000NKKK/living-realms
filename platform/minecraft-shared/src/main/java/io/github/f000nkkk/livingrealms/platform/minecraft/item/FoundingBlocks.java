@@ -112,6 +112,10 @@ public final class FoundingBlocks {
         @Override
         public InteractionResult place(BlockPlaceContext context) {
             var position = context.getClickedPos().immutable();
+            if (context.getPlayer() instanceof ServerPlayer player
+                    && !zones.allowFoundingBlockPlacement(player, context.getLevel(), position, definition == CAPITAL)) {
+                return InteractionResult.FAIL;
+            }
             var result = super.place(context);
             if (result.consumesAction() && context.getPlayer() instanceof ServerPlayer player) {
                 zones.queueFoundingPlacement(player, context.getLevel(), position, getBlock(), definition == CAPITAL);

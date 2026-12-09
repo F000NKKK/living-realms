@@ -32,6 +32,7 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerRemoval;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
@@ -78,6 +79,8 @@ import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -666,11 +669,16 @@ public final class MinecraftRealmZones {
 
     /**
      * Server-side cancellation policy shared by all loader player-break events.
-     * Registered markers cannot be mined, including by their founder or creative players.
+     * Registered markers may be mined by their authenticated founder only.
+     * Mining does not dismantle the settlement or mutate its registry.
      * Other blocks retain vanilla and other mods' existing decisions.
      */
     public boolean allowFoundingBlockBreak(LevelAccessor level, Player player, BlockPos position, BlockState state) {
-        if (allowFoundingBlockRemoval(level, position, state)) {
+        boolean authenticated = player instanceof ServerPlayer serverPlayer
+                && currentUiPlayer(serverPlayer) && serverPlayer.level() == level
+                && !serverPlayer.isSpectator() && serverPlayer.mayBuild();
+        Option<UUID> actor = authenticated ? some(player.getUUID()) : none();
+        if (allowFoundingBlockRemoval(level, position, state, actor)) {
             return true;
         }
         if (player instanceof ServerPlayer serverPlayer && currentUiPlayer(serverPlayer)) {
@@ -679,16 +687,22 @@ public final class MinecraftRealmZones {
         return false;
     }
 
-    /** Shared exact-anchor policy for mining and native explosion destruction. */
+    /** Environmental destruction has no authenticated owner. */
     public boolean allowFoundingBlockRemoval(LevelAccessor level, BlockPos position, BlockState state) {
+        return allowFoundingBlockRemoval(level, position, state, none());
+    }
+
+    private boolean allowFoundingBlockRemoval(LevelAccessor level, BlockPos position, BlockState state,
+            Option<UUID> actor) {
         if (!experimental || !(level instanceof ServerLevel serverLevel) || activeServer == null
                 || serverLevel.getServer() != activeServer || !activeServer.isSameThread() || settlements == null
                 || state == null || !FoundingBlocks.isMarker(state.getBlock())) {
             return true;
         }
         var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
-        if (settlements.markerAt(dimension(serverLevel), anchor).isSome()) {
-            return false;
+        var removal = settlements.markerRemoval(dimension(serverLevel), anchor, actor);
+        if (removal != MarkerRemoval.UNREGISTERED) {
+            return removal == MarkerRemoval.OWNER;
         }
         // An attempted removal invalidates any queued founding at this location,
         // even if a subsequent vanilla or loader check prevents destruction.
@@ -697,6 +711,23 @@ public final class MinecraftRealmZones {
             foundingPlacements.put(location, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none());
         }
         return true;
+    }
+
+    /** Server-side preflight for replacing a registered marker through its normal item. */
+    public boolean allowFoundingBlockPlacement(ServerPlayer player, Level level, BlockPos position, boolean capital) {
+        if (!experimental || !(level instanceof ServerLevel serverLevel) || activeServer == null
+                || serverLevel.getServer() != activeServer || settlements == null) {
+            return true;
+        }
+        if (!activeServer.isSameThread() || !currentUiPlayer(player) || player.level() != serverLevel) {
+            return false;
+        }
+        var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        if (settlements.markerPlacementAllowed(dimension(serverLevel), anchor, player.getUUID(), capital)) {
+            return true;
+        }
+        settlementFeedback(player, "marker_restore_denied");
+        return false;
     }
 
     /** Called only by successful vanilla BlockItem placement, never by a generic right-click or packet. */
@@ -747,7 +778,8 @@ public final class MinecraftRealmZones {
         var dimension = dimension(level);
         var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
         if (settlements.markerAt(dimension, anchor).isSome()) {
-            settlementFeedback(player, "marker_registered");
+            settlementFeedback(player, settlements.markerPlacementAllowed(dimension, anchor, player.getUUID(),
+                    placement.capital()) ? "marker_restored" : "marker_restore_denied");
             return;
         }
         if (WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {

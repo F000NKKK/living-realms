@@ -139,6 +139,22 @@ public final class SettlementRegistry implements AutoCloseable {
                 && polityOf(value.id()).isSome());
     }
 
+    public enum MarkerRemoval { UNREGISTERED, OWNER, DENIED }
+
+    /** Registered markers may be mined only by their authenticated founder. No actor means environmental removal. */
+    public MarkerRemoval markerRemoval(NamespacedId dimension, BlockPoint point, Option<UUID> actor) {
+        requireNonNull(actor);
+        return markerAt(dimension, point).match(marker -> actor.isSomeAnd(marker.founder()::equals)
+                ? MarkerRemoval.OWNER : MarkerRemoval.DENIED, () -> MarkerRemoval.UNREGISTERED);
+    }
+
+    /** An existing anchor can only be restored by its founder with the original marker kind. */
+    public boolean markerPlacementAllowed(NamespacedId dimension, BlockPoint point, UUID actor, boolean capital) {
+        requireNonNull(actor);
+        return markerAt(dimension, point).match(marker -> marker.founder().equals(actor)
+                && polityOf(marker.id()).isSomeAnd(polity -> polity.equals(marker.id()) == capital), () -> true);
+    }
+
     /**
      * Trusted server supplies the founding actor, fresh identity and actual
      * anchor. A fixed initial horizontal footprint spans the dimension height;

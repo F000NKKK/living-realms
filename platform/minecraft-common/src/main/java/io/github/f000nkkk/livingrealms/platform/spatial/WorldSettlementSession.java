@@ -66,6 +66,14 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.markerAt(dimension, point);
     }
 
+    public SettlementRegistry.MarkerRemoval markerRemoval(NamespacedId dimension, BlockPoint point, Option<UUID> actor) {
+        return registry.markerRemoval(dimension, point, actor);
+    }
+
+    public boolean markerPlacementAllowed(NamespacedId dimension, BlockPoint point, UUID actor, boolean capital) {
+        return registry.markerPlacementAllowed(dimension, point, actor, capital);
+    }
+
     public Option<SettlementRegistry.Settlement> at(NamespacedId dimension, BlockPoint position) {
         return registry.at(dimension, position);
     }

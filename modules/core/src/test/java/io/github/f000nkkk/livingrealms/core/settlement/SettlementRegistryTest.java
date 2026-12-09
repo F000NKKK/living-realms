@@ -14,6 +14,8 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 final class SettlementRegistryTest {
 
@@ -87,6 +89,42 @@ final class SettlementRegistryTest {
             assertThrows(NullPointerException.class, () -> registry.found(FIRST, FOUNDER, null, CENTER));
             assertThrows(NullPointerException.class, () -> registry.found(FIRST, FOUNDER, WORLD, null));
             assertThrows(NullPointerException.class, () -> registry.founderMembershipAt(null, WORLD, CENTER));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void markerMiningAndRestorationRequireExactOwnerAndKindWithoutMutatingRegistry() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(3));
+        var dependent = new BlockPoint(33, 64, 0);
+        var diagnostic = new BlockPoint(-33, 64, 0);
+        try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).isOk());
+            assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, dependent).isOk());
+            assertTrue(registry.found(new UUID(0, 5), GUEST, WORLD, diagnostic).isOk());
+            var revision = registry.revision();
+            for (var point : new BlockPoint[]{CENTER, dependent}) {
+                assertEquals(SettlementRegistry.MarkerRemoval.OWNER, registry.markerRemoval(WORLD, point, some(FOUNDER)));
+                assertEquals(SettlementRegistry.MarkerRemoval.DENIED, registry.markerRemoval(WORLD, point, some(GUEST)));
+                assertEquals(SettlementRegistry.MarkerRemoval.DENIED, registry.markerRemoval(WORLD, point, none()));
+                assertFalse(registry.markerPlacementAllowed(WORLD, point, GUEST, true));
+                assertFalse(registry.markerPlacementAllowed(WORLD, point, GUEST, false));
+            }
+            assertTrue(registry.markerPlacementAllowed(WORLD, CENTER, FOUNDER, true));
+            assertFalse(registry.markerPlacementAllowed(WORLD, CENTER, FOUNDER, false));
+            assertTrue(registry.markerPlacementAllowed(WORLD, dependent, FOUNDER, false));
+            assertFalse(registry.markerPlacementAllowed(WORLD, dependent, FOUNDER, true));
+            assertEquals(SettlementRegistry.MarkerRemoval.UNREGISTERED, registry.markerRemoval(OTHER, CENTER, none()));
+            assertEquals(SettlementRegistry.MarkerRemoval.UNREGISTERED, registry.markerRemoval(WORLD, diagnostic, some(FOUNDER)));
+            assertEquals(SettlementRegistry.MarkerRemoval.UNREGISTERED,
+                    registry.markerRemoval(WORLD, new BlockPoint(0, 65, 0), none()));
+            assertTrue(registry.markerPlacementAllowed(OTHER, CENTER, GUEST, true));
+            assertTrue(registry.markerPlacementAllowed(WORLD, diagnostic, GUEST, false));
+            assertEquals(revision, registry.revision());
+            assertEquals(3, registry.count());
+            assertEquals(FIRST, registry.polityOf(SECOND).toOptional().orElseThrow());
+            assertThrows(NullPointerException.class, () -> registry.markerRemoval(WORLD, CENTER, null));
+            assertThrows(NullPointerException.class, () -> registry.markerPlacementAllowed(WORLD, CENTER, null, true));
         }
         assertEquals(0, budget.reservedBytes());
     }
