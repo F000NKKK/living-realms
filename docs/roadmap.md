@@ -22,7 +22,9 @@ See [M0–M9 acceptance](specifications/foundation-acceptance.md) for implemente
 4. Road intelligence: learn roadway/curb/sidewalk example, generate a new segment and preview/approve it.
 5. Simulation/construction: integrate verified Memory System, ECS stores and bounded jobs; event scheduler, persistent citizens, small physical crew, material reservation and visible road construction; benchmark logical citizens headlessly.
 
-The slice must let a player establish a settlement, mark a sample, request a road, see colonists build it and reload the saved world. Neural training is not required for this first slice.
+The slice must let a player establish a settlement, teach a road example, request a road, see colonists build it and reload the saved world. Neural training is not required for this first slice.
+
+Gameplay UX: founding a settlement and setting goals should be the normal player actions. Automatically discover eligible storage and production blocks, infer functional areas and derive citizen work from demand. Do not require per-container or per-building manual zoning, or diagnostic commands, as routine gameplay. Realm Wand remains available for deliberate architectural plans, teaching examples and overrides. Automatic discovery never grants inventory access: enforce settlement membership, protection and explicit permission boundaries independently.
 
 ## Expansion
 
