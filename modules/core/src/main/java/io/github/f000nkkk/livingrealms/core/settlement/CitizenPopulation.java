@@ -15,6 +15,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.ecs.PreparedQuery;
 import io.github.f000nkkk.livingrealms.core.ecs.QuerySpecification;
+import io.github.f000nkkk.livingrealms.core.ecs.QueryChunk;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumnType;
 import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
@@ -117,21 +118,32 @@ public final class CitizenPopulation {
 
     /** Bounded cold metadata snapshot, in stable UUID order; never contains ECS handles. */
     public Result<List<Identity>, Admission> snapshot() {
+        return snapshotRows((identity, chunk, row) -> identity, Comparator.comparing(Identity::citizen));
+    }
+
+    @FunctionalInterface
+    interface SnapshotRow<T> {
+        T capture(Identity identity, QueryChunk chunk, int row);
+    }
+
+    /** Package-local cold capture; callbacks only read the borrowed query row. */
+    <T> Result<List<T>, Admission> snapshotRows(SnapshotRow<T> capture, Comparator<T> order) {
         int count = citizens.count();
         if (count > MAX_ADMISSION_ROWS) {
             return err(Admission.CAPACITY);
         }
-        var values = new ArrayList<Identity>(count);
+        var values = new ArrayList<T>(count);
         citizens.forEachChunk(chunk -> {
             for (int row = 0; row < chunk.size(); row++) {
-                values.add(new Identity(
+                var identity = new Identity(
                         new UUID(chunk.getLong(row, component, CITIZEN_HIGH),
                                 chunk.getLong(row, component, CITIZEN_LOW)),
                         new UUID(chunk.getLong(row, component, SETTLEMENT_HIGH),
-                                chunk.getLong(row, component, SETTLEMENT_LOW))));
+                                chunk.getLong(row, component, SETTLEMENT_LOW)));
+                values.add(capture.capture(identity, chunk, row));
             }
         });
-        values.sort(Comparator.comparing(Identity::citizen));
+        values.sort(order);
         return ok(List.copyOf(values));
     }
 

@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.List;
+import java.util.Comparator;
 
 import io.github.f000nkkk.livingrealms.core.ecs.ComponentField;
 import io.github.f000nkkk.livingrealms.core.ecs.ComponentSchema;
@@ -33,6 +34,13 @@ public final class CitizenPosition {
                     new ComponentField(new NamespacedId("livingrealms", "position_x"), ArenaColumnType.INT),
                     new ComponentField(new NamespacedId("livingrealms", "position_y"), ArenaColumnType.INT),
                     new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT)));
+
+    public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position) {
+        public State {
+            requireNonNull(identity);
+            requireNonNull(position);
+        }
+    }
 
     public sealed interface Failure permits Admission, AllocationRejected {}
 
@@ -91,6 +99,15 @@ public final class CitizenPosition {
                     storage.setInt(handle, component, Z, point.z());
                     return point;
                 });
+    }
+
+    /** Single bounded query captures identities and optional positions together, sorted by UUID. */
+    public Result<List<State>, CitizenPopulation.Admission> snapshot() {
+        return population.snapshotRows((identity, chunk, row) -> new State(identity,
+                chunk.signature().contains(component)
+                        ? some(new BlockPoint(chunk.getInt(row, component, X),
+                                chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
+                        : none()), Comparator.comparing(state -> state.identity().citizen()));
     }
 
     /** Detached block position; never return zero-filled coordinates for an absent component. */
