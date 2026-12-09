@@ -1,9 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.item;
 
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.context.BlockPlaceContext;
@@ -13,9 +16,13 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.PushReaction;
 
 import static java.util.Objects.requireNonNull;
 
@@ -61,14 +68,33 @@ public final class FoundingBlocks {
             return itemKey;
         }
 
-        public Block create() {
-            return new Block(BlockBehaviour.Properties.ofFullCopy(material.get())
-                    .setId(blockKey).strength(HARDNESS, RESISTANCE));
+        public Block create(MinecraftRealmZones zones) {
+            return new FoundingBlock(BlockBehaviour.Properties.ofFullCopy(material.get())
+                    .setId(blockKey).strength(HARDNESS, RESISTANCE).pushReaction(PushReaction.BLOCK),
+                    requireNonNull(zones));
         }
 
         public Item item(Block block, MinecraftRealmZones zones) {
             return new FoundingItem(requireNonNull(block),
                     new Item.Properties().setId(itemKey).useBlockDescriptionPrefix(), requireNonNull(zones), this);
+        }
+    }
+
+    /** Immovable anchor; only registered markers suppress vanilla explosion destruction. */
+    private static final class FoundingBlock extends Block {
+        private final MinecraftRealmZones zones;
+
+        private FoundingBlock(Properties properties, MinecraftRealmZones zones) {
+            super(properties);
+            this.zones = zones;
+        }
+
+        @Override
+        protected void onExplosionHit(BlockState state, ServerLevel level, BlockPos position, Explosion explosion,
+                BiConsumer<ItemStack, BlockPos> onHit) {
+            if (zones.allowFoundingBlockRemoval(level, position, state)) {
+                super.onExplosionHit(state, level, position, explosion, onHit);
+            }
         }
     }
 

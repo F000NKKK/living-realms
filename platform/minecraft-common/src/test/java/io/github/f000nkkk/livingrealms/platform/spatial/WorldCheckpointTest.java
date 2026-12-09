@@ -370,6 +370,7 @@ final class WorldCheckpointTest {
             var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
             assertTrue(checkpoint.request().isOk());
             assertFalse(Files.exists(settlementPath));
+            assertTrue(settlements.markerAt(WORLD, SETTLEMENT_CENTER).isNone());
             var first = settlements.foundCapital(ID, OWNER, WORLD, SETTLEMENT_CENTER).ok().toOptional().orElseThrow();
             assertEquals(first, settlements.markerAt(WORLD, SETTLEMENT_CENTER).toOptional().orElseThrow());
             assertTrue(settlements.isDirty());
@@ -389,6 +390,7 @@ final class WorldCheckpointTest {
                 assertTrue(restored.at(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
                 assertTrue(restored.at(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
                 assertTrue(restored.markerAt(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
+                assertTrue(restored.markerAt(new NamespacedId("test", "other_world"), SETTLEMENT_CENTER).isNone());
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 65, 0)).isNone());
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(1, 64, 0)).isNone());

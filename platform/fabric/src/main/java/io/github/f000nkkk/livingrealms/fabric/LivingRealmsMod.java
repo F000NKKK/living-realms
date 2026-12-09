@@ -67,11 +67,11 @@ public final class LivingRealmsMod implements ModInitializer {
         });
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         var capital = Registry.register(BuiltInRegistries.BLOCK, FoundingBlocks.CAPITAL.blockKey(),
-                FoundingBlocks.CAPITAL.create());
+                FoundingBlocks.CAPITAL.create(zones));
         var capitalItem = Registry.register(BuiltInRegistries.ITEM, FoundingBlocks.CAPITAL.itemKey(),
                 FoundingBlocks.CAPITAL.item(capital, zones));
         var settlement = Registry.register(BuiltInRegistries.BLOCK, FoundingBlocks.SETTLEMENT.blockKey(),
-                FoundingBlocks.SETTLEMENT.create());
+                FoundingBlocks.SETTLEMENT.create(zones));
         var settlementItem = Registry.register(BuiltInRegistries.ITEM, FoundingBlocks.SETTLEMENT.itemKey(),
                 FoundingBlocks.SETTLEMENT.item(settlement, zones));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, RealmCreativeTab.KEY,

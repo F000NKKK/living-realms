@@ -670,6 +670,17 @@ public final class MinecraftRealmZones {
      * Other blocks retain vanilla and other mods' existing decisions.
      */
     public boolean allowFoundingBlockBreak(LevelAccessor level, Player player, BlockPos position, BlockState state) {
+        if (allowFoundingBlockRemoval(level, position, state)) {
+            return true;
+        }
+        if (player instanceof ServerPlayer serverPlayer && currentUiPlayer(serverPlayer)) {
+            settlementFeedback(serverPlayer, "marker_protected");
+        }
+        return false;
+    }
+
+    /** Shared exact-anchor policy for mining and native explosion destruction. */
+    public boolean allowFoundingBlockRemoval(LevelAccessor level, BlockPos position, BlockState state) {
         if (!experimental || !(level instanceof ServerLevel serverLevel) || activeServer == null
                 || serverLevel.getServer() != activeServer || !activeServer.isSameThread() || settlements == null
                 || state == null || !FoundingBlocks.isMarker(state.getBlock())) {
@@ -677,13 +688,10 @@ public final class MinecraftRealmZones {
         }
         var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
         if (settlements.markerAt(dimension(serverLevel), anchor).isSome()) {
-            if (player instanceof ServerPlayer serverPlayer && currentUiPlayer(serverPlayer)) {
-                settlementFeedback(serverPlayer, "marker_protected");
-            }
             return false;
         }
-        // An attempted break invalidates any queued founding at this location,
-        // even if another protection handler subsequently cancels the break.
+        // An attempted removal invalidates any queued founding at this location,
+        // even if a subsequent vanilla or loader check prevents destruction.
         var location = new FoundingLocation(serverLevel, position);
         if (foundingPlacements.containsKey(location)) {
             foundingPlacements.put(location, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none());

@@ -74,8 +74,8 @@ public final class LivingRealmsMod {
                             }
                         }));
         var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
-        var capital = blocks.register(FoundingBlocks.CAPITAL.path(), FoundingBlocks.CAPITAL::create);
-        var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), FoundingBlocks.SETTLEMENT::create);
+        var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));
+        var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), () -> FoundingBlocks.SETTLEMENT.create(zones));
         blocks.register(modBus);
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         var wand = items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
