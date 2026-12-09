@@ -98,13 +98,24 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
                 assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
                 assertTrue(citizens.admit(new UUID(0, 99), FIRST).isOk());
+                var unplaced = citizens.placementBySettlement();
+                assertEquals(new WorldCitizenSession.PopulationStatus(0, 4), unplaced.get(FIRST));
+                assertEquals(new WorldCitizenSession.PopulationStatus(0, 3), unplaced.get(SECOND));
+                assertEquals(7, unplaced.values().stream().reduce(WorldCitizenSession.PopulationStatus.EMPTY,
+                        WorldCitizenSession.PopulationStatus::plus).total());
+                assertThrows(UnsupportedOperationException.class, () -> unplaced.clear());
                 assertTrue(citizens.positionedCitizens(FIRST).isEmpty());
                 var blocked = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.UNAVAILABLE);
                 assertEquals(new WorldCitizenSession.PlacementReport(0, 4), blocked);
                 var first = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
                 assertEquals(new WorldCitizenSession.PlacementReport(3, 1), first);
+                assertEquals(new WorldCitizenSession.PopulationStatus(3, 1), citizens.placementBySettlement().get(FIRST));
+                assertEquals(new WorldCitizenSession.PopulationStatus(0, 4), unplaced.get(FIRST));
                 var second = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
                 assertEquals(new WorldCitizenSession.PlacementReport(1, 0), second);
+                assertEquals(new WorldCitizenSession.PopulationStatus(4, 3),
+                        citizens.placementBySettlement().values().stream().reduce(WorldCitizenSession.PopulationStatus.EMPTY,
+                                WorldCitizenSession.PopulationStatus::plus));
                 assertEquals(4, citizens.positionedCitizens(FIRST).size());
                 assertTrue(citizens.positionedCitizens(SECOND).isEmpty());
                 assertThrows(NullPointerException.class, () -> citizens.positionedCitizens(null));
@@ -127,6 +138,7 @@ final class WorldCitizenCrewTest {
                         restored.placeUnassigned(FIRST, anchor, ignored -> { throw new AssertionError("Unexpected probe"); }));
                 assertFalse(restored.isDirty());
                 assertEquals(7, restored.count());
+                assertEquals(new WorldCitizenSession.PopulationStatus(4, 0), restored.placementBySettlement().get(FIRST));
                 assertThrows(NullPointerException.class, () -> restored.placeUnassigned(null, anchor, ignored -> null));
                 assertThrows(NullPointerException.class, () -> restored.placeUnassigned(FIRST, null, ignored -> null));
                 assertThrows(NullPointerException.class, () -> restored.placeUnassigned(FIRST, anchor, null));

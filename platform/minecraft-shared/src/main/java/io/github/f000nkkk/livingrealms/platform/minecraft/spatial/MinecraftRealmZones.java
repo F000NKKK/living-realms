@@ -927,7 +927,7 @@ public final class MinecraftRealmZones {
 
     private void showSettlement(ServerPlayer player, SettlementRegistry.MarkerView view, BlockPoint anchor, int page) {
         SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
-                citizens.populationBySettlement(),
+                citizens.placementBySettlement(),
                 settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
                 settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page);
     }

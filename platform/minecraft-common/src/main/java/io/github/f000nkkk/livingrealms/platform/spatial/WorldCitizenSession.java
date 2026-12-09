@@ -163,6 +163,28 @@ public final class WorldCitizenSession implements AutoCloseable {
         return Map.copyOf(counts);
     }
 
+    public record PopulationStatus(int placed, int waiting) {
+        public static final PopulationStatus EMPTY = new PopulationStatus(0, 0);
+
+        public int total() {
+            return placed + waiting;
+        }
+
+        public PopulationStatus plus(PopulationStatus other) {
+            return new PopulationStatus(placed + other.placed, waiting + other.waiting);
+        }
+    }
+
+    /** Single detached ECS snapshot for logical placement statistics, independent of physical entity loading. */
+    public Map<UUID, PopulationStatus> placementBySettlement() {
+        var counts = new HashMap<UUID, PopulationStatus>();
+        for (var state : positions.snapshot().ok().toOptional().orElseThrow()) {
+            var status = state.position().isSome() ? new PopulationStatus(1, 0) : new PopulationStatus(0, 1);
+            counts.merge(state.identity().settlement(), status, PopulationStatus::plus);
+        }
+        return Map.copyOf(counts);
+    }
+
     public record PlacementReport(int placed, int remaining) {}
 
     /** At most one initial crew per invocation. Caller authenticates the anchor and terrain reader. */

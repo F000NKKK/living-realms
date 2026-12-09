@@ -132,6 +132,7 @@
   "gui.livingrealms.settlement.member_capital": "Capital: %s — %s (%s, %s, %s) | Population: %s",
   "gui.livingrealms.settlement.member_dependent": "Settlement: %s — %s (%s, %s, %s) | Population: %s",
   "gui.livingrealms.settlement.member_more": "And %s more registered settlements (preview limit).",
+  "gui.livingrealms.settlement.placement_status": "Logical positions: %s assigned, %s waiting",
   "gui.livingrealms.settlement.polity": "State ID: %s",
   "gui.livingrealms.settlement.polity_summary": "State: %s settlements including capital | Total population: %s",
   "gui.livingrealms.settlement.population": "Logical population: %s",

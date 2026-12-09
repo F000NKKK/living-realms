@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerView;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession.PopulationStatus;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ClickEvent;
@@ -44,13 +45,15 @@ public final class SettlementDialog {
     private SettlementDialog() {}
 
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
-            Map<UUID, Integer> population, String settlementName, String polityName, int requestedPage) {
+            Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage) {
         var settlement = view.settlement();
+        var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
         var body = new ArrayList<>(List.of(
                         line("settlement_name", displayName(settlementName)),
                         line("state_name", displayName(polityName)),
-                        line("population", population.getOrDefault(settlement.id(), 0)),
+                        line("population", local.total()),
+                        line("placement_status", local.placed(), local.waiting()),
                         line("dimension", settlement.dimension().toString()),
                         line("anchor", anchor.x(), anchor.y(), anchor.z()),
                         line("bounds_min", settlement.territory().min().x(), settlement.territory().min().y(),
@@ -60,14 +63,16 @@ public final class SettlementDialog {
                         line("polity", view.polity().toString()),
                         line("identity", settlement.id().toString()),
                         line("revision", settlement.revision().value())));
-        int total = members.stream().mapToInt(member -> population.getOrDefault(member.id(), 0)).sum();
-        body.add(line("polity_summary", members.size(), total));
+        var statePopulation = members.stream().map(member -> population.getOrDefault(member.id(), PopulationStatus.EMPTY))
+                .reduce(PopulationStatus.EMPTY, PopulationStatus::plus);
+        body.add(line("polity_summary", members.size(), statePopulation.total()));
+        body.add(line("placement_status", statePopulation.placed(), statePopulation.waiting()));
         var page = SettlementRosterPage.of(members, requestedPage);
         body.add(line("roster_page", page.index() + 1, page.pageCount()));
         for (var member : page.rows()) {
             body.add(line(member.id().equals(view.polity()) ? "member_capital" : "member_dependent",
                     displayName(member.name()), member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
-                    population.getOrDefault(member.id(), 0)));
+                    population.getOrDefault(member.id(), PopulationStatus.EMPTY).total()));
         }
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
