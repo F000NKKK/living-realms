@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -22,6 +25,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
@@ -31,6 +35,8 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     public static final int CAPACITY = CitizenPopulation.MAX_ADMISSION_ROWS;
     public static final int ARENA_BYTES = 65536;
+    public static final int INITIAL_CREW = 3;
+    private static final String INITIAL_ID_PREFIX = "livingrealms:initial_citizen:v1:";
 
     private final Path path;
     private final WorldSettlementSession settlements;
@@ -73,6 +79,60 @@ public final class WorldCitizenSession implements AutoCloseable {
     /** Trusted server action; this session is the only structural admission owner. */
     public Result<EntityRef, CitizenPopulation.Failure> admit(UUID citizen, UUID settlement) {
         return population.admit(settlements.registry(), citizen, settlement);
+    }
+
+    /** Stable initial identities make an explicit retry safe after a partial save. */
+    static UUID initialIdentity(UUID settlement, int index) {
+        return UUID.nameUUIDFromBytes((INITIAL_ID_PREFIX + settlement + ":" + index).getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Cold, owner-only admission. Validate the entire missing set before writing.
+     * Expected capacity and identity conflicts never partially admit a crew.
+     * A later allocation rejection may retain admitted rows; explicit retry is idempotent.
+     */
+    public Result<Integer, CitizenPopulation.Failure> ensureInitialCrew(UUID settlement) {
+        requireNonNull(settlement);
+        if (settlements.registry().find(settlement).isNone()) {
+            return err(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT);
+        }
+        var existing = population.snapshot().ok().toOptional().orElseThrow();
+        var byId = new HashMap<UUID, UUID>();
+        for (var identity : existing) {
+            byId.put(identity.citizen(), identity.settlement());
+        }
+        var missing = new ArrayList<UUID>(INITIAL_CREW);
+        for (int index = 0; index < INITIAL_CREW; index++) {
+            var id = initialIdentity(settlement, index);
+            var owner = byId.get(id);
+            if (owner == null) {
+                missing.add(id);
+            } else if (!settlement.equals(owner)) {
+                return err(CitizenPopulation.Admission.DUPLICATE);
+            }
+        }
+        if (missing.size() > CAPACITY - existing.size()) {
+            return err(CitizenPopulation.Admission.CAPACITY);
+        }
+        for (var id : missing) {
+            var admission = admit(id, settlement);
+            if (admission instanceof Err(var failure)) {
+                return err(failure);
+            }
+        }
+        return ok(INITIAL_CREW);
+    }
+
+    /** Bounded cold founder-facing statistic; no per-tick scan. */
+    public int countFor(UUID settlement) {
+        requireNonNull(settlement);
+        int count = 0;
+        for (var identity : population.snapshot().ok().toOptional().orElseThrow()) {
+            if (settlement.equals(identity.settlement())) {
+                count++;
+            }
+        }
+        return count;
     }
 
     public Option<CitizenPopulation.Identity> identity(EntityRef reference) {

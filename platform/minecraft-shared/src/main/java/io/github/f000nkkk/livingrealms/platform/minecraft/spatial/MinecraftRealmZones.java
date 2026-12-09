@@ -67,6 +67,8 @@ import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageDelivery;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
+import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
 import org.slf4j.Logger;
@@ -91,6 +93,7 @@ public final class MinecraftRealmZones {
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
     private static final String SETTLEMENT_ARCHIVE = "livingrealms-settlements.lrzn";
+    private static final String CITIZEN_ARCHIVE = "livingrealms-citizens.lrct";
     private static final int WORLD_LIMIT = WandCoordinateLimits.WORLD_LIMIT;
     private static final int MAX_ZONES = 10_000;
     private static final long MAX_ZONE_VOLUME = WandCoordinateLimits.MAX_ZONE_VOLUME;
@@ -138,6 +141,7 @@ public final class MinecraftRealmZones {
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private WorldSettlementSession settlements;
+    private WorldCitizenSession citizens;
     private MinecraftServer activeServer;
     private MemoryBudget activeWorldBudget;
     private RealmSelection selection;
@@ -197,7 +201,8 @@ public final class MinecraftRealmZones {
         }
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
                 + (experimental ? StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_INDEX_BYTES
-                        + SETTLEMENT_CHECKPOINT_BYTES : 0));
+                        + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
+                        + WorldCitizenSession.checkpointMemoryBytes() : 0));
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
@@ -211,6 +216,8 @@ public final class MinecraftRealmZones {
             if (experimental) {
                 settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
                         dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_INDEX_BYTES));
+                citizens = WorldCitizenSession.open(server.getWorldPath(LevelResource.ROOT).resolve(CITIZEN_ARCHIVE),
+                        settlements, worldBudget.child(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP);
             }
             var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
             var knowledge = SampleCaptureService.open(knowledgePath, session,
@@ -235,8 +242,9 @@ public final class MinecraftRealmZones {
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
-                    worldBudget.child(CHECKPOINT_MEMORY_BYTES + (experimental ? SETTLEMENT_CHECKPOINT_BYTES : 0)),
-                    fromNullable(settlements));
+                    worldBudget.child(CHECKPOINT_MEMORY_BYTES + (experimental ? SETTLEMENT_CHECKPOINT_BYTES
+                            + WorldCitizenSession.checkpointMemoryBytes() : 0)),
+                    fromNullable(settlements), fromNullable(citizens));
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
             activeServer = server;
@@ -336,15 +344,17 @@ public final class MinecraftRealmZones {
     private void releaseServerState() {
         // Java resource boundary: reverse declaration order, retain suppressed close failures.
         // Partial startup may leave any of these references null; try-with-resources handles that.
-        try (var ingress = uiIngress; var world = session; var settlementWorld = settlements; var samples = sampleCapture;
+        try (var ingress = uiIngress; var world = session; var settlementWorld = settlements; var citizenWorld = citizens;
+                var samples = sampleCapture;
                 var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery()) {
-            // Release storage discovery -> sample capture -> settlements -> world session -> LRMS ingress.
+            // Release storage discovery -> sample capture -> citizens -> settlements -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
             activeServer = null;
             activeWorldBudget = null;
             session = null;
             settlements = null;
+            citizens = null;
             selection = null;
             editDraft = null;
             modes = null;
@@ -410,7 +420,9 @@ public final class MinecraftRealmZones {
             root.then(Commands.literal("settlement_found")
                     .executes(context -> foundSettlement(context.getSource().getPlayerOrException())))
                     .then(Commands.literal("settlement_here")
-                            .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())));
+                            .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
+                    .then(Commands.literal("settlement_recruit")
+                            .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())));
         }
         dispatcher.register(RealmZoneCommands.attach(root, this));
     }
@@ -635,7 +647,40 @@ public final class MinecraftRealmZones {
 
     /** Administrative experimental diagnostic; not the final founding gameplay. */
     private int foundSettlement(ServerPlayer player) {
-        if (!experimental || settlements == null || !currentUiPlayer(player)
+        if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player)
+                || !activeServer.isSameThread() || player.isSpectator()
+                || !activeServer.getPlayerList().isOp(player.nameAndId())) {
+            return settlementFeedback(player, "unavailable");
+        }
+        if (!uiIngress.admit(player.getUUID())) {
+            return settlementFeedback(player, "busy");
+        }
+        if (WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {
+            return settlementFeedback(player, "crew_capacity");
+        }
+        var position = player.blockPosition();
+        return settlements.found(UUID.randomUUID(), player.getUUID(), dimension(player.level()),
+                new BlockPoint(position.getX(), position.getY(), position.getZ())).match(value -> {
+                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "founded", value.id().toString(),
+                            value.territory().min().toString(), value.territory().max().toString()));
+                    reportInitialCrew(player, value.id());
+                    // Settlement founding is committed even if crew admission is refused.
+                    // Coalesce with any existing save; an asynchronous failure leaves the world dirty.
+                    requestSave();
+                    return 1;
+                }, error -> settlementFeedback(player, "rejected", error.toString()));
+    }
+
+    private int reportInitialCrew(ServerPlayer player, UUID settlement) {
+        return citizens.ensureInitialCrew(settlement).match(count -> {
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "crew_ready", count));
+            return 1;
+        }, error -> settlementFeedback(player, "crew_rejected", error.toString()));
+    }
+
+    /** Administrative recovery only; ordinary founding automatically attempts the crew. */
+    private int repairInitialCrew(ServerPlayer player) {
+        if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player)
                 || !activeServer.isSameThread() || player.isSpectator()
                 || !activeServer.getPlayerList().isOp(player.nameAndId())) {
             return settlementFeedback(player, "unavailable");
@@ -644,19 +689,18 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "busy");
         }
         var position = player.blockPosition();
-        return settlements.found(UUID.randomUUID(), player.getUUID(), dimension(player.level()),
-                new BlockPoint(position.getX(), position.getY(), position.getZ())).match(value -> {
-                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "founded", value.id().toString(),
-                            value.territory().min().toString(), value.territory().max().toString()));
-                    // Coalesce with any existing save; an asynchronous failure leaves the world dirty.
+        return settlements.at(dimension(player.level()), new BlockPoint(position.getX(), position.getY(), position.getZ()))
+                .filter(value -> value.founder().equals(player.getUUID()))
+                .match(value -> {
+                    int result = reportInitialCrew(player, value.id());
                     requestSave();
-                    return 1;
-                }, error -> settlementFeedback(player, "rejected", error.toString()));
+                    return result;
+                }, () -> settlementFeedback(player, "unavailable"));
     }
 
     /** Owner-only lookup; no inventory permission or world protection is implied. */
     private int inspectSettlement(ServerPlayer player) {
-        if (!experimental || settlements == null || !currentUiPlayer(player) || !activeServer.isSameThread()) {
+        if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player) || !activeServer.isSameThread()) {
             return settlementFeedback(player, "unavailable");
         }
         if (!uiIngress.admit(player.getUUID())) {
@@ -669,6 +713,7 @@ public final class MinecraftRealmZones {
                     player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "here",
                             value.id().toString(), value.revision().value(),
                             value.territory().min().toString(), value.territory().max().toString()));
+                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "population", citizens.countFor(value.id())));
                     return 1;
                 }, () -> settlementFeedback(player, "unavailable"));
     }

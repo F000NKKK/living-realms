@@ -1,0 +1,102 @@
+package io.github.f000nkkk.livingrealms.platform.spatial;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class WorldCitizenCrewTest {
+
+    private static final NamespacedId WORLD = new NamespacedId("test", "world");
+    private static final UUID FIRST = new UUID(7, 11);
+    private static final UUID SECOND = new UUID(13, 17);
+    private static final UUID OWNER = new UUID(19, 23);
+    private static final UUID UNKNOWN = new UUID(29, 31);
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
+            new BlockPoint(100, 319, 100));
+
+    @TempDir
+    Path directory;
+
+    private static MemoryBudget memory() {
+        return new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+    }
+
+    private WorldSettlementSession settlements(MemoryBudget budget) throws IOException {
+        var world = WorldSettlementSession.open(directory.resolve("settlements.lrzn"), Map.of(WORLD, WORLD_BOUNDS), 2, budget);
+        assertTrue(world.found(FIRST, OWNER, WORLD, new BlockPoint(0, 64, 0)).isOk());
+        assertTrue(world.found(SECOND, OWNER, WORLD, new BlockPoint(33, 64, 0)).isOk());
+        return world;
+    }
+
+    @Test
+    void initialCrewIsIdempotentAcrossPartialAdmissionAndReload() throws IOException {
+        var memory = memory();
+        var path = directory.resolve("citizens.lrct");
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertTrue(citizens.ensureInitialCrew(UNKNOWN).isErrAnd(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT::equals));
+                assertThrows(NullPointerException.class, () -> citizens.ensureInitialCrew(null));
+                assertThrows(NullPointerException.class, () -> citizens.countFor(null));
+                assertEquals(0, citizens.countFor(FIRST));
+                var partial = WorldCitizenSession.initialIdentity(FIRST, 1);
+                assertTrue(citizens.admit(partial, FIRST).isOk());
+                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
+                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
+                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(SECOND).ok().toOptional().orElseThrow());
+                assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
+                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(FIRST));
+                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(SECOND));
+                var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+                try (var snapshot = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    assertEquals(2 * WorldCitizenSession.INITIAL_CREW, snapshot.write());
+                }
+                assertEquals(0, staging.reservedBytes());
+            }
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertFalse(citizens.isDirty());
+                assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+                assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
+                assertFalse(citizens.isDirty());
+                assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
+                for (int index = 0; index < WorldCitizenSession.INITIAL_CREW; index++) {
+                    assertTrue(CitizenArchiveFile.load(path).contains(new CitizenPopulation.Identity(
+                            WorldCitizenSession.initialIdentity(FIRST, index), FIRST)));
+                }
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void foreignIdentityAndInsufficientCapacityRefuseWithoutAddingRows() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("citizens.lrct"), settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.admit(WorldCitizenSession.initialIdentity(FIRST, 2), SECOND).isOk());
+            assertTrue(citizens.ensureInitialCrew(FIRST).isErrAnd(CitizenPopulation.Admission.DUPLICATE::equals));
+            assertEquals(1, citizens.count());
+            assertEquals(0, citizens.countFor(FIRST));
+            for (int index = 1; index < WorldCitizenSession.CAPACITY - WorldCitizenSession.INITIAL_CREW + 1; index++) {
+                assertTrue(citizens.admit(new UUID(0, index), SECOND).isOk());
+            }
+            int before = citizens.count();
+            assertTrue(citizens.ensureInitialCrew(SECOND).isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
+            assertEquals(before, citizens.count());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+}
