@@ -9,11 +9,12 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
 
-/** Client-thread cache of native render data; submission remains in the vanilla per-tick collector. */
+/** Tick-owned native cache; detailed markers use a verified same-thread frame hook when available. */
 final class RealmClientRenderer {
 
     private static final int SURVEY_FILL_ALPHA = 0x24000000;
@@ -42,6 +43,7 @@ final class RealmClientRenderer {
     private final SurveyNativeProjection<NativeBox> surveyCache = new SurveyNativeProjection<>(RealmClientRenderer::projectSurvey);
 
     void clear() {
+        RealmSurveyFrameBridge.clear();
         cache.clear();
         previewCache.clear();
         surveyCache.clear();
@@ -70,6 +72,7 @@ final class RealmClientRenderer {
             clear();
             return;
         }
+        RealmSurveyFrameBridge.clear();
         // Release expired/closed channels even when frozen level ticks cannot drain the collector.
         boolean noGeometry = cache.discardIfEmpty(geometry);
         boolean noPreview = previewCache.discardIfEmpty(preview);
@@ -78,17 +81,23 @@ final class RealmClientRenderer {
         }
         var boxes = noGeometry ? java.util.List.<NativeBox>of() : cache.prepare(geometry);
         var draft = noPreview ? java.util.List.<NativeBox>of() : previewCache.prepare(preview);
+        boolean frame = visible.isSomeAnd(window -> surveyCache.size() > 0
+                && RealmSurveyFrameBridge.publish(client, frustum -> drawDetailed(window, frustum)));
         try (var ignored = client.collectPerTickGizmos()) {
             drawOverlay(boxes, visible);
             draw(draft);
-            visible.inspect(window -> {
-                for (int i = 0; i < surveyCache.size(); i++) {
-                    var box = surveyCache.get(i);
-                    if (box.inView(window)) {
-                        Gizmos.cuboid(box.bounds(), box.style());
-                    }
-                }
-            });
+            if (!frame) {
+                visible.inspect(window -> drawDetailed(window, null));
+            }
+        }
+    }
+
+    private void drawDetailed(SurveyViewWindow.Window window, Frustum frustum) {
+        for (int i = 0; i < surveyCache.size(); i++) {
+            var box = surveyCache.get(i);
+            if (box.inView(window) && (frustum == null || frustum.isVisible(box.bounds()))) {
+                Gizmos.cuboid(box.bounds(), box.style());
+            }
         }
     }
 

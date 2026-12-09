@@ -29,7 +29,15 @@ public final class RealmClientOverlay {
         }
         enterWorld(client);
         NamespacedId.parse(client.level.dimension().identifier().toString()).match(
-                id -> overlay.acceptForDimension(frame, id), error -> {
+                id -> {
+                    var previous = overlay.surveyId();
+                    boolean accepted = overlay.acceptForDimension(frame, id);
+                    if (accepted && !previous.equals(overlay.surveyId())) {
+                        clearSurvey();
+                        renderer.clear();
+                    }
+                    return accepted;
+                }, error -> {
                     suspend();
                     return false;
                 });
