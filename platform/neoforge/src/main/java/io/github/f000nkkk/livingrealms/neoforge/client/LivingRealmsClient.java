@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.neoforge.client;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientSurveyChannel;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.entity.CitizenRenderer;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 import net.neoforged.neoforge.client.network.ClientPacketDistributor;
 
@@ -23,6 +25,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
+import net.neoforged.neoforge.client.event.EntityRenderersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent;
@@ -55,6 +58,11 @@ public final class LivingRealmsClient {
     private static final WandHudRenderer HUD = new WandHudRenderer(WAND_UI, KEYS);
 
     private LivingRealmsClient() {}
+
+    @SubscribeEvent
+    public static void registerCitizenRenderer(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerEntityRenderer(CitizenEntities.type(), CitizenRenderer::new);
+    }
 
     @SubscribeEvent
     public static void registerKeys(RegisterKeyMappingsEvent event) {

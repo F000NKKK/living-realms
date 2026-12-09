@@ -8,6 +8,8 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.forge.network.ForgeWandUiNetwork;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
@@ -20,6 +22,7 @@ import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLEnvironment;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
+import net.minecraftforge.event.entity.EntityAttributeCreationEvent;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraftforge.event.TickEvent;
@@ -52,6 +55,14 @@ public final class LivingRealmsMod {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             LivingRealmsClient.registerSurvey(surveyRequests);
             LivingRealmsClient.registerWandUi(wandRequests);
+        }
+        var entities = DeferredRegister.create(Registries.ENTITY_TYPE, LivingRealmsCore.MOD_ID);
+        entities.register(CitizenEntities.PATH, CitizenEntities::create);
+        entities.register(context.getModBusGroup());
+        EntityAttributeCreationEvent.BUS.addListener(event ->
+                event.put(CitizenEntities.type(), CitizenEntity.attributes().build()));
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            LivingRealmsClient.registerCitizenRenderer();
         }
         var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
         var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));

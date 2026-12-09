@@ -291,3 +291,7 @@ The first S5 migration passed packaged resource verification but CI #476 failed 
 ### Citizen placement statistics (F3j)
 
 In ordinary launch open the owned marker overview and check population, assigned logical positions and waiting citizens at both settlement and state scope. Retry placement and reopen to refresh; a blocked initial search must show waiting residents rather than reducing total population. Save/reopen to verify the same counts. These are ECS coordinate assignments, not counts of loaded Minecraft NPCs. Existing paginated member totals remain unchanged. Runtime verification pending.
+
+### Citizen native registration (F2d)
+
+The shared livingrealms:citizen native type is registered on all loaders; a temporary vanilla villager model/texture renderer is registered only on clients. No natural spawns, summon command, separate vanilla entity serialization or loot table. No physical citizens appear yet: creation must come from the authoritative ECS lifecycle in a later increment. Verify normal client startup/create-world/save/reopen and dedicated server startup without client renderer loading. The registered type must have default attributes and renderer without registry errors. This is a registration stage, not a playable NPC feature.

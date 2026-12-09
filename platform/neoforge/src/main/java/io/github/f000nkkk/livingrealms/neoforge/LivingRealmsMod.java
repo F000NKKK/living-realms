@@ -12,6 +12,8 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
@@ -24,6 +26,7 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.HandlerThread;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredRegister;
+import net.neoforged.neoforge.event.entity.EntityAttributeCreationEvent;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.item.CreativeModeTab;
 import net.neoforged.neoforge.common.NeoForge;
@@ -73,6 +76,11 @@ public final class LivingRealmsMod {
                                 requests.accept(player, context.connection(), packet.request());
                             }
                         }));
+        var entities = DeferredRegister.create(Registries.ENTITY_TYPE, LivingRealmsCore.MOD_ID);
+        entities.register(CitizenEntities.PATH, CitizenEntities::create);
+        entities.register(modBus);
+        modBus.addListener((EntityAttributeCreationEvent event) ->
+                event.put(CitizenEntities.type(), CitizenEntity.attributes().build()));
         var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
         var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));
         var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), () -> FoundingBlocks.SETTLEMENT.create(zones));

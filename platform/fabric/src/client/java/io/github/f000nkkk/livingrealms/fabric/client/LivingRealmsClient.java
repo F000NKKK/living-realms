@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.fabric.client;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientSurveyChannel;
+import io.github.f000nkkk.livingrealms.platform.minecraft.client.entity.CitizenRenderer;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestPayload;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
@@ -15,6 +17,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.client.RealmClientOver
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.MinecraftClientPacketScope;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.api.ClientModInitializer;
+import net.minecraft.client.renderer.entity.EntityRenderers;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.event.client.player.ClientHotbarScrollEvents;
@@ -43,6 +46,7 @@ public final class LivingRealmsClient implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        EntityRenderers.register(CitizenEntities.type(), CitizenRenderer::new);
         var keys = new WandKeyBindings(wandUi, KeyMapping.Category.register(WandKeyBindings.CATEGORY_ID));
         keys.register(KeyMappingHelper::registerKeyMapping);
         ClientHotbarScrollEvents.ALLOW.register((inventory, current, next, horizontal, vertical) ->

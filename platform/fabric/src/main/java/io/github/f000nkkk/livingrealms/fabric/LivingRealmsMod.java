@@ -10,12 +10,15 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePayload;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -38,6 +41,8 @@ public final class LivingRealmsMod implements ModInitializer {
     @Override
     public void onInitialize() {
         var lifecycle = new ServerSimulationLifecycle();
+        Registry.register(BuiltInRegistries.ENTITY_TYPE, CitizenEntities.KEY, CitizenEntities.create());
+        FabricDefaultAttributeRegistry.register(CitizenEntities.type(), CitizenEntity.attributes());
         PayloadTypeRegistry.clientboundPlay().register(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SurveyPageDeliveryPayload.TYPE, SurveyPageDeliveryPayload.CODEC);
