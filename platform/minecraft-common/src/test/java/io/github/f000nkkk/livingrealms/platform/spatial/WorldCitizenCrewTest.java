@@ -98,12 +98,16 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
                 assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
                 assertTrue(citizens.admit(new UUID(0, 99), FIRST).isOk());
+                assertTrue(citizens.positionedCitizens(FIRST).isEmpty());
                 var blocked = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.UNAVAILABLE);
                 assertEquals(new WorldCitizenSession.PlacementReport(0, 4), blocked);
                 var first = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
                 assertEquals(new WorldCitizenSession.PlacementReport(3, 1), first);
                 var second = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
                 assertEquals(new WorldCitizenSession.PlacementReport(1, 0), second);
+                assertEquals(4, citizens.positionedCitizens(FIRST).size());
+                assertTrue(citizens.positionedCitizens(SECOND).isEmpty());
+                assertThrows(NullPointerException.class, () -> citizens.positionedCitizens(null));
                 assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
                         citizens.placeUnassigned(FIRST, anchor, ignored -> { throw new AssertionError("Unexpected probe"); }));
                 var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
@@ -168,6 +172,9 @@ final class WorldCitizenCrewTest {
                     .isErrAnd(error -> error instanceof CitizenPopulation.AllocationRejected));
             assertEquals(chunkRows, citizens.count());
             assertEquals(1, citizens.countFor(FIRST));
+            assertEquals(new WorldCitizenSession.PlacementReport(0, 1),
+                    citizens.placeUnassigned(FIRST, new BlockPoint(0, 64, 0), ignored -> CitizenSpawnSearch.Observation.CANDIDATE));
+            assertTrue(citizens.positionedCitizens(FIRST).isEmpty());
             assertTrue(citizens.isDirty());
             assertTrue(citizens.ensureInitialCrew(FIRST)
                     .isErrAnd(error -> error instanceof CitizenPopulation.AllocationRejected));

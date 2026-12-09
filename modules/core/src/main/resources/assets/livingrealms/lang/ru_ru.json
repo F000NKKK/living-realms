@@ -1,6 +1,7 @@
 {
   "block.livingrealms.capital_block": "Блок столицы",
   "block.livingrealms.settlement_block": "Блок поселения",
+  "entity.livingrealms.citizen_proxy": "Поселенец (прототип)",
   "gui.livingrealms.realm.begin": "Начать редактирование",
   "gui.livingrealms.realm.cancel": "Отменить черновик",
   "gui.livingrealms.realm.capture_sample": "Захватить образец",
@@ -222,6 +223,8 @@
   "message.livingrealms.realm.settlement_name_rejected": "Название отклонено (%s). Используйте 1–48 символов без пробелов по краям и управляющих символов.",
   "message.livingrealms.realm.settlement_name_target_changed": "Поселение или ревизия изменились. Вернитесь в поселение и откройте его блок снова.",
   "message.livingrealms.realm.settlement_population": "Логическое население: %s.",
+  "message.livingrealms.realm.settlement_projection_report": "Создано видимых жителей: %s. Уже присутствуют: %s. Отложено: %s.",
+  "message.livingrealms.realm.settlement_projection_wait": "Запрошено сохранение. Повторите после сохранения поселения и жителей.",
   "message.livingrealms.realm.settlement_rejected": "Основание поселения отклонено: %s",
   "message.livingrealms.realm.settlement_unavailable": "Здесь нет доступного поселения или разрешения на основание.",
   "message.livingrealms.realm.storage_busy": "Обследование хранилищ уже выполняется.",

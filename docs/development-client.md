@@ -249,3 +249,7 @@ Experimental world settlement registry uses SettlementRegistry.memoryBytes(capac
 ### Initial citizen placement (F2a)
 
 Found a real capital or dependent marker on safe vanilla ground in experimental launch. The initial crew receives distinct logical positions where the loaded terrain probe admits them; feedback shows assigned and remaining. On unsuitable ground, change terrain and retry /realm settlement_place while inside the owned territory with the correct loaded marker. Repeat after all positions are assigned: no new citizens or movement. Save/restart and check retained coordinates. No visible Minecraft entity is created by this increment. Test permissions, unsupported blocks, unloaded chunks, partial allocation failure and all loaders.
+
+### Visible citizen prototype (F2b)
+
+Found a real marker on safe terrain; ensure logical coordinates via /realm settlement_place. From the owned territory run /realm settlement_project after checkpoint completion. Expect up to three tagged, stationary vanilla mannequin proxies, each using its logical citizen UUID. Repeating while entities are loaded should report present, not create another entity. Unload/reload the original chunk and restart, then retry. Test occupied feet, unloaded entity data, foreign UUID/owner, changed terrain and pending checkpoint. No autonomous movement or jobs yet. External relocation into unloaded chunks and independently saved vanilla/ECS crash reconciliation are not supported. Verify in all loaders before enabling by default.

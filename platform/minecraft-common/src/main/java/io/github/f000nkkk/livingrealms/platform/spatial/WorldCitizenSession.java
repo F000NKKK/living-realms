@@ -196,6 +196,13 @@ public final class WorldCitizenSession implements AutoCloseable {
         return new PlacementReport(placed, missing.size() - placed);
     }
 
+    /** Detached positioned citizens, in persistent UUID order; no ECS handle escapes. */
+    public List<CitizenPosition.State> positionedCitizens(UUID settlement) {
+        requireNonNull(settlement);
+        return positions.snapshot().ok().toOptional().orElseThrow().stream()
+                .filter(state -> settlement.equals(state.identity().settlement()) && state.position().isSome()).toList();
+    }
+
     public Option<CitizenPopulation.Identity> identity(EntityRef reference) {
         return population.identity(reference);
     }
