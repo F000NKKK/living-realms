@@ -1,9 +1,13 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.ui.settlement;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.Optional;
 
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerView;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
@@ -18,15 +22,16 @@ public final class SettlementDialog {
 
     private static final String KEY = "gui.livingrealms.settlement.";
     private static final int BODY_WIDTH = 260;
+    private static final int MAX_MEMBER_ROWS = 12;
 
     private SettlementDialog() {}
 
-    public static void open(ServerPlayer player, MarkerView view, BlockPoint anchor, int population) {
+    public static void open(ServerPlayer player, MarkerView view, BlockPoint anchor, List<PolityMember> members,
+            Map<UUID, Integer> population) {
         var settlement = view.settlement();
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
-        var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
-                List.of(
-                        line("population", population),
+        var body = new ArrayList<>(List.of(
+                        line("population", population.getOrDefault(settlement.id(), 0)),
                         line("dimension", settlement.dimension().toString()),
                         line("anchor", anchor.x(), anchor.y(), anchor.z()),
                         line("bounds_min", settlement.territory().min().x(), settlement.territory().min().y(),
@@ -35,9 +40,20 @@ public final class SettlementDialog {
                                 settlement.territory().max().z()),
                         line("polity", view.polity().toString()),
                         line("identity", settlement.id().toString()),
-                        line("revision", settlement.revision().value()),
-                        line("snapshot")),
-                List.of());
+                        line("revision", settlement.revision().value())));
+        int total = members.stream().mapToInt(member -> population.getOrDefault(member.id(), 0)).sum();
+        body.add(line("polity_summary", members.size(), total));
+        for (var member : members.stream().limit(MAX_MEMBER_ROWS).toList()) {
+            body.add(line(member.id().equals(view.polity()) ? "member_capital" : "member_dependent",
+                    member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
+                    population.getOrDefault(member.id(), 0)));
+        }
+        if (members.size() > MAX_MEMBER_ROWS) {
+            body.add(line("member_more", members.size() - MAX_MEMBER_ROWS));
+        }
+        body.add(line("snapshot"));
+        var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
+                List.copyOf(body), List.of());
         player.openDialog(Holder.direct(new NoticeDialog(common, NoticeDialog.DEFAULT_ACTION)));
     }
 

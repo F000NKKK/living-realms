@@ -870,7 +870,8 @@ public final class MinecraftRealmZones {
             return true;
         }
         settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
-            SettlementDialog.open(player, view, anchor, citizens.countFor(view.settlement().id()));
+            SettlementDialog.open(player, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
+                    citizens.populationBySettlement());
             return 1;
         }, () -> settlementFeedback(player, "marker_access_denied"));
         return true;

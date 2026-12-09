@@ -412,6 +412,11 @@ final class WorldCheckpointTest {
                 var dependentView = restored.inspectMarker(WORLD, dependent, OWNER, false).toOptional().orElseThrow();
                 assertEquals(second, dependentView.settlement());
                 assertEquals(ID, dependentView.polity());
+                var roster = restored.polityMembers(OWNER, ID);
+                assertEquals(java.util.List.of(ID, SECOND_SETTLEMENT), roster.stream().map(member -> member.id()).toList());
+                assertEquals(SETTLEMENT_CENTER, roster.getFirst().anchor());
+                assertEquals(dependent, roster.getLast().anchor());
+                assertTrue(restored.polityMembers(ID, ID).isEmpty());
                 assertTrue(restored.inspectMarker(WORLD, dependent, ID, false).isNone());
                 assertTrue(restored.inspectMarker(WORLD, dependent, OWNER, true).isNone());
                 assertFalse(restored.isDirty());

@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementArchiveFile;
@@ -77,6 +78,10 @@ public final class WorldSettlementSession implements AutoCloseable {
 
     public boolean markerPlacementAllowed(NamespacedId dimension, BlockPoint point, UUID actor, boolean capital) {
         return registry.markerPlacementAllowed(dimension, point, actor, capital);
+    }
+
+    public List<SettlementRegistry.PolityMember> polityMembers(UUID actor, UUID polity) {
+        return registry.polityMembers(actor, polity);
     }
 
     public Option<SettlementRegistry.Settlement> at(NamespacedId dimension, BlockPoint position) {

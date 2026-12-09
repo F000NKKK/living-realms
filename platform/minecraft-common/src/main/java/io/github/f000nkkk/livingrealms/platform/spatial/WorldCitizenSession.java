@@ -6,6 +6,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Map;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -149,6 +150,15 @@ public final class WorldCitizenSession implements AutoCloseable {
             }
         }
         return count;
+    }
+
+    /** One bounded population snapshot for a cold overview, not one ECS query per settlement. */
+    public Map<UUID, Integer> populationBySettlement() {
+        var counts = new HashMap<UUID, Integer>();
+        for (var identity : population.snapshot().ok().toOptional().orElseThrow()) {
+            counts.merge(identity.settlement(), 1, Integer::sum);
+        }
+        return Map.copyOf(counts);
     }
 
     public Option<CitizenPopulation.Identity> identity(EntityRef reference) {

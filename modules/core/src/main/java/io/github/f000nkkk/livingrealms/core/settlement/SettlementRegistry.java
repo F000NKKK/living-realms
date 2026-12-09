@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.UUID;
@@ -205,6 +207,28 @@ public final class SettlementRegistry implements AutoCloseable {
             return err(ZoneMutationError.NOT_FOUND);
         }
         return foundTerritory(id, founder, dimension, anchor, DEPENDENT);
+    }
+
+    public record PolityMember(UUID id, NamespacedId dimension, BlockPoint anchor) {}
+
+    /** Owner-only detached roster; capital first, dependents in archive UUID order. */
+    public List<PolityMember> polityMembers(UUID actor, UUID polity) {
+        requireNonNull(actor);
+        return territories.find(polity).filter(zone -> CAPITAL.equals(zone.definition().type())
+                && actor.equals(zone.owner())).match(capital -> {
+            var members = new ArrayList<PolityMember>();
+            members.add(polityMember(capital));
+            for (var zone : territories.archive().zones()) {
+                if (DEPENDENT.equals(zone.definition().type()) && actor.equals(zone.owner())) {
+                    members.add(polityMember(zone));
+                }
+            }
+            return List.copyOf(members);
+        }, List::of);
+    }
+
+    private PolityMember polityMember(SpatialZone zone) {
+        return new PolityMember(zone.id(), zone.definition().dimension(), anchors.get(zone.id()));
     }
 
     /** Cold founder lookup; bounded by the existing territory registry capacity. */

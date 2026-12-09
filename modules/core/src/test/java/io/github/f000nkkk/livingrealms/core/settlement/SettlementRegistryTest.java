@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.StoragePlacementAdmission;
@@ -153,6 +154,42 @@ final class SettlementRegistryTest {
             assertThrows(NullPointerException.class, () -> registry.inspectMarker(WORLD, CENTER, null, true));
             assertEquals(revision, registry.revision());
             assertEquals(3, registry.count());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void polityRosterIsOwnerOnlyCapitalFirstAndExcludesDiagnosticsAndOtherStates() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(5));
+        var capitalId = new UUID(0, 10);
+        var otherCapital = new UUID(0, 20);
+        var diagnosticId = new UUID(0, 30);
+        var dependent = new BlockPoint(33, 64, 0);
+        var diagnostic = new BlockPoint(-33, 64, 0);
+        try (var registry = SettlementRegistry.create(WORLDS, 5, budget).ok().toOptional().orElseThrow()) {
+            assertTrue(registry.foundCapital(capitalId, FOUNDER, WORLD, CENTER).isOk());
+            assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER)),
+                    registry.polityMembers(FOUNDER, capitalId));
+            assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, dependent).isOk());
+            assertTrue(registry.foundDependent(FIRST, FOUNDER, OTHER, CENTER).isOk());
+            assertTrue(registry.foundCapital(otherCapital, GUEST, OTHER, dependent).isOk());
+            assertTrue(registry.found(diagnosticId, FOUNDER, WORLD, diagnostic).isOk());
+            var revision = registry.revision();
+            var roster = registry.polityMembers(FOUNDER, capitalId);
+            assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER),
+                    new SettlementRegistry.PolityMember(FIRST, OTHER, CENTER),
+                    new SettlementRegistry.PolityMember(SECOND, WORLD, dependent)), roster);
+            assertThrows(UnsupportedOperationException.class, roster::clear);
+            assertEquals(List.of(new SettlementRegistry.PolityMember(otherCapital, OTHER, dependent)),
+                    registry.polityMembers(GUEST, otherCapital));
+            assertTrue(registry.polityMembers(GUEST, capitalId).isEmpty());
+            assertTrue(registry.polityMembers(FOUNDER, otherCapital).isEmpty());
+            assertTrue(registry.polityMembers(FOUNDER, diagnosticId).isEmpty());
+            assertTrue(registry.polityMembers(FOUNDER, SECOND).isEmpty());
+            assertTrue(registry.polityMembers(FOUNDER, new UUID(0, 40)).isEmpty());
+            assertThrows(NullPointerException.class, () -> registry.polityMembers(null, capitalId));
+            assertThrows(NullPointerException.class, () -> registry.polityMembers(FOUNDER, null));
+            assertEquals(revision, registry.revision());
         }
         assertEquals(0, budget.reservedBytes());
     }

@@ -52,6 +52,7 @@ final class WorldCitizenCrewTest {
                 assertThrows(NullPointerException.class, () -> citizens.ensureInitialCrew(null));
                 assertThrows(NullPointerException.class, () -> citizens.countFor(null));
                 assertEquals(0, citizens.countFor(FIRST));
+                assertEquals(Map.of(), citizens.populationBySettlement());
                 var partial = WorldCitizenSession.initialIdentity(FIRST, 1);
                 assertTrue(citizens.admit(partial, FIRST).isOk());
                 assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
@@ -60,6 +61,8 @@ final class WorldCitizenCrewTest {
                 assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
                 assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(FIRST));
                 assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(SECOND));
+                assertEquals(Map.of(FIRST, WorldCitizenSession.INITIAL_CREW, SECOND, WorldCitizenSession.INITIAL_CREW),
+                        citizens.populationBySettlement());
                 var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
                 try (var snapshot = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
                     snapshot.write();
@@ -72,6 +75,8 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
                 assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
                 assertFalse(citizens.isDirty());
+                assertEquals(Map.of(FIRST, WorldCitizenSession.INITIAL_CREW, SECOND, WorldCitizenSession.INITIAL_CREW),
+                        citizens.populationBySettlement());
                 assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
                 for (int index = 0; index < WorldCitizenSession.INITIAL_CREW; index++) {
                     assertTrue(CitizenArchiveFile.load(path).stream().map(io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State::identity).toList().contains(new CitizenPopulation.Identity(
