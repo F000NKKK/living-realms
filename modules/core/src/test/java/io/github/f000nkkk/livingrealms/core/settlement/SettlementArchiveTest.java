@@ -11,7 +11,6 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
-import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneDefinition;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -43,6 +42,15 @@ final class SettlementArchiveTest {
         return new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
     }
 
+    private static SettlementArchive archive(Revision revision, List<SpatialZone> zones) {
+        return new SettlementArchive(revision, zones.stream().map(zone -> {
+            var bounds = zone.definition().bounds();
+            return new SettlementArchive.Entry(zone, new BlockPoint(
+                    bounds.min().x() + SettlementRegistry.INITIAL_RADIUS, 64,
+                    bounds.min().z() + SettlementRegistry.INITIAL_RADIUS));
+        }).toList());
+    }
+
     private static SpatialZone entry(UUID id, NamespacedId dimension, NamespacedId type,
             Cuboid bounds, long revision, long content) {
         return new SpatialZone(id, FOUNDER, new ZoneDefinition(dimension, type, bounds),
@@ -53,10 +61,10 @@ final class SettlementArchiveTest {
     void fileRoundTripPreservesIdentityFounderAndRevision() throws IOException {
         var path = directory.resolve("settlements.lrzn");
         var budget = budget();
-        ZoneArchive detached;
+        SettlementArchive detached;
         SettlementRegistry.Settlement first;
         try (var registry = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
-            assertTrue(registry.archive().zones().isEmpty());
+            assertTrue(registry.archive().entries().isEmpty());
             first = registry.found(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
             detached = registry.archive();
         }
@@ -72,7 +80,7 @@ final class SettlementArchiveTest {
             SettlementArchiveFile.save(path, registry.archive());
         }
         try (var registry = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
-            assertEquals(2, registry.archive().zones().size());
+            assertEquals(2, registry.archive().entries().size());
             assertEquals(new Revision(2), registry.archive().revision());
         }
         assertEquals(0, budget.reservedBytes());
@@ -98,11 +106,11 @@ final class SettlementArchiveTest {
         assertEquals(0, budget.reservedBytes());
         assertThrows(NullPointerException.class, () -> SettlementRegistry.restore(null, WORLDS, 2, budget));
         assertThrows(NullPointerException.class, () -> SettlementRegistry.restore(
-                new ZoneArchive(Revision.INITIAL, List.of()), WORLDS, 2, null));
+                archive(Revision.INITIAL, List.of()), WORLDS, 2, null));
     }
 
     private static void assertRejected(SpatialZone zone, ZoneMutationError error, MemoryBudget budget) {
-        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(zone)), WORLDS, 2, budget)
+        assertTrue(SettlementRegistry.restore(archive(new Revision(2), List.of(zone)), WORLDS, 2, budget)
                 .isErrAnd(error::equals));
     }
 
@@ -111,17 +119,17 @@ final class SettlementArchiveTest {
         var budget = budget();
         var first = entry(FIRST, WORLD, TERRITORY, BOUNDS, 1, 0);
         var second = entry(SECOND, WORLD, TERRITORY, BOUNDS, 2, 0);
-        var overlapping = new ZoneArchive(new Revision(2), List.of(first, second));
+        var overlapping = archive(new Revision(2), List.of(first, second));
         assertTrue(SettlementRegistry.restore(overlapping, WORLDS, 1, budget)
                 .isErrAnd(ZoneMutationError.CAPACITY_EXCEEDED::equals));
         assertTrue(SettlementRegistry.restore(overlapping, WORLDS, 2, budget)
                 .isErrAnd(ZoneMutationError.OVERLAP::equals));
-        var duplicate = new ZoneArchive(new Revision(2), List.of(first, first));
+        var duplicate = archive(new Revision(2), List.of(first, first));
         assertTrue(SettlementRegistry.restore(duplicate, WORLDS, 2, budget)
                 .isErrAnd(ZoneMutationError.DUPLICATE_ID::equals));
         assertEquals(0, budget.reservedBytes());
         var denied = new MemoryBudget(0);
-        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(1), List.of(first)), WORLDS, 2, denied)
+        assertTrue(SettlementRegistry.restore(archive(new Revision(1), List.of(first)), WORLDS, 2, denied)
                 .isErr());
         assertEquals(0, denied.reservedBytes());
     }
@@ -131,7 +139,7 @@ final class SettlementArchiveTest {
         var path = directory.resolve("settlements.lrzn");
         var budget = budget();
         var first = entry(FIRST, WORLD, TERRITORY, BOUNDS, 1, 0);
-        SettlementArchiveFile.save(path, new ZoneArchive(new Revision(1), List.of(first)));
+        SettlementArchiveFile.save(path, archive(new Revision(1), List.of(first)));
         var bytes = Files.readAllBytes(path);
         bytes[bytes.length - 1] ^= 1;
         Files.write(path, bytes);
@@ -139,12 +147,62 @@ final class SettlementArchiveTest {
         assertArrayEquals(bytes, Files.readAllBytes(path));
         assertEquals(0, budget.reservedBytes());
         var foreign = entry(FIRST, WORLD, new NamespacedId("test", "road"), BOUNDS, 1, 0);
-        SettlementArchiveFile.save(path, new ZoneArchive(new Revision(1), List.of(foreign)));
+        SettlementArchiveFile.save(path, archive(new Revision(1), List.of(foreign)));
         assertTrue(SettlementArchiveFile.open(path, WORLDS, 2, budget).isErrAnd(ZoneMutationError.UNKNOWN_TYPE::equals));
         assertThrows(NullPointerException.class, () -> SettlementArchiveFile.open(null, WORLDS, 2, budget));
-        assertThrows(NullPointerException.class, () -> SettlementArchiveFile.save(null, new ZoneArchive(
+        assertThrows(NullPointerException.class, () -> SettlementArchiveFile.save(null, archive(
                 Revision.INITIAL, List.of())));
         assertThrows(NullPointerException.class, () -> SettlementArchiveFile.save(path, null));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void exactAnchorAndArchiveEnvelopeAreValidated() throws IOException {
+        var budget = budget();
+        var zone = entry(FIRST, WORLD, TERRITORY, BOUNDS, 1, 0);
+        for (var point : List.of(new BlockPoint(0, 320, 0), new BlockPoint(1, 64, 0),
+                new BlockPoint(0, 64, 1))) {
+            var invalid = new SettlementArchive(new Revision(1), List.of(new SettlementArchive.Entry(zone, point)));
+            assertTrue(SettlementRegistry.restore(invalid, WORLDS, 2, budget)
+                    .isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
+        }
+        assertEquals(0, budget.peakBytes());
+        assertThrows(NullPointerException.class, () -> new SettlementArchive(null, List.of()));
+        assertThrows(NullPointerException.class, () -> new SettlementArchive(Revision.INITIAL, null));
+        assertThrows(NullPointerException.class, () -> new SettlementArchive.Entry(null, CENTER));
+        assertThrows(NullPointerException.class, () -> new SettlementArchive.Entry(zone, null));
+        var path = directory.resolve("settlements.lrzn");
+        var valid = archive(new Revision(1), List.of(zone));
+        SettlementArchiveFile.save(path, valid);
+        assertEquals(valid, SettlementArchiveFile.load(path));
+        var bytes = Files.readAllBytes(path);
+        for (int offset : new int[]{0, 4, 8, 16}) {
+            var invalid = bytes.clone();
+            java.nio.ByteBuffer.wrap(invalid).putInt(offset, -1);
+            Files.write(path, invalid);
+            assertThrows(IOException.class, () -> SettlementArchiveFile.load(path));
+            assertArrayEquals(invalid, Files.readAllBytes(path));
+        }
+        var tooMany = bytes.clone();
+        java.nio.ByteBuffer.wrap(tooMany).putInt(16,
+                io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveCodec.MAX_RECORDS + 1);
+        Files.write(path, tooMany);
+        assertThrows(IOException.class, () -> SettlementArchiveFile.load(path));
+        Files.write(path, java.util.Arrays.copyOf(bytes, bytes.length + 1));
+        assertThrows(IOException.class, () -> SettlementArchiveFile.load(path));
+        Files.write(path, java.util.Arrays.copyOf(bytes, bytes.length - 1));
+        assertThrows(IOException.class, () -> SettlementArchiveFile.load(path));
+        Files.write(path, bytes);
+        assertThrows(IOException.class, () -> SettlementArchiveFile.save(path,
+                new SettlementArchive(new Revision(1), java.util.Collections.nCopies(
+                        io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveCodec.MAX_RECORDS + 1,
+                        valid.entries().getFirst()))));
+        assertArrayEquals(bytes, Files.readAllBytes(path));
+        io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile.save(path,
+                new io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive(new Revision(1), List.of(zone)));
+        var obsolete = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> SettlementArchiveFile.open(path, WORLDS, 2, budget));
+        assertArrayEquals(obsolete, Files.readAllBytes(path));
         assertEquals(0, budget.reservedBytes());
     }
 }

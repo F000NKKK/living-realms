@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementArchiveFile;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementArchive;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -51,6 +52,20 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.found(id, founder, dimension, anchor);
     }
 
+    public Result<SettlementRegistry.Settlement, ZoneMutationError> foundCapital(UUID id, UUID founder,
+            NamespacedId dimension, BlockPoint anchor) {
+        return registry.foundCapital(id, founder, dimension, anchor);
+    }
+
+    public Result<SettlementRegistry.Settlement, ZoneMutationError> foundDependent(UUID id, UUID founder,
+            NamespacedId dimension, BlockPoint anchor) {
+        return registry.foundDependent(id, founder, dimension, anchor);
+    }
+
+    public Option<SettlementRegistry.Settlement> markerAt(NamespacedId dimension, BlockPoint point) {
+        return registry.markerAt(dimension, point);
+    }
+
     public Option<SettlementRegistry.Settlement> at(NamespacedId dimension, BlockPoint position) {
         return registry.at(dimension, position);
     }
@@ -63,14 +78,15 @@ public final class WorldSettlementSession implements AutoCloseable {
         return !registry.revision().equals(savedRevision);
     }
 
-    /** Same archive format and reservation contract as the existing zone checkpoint. */
+    /** Same bounded detached checkpoint contract, with settlement-specific payload. */
     Result<Option<WorldZoneSession.Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) {
         requireNonNull(budget);
         if (!isDirty()) {
             return ok(none());
         }
         return budget.reserve(WorldZoneSession.checkpointMemoryBytes(registry.count()))
-                .map(reservation -> some(WorldZoneSession.Checkpoint.capture(path, reservation, registry::archive)));
+                .map(reservation -> some(WorldZoneSession.Checkpoint.capture(path, reservation, registry::archive,
+                        SettlementArchive::revision, SettlementArchiveFile::save)));
     }
 
     void acknowledgeCheckpoint(Revision revision) {

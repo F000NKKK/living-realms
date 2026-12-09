@@ -10,7 +10,6 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
-import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneDefinition;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -60,13 +59,20 @@ final class PolityFoundingTest {
             assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, NEXT).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
             assertEquals(1, registry.count());
             assertTrue(registry.foundCapital(FIRST, OWNER, WORLD, CENTER).isOk());
+            assertEquals(FIRST, registry.markerAt(WORLD, CENTER).toOptional().orElseThrow().id());
+            assertTrue(registry.markerAt(WORLD, new BlockPoint(0, 65, 0)).isNone());
+            assertTrue(registry.markerAt(WORLD, new BlockPoint(1, 64, 0)).isNone());
+            assertTrue(registry.markerAt(OTHER, NEXT).isNone());
+            assertTrue(registry.markerAt(WORLD, new BlockPoint(-50, 64, 0)).isNone());
             assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
             assertEquals(FIRST, registry.polityOf(FIRST).toOptional().orElseThrow());
             assertTrue(registry.capitalOf(GUEST).isNone());
             assertTrue(registry.foundCapital(UNKNOWN, OWNER, OTHER, CENTER).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
             assertTrue(registry.foundDependent(CHILD, GUEST, WORLD, NEXT).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
             assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, CENTER).isErrAnd(ZoneMutationError.OVERLAP::equals));
-            assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, NEXT).isOk());
+            var childAnchor = new BlockPoint(33, 72, 0);
+            assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, childAnchor).isOk());
+            assertEquals(CHILD, registry.markerAt(WORLD, childAnchor).toOptional().orElseThrow().id());
             assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
             assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
             assertTrue(registry.foundCapital(OTHER_CAPITAL, GUEST, WORLD, NEXT).isErrAnd(ZoneMutationError.OVERLAP::equals));
@@ -82,6 +88,8 @@ final class PolityFoundingTest {
         try (var registry = SettlementArchiveFile.open(path, WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
             assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
             assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
+            assertEquals(CHILD, registry.markerAt(WORLD, new BlockPoint(33, 72, 0)).toOptional().orElseThrow().id());
+            assertTrue(registry.markerAt(WORLD, NEXT).isNone());
             assertEquals(OTHER_CAPITAL, registry.capitalOf(GUEST).toOptional().orElseThrow());
             assertTrue(registry.polityOf(DIAGNOSTIC).isNone());
             assertTrue(registry.foundCapital(UNKNOWN, OWNER, OTHER, CENTER).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
@@ -96,23 +104,32 @@ final class PolityFoundingTest {
         var capital = entry(FIRST, OWNER, CAPITAL, CENTER, 1);
         var duplicate = entry(OTHER_CAPITAL, OWNER, CAPITAL, NEXT, 2);
         var orphan = entry(CHILD, GUEST, DEPENDENT, NEXT, 2);
-        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, duplicate)),
+        assertTrue(SettlementRegistry.restore(archive(new Revision(2), List.of(capital, duplicate)),
                 WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
-        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, orphan)),
+        assertTrue(SettlementRegistry.restore(archive(new Revision(2), List.of(capital, orphan)),
                 WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
         assertEquals(0, budget.peakBytes());
         assertEquals(0, budget.reservedBytes());
         var overlapping = entry(CHILD, OWNER, DEPENDENT, CENTER, 2);
-        assertTrue(SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(capital, overlapping)),
+        assertTrue(SettlementRegistry.restore(archive(new Revision(2), List.of(capital, overlapping)),
                 WORLDS, CAPACITY, budget).isErrAnd(ZoneMutationError.OVERLAP::equals));
         assertEquals(0, budget.reservedBytes());
         // Restore is independent of list order; a child may precede its capital.
         var child = entry(CHILD, OWNER, DEPENDENT, NEXT, 2);
-        try (var registry = SettlementRegistry.restore(new ZoneArchive(new Revision(2), List.of(child, capital)),
+        try (var registry = SettlementRegistry.restore(archive(new Revision(2), List.of(child, capital)),
                 WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
             assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
         }
         assertEquals(0, budget.reservedBytes());
+    }
+
+    private static SettlementArchive archive(Revision revision, List<SpatialZone> zones) {
+        return new SettlementArchive(revision, zones.stream().map(zone -> {
+            var bounds = zone.definition().bounds();
+            return new SettlementArchive.Entry(zone, new BlockPoint(
+                    bounds.min().x() + SettlementRegistry.INITIAL_RADIUS, 64,
+                    bounds.min().z() + SettlementRegistry.INITIAL_RADIUS));
+        }).toList());
     }
 
     private static SpatialZone entry(UUID id, UUID founder, NamespacedId type, BlockPoint center, long revision) {

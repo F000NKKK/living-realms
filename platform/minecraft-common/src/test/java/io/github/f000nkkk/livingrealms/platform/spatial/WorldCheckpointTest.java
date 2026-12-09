@@ -370,11 +370,12 @@ final class WorldCheckpointTest {
             var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
             assertTrue(checkpoint.request().isOk());
             assertFalse(Files.exists(settlementPath));
-            var first = settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).ok().toOptional().orElseThrow();
+            var first = settlements.foundCapital(ID, OWNER, WORLD, SETTLEMENT_CENTER).ok().toOptional().orElseThrow();
+            assertEquals(first, settlements.markerAt(WORLD, SETTLEMENT_CENTER).toOptional().orElseThrow());
             assertTrue(settlements.isDirty());
             assertTrue(checkpoint.request().isOk());
             assertTrue(checkpoint.requestLatest().isOk());
-            var second = settlements.found(SECOND_SETTLEMENT, OWNER, WORLD, new BlockPoint(33, 64, 0))
+            var second = settlements.foundDependent(SECOND_SETTLEMENT, OWNER, WORLD, new BlockPoint(33, 64, 0))
                     .ok().toOptional().orElseThrow();
             assertTrue(checkpoint.awaitPending().isOk());
             assertTrue(settlements.isDirty());

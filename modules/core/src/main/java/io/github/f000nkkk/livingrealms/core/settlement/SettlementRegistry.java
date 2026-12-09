@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.UUID;
@@ -39,10 +40,14 @@ public final class SettlementRegistry implements AutoCloseable {
 
     private final Map<NamespacedId, Cuboid> dimensions;
     private final SpatialZoneRegistry territories;
+    // Bounded cold reference metadata, one immutable point per admitted territory.
+    private final Map<UUID, BlockPoint> anchors;
 
-    private SettlementRegistry(Map<NamespacedId, Cuboid> dimensions, SpatialZoneRegistry territories) {
+    private SettlementRegistry(Map<NamespacedId, Cuboid> dimensions, SpatialZoneRegistry territories,
+            Map<UUID, BlockPoint> anchors) {
         this.dimensions = dimensions;
         this.territories = territories;
+        this.anchors = anchors;
     }
 
     /** Settlement territories have a separate semantic index from editable planning zones. */
@@ -50,25 +55,27 @@ public final class SettlementRegistry implements AutoCloseable {
             int capacity, MemoryBudget budget) {
         var worlds = Map.copyOf(dimensions);
         return SpatialZoneRegistry.create(worlds, TYPES, capacity, Long.MAX_VALUE, budget)
-                .map(registry -> new SettlementRegistry(worlds, registry));
+                .map(registry -> new SettlementRegistry(worlds, registry, new HashMap<>()));
     }
 
     /**
      * Restore only founding territories from an independent authoritative archive.
      * Validate domain shape before allocating the existing LRMS spatial index.
      */
-    public static Result<SettlementRegistry, ZoneMutationError> restore(ZoneArchive archive,
+    public static Result<SettlementRegistry, ZoneMutationError> restore(SettlementArchive archive,
             Map<NamespacedId, Cuboid> dimensions, int capacity, MemoryBudget budget) {
         requireNonNull(archive);
         requireNonNull(budget);
         var worlds = Map.copyOf(dimensions);
-        if (archive.zones().size() > capacity) {
+        if (archive.entries().size() > capacity) {
             return err(ZoneMutationError.CAPACITY_EXCEEDED);
         }
         // Cold, capacity-bounded reference sets; no retained second index.
         var capitalFounders = new HashSet<UUID>();
         var dependentFounders = new HashSet<UUID>();
-        for (var zone : archive.zones()) {
+        var anchors = new HashMap<UUID, BlockPoint>();
+        for (var entry : archive.entries()) {
+            var zone = entry.zone();
             var definition = zone.definition();
             if (!TYPES.containsKey(definition.type())) {
                 return err(ZoneMutationError.UNKNOWN_TYPE);
@@ -83,6 +90,15 @@ public final class SettlementRegistry implements AutoCloseable {
                     || bounds.min().y() != world.min().y() || bounds.max().y() != world.max().y()) {
                 return err(ZoneMutationError.OUT_OF_BOUNDS);
             }
+            var anchor = entry.anchor();
+            if (!bounds.contains(anchor)
+                    || (long) anchor.x() - bounds.min().x() != INITIAL_RADIUS
+                    || (long) anchor.z() - bounds.min().z() != INITIAL_RADIUS) {
+                return err(ZoneMutationError.OUT_OF_BOUNDS);
+            }
+            if (anchors.putIfAbsent(zone.id(), anchor) != null) {
+                return err(ZoneMutationError.DUPLICATE_ID);
+            }
             if (!Revision.INITIAL.equals(zone.contentRevision())) {
                 return err(ZoneMutationError.INVALID_REVISION);
             }
@@ -96,8 +112,10 @@ public final class SettlementRegistry implements AutoCloseable {
         if (!capitalFounders.containsAll(dependentFounders)) {
             return err(ZoneMutationError.NOT_FOUND);
         }
-        return SpatialZoneRegistry.restore(archive, worlds, TYPES, capacity, Long.MAX_VALUE, budget)
-                .map(registry -> new SettlementRegistry(worlds, registry));
+        var zones = new ZoneArchive(archive.revision(), archive.entries().stream()
+                .map(SettlementArchive.Entry::zone).toList());
+        return SpatialZoneRegistry.restore(zones, worlds, TYPES, capacity, Long.MAX_VALUE, budget)
+                .map(registry -> new SettlementRegistry(worlds, registry, anchors));
     }
 
     public Revision revision() {
@@ -109,8 +127,16 @@ public final class SettlementRegistry implements AutoCloseable {
     }
 
     /** Immutable metadata only; the spatial index is reconstructed on restore. */
-    public ZoneArchive archive() {
-        return territories.archive();
+    public SettlementArchive archive() {
+        var archive = territories.archive();
+        return new SettlementArchive(archive.revision(), archive.zones().stream()
+                .map(zone -> new SettlementArchive.Entry(zone, anchors.get(zone.id()))).toList());
+    }
+
+    /** Exact founding position, not a territory membership query. */
+    public Option<Settlement> markerAt(NamespacedId dimension, BlockPoint point) {
+        return at(dimension, point).filter(value -> point.equals(anchors.get(value.id()))
+                && polityOf(value.id()).isSome());
     }
 
     /**
@@ -204,7 +230,10 @@ public final class SettlementRegistry implements AutoCloseable {
         var bounds = new Cuboid(new BlockPoint((int) minX, world.min().y(), (int) minZ),
                 new BlockPoint((int) maxX, world.max().y(), (int) maxZ));
         return territories.create(founder, id, new ZoneDefinition(dimension, type, bounds))
-                .map(SettlementRegistry::settlement);
+                .map(zone -> {
+                    anchors.put(zone.id(), anchor);
+                    return settlement(zone);
+                });
     }
 
     public Option<Settlement> find(UUID id) {
@@ -231,5 +260,6 @@ public final class SettlementRegistry implements AutoCloseable {
     @Override
     public void close() {
         territories.close();
+        anchors.clear();
     }
 }

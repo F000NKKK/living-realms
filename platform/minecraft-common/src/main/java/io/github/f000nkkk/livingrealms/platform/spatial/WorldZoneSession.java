@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.RepeatingSampleProfile;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
@@ -120,18 +121,38 @@ public final class WorldZoneSession implements AutoCloseable {
     static final class Checkpoint implements AutoCloseable {
         private final Path path;
         private final MemoryReservation reservation;
-        private ZoneArchive archive;
+        private final Revision revision;
+        private SaveAction action;
 
-        private Checkpoint(Path path, ZoneArchive archive, MemoryReservation reservation) {
+        @FunctionalInterface
+        interface ArchiveWriter<T> {
+            void write(Path path, T archive) throws IOException;
+        }
+
+        @FunctionalInterface
+        private interface SaveAction {
+            void write(Path path) throws IOException;
+        }
+
+        private Checkpoint(Path path, Revision revision, SaveAction action, MemoryReservation reservation) {
             this.path = path;
-            this.archive = archive;
+            this.revision = revision;
+            this.action = action;
             this.reservation = reservation;
         }
 
         static Checkpoint capture(Path path, MemoryReservation reservation, Supplier<ZoneArchive> snapshot) {
+            return capture(path, reservation, snapshot, ZoneArchive::revision, ZoneArchiveFile::save);
+        }
+
+        static <T> Checkpoint capture(Path path, MemoryReservation reservation, Supplier<T> snapshot,
+                Function<T, Revision> revision, ArchiveWriter<T> writer) {
             boolean retained = false;
             try {
-                var value = new Checkpoint(requireNonNull(path), requireNonNull(snapshot.get()), reservation);
+                requireNonNull(path);
+                var archive = requireNonNull(snapshot.get());
+                var value = new Checkpoint(path, revision.apply(archive),
+                        target -> writer.write(target, archive), reservation);
                 retained = true;
                 return value;
             } finally {
@@ -142,17 +163,17 @@ public final class WorldZoneSession implements AutoCloseable {
         }
 
         synchronized Revision write() throws IOException {
-            if (archive == null) {
+            if (action == null) {
                 throw new IllegalStateException("Zone checkpoint is closed");
             }
-            ZoneArchiveFile.save(path, archive);
-            return archive.revision();
+            action.write(path);
+            return revision;
         }
 
         @Override
         public synchronized void close() {
             // Drop the detached record graph before releasing its admission charge.
-            archive = null;
+            action = null;
             reservation.close();
         }
     }

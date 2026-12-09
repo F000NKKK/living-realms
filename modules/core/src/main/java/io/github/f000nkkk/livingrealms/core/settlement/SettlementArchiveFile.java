@@ -1,40 +1,106 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Map;
+import java.util.zip.CRC32C;
+import java.util.zip.CheckedInputStream;
+import java.util.zip.CheckedOutputStream;
 
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchive;
-import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveFile;
+import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRecordCodec;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static java.util.Objects.requireNonNull;
 
-/** Separate trusted settlement archive; blocking I/O outside normal simulation ticks. */
+/** Current-only settlement archive; territory and marker are replaced atomically together. */
 public final class SettlementArchiveFile {
+
+    private static final int MAGIC = 0x4c525354; // LRST
+    private static final int VERSION = 1;
 
     private SettlementArchiveFile() {}
 
-    /** Only actual absence permits an empty registry. Corrupt archives are never reset. */
     public static Result<SettlementRegistry, ZoneMutationError> open(Path path,
             Map<NamespacedId, Cuboid> dimensions, int capacity, MemoryBudget budget) throws IOException {
         requireNonNull(path);
-        ZoneArchive archive;
+        SettlementArchive archive;
         try {
-            archive = ZoneArchiveFile.load(path);
+            archive = load(path);
         } catch (NoSuchFileException missing) {
             return SettlementRegistry.create(dimensions, capacity, budget);
         }
         return SettlementRegistry.restore(archive, dimensions, capacity, budget);
     }
 
-    /** Detached owner-captured archive; reuse the versioned CRC and atomic writer. */
-    public static void save(Path path, ZoneArchive archive) throws IOException {
-        ZoneArchiveFile.save(requireNonNull(path), requireNonNull(archive));
+    public static SettlementArchive load(Path path) throws IOException {
+        try (var input = Files.newInputStream(requireNonNull(path))) {
+            var checksum = new CRC32C();
+            var data = new DataInputStream(new CheckedInputStream(input, checksum));
+            if (data.readInt() != MAGIC) {
+                throw new IOException("Unknown settlement archive magic");
+            }
+            if (data.readInt() != VERSION) {
+                throw new IOException("Unsupported settlement archive version");
+            }
+            long revision = data.readLong();
+            if (revision < 0) {
+                throw new IOException("Negative settlement archive revision");
+            }
+            int count = data.readInt();
+            checkCount(count);
+            var entries = new ArrayList<SettlementArchive.Entry>(count);
+            for (int index = 0; index < count; index++) {
+                var zone = SpatialZoneRecordCodec.read(data);
+                var anchor = new BlockPoint(data.readInt(), data.readInt(), data.readInt());
+                entries.add(new SettlementArchive.Entry(zone, anchor));
+            }
+            if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
+                throw new IOException("Settlement archive checksum mismatch");
+            }
+            if (input.read() != -1) {
+                throw new IOException("Trailing settlement archive data");
+            }
+            return new SettlementArchive(new Revision(revision), entries);
+        }
+    }
+
+    public static void save(Path path, SettlementArchive archive) throws IOException {
+        requireNonNull(path);
+        requireNonNull(archive);
+        checkCount(archive.entries().size());
+        AtomicFile.replace(path, output -> {
+            var checksum = new CRC32C();
+            var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
+            data.writeInt(MAGIC);
+            data.writeInt(VERSION);
+            data.writeLong(archive.revision().value());
+            data.writeInt(archive.entries().size());
+            for (var entry : archive.entries()) {
+                SpatialZoneRecordCodec.write(data, entry.zone());
+                data.writeInt(entry.anchor().x());
+                data.writeInt(entry.anchor().y());
+                data.writeInt(entry.anchor().z());
+            }
+            new DataOutputStream(output).writeInt((int) checksum.getValue());
+        });
+    }
+
+    private static void checkCount(int count) throws IOException {
+        if (count < 0 || count > ZoneArchiveCodec.MAX_RECORDS) {
+            throw new IOException("Invalid settlement archive record count");
+        }
     }
 }
