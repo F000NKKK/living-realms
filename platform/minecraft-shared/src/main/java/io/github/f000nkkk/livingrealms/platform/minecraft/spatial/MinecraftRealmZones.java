@@ -65,6 +65,7 @@ import io.github.f000nkkk.livingrealms.platform.ui.UiRequest;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiState;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandUiDelivery;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.UiStateTransport;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.settlement.SettlementDialog;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmWandModes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTypes;
 import io.github.f000nkkk.livingrealms.platform.spatial.RealmZoneTargets;
@@ -869,9 +870,7 @@ public final class MinecraftRealmZones {
             return true;
         }
         settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
-            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
-                    + (capital ? "marker_capital" : "marker_dependent"), view.polity().toString()));
-            reportSettlement(player, view.settlement());
+            SettlementDialog.open(player, view, anchor, citizens.countFor(view.settlement().id()));
             return 1;
         }, () -> settlementFeedback(player, "marker_access_denied"));
         return true;

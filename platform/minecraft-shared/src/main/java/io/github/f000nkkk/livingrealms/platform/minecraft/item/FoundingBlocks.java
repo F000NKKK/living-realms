@@ -99,6 +99,7 @@ public final class FoundingBlocks {
         protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos position, Player player,
                 BlockHitResult hit) {
             if (player instanceof ServerPlayer serverPlayer && serverPlayer.getMainHandItem().isEmpty()
+                    && serverPlayer.getOffhandItem().isEmpty()
                     && zones.inspectFoundingMarker(serverPlayer, level, position, capital)) {
                 return InteractionResult.SUCCESS;
             }
