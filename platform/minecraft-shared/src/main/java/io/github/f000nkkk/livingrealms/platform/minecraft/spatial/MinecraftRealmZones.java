@@ -32,6 +32,7 @@ import com.mojang.brigadier.context.CommandContext;
 import net.minecraft.server.level.ServerPlayer;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerRemoval;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -850,6 +851,32 @@ public final class MinecraftRealmZones {
                 }, () -> settlementFeedback(player, "unavailable"));
     }
 
+    /** Read-only owner interaction at the actual founding block, not the player's feet. */
+    public boolean inspectFoundingMarker(ServerPlayer player, Level level, BlockPos position, boolean capital) {
+        if (!experimental || !isAvailable() || settlements == null || citizens == null
+                || !activeServer.isSameThread() || !currentUiPlayer(player) || player.level() != level
+                || player.isSpectator() || !(level instanceof ServerLevel serverLevel)
+                || !serverLevel.mayInteract(player, position)) {
+            return false;
+        }
+        var world = dimension(serverLevel);
+        var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        if (settlements.markerAt(world, anchor).isNone()) {
+            return false;
+        }
+        if (!uiIngress.admit(player.getUUID())) {
+            settlementFeedback(player, "busy");
+            return true;
+        }
+        settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
+                    + (capital ? "marker_capital" : "marker_dependent"), view.polity().toString()));
+            reportSettlement(player, view.settlement());
+            return 1;
+        }, () -> settlementFeedback(player, "marker_access_denied"));
+        return true;
+    }
+
     /** Owner-only lookup; no inventory permission or world protection is implied. */
     private int inspectSettlement(ServerPlayer player) {
         if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player) || !activeServer.isSameThread()) {
@@ -861,13 +888,15 @@ public final class MinecraftRealmZones {
         var position = player.blockPosition();
         return settlements.at(dimension(player.level()), new BlockPoint(position.getX(), position.getY(), position.getZ()))
                 .filter(value -> value.founder().equals(player.getUUID()))
-                .match(value -> {
-                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "here",
-                            value.id().toString(), value.revision().value(),
-                            value.territory().min().toString(), value.territory().max().toString()));
-                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "population", citizens.countFor(value.id())));
-                    return 1;
-                }, () -> settlementFeedback(player, "unavailable"));
+                .match(value -> reportSettlement(player, value), () -> settlementFeedback(player, "unavailable"));
+    }
+
+    private int reportSettlement(ServerPlayer player, SettlementRegistry.Settlement value) {
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "here",
+                value.id().toString(), value.revision().value(),
+                value.territory().min().toString(), value.territory().max().toString()));
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "population", citizens.countFor(value.id())));
+        return 1;
     }
 
     private static int settlementFeedback(ServerPlayer player, String suffix, Object... args) {

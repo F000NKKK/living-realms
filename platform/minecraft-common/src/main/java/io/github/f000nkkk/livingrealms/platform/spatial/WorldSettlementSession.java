@@ -70,6 +70,11 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.markerRemoval(dimension, point, actor);
     }
 
+    public Option<SettlementRegistry.MarkerView> inspectMarker(NamespacedId dimension, BlockPoint point, UUID actor,
+            boolean capital) {
+        return registry.inspectMarker(dimension, point, actor, capital);
+    }
+
     public boolean markerPlacementAllowed(NamespacedId dimension, BlockPoint point, UUID actor, boolean capital) {
         return registry.markerPlacementAllowed(dimension, point, actor, capital);
     }

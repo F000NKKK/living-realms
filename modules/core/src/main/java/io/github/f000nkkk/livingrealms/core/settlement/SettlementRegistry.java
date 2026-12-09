@@ -148,11 +148,21 @@ public final class SettlementRegistry implements AutoCloseable {
                 ? MarkerRemoval.OWNER : MarkerRemoval.DENIED, () -> MarkerRemoval.UNREGISTERED);
     }
 
+    public record MarkerView(Settlement settlement, UUID polity) {}
+
+    /** Read-only, exact-anchor view; no settlement metadata is returned to another actor. */
+    public Option<MarkerView> inspectMarker(NamespacedId dimension, BlockPoint point, UUID actor, boolean capital) {
+        requireNonNull(actor);
+        return markerAt(dimension, point).filter(marker -> marker.founder().equals(actor))
+                .andThen(marker -> polityOf(marker.id()).filter(polity -> polity.equals(marker.id()) == capital)
+                        .map(polity -> new MarkerView(marker, polity)));
+    }
+
     /** An existing anchor can only be restored by its founder with the original marker kind. */
     public boolean markerPlacementAllowed(NamespacedId dimension, BlockPoint point, UUID actor, boolean capital) {
         requireNonNull(actor);
-        return markerAt(dimension, point).match(marker -> marker.founder().equals(actor)
-                && polityOf(marker.id()).isSomeAnd(polity -> polity.equals(marker.id()) == capital), () -> true);
+        return markerAt(dimension, point).match(marker -> inspectMarker(dimension, point, actor, capital).isSome(),
+                () -> true);
     }
 
     /**

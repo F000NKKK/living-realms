@@ -130,6 +130,34 @@ final class SettlementRegistryTest {
     }
 
     @Test
+    void markerInspectionIsReadOnlyAndRestrictedToExactOwnerAndKind() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(3));
+        var dependent = new BlockPoint(33, 64, 0);
+        var diagnostic = new BlockPoint(-33, 64, 0);
+        try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
+            var first = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            var second = registry.foundDependent(SECOND, FOUNDER, WORLD, dependent).ok().toOptional().orElseThrow();
+            assertTrue(registry.found(new UUID(0, 5), FOUNDER, WORLD, diagnostic).isOk());
+            var revision = registry.revision();
+            assertEquals(new SettlementRegistry.MarkerView(first, FIRST),
+                    registry.inspectMarker(WORLD, CENTER, FOUNDER, true).toOptional().orElseThrow());
+            assertEquals(new SettlementRegistry.MarkerView(second, FIRST),
+                    registry.inspectMarker(WORLD, dependent, FOUNDER, false).toOptional().orElseThrow());
+            assertTrue(registry.inspectMarker(WORLD, CENTER, GUEST, true).isNone());
+            assertTrue(registry.inspectMarker(WORLD, dependent, GUEST, false).isNone());
+            assertTrue(registry.inspectMarker(WORLD, CENTER, FOUNDER, false).isNone());
+            assertTrue(registry.inspectMarker(WORLD, dependent, FOUNDER, true).isNone());
+            assertTrue(registry.inspectMarker(OTHER, CENTER, FOUNDER, true).isNone());
+            assertTrue(registry.inspectMarker(WORLD, new BlockPoint(0, 65, 0), FOUNDER, true).isNone());
+            assertTrue(registry.inspectMarker(WORLD, diagnostic, FOUNDER, true).isNone());
+            assertThrows(NullPointerException.class, () -> registry.inspectMarker(WORLD, CENTER, null, true));
+            assertEquals(revision, registry.revision());
+            assertEquals(3, registry.count());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void deniedBudgetAndClosedLifetimeDoNotPublish() {
         var denied = new MemoryBudget(0);
         assertTrue(SettlementRegistry.create(WORLDS, 1, denied).isErr());

@@ -18,6 +18,9 @@ import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -70,8 +73,8 @@ public final class FoundingBlocks {
 
         public Block create(MinecraftRealmZones zones) {
             return new FoundingBlock(BlockBehaviour.Properties.ofFullCopy(material.get())
-                    .setId(blockKey).strength(HARDNESS, RESISTANCE).pushReaction(PushReaction.BLOCK),
-                    requireNonNull(zones));
+                    .setId(blockKey).strength(HARDNESS, RESISTANCE).pushReaction(PushReaction.IMMOVEABLE),
+                    requireNonNull(zones), this == CAPITAL);
         }
 
         public Item item(Block block, MinecraftRealmZones zones) {
@@ -83,10 +86,23 @@ public final class FoundingBlocks {
     /** Immovable anchor; only registered markers suppress vanilla explosion destruction. */
     private static final class FoundingBlock extends Block {
         private final MinecraftRealmZones zones;
+        private final boolean capital;
 
-        private FoundingBlock(Properties properties, MinecraftRealmZones zones) {
+        private FoundingBlock(Properties properties, MinecraftRealmZones zones, boolean capital) {
             super(properties);
             this.zones = zones;
+            this.capital = capital;
+        }
+
+        /** Native interaction; only the server resolves ownership and settlement data. */
+        @Override
+        protected InteractionResult useWithoutItem(BlockState state, Level level, BlockPos position, Player player,
+                BlockHitResult hit) {
+            if (player instanceof ServerPlayer serverPlayer && serverPlayer.getMainHandItem().isEmpty()
+                    && zones.inspectFoundingMarker(serverPlayer, level, position, capital)) {
+                return InteractionResult.SUCCESS;
+            }
+            return super.useWithoutItem(state, level, position, player, hit);
         }
 
         @Override
