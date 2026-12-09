@@ -140,6 +140,84 @@ final class SurveyGpuDeviceBufferTest {
     }
 
     @Test
+    void submissionWaitsWithoutBlockingAndReusesCompletedAllocation() {
+        var f = new Fixture();
+        assertTrue(f.owner.submit(actual -> {
+            assertSame(f.handle, actual);
+            f.step("commands");
+        }).isOk());
+        assertEquals(SurveyGpuDeviceBuffer.State.IN_FLIGHT, f.owner.state());
+        assertFalse(f.owner.poll());
+        assertTrue(f.owner.submit(actual -> fail("In-flight write"))
+                .isErrAnd(SurveyGpuDeviceBuffer.Admission.IN_FLIGHT::equals));
+        assertEquals(List.of("allocate","commands","insert","poll"), f.events);
+        assertEquals(BYTES, f.budget.reservedBytes());
+        f.ready = true;
+        assertTrue(f.owner.submit(actual -> {
+            assertSame(f.handle, actual);
+            f.step("second commands");
+        }).isOk());
+        assertEquals(List.of("allocate","commands","insert","poll","poll","fence","second commands","insert"),
+                f.events);
+        assertEquals(SurveyGpuDeviceBuffer.State.IN_FLIGHT, f.owner.state());
+        f.ready = false;
+        f.owner.retire();
+        f.owner.retire();
+        assertTrue(f.owner.submit(actual -> fail("Retiring write"))
+                .isErrAnd(SurveyGpuDeviceBuffer.Admission.RETIRING::equals));
+        assertFalse(f.owner.poll());
+        assertEquals(BYTES, f.budget.reservedBytes());
+        f.ready = true;
+        assertTrue(f.owner.poll());
+        assertEquals(List.of("allocate","commands","insert","poll","poll","fence","second commands","insert",
+                "poll","poll","fence","release"), f.events);
+        assertEquals(0, f.budget.reservedBytes());
+        assertEquals(BYTES, f.budget.peakBytes());
+    }
+
+    @Test
+    void submissionFailureOrFenceUncertaintyPreventsReuse() {
+        for (String phase : List.of("commands","insert","poll","fence")) {
+            var f = new Fixture();
+            f.ready = true;
+            if (phase.equals("poll") || phase.equals("fence")) {
+                assertTrue(f.owner.submit(actual -> f.step("initial")).isOk());
+            }
+            f.failAt = phase;
+            assertEquals(phase, assertThrows(IllegalStateException.class, () ->
+                    f.owner.submit(actual -> f.step("commands"))).getMessage());
+            var events = List.copyOf(f.events);
+            assertEquals(SurveyGpuDeviceBuffer.State.QUARANTINED, f.owner.state());
+            assertEquals(BYTES, f.budget.reservedBytes());
+            assertTrue(f.owner.submit(actual -> fail("Uncertain write"))
+                    .isErrAnd(SurveyGpuDeviceBuffer.Admission.QUARANTINED::equals));
+            f.owner.retire();
+            assertFalse(f.owner.poll());
+            assertEquals(events, f.events);
+        }
+    }
+
+    @Test
+    void submissionAdmissionAndReentryCannotIssueCommands() {
+        var f = new Fixture();
+        assertThrows(NullPointerException.class, () -> f.owner.submit(null));
+        assertTrue(f.events.isEmpty());
+        try (var competing = f.budget.reserve(1).ok().toOptional().orElseThrow()) {
+            assertTrue(f.owner.submit(actual -> fail("Unfunded write"))
+                    .isErrAnd(error -> error instanceof SurveyGpuDeviceBuffer.MemoryRejected));
+        }
+        assertTrue(f.owner.submit(actual -> {
+            assertTrue(f.owner.submit(nested -> fail("Reentrant write"))
+                    .isErrAnd(SurveyGpuDeviceBuffer.Admission.QUARANTINED::equals));
+            f.step("outer");
+        }).isOk());
+        f.ready = true;
+        f.owner.retire();
+        assertTrue(f.owner.poll());
+        assertEquals(List.of("allocate","outer","insert","poll","fence","release"), f.events);
+    }
+
+    @Test
     void wrongThreadCannotPublishPollOrRetire() throws InterruptedException {
         var f = new Fixture();
         assertTrue(f.owner.prepare().isOk());
@@ -150,6 +228,7 @@ final class SurveyGpuDeviceBufferTest {
                 assertThrows(IllegalStateException.class, f.owner::prepare);
                 assertThrows(IllegalStateException.class, f.owner::retire);
                 assertThrows(IllegalStateException.class, f.owner::poll);
+                assertThrows(IllegalStateException.class, () -> f.owner.submit(actual -> fail("Wrong thread")));
             } catch (Throwable problem) {
                 failure.set(problem);
             }

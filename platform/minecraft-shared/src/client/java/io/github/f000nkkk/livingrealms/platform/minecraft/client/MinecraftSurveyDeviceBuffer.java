@@ -1,9 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
+import java.util.function.Consumer;
+
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuDeviceBuffer;
 
 /**
@@ -27,9 +30,10 @@ final class MinecraftSurveyDeviceBuffer {
                 GpuBuffer::close, MinecraftSurveyDeviceBuffer::insertFence);
     }
 
-    Result<GpuBuffer, SurveyGpuDeviceBuffer.Failure> prepare() {
+    /** Synchronously submit all copies and draws, then fence; no bare device handle escape. */
+    Result<Unit, SurveyGpuDeviceBuffer.Failure> submit(Consumer<GpuBuffer> commands) {
         RenderSystem.assertOnRenderThread();
-        return owner.prepare();
+        return owner.submit(commands);
     }
 
     void retire() {

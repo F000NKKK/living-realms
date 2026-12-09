@@ -9,25 +9,26 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Render-owner lifecycle for one device allocation. The backend must insert the
- * retirement fence after the last submitted reference to the buffer. No new
- * references or writes after retirement. The borrowed READY buffer is not
- * itself a permit to overwrite in-flight bytes.
+ * Render-owner lifecycle for one device allocation. A synchronous submission
+ * callback must enqueue all copies and draws before returning, without retaining
+ * the handle. A fence covers those references; no overwrite until completion.
+ * The backend's fence polling is nonblocking. No reentry or deferred submission.
  */
 public final class SurveyGpuDeviceBuffer<T> {
 
     public static final int CAPACITY_BYTES = SampleArchiveCodec.MAX_BLOCKS * SurveyGpuBatchEncoder.STRIDE_BYTES;
 
-    public enum State { EMPTY, READY, RETIRING, QUARANTINED }
+    public enum State { EMPTY, READY, IN_FLIGHT, RETIRING, QUARANTINED }
 
     public sealed interface Failure permits Admission, MemoryRejected {}
-    public enum Admission implements Failure { RETIRING, QUARANTINED }
+    public enum Admission implements Failure { IN_FLIGHT, RETIRING, QUARANTINED }
     public record MemoryRejected(MemoryError cause) implements Failure {}
 
     public interface Fence {
@@ -59,11 +60,12 @@ public final class SurveyGpuDeviceBuffer<T> {
         return state;
     }
 
-    /** At most one generation. An unexpected allocation failure is conservative. */
-    public Result<T, Failure> prepare() {
+    /** Internal acquisition only; production callers submit inside the fenced callback. */
+    Result<T, Failure> prepare() {
         checkOwner();
         return switch (state) {
             case READY -> ok(buffer);
+            case IN_FLIGHT -> pollReusable();
             case RETIRING -> err(Admission.RETIRING);
             case QUARANTINED -> err(Admission.QUARANTINED);
             case EMPTY -> budget.reserve(CAPACITY_BYTES)
@@ -81,12 +83,45 @@ public final class SurveyGpuDeviceBuffer<T> {
         return ok(buffer);
     }
 
+    /**
+     * Borrow only for one synchronous submission. A busy prior fence returns
+     * IN_FLIGHT without invoking the callback; a completed fence is closed before
+     * reuse. Unexpected callback/fence failures leave the generation quarantined.
+     * All passes opened by the callback must close before it returns.
+     */
+    public Result<Unit, Failure> submit(Consumer<T> commands) {
+        checkOwner();
+        requireNonNull(commands);
+        return prepare().andThen(handle -> {
+            state = State.QUARANTINED;
+            commands.accept(handle);
+            fence = requireNonNull(insertFence.get());
+            state = State.IN_FLIGHT;
+            return ok();
+        });
+    }
+
+    private Result<T, Failure> pollReusable() {
+        state = State.QUARANTINED;
+        if (!fence.completed()) {
+            state = State.IN_FLIGHT;
+            return err(Admission.IN_FLIGHT);
+        }
+        fence.close();
+        fence = null;
+        state = State.READY;
+        return ok(buffer);
+    }
+
     /** Idempotent request. Fence insertion must occur outside an active render pass. */
     public void retire() {
         checkOwner();
         if (state == State.READY) {
             state = State.QUARANTINED;
             fence = requireNonNull(insertFence.get());
+            state = State.RETIRING;
+        } else if (state == State.IN_FLIGHT) {
+            // Submission already fenced all references: never insert a redundant fence.
             state = State.RETIRING;
         }
     }
@@ -96,7 +131,7 @@ public final class SurveyGpuDeviceBuffer<T> {
         checkOwner();
         return switch (state) {
             case EMPTY -> true;
-            case READY, QUARANTINED -> false;
+            case READY, IN_FLIGHT, QUARANTINED -> false;
             case RETIRING -> pollFence();
         };
     }
