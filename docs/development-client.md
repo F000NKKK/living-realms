@@ -34,6 +34,12 @@ Terminal debug equivalents (choose one):
 
 Keep JDWP local. Do not expose port 5005 to other machines. The task names and JavaExec debug option follow the loader Gradle plugins; actual interactive launch and F5 must still be verified locally.
 
+## Current release baseline (R1)
+
+All previously gated gameplay (founding blocks, settlement/citizen persistence, marker ownership, management dialogs, surveys/material demand and storage discovery) is now enabled in ordinary launches. Use the ordinary Client or Debug Client task above. Existing experimental tasks remain compatible and reuse the same game directories and archives. No migration or reset is necessary. The independent diagnostic survey GPU path remains dual opt-in: it was not part of the confirmed successful gameplay launch. Historical experimental-only acceptance notes below describe their original implementation stages; R1 supersedes their launch restrictions.
+
+Create a disposable world in ordinary mode, place a capital and dependent marker, inspect and rename them, retry placement, save/reopen, and verify owner protection. Reopen a backed-up experimental world in ordinary mode and verify the same UUIDs, names, population and positions. Check survey/material/storage commands and all three loaders. Existing permission, resource and revision rules still apply. Physical NPCs are not yet implemented.
+
 ## First in-game smoke
 
 Create a disposable creative singleplayer world with commands enabled. Use:

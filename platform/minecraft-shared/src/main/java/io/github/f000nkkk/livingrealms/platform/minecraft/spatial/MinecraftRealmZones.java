@@ -3,7 +3,6 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.io.IOException;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
-import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
@@ -162,7 +161,6 @@ public final class MinecraftRealmZones {
             id("sidewalk"), new ZoneType(INFRASTRUCTURE, false),
             id("residential"), new ZoneType(FUNCTIONAL, true));
 
-    private final boolean experimental = ExperimentalFeatures.enabled();
     private final RealmOverlayTransport transport;
     private final UiStateTransport<WandUiDelivery> wandUiTransport;
     private RealmLayerVisibility layers;
@@ -216,7 +214,7 @@ public final class MinecraftRealmZones {
     }
 
     public void start(MinecraftServer server) {
-        LOGGER.info("Living Realms world session initialization begin: experimental={}", experimental);
+        LOGGER.info("Living Realms world session initialization begin");
         if (session != null) {
             throw new IllegalStateException("Zone session already exists");
         }
@@ -228,9 +226,9 @@ public final class MinecraftRealmZones {
                     new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
         }
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
-                + (experimental ? StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
-                        + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
-                        + WorldCitizenSession.checkpointMemoryBytes() : 0));
+                + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
+                + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
+                + WorldCitizenSession.checkpointMemoryBytes());
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
@@ -241,12 +239,10 @@ public final class MinecraftRealmZones {
         try {
             session = WorldZoneSession.open(server.getWorldPath(LevelResource.ROOT).resolve(ARCHIVE),
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
-            if (experimental) {
-                settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
-                        dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
-                citizens = WorldCitizenSession.open(server.getWorldPath(LevelResource.ROOT).resolve(CITIZEN_ARCHIVE),
-                        settlements, worldBudget.child(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP);
-            }
+            settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
+                    dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
+            citizens = WorldCitizenSession.open(server.getWorldPath(LevelResource.ROOT).resolve(CITIZEN_ARCHIVE),
+                    settlements, worldBudget.child(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP);
             var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
             var knowledge = SampleCaptureService.open(knowledgePath, session,
                     worldBudget.child(SAMPLE_MEMORY_BYTES), SAMPLE_BLOCKS_PER_TICK);
@@ -270,8 +266,8 @@ public final class MinecraftRealmZones {
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
-                    worldBudget.child(CHECKPOINT_MEMORY_BYTES + (experimental ? SETTLEMENT_CHECKPOINT_BYTES
-                            + WorldCitizenSession.checkpointMemoryBytes() : 0)),
+                    worldBudget.child(CHECKPOINT_MEMORY_BYTES + SETTLEMENT_CHECKPOINT_BYTES
+                            + WorldCitizenSession.checkpointMemoryBytes()),
                     fromNullable(settlements), fromNullable(citizens));
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
@@ -294,10 +290,8 @@ public final class MinecraftRealmZones {
             uiIngress.nextTick();
             sampleCapture.nextTick();
             tickSurvey();
-            if (experimental) {
-                tickFoundingPlacements();
-                tickStorageSurvey();
-            }
+            tickFoundingPlacements();
+            tickStorageSurvey();
             uiPeers.retain((id, connection) -> {
                 var player = server.getPlayerList().getPlayer(id);
                 return player != null && player.connection == connection;
@@ -411,7 +405,7 @@ public final class MinecraftRealmZones {
 
     /** Temporary diagnostic commands until the real item and client visualization are added. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        LOGGER.info("Living Realms command registration begin: experimental={}", experimental);
+        LOGGER.info("Living Realms command registration begin");
         var root = Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
@@ -445,32 +439,30 @@ public final class MinecraftRealmZones {
         RealmModeCommands.attach(root, this);
         RealmTypeCommands.attach(root, this);
         RealmLayerCommands.attach(root, this);
-        if (experimental) {
-            RealmZoneCommands.attachMaterialDemand(root, this);
-            RealmZoneCommands.attachStorageDiscovery(root, this);
-            root.then(Commands.literal("settlement_found")
-                    .executes(context -> foundSettlement(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_here")
-                            .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_recruit")
-                            .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
-                            .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
-                                    SettlementRegistry.NameTarget.SETTLEMENT, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
-                    .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
-                            .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
-                                    SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
-                    .then(Commands.literal("settlement_place")
-                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
-                    .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
-                    .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
-                    .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
-                            .then(Commands.argument(TARGET_ID, StringArgumentType.word())
-                                    .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                            .executes(this::openSettlementPage))));
-        }
+        RealmZoneCommands.attachMaterialDemand(root, this);
+        RealmZoneCommands.attachStorageDiscovery(root, this);
+        root.then(Commands.literal("settlement_found")
+                .executes(context -> foundSettlement(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("settlement_here")
+                        .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("settlement_recruit")
+                        .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("settlement_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
+                        .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
+                                SettlementRegistry.NameTarget.SETTLEMENT, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
+                .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
+                        .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
+                                SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
+                .then(Commands.literal("settlement_place")
+                        .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
+                .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
+                .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
+                .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
+                        .then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                                .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                        .executes(this::openSettlementPage))));
         dispatcher.register(RealmZoneCommands.attach(root, this));
-        LOGGER.info("Living Realms command registration complete: experimental={}", experimental);
+        LOGGER.info("Living Realms command registration complete");
     }
 
     boolean isAvailable() {
@@ -533,10 +525,6 @@ public final class MinecraftRealmZones {
     /** Read-only diagnostic command: authenticated player, selected source and destination. */
     Result<SampleCaptureService.Preview, SampleCaptureService.PreviewFailure> previewSample(
             ServerPlayer player, SampleRepeat.Axis axis, int length) {
-        if (!experimental) {
-            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
-                    SampleCaptureService.PreviewAdmission.DISABLED);
-        }
         if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
                 || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var target))) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
@@ -555,10 +543,6 @@ public final class MinecraftRealmZones {
 
     Result<SampleCaptureService.Survey, SampleCaptureService.PreviewFailure> surveySample(
             ServerPlayer player, UUID destination, Revision revision, SampleRepeat.Axis axis, int length, int start) {
-        if (!experimental) {
-            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
-                    SampleCaptureService.PreviewAdmission.DISABLED);
-        }
         if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
                 || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var target))) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
@@ -573,10 +557,6 @@ public final class MinecraftRealmZones {
 
     Result<SampleCaptureService.Survey, SampleCaptureService.PreviewFailure> beginSurvey(
             ServerPlayer player, UUID destination, Revision revision, SampleRepeat.Axis axis, int length) {
-        if (!experimental) {
-            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
-                    SampleCaptureService.PreviewAdmission.DISABLED);
-        }
         if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
                 || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var source))) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
@@ -593,10 +573,6 @@ public final class MinecraftRealmZones {
     }
 
     Result<SampleCaptureService.CompletedPublication, SampleCaptureService.PreviewFailure> completedPublication(ServerPlayer player) {
-        if (!experimental) {
-            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
-                    SampleCaptureService.PreviewAdmission.DISABLED);
-        }
         if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
                 || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var source))) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
@@ -609,10 +585,6 @@ public final class MinecraftRealmZones {
     /** Trusted server entry only; future UI must authenticate and admit its request separately. */
     Result<List<PlacementMaterialDemand.ItemCount>, SampleCaptureService.MaterialFailure> completedMaterialDemand(
             ServerPlayer player, UUID surveyId) {
-        if (!experimental) {
-            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
-                    new SampleCaptureService.MaterialSurveyRejected(SampleCaptureService.PreviewAdmission.DISABLED));
-        }
         if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
                 || mode(player) != RealmWandMode.VIEW
                 || !(overlayTarget(player) instanceof Some<RealmZoneTargets.Target>(var source))) {
@@ -625,7 +597,7 @@ public final class MinecraftRealmZones {
 
     /** Read-only survey request, after independent loader-origin authentication. */
     Option<SurveyPageDelivery> surveyPage(ServerPlayer player, SurveyPageRequest request) {
-        if (!experimental || !isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
+        if (!isAvailable() || !currentUiPlayer(player) || !RealmWandItem.holdingWand(player)
                 || mode(player) != RealmWandMode.VIEW) {
             return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
         }
@@ -718,7 +690,7 @@ public final class MinecraftRealmZones {
 
     private boolean allowFoundingBlockRemoval(LevelAccessor level, BlockPos position, BlockState state,
             Option<UUID> actor) {
-        if (!experimental || !(level instanceof ServerLevel serverLevel) || activeServer == null
+        if (!(level instanceof ServerLevel serverLevel) || activeServer == null
                 || serverLevel.getServer() != activeServer || !activeServer.isSameThread() || settlements == null
                 || state == null || !FoundingBlocks.isMarker(state.getBlock())) {
             return true;
@@ -739,7 +711,7 @@ public final class MinecraftRealmZones {
 
     /** Server-side preflight for replacing a registered marker through its normal item. */
     public boolean allowFoundingBlockPlacement(ServerPlayer player, Level level, BlockPos position, boolean capital) {
-        if (!experimental || !(level instanceof ServerLevel serverLevel) || activeServer == null
+        if (!(level instanceof ServerLevel serverLevel) || activeServer == null
                 || serverLevel.getServer() != activeServer || settlements == null) {
             return true;
         }
@@ -756,7 +728,7 @@ public final class MinecraftRealmZones {
 
     /** Called only by successful vanilla BlockItem placement, never by a generic right-click or packet. */
     public void queueFoundingPlacement(ServerPlayer player, Level level, BlockPos position, Block block, boolean capital) {
-        if (!experimental || !isAvailable() || settlements == null || citizens == null
+        if (!isAvailable() || settlements == null || citizens == null
                 || !currentUiPlayer(player) || !activeServer.isSameThread()
                 || player.isSpectator() || !player.mayBuild()
                 || !(level instanceof ServerLevel serverLevel) || player.level() != serverLevel) {
@@ -821,9 +793,9 @@ public final class MinecraftRealmZones {
         }, error -> settlementFeedback(player, "rejected", error.toString()));
     }
 
-    /** Administrative experimental diagnostic; not the final founding gameplay. */
+    /** Administrative diagnostic; not the final founding gameplay. */
     private int foundSettlement(ServerPlayer player) {
-        if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player)
+        if (settlements == null || citizens == null || !currentUiPlayer(player)
                 || !activeServer.isSameThread() || player.isSpectator()
                 || !activeServer.getPlayerList().isOp(player.nameAndId())) {
             return settlementFeedback(player, "unavailable");
@@ -859,7 +831,7 @@ public final class MinecraftRealmZones {
 
     /** Administrative recovery only; ordinary founding automatically attempts the crew. */
     private int repairInitialCrew(ServerPlayer player) {
-        if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player)
+        if (settlements == null || citizens == null || !currentUiPlayer(player)
                 || !activeServer.isSameThread() || player.isSpectator()
                 || !activeServer.getPlayerList().isOp(player.nameAndId())) {
             return settlementFeedback(player, "unavailable");
@@ -879,7 +851,7 @@ public final class MinecraftRealmZones {
 
     /** Explicit retry after terrain changes; no new citizen identity or forced chunk load. */
     private int placeSettlementCrew(ServerPlayer player) {
-        if (!experimental || !isAvailable() || settlements == null || citizens == null
+        if (!isAvailable() || settlements == null || citizens == null
                 || !activeServer.isSameThread() || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()) {
             return settlementFeedback(player, "unavailable");
         }
@@ -931,7 +903,7 @@ public final class MinecraftRealmZones {
 
     /** Read-only owner interaction at the actual founding block, not the player's feet. */
     public boolean inspectFoundingMarker(ServerPlayer player, Level level, BlockPos position, boolean capital) {
-        if (!experimental || !isAvailable() || settlements == null || citizens == null
+        if (!isAvailable() || settlements == null || citizens == null
                 || !activeServer.isSameThread() || !currentUiPlayer(player) || player.level() != level
                 || player.isSpectator() || !(level instanceof ServerLevel serverLevel)
                 || !serverLevel.mayInteract(player, position)) {
@@ -963,7 +935,7 @@ public final class MinecraftRealmZones {
     /** Navigation is a new authenticated read, never a cached or client-selected foreign roster. */
     private int openSettlementPage(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         var player = context.getSource().getPlayerOrException();
-        if (!experimental || !isAvailable() || settlements == null || citizens == null
+        if (!isAvailable() || settlements == null || citizens == null
                 || !activeServer.isSameThread() || !currentUiPlayer(player) || player.isSpectator()) {
             return settlementFeedback(player, "unavailable");
         }
@@ -1030,7 +1002,7 @@ public final class MinecraftRealmZones {
 
     private int renameSettlement(ServerPlayer player, SettlementRegistry.NameTarget target, String name,
             Option<NameEditTarget> expected) {
-        if (!experimental || !isAvailable() || settlements == null || !activeServer.isSameThread()
+        if (!isAvailable() || settlements == null || !activeServer.isSameThread()
                 || !currentUiPlayer(player) || player.isSpectator()) {
             return settlementFeedback(player, "unavailable");
         }
@@ -1056,7 +1028,7 @@ public final class MinecraftRealmZones {
 
     /** Owner-only lookup; no inventory permission or world protection is implied. */
     private int inspectSettlement(ServerPlayer player) {
-        if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player) || !activeServer.isSameThread()) {
+        if (settlements == null || citizens == null || !currentUiPlayer(player) || !activeServer.isSameThread()) {
             return settlementFeedback(player, "unavailable");
         }
         if (!uiIngress.admit(player.getUUID())) {
@@ -1082,7 +1054,7 @@ public final class MinecraftRealmZones {
     }
 
     private boolean storageScope(ServerPlayer player) {
-        return experimental && isAvailable() && currentUiPlayer(player) && RealmWandItem.holdingWand(player)
+        return isAvailable() && currentUiPlayer(player) && RealmWandItem.holdingWand(player)
                 && mode(player) == RealmWandMode.VIEW;
     }
 
@@ -1112,7 +1084,7 @@ public final class MinecraftRealmZones {
     }
 
     int cancelStorageDiscovery(ServerPlayer player) {
-        if (!experimental || !currentUiPlayer(player) || activeStorageSurvey == null
+        if (!currentUiPlayer(player) || activeStorageSurvey == null
                 || activeStorageSurvey.player() != player) {
             return storageFeedback(player, "storage_unavailable");
         }

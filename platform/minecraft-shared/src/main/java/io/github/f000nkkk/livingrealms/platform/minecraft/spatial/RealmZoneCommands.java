@@ -71,7 +71,7 @@ final class RealmZoneCommands {
                                 .executes(context -> mutate(context, zones, true)))));
     }
 
-    /** Registered only in the existing experimental server launch. */
+    /** Owner-authorized material demand for a completed survey. */
     static void attachMaterialDemand(LiteralArgumentBuilder<CommandSourceStack> root, MinecraftRealmZones zones) {
         root.then(Commands.literal("survey_materials")
                 .then(Commands.argument(SURVEY_ID, StringArgumentType.word())

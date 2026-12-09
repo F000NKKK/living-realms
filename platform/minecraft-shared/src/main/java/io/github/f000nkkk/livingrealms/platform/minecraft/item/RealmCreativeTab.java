@@ -3,7 +3,6 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.item;
 import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
-import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -32,10 +31,8 @@ public final class RealmCreativeTab {
                 .icon(() -> new ItemStack(wand.get()))
                 .displayItems((parameters, output) -> {
                     output.accept(wand.get());
-                    if (ExperimentalFeatures.enabled()) {
-                        output.accept(capital.get());
-                        output.accept(settlement.get());
-                    }
+                    output.accept(capital.get());
+                    output.accept(settlement.get());
                 })
                 .build();
     }
