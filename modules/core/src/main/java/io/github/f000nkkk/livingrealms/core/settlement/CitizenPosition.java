@@ -18,6 +18,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
@@ -99,6 +100,20 @@ public final class CitizenPosition {
                     storage.setInt(handle, component, Z, point.z());
                     return point;
                 });
+    }
+
+    /** Remove only the position component; persistent identity and settlement membership survive. */
+    public Result<Boolean, Failure> unplace(EntityRef reference) {
+        if (population.identity(reference).isNone()) {
+            return err(Admission.NOT_CITIZEN);
+        }
+        long handle = reference.handle();
+        if (!storage.hasComponent(handle, component)) {
+            return ok(false);
+        }
+        return storage.removeComponent(handle, component, CHUNK_ROWS)
+                .<Failure>mapErr(AllocationRejected::new)
+                .map(status -> true);
     }
 
     /** Single bounded query captures identities and optional positions together, sorted by UUID. */

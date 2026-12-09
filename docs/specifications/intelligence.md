@@ -497,3 +497,7 @@ The previous F2b prototype is not a supported runtime feature: CI #470 rejected 
 ## Stabilization S2 — independent survey GPU opt-in
 
 Require the shared experimental gameplay gate and a separate explicit surveyGpu property for survey GPU snapshot generation, shader observation/compiler and native world-frame consumer. Gradle forwards the second property only to client JVMs. Default experimental launches retain normal Gizmos, settlement functionality and existing save formats. This narrows the create-world crash diagnostic surface without claiming a proven cause. Config truth-table regression and new CI/client smoke pending; user log and crash report still needed for exact fault localization.
+
+## Citizen F2c — position invalidation without identity loss
+
+CitizenPosition.unplace validates the registry-qualified citizen reference, returns false for an absent position, and removes only the position component using the existing ECS relocation primitive. Allocation refusal is returned through the existing typed failure; the identity survives. WorldCitizenSession advances the checkpoint revision only for a successful change. The existing optional-position archive representation already encodes unassigned citizens; no format change. Internal trusted operation only, not a public command, death mechanic or automatic physical lifecycle. Tests cover stale/foreign references, re-placement, clean no-op and restore. Reverse-migration allocation-failure coverage and runtime validation remain open.

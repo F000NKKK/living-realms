@@ -216,6 +216,17 @@ public final class WorldCitizenSession implements AutoCloseable {
         });
     }
 
+    /** Trusted server recovery: no identity is destroyed and only an actual removal dirties the archive. */
+    public Result<Boolean, CitizenPosition.Failure> unplace(EntityRef reference) {
+        var next = revision.next().ok().toOptional().orElseThrow();
+        return positions.unplace(reference).map(changed -> {
+            if (changed) {
+                revision = next;
+            }
+            return changed;
+        });
+    }
+
     public Option<BlockPoint> position(EntityRef reference) {
         return positions.position(reference);
     }

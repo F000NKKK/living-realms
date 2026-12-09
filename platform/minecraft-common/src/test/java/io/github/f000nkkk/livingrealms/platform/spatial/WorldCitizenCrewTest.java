@@ -136,6 +136,48 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void unplacingKeepsIdentityAndDirtyStateAcrossCheckpoint() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("unplaced.lrct");
+        var anchor = new BlockPoint(0, 64, 0);
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                var reference = citizens.admit(new UUID(0, 77), FIRST).ok().toOptional().orElseThrow();
+                assertTrue(citizens.place(reference, WORLD, anchor).isOk());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+                assertFalse(citizens.isDirty());
+                assertTrue(citizens.unplace(reference).isOkAnd(Boolean.TRUE::equals));
+                assertTrue(citizens.isDirty());
+                assertTrue(citizens.position(reference).isNone());
+                assertEquals(new CitizenPopulation.Identity(new UUID(0, 77), FIRST),
+                        citizens.identity(reference).toOptional().orElseThrow());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+                assertFalse(citizens.isDirty());
+                assertTrue(citizens.unplace(reference).isOkAnd(Boolean.FALSE::equals));
+                assertFalse(citizens.isDirty());
+                assertTrue(citizens.positionedCitizens(FIRST).isEmpty());
+                assertEquals(1, citizens.countFor(FIRST));
+            }
+            try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertFalse(restored.isDirty());
+                assertEquals(1, restored.countFor(FIRST));
+                assertTrue(restored.positionedCitizens(FIRST).isEmpty());
+                assertEquals(new WorldCitizenSession.PlacementReport(1, 0),
+                        restored.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE));
+                assertTrue(restored.isDirty());
+                assertEquals(new UUID(0, 77), restored.positionedCitizens(FIRST).getFirst().identity().citizen());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void foreignIdentityAndInsufficientCapacityRefuseWithoutAddingRows() throws IOException {
         var memory = memory();
         try (var settlements = settlements(memory);

@@ -269,3 +269,7 @@ From the repository root, after reproducing the crash, run `python3 tools/client
 ### Stabilization S4 — loader artifact resource checks
 
 After building a loader, run `python3 tools/verify_minecraft_resources.py platform/fabric/build/libs` (replace loader as needed). The same check now runs on each loader artifact before upload. It checks JSON syntax and duplicate keys, required founding/wand recipes and rewards, loot and mining tags, local model and texture references, localized item/block names and client mixin class presence. It does not validate Minecraft's full codec rules, texture contents, mixin injection targets or runtime compatibility. A PASS is packaging evidence, not proof the Create New World screen works. Continue to capture client crash evidence using the S3 procedure.
+
+### Citizen logical recovery (F2c)
+
+Internal ECS recovery may remove a citizen's assigned coordinates without deleting its identity or settlement membership. No gameplay command invokes this operation yet. Save/reopen retains the unassigned state in the existing archive, and a later placement may assign new coordinates to the same UUID. An idempotent retry must not mark the archive dirty. Physical entity creation remains withdrawn until verified client acceptance; report the Create New World crash separately.

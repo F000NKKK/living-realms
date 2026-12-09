@@ -79,6 +79,13 @@ final class CitizenPositionTest {
                 assertTrue(positions.place(settlements, second, WORLD, home.territory().max()).isOk());
                 assertEquals(home.territory().max(), positions.position(second).toOptional().orElseThrow());
                 assertEquals(2, population.snapshot().ok().toOptional().orElseThrow().size());
+                assertTrue(positions.unplace(first).isOkAnd(Boolean.TRUE::equals));
+                assertTrue(positions.position(first).isNone());
+                assertTrue(positions.unplace(first).isOkAnd(Boolean.FALSE::equals));
+                assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT),
+                        population.identity(first).toOptional().orElseThrow());
+                assertEquals(home.territory().max(), positions.position(second).toOptional().orElseThrow());
+                assertTrue(positions.place(settlements, first, WORLD, CENTER).isOk());
                 var nonCitizen = store.tryCreateLocal(new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of())), 1)
                         .ok().toOptional().orElseThrow();
                 var blank = store.referenceLocal(nonCitizen).toOptional().orElseThrow();
@@ -87,11 +94,13 @@ final class CitizenPositionTest {
                 assertTrue(store.destroyLocal(first.handle()));
                 for (var reference : List.of(blank, outsider, first)) {
                     assertTrue(positions.position(reference).isNone());
+                    assertTrue(positions.unplace(reference).isErrAnd(CitizenPosition.Admission.NOT_CITIZEN::equals));
                     assertTrue(positions.place(settlements, reference, WORLD, CENTER)
                             .isErrAnd(CitizenPosition.Admission.NOT_CITIZEN::equals));
                 }
                 assertEquals(home.territory().max(), positions.position(second).toOptional().orElseThrow());
                 assertThrows(NullPointerException.class, () -> positions.position(null));
+                assertThrows(NullPointerException.class, () -> positions.unplace(null));
                 assertThrows(NullPointerException.class, () -> positions.place(null, second, WORLD, CENTER));
                 assertThrows(NullPointerException.class, () -> positions.place(settlements, second, null, CENTER));
                 assertThrows(NullPointerException.class, () -> positions.place(settlements, second, WORLD, null));
