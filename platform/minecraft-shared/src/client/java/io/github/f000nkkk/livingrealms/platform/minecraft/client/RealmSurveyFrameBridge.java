@@ -1,6 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
-import java.util.function.Consumer;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyFrameHandoff;
@@ -17,12 +17,17 @@ import static java.util.Objects.requireNonNull;
  */
 public final class RealmSurveyFrameBridge {
 
-    private static final ThreadLocal<SurveyFrameHandoff<Consumer<Frustum>>> STATE =
+    @FunctionalInterface
+    interface FrameSource {
+        void emit(Frustum frustum, LevelRenderState renderState, Object connection, Object world);
+    }
+
+    private static final ThreadLocal<SurveyFrameHandoff<FrameSource>> STATE =
             ThreadLocal.withInitial(SurveyFrameHandoff::new);
 
     private RealmSurveyFrameBridge() {}
 
-    static boolean publish(Minecraft client, Consumer<Frustum> emit) {
+    static boolean publish(Minecraft client, FrameSource emit) {
         requireNonNull(emit);
         var state = STATE.get();
         var listener = client.getConnection();
@@ -35,14 +40,20 @@ public final class RealmSurveyFrameBridge {
 
     static void clearSource() {
         STATE.get().clearSource();
+        MinecraftSurveySnapshots.invalidate();
     }
 
     static void clear() {
         STATE.get().reset();
+        MinecraftSurveySnapshots.clear();
+    }
+
+    public static void begin(LevelRenderState renderState) {
+        MinecraftSurveySnapshots.begin(renderState);
     }
 
     /** Called immediately before the current frame drains its main-thread gizmo collector. */
-    public static void extract(LevelExtractor extractor, Camera camera) {
+    public static void extract(LevelExtractor extractor, Camera camera, LevelRenderState renderState) {
         var state = STATE.get();
         var client = Minecraft.getInstance();
         var listener = client.getConnection();
@@ -65,7 +76,7 @@ public final class RealmSurveyFrameBridge {
         var frustum = camera.getCapturedFrustum() == null && !camera.isPanoramicMode()
                 ? camera.getCullFrustum() : null;
         try (var ignored = extractor.collectPerFrameMainThreadGizmos()) {
-            source.inspect(emit -> emit.accept(frustum));
+            source.inspect(emit -> emit.emit(frustum, renderState, listener.getConnection(), client.level));
         }
     }
 }

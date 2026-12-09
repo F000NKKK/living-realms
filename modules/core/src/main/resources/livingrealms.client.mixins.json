@@ -6,7 +6,8 @@
   "client": [
     "GuiRendererMixin",
     "ShaderManagerMixin",
-    "LevelExtractorMixin"
+    "LevelExtractorMixin",
+    "LevelRenderStateMixin"
   ],
   "injectors": {
     "defaultRequire": 1

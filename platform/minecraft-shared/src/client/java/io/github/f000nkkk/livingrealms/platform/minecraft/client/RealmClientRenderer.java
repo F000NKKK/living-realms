@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.RenderProjectionCache;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
+import net.minecraft.client.renderer.state.level.LevelRenderState;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
@@ -40,9 +41,18 @@ final class RealmClientRenderer {
     private final RenderProjectionCache<NativeBox> cache = new RenderProjectionCache<>(RealmClientRenderer::project);
     private final RenderProjectionCache<NativeBox> previewCache = new RenderProjectionCache<>(RealmClientRenderer::project);
 
+    // Each published tick gets its own authorization identity, invalidated on the
+    // next publication/teardown rather than relying on a reused survey UUID.
+    private volatile Object surveyPublication;
+
+    Object surveyPublication() {
+        return surveyPublication;
+    }
+
     private final SurveyNativeProjection<NativeBox> surveyCache = new SurveyNativeProjection<>(RealmClientRenderer::projectSurvey);
 
     void clear() {
+        surveyPublication = null;
         RealmSurveyFrameBridge.clear();
         cache.clear();
         previewCache.clear();
@@ -72,6 +82,7 @@ final class RealmClientRenderer {
             clear();
             return;
         }
+        surveyPublication = null;
         RealmSurveyFrameBridge.clearSource();
         // Release expired/closed channels even when frozen level ticks cannot drain the collector.
         boolean noGeometry = cache.discardIfEmpty(geometry);
@@ -82,7 +93,7 @@ final class RealmClientRenderer {
         var boxes = noGeometry ? java.util.List.<NativeBox>of() : cache.prepare(geometry);
         var draft = noPreview ? java.util.List.<NativeBox>of() : previewCache.prepare(preview);
         boolean frame = visible.isSomeAnd(window -> surveyCache.size() > 0
-                && RealmSurveyFrameBridge.publish(client, frustum -> drawDetailed(window, frustum)));
+                && publishDetailed(client, window));
         try (var ignored = client.collectPerTickGizmos()) {
             drawOverlay(boxes, visible);
             draw(draft);
@@ -90,6 +101,37 @@ final class RealmClientRenderer {
                 visible.inspect(window -> drawDetailed(window, null));
             }
         }
+    }
+
+    private boolean publishDetailed(Minecraft client, SurveyViewWindow.Window window) {
+        Object token = MinecraftSurveySnapshots.ENABLED ? new Object() : null;
+        boolean published = RealmSurveyFrameBridge.publish(client, (frustum, state, connection, world) -> {
+            drawDetailed(window, frustum);
+            if (token != null && token == surveyPublication && frustum != null) {
+                MinecraftSurveySnapshots.capture(state, connection, world, token,
+                        target -> copyVisible(window, frustum, target));
+            }
+        });
+        if (published) {
+            surveyPublication = token;
+        }
+        return published;
+    }
+
+    private int copyVisible(SurveyViewWindow.Window window, Frustum frustum, int[] target) {
+        int count = 0;
+        for (int i = 0; i < surveyCache.size(); i++) {
+            var box = surveyCache.get(i);
+            if (box.inView(window) && frustum.isVisible(box.bounds())) {
+                int offset = count * SurveyRenderInstances.INTS_PER_INSTANCE;
+                target[offset] = (int) box.bounds().minX;
+                target[offset + 1] = (int) box.bounds().minY;
+                target[offset + 2] = (int) box.bounds().minZ;
+                target[offset + 3] = box.strokeArgb();
+                count++;
+            }
+        }
+        return count;
     }
 
     private void drawDetailed(SurveyViewWindow.Window window, Frustum frustum) {
