@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -31,6 +32,8 @@ public final class SettlementArchiveFile {
     private static final int MAGIC = 0x4c525354; // LRST
     private static final int VERSION_WITHOUT_NAMES = 1;
     private static final int VERSION = 2;
+    // Modified UTF-8 uses at most three bytes per UTF-16 code unit.
+    private static final int MAX_NAME_BYTES = 3 * SettlementNames.MAX_LENGTH; // below 256, high length byte remains zero
 
     private SettlementArchiveFile() {}
 
@@ -68,7 +71,7 @@ public final class SettlementArchiveFile {
                 var zone = SpatialZoneRecordCodec.read(data);
                 var anchor = new BlockPoint(data.readInt(), data.readInt(), data.readInt());
                 var names = version == VERSION_WITHOUT_NAMES ? SettlementNames.EMPTY
-                        : new SettlementNames(data.readUTF(), data.readUTF());
+                        : new SettlementNames(readName(data), readName(data));
                 if (!names.validStored()) {
                     throw new IOException("Invalid settlement display names");
                 }
@@ -108,6 +111,18 @@ public final class SettlementArchiveFile {
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
+    }
+
+    /** Reject an oversized length prefix before allocating its payload; preserve the v2 modified UTF encoding. */
+    private static String readName(DataInputStream data) throws IOException {
+        int length = data.readUnsignedShort();
+        if (length > MAX_NAME_BYTES) {
+            throw new IOException("Settlement display name exceeds encoded byte limit");
+        }
+        var encoded = new byte[Short.BYTES + length];
+        encoded[1] = (byte) length;
+        data.readFully(encoded, Short.BYTES, length);
+        return new DataInputStream(new ByteArrayInputStream(encoded)).readUTF();
     }
 
     private static void checkCount(int count) throws IOException {

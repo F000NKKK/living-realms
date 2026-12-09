@@ -119,7 +119,7 @@ public final class MinecraftRealmZones {
     private static final int MAX_FOUNDING_PLACEMENTS = 16;
     private static final int CHUNK_BLOCKS = 16;
     private static final long SETTLEMENT_INDEX_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_SETTLEMENTS);
-    private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldZoneSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
+    private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldSettlementSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
     private static final long SPATIAL_INDEX_MEMORY_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_ZONES);
     private static final int SAMPLE_BLOCKS_PER_TICK = 2 * SampleArchiveCodec.MAX_BLOCKS;

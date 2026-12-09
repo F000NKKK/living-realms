@@ -237,3 +237,7 @@ In experimental launch, open a registered owned marker with empty hands while st
 ### State roster pages (F3g)
 
 Found a state with more than 12 members and inspect an owned marker while inside its territory. Check previous/next buttons, stable capital-first order, all registered rows reachable, and unchanged state-wide totals. Page navigation fetches fresh state and discards unsaved name text. Test an excessive page index, roster changes, guest, moved player, removed marker, unloaded marker and foreign UUID; no chunk may be force-loaded. Check each loader and both languages. The initial interaction is page one; later pages require the same owned territory and loaded correct marker. Game acceptance pending.
+
+### Settlement metadata checkpoint accounting (F3h)
+
+The server staging budget uses WorldSettlementSession.checkpointMemoryBytes; each settlement entry adds 512 logical bytes to the existing zone snapshot charge. No archive format change. A pending save retains its original names; a later rename remains dirty until saved. The v2 reader rejects an encoded name length above 144 bytes before allocating that field; verify old v1 and existing v2 worlds load normally. Test long multilingual names, save/restart, interrupted saves and all loaders. Live metadata accounting and in-game acceptance remain pending.

@@ -360,6 +360,47 @@ final class WorldCheckpointTest {
     }
 
     @Test
+    void settlementCheckpointChargesMetadataAndPreservesNewNameDuringSave() throws IOException {
+        var path = directory.resolve("names.lrzn");
+        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        long required = WorldSettlementSession.checkpointMemoryBytes(1);
+        assertEquals(WorldZoneSession.checkpointMemoryBytes(1) + 512, required);
+        assertEquals(WorldZoneSession.checkpointMemoryBytes(0), WorldSettlementSession.checkpointMemoryBytes(0));
+        var staging = new MemoryBudget(required);
+        try (var zones = zones(directory.resolve("zones.lrzn"));
+                var knowledge = knowledge(directory.resolve("knowledge.lrkr"), zones, new MemoryBudget(0));
+                var settlements = settlements(path, memory)) {
+            var capital = settlements.foundCapital(ID, OWNER, WORLD, SETTLEMENT_CENTER).ok().toOptional().orElseThrow();
+            assertTrue(settlements.rename(OWNER, ID, capital.revision(),
+                    io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.NameTarget.SETTLEMENT, "Old").isOk());
+            var shortBudget = new MemoryBudget(required - 1);
+            var rejected = new WorldCheckpoint(zones, knowledge, directory.resolve("knowledge.lrkr"),
+                    shortBudget, some(settlements));
+            assertTrue(rejected.request().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementPreparationFailure));
+            assertEquals(0, shortBudget.reservedBytes());
+            assertFalse(Files.exists(path));
+            var checkpoint = new WorldCheckpoint(zones, knowledge, directory.resolve("knowledge.lrkr"),
+                    staging, some(settlements));
+            assertTrue(checkpoint.request().isOk());
+            var revision = settlements.at(WORLD, SETTLEMENT_CENTER).toOptional().orElseThrow().revision();
+            assertTrue(settlements.rename(OWNER, ID, revision,
+                    io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.NameTarget.SETTLEMENT, "New").isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertEquals("Old", io.github.f000nkkk.livingrealms.core.settlement.SettlementArchiveFile.load(path)
+                    .entries().getFirst().names().settlement());
+            assertTrue(settlements.isDirty());
+            assertEquals(required, staging.peakBytes());
+            assertEquals(0, staging.reservedBytes());
+            checkpoint.finish();
+            assertEquals("New", io.github.f000nkkk.livingrealms.core.settlement.SettlementArchiveFile.load(path)
+                    .entries().getFirst().names().settlement());
+            assertFalse(settlements.isDirty());
+            assertEquals(0, staging.reservedBytes());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void settlementCheckpointsShareFlightAndPreserveNewerRevision() throws IOException {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");
@@ -597,7 +638,7 @@ final class WorldCheckpointTest {
                 var citizens = WorldCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.HEAP)) {
             assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
             assertTrue(citizens.admit(new UUID(7, 11), ID).isOk());
-            var limited = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
+            var limited = new MemoryBudget(WorldSettlementSession.checkpointMemoryBytes(1));
             var denied = new WorldCheckpoint(zones, knowledge, knowledgePath, limited, some(settlements), some(citizens));
             assertTrue(denied.request().isErrAnd(error -> error instanceof WorldCheckpoint.CitizenPreparationFailure));
             assertEquals(0, limited.reservedBytes());

@@ -173,6 +173,34 @@ final class SettlementArchiveTest {
     }
 
     @Test
+    void encodedNameLimitRejectsOversizeBeforeReadingPayloadAndAllowsMaximum() throws IOException {
+        var path = directory.resolve("encoded-name.lrzn");
+        var budget = budget();
+        String maximum = "界".repeat(SettlementNames.MAX_LENGTH);
+        try (var registry = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            var capital = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            assertTrue(registry.rename(FOUNDER, FIRST, capital.revision(), SettlementRegistry.NameTarget.SETTLEMENT,
+                    maximum).isOk());
+            SettlementArchiveFile.save(path, registry.archive());
+            assertEquals(registry.archive(), SettlementArchiveFile.load(path));
+        }
+        var bytes = Files.readAllBytes(path);
+        // Last record: UTF length + maximum name bytes + empty state name length + CRC.
+        int prefix = bytes.length - Integer.BYTES - Short.BYTES - 3 * SettlementNames.MAX_LENGTH - Short.BYTES;
+        for (int length : new int[]{3 * SettlementNames.MAX_LENGTH + 1, 65535}) {
+            var malformed = bytes.clone();
+            java.nio.ByteBuffer.wrap(malformed).putShort(prefix, (short) length);
+            Files.write(path, malformed);
+            var failure = assertThrows(IOException.class, () -> SettlementArchiveFile.load(path));
+            assertEquals("Settlement display name exceeds encoded byte limit", failure.getMessage());
+            assertArrayEquals(malformed, Files.readAllBytes(path));
+        }
+        Files.write(path, java.util.Arrays.copyOf(bytes, prefix + Short.BYTES + 1));
+        assertThrows(java.io.EOFException.class, () -> SettlementArchiveFile.load(path));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void exhaustedRevisionRefusesRenameWithoutPublishing() {
         var budget = budget();
         var capitalType = new NamespacedId("livingrealms", "capital_territory");

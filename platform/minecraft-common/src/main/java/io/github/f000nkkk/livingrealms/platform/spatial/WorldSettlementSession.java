@@ -29,6 +29,9 @@ import static java.util.Objects.requireNonNull;
 /** One world-owned settlement registry; save through the shared world checkpoint. */
 public final class WorldSettlementSession implements AutoCloseable {
 
+    // Conservative logical allowance for anchor, name record, two bounded UTF-16 strings and reference overhead.
+    private static final long CHECKPOINT_METADATA_BYTES_PER_ENTRY = 512;
+
     private final Path path;
     private final SettlementRegistry registry;
     private Revision savedRevision;
@@ -110,13 +113,18 @@ public final class WorldSettlementSession implements AutoCloseable {
         return !registry.revision().equals(savedRevision);
     }
 
+    /** Settlement archives include additional detached marker/name metadata, including old names held during a rename. */
+    public static long checkpointMemoryBytes(int count) {
+        return WorldZoneSession.checkpointMemoryBytes(count) + CHECKPOINT_METADATA_BYTES_PER_ENTRY * count;
+    }
+
     /** Same bounded detached checkpoint contract, with settlement-specific payload. */
     Result<Option<WorldZoneSession.Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) {
         requireNonNull(budget);
         if (!isDirty()) {
             return ok(none());
         }
-        return budget.reserve(WorldZoneSession.checkpointMemoryBytes(registry.count()))
+        return budget.reserve(checkpointMemoryBytes(registry.count()))
                 .map(reservation -> some(WorldZoneSession.Checkpoint.capture(path, reservation, registry::archive,
                         SettlementArchive::revision, SettlementArchiveFile::save)));
     }
