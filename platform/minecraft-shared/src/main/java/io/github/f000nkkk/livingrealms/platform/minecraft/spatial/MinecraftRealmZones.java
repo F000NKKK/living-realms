@@ -451,10 +451,12 @@ public final class MinecraftRealmZones {
                             .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
                     .then(Commands.literal("settlement_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
                             .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
-                                    SettlementRegistry.NameTarget.SETTLEMENT, StringArgumentType.getString(context, NAME_ARGUMENT)))))
+                                    SettlementRegistry.NameTarget.SETTLEMENT, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
                     .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
                             .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
-                                    SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT)))));
+                                    SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
+                    .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
+                    .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY));
         }
         dispatcher.register(RealmZoneCommands.attach(root, this));
     }
@@ -878,7 +880,7 @@ public final class MinecraftRealmZones {
             return true;
         }
         settlements.inspectMarker(world, anchor, player.getUUID(), capital).match(view -> {
-            SettlementDialog.open(player, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
+            SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
                     citizens.populationBySettlement(),
                     settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
                     settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity());
@@ -887,7 +889,30 @@ public final class MinecraftRealmZones {
         return true;
     }
 
-    private int renameSettlement(ServerPlayer player, SettlementRegistry.NameTarget target, String name) {
+    private record NameEditTarget(UUID id, Revision revision) {}
+
+    private LiteralArgumentBuilder<CommandSourceStack> nameEditCommand(String literal, SettlementRegistry.NameTarget target) {
+        return Commands.literal(literal).then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
+                        .then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
+                                .executes(context -> applyNameEdit(context, target)))));
+    }
+
+    private int applyNameEdit(CommandContext<CommandSourceStack> context, SettlementRegistry.NameTarget target)
+            throws CommandSyntaxException {
+        var player = context.getSource().getPlayerOrException();
+        UUID id;
+        try {
+            id = UUID.fromString(StringArgumentType.getString(context, TARGET_ID));
+        } catch (IllegalArgumentException invalid) {
+            return settlementFeedback(player, "name_target_changed");
+        }
+        var expected = new NameEditTarget(id, new Revision(LongArgumentType.getLong(context, TARGET_REVISION)));
+        return renameSettlement(player, target, StringArgumentType.getString(context, NAME_ARGUMENT), some(expected));
+    }
+
+    private int renameSettlement(ServerPlayer player, SettlementRegistry.NameTarget target, String name,
+            Option<NameEditTarget> expected) {
         if (!experimental || !isAvailable() || settlements == null || !activeServer.isSameThread()
                 || !currentUiPlayer(player) || player.isSpectator()) {
             return settlementFeedback(player, "unavailable");
@@ -897,12 +922,19 @@ public final class MinecraftRealmZones {
         }
         var position = player.blockPosition();
         return settlements.at(dimension(player.level()), new BlockPoint(position.getX(), position.getY(), position.getZ()))
-                .match(value -> settlements.rename(player.getUUID(), value.id(), target, name).match(updated -> {
-                    requestSave();
-                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "name_changed", name));
-                    return 1;
-                }, error -> settlementFeedback(player, "name_rejected", error.toString())),
-                        () -> settlementFeedback(player, "unavailable"));
+                .match(value -> {
+                    if (expected.isSomeAnd(snapshot -> !snapshot.id().equals(value.id()))) {
+                        return settlementFeedback(player, "name_target_changed");
+                    }
+                    var revision = expected.map(NameEditTarget::revision).unwrapOr(value.revision());
+                    return settlements.rename(player.getUUID(), value.id(), revision, target, name).match(updated -> {
+                        requestSave();
+                        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "name_changed", name));
+                        return 1;
+                    }, error -> error == SettlementRegistry.NameFailure.STALE_REVISION
+                            ? settlementFeedback(player, "name_target_changed")
+                            : settlementFeedback(player, "name_rejected", error.toString()));
+                }, () -> settlementFeedback(player, "unavailable"));
     }
 
     /** Owner-only lookup; no inventory permission or world protection is implied. */

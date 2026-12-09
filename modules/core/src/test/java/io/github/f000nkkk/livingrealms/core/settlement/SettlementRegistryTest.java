@@ -207,18 +207,18 @@ final class SettlementRegistryTest {
             assertEquals(SettlementNames.EMPTY, registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
             assertTrue(registry.namesFor(GUEST, FIRST).isNone());
             assertTrue(registry.namesFor(FOUNDER, diagnosticId).isNone());
-            assertTrue(registry.rename(GUEST, FIRST, town, "Guest").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
-            assertTrue(registry.rename(FOUNDER, SECOND, state, "State").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
-            assertTrue(registry.rename(FOUNDER, diagnosticId, town, "Test").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
-            assertTrue(registry.rename(FOUNDER, new UUID(0, 8), town, "Test").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(GUEST, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, "Guest").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(FOUNDER, SECOND, registry.find(SECOND).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), state, "State").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(FOUNDER, diagnosticId, registry.find(diagnosticId).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, "Test").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertTrue(registry.rename(FOUNDER, new UUID(0, 8), registry.find(new UUID(0, 8)).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, "Test").isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
             for (var invalid : new String[]{null, "", " ", " padded", "padded ", "a\n", "a\u200f", "a\ud800",
                     "a\u2028", "a\u2029", "a".repeat(SettlementNames.MAX_LENGTH + 1)}) {
-                assertTrue(registry.rename(FOUNDER, FIRST, town, invalid).isErrAnd(SettlementRegistry.NameFailure.INVALID_NAME::equals));
+                assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, invalid).isErrAnd(SettlementRegistry.NameFailure.INVALID_NAME::equals));
             }
             var before = registry.revision();
-            assertTrue(registry.rename(FOUNDER, FIRST, town, "Столица").isOk());
-            assertTrue(registry.rename(FOUNDER, FIRST, state, "Республика").isOk());
-            assertTrue(registry.rename(FOUNDER, SECOND, town, "港町").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, "Столица").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), state, "Республика").isOk());
+            assertTrue(registry.rename(FOUNDER, SECOND, registry.find(SECOND).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, "港町").isOk());
             assertEquals(new Revision(before.value() + 3), registry.revision());
             assertEquals(new SettlementNames("Столица", "Республика"), registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
             assertEquals(new SettlementNames("港町", ""), registry.namesFor(FOUNDER, SECOND).toOptional().orElseThrow());
@@ -226,13 +226,40 @@ final class SettlementRegistryTest {
                     .map(SettlementRegistry.PolityMember::name).toList());
             assertTrue(registry.polityMembers(GUEST, FIRST).isEmpty());
             var revision = registry.revision();
-            assertTrue(registry.rename(FOUNDER, FIRST, state, "Республика").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), state, "Республика").isOk());
             assertEquals(revision, registry.revision());
-            assertThrows(NullPointerException.class, () -> registry.rename(null, FIRST, town, "Name"));
-            assertThrows(NullPointerException.class, () -> registry.rename(FOUNDER, FIRST, null, "Name"));
+            assertThrows(NullPointerException.class, () -> registry.rename(null, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), town, "Name"));
+            assertThrows(NullPointerException.class, () -> registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), null, "Name"));
             assertThrows(NullPointerException.class, () -> registry.namesFor(null, FIRST));
             assertThrows(NullPointerException.class, () -> new SettlementNames(null, ""));
             assertThrows(NullPointerException.class, () -> new SettlementNames("", null));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void staleNameEditsCannotOverwriteAndUnrelatedSettlementDoesNotInvalidate() {
+        var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        try (var registry = SettlementRegistry.create(WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            var capital = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            var dependent = registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(33, 64, 0))
+                    .ok().toOptional().orElseThrow();
+            var town = SettlementRegistry.NameTarget.SETTLEMENT;
+            var state = SettlementRegistry.NameTarget.POLITY;
+            assertTrue(registry.rename(FOUNDER, SECOND, dependent.revision(), town, "Harbor").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, capital.revision(), town, "Capital").isOk());
+            var after = registry.archive();
+            assertTrue(registry.rename(FOUNDER, FIRST, capital.revision(), state, "Stale")
+                    .isErrAnd(SettlementRegistry.NameFailure.STALE_REVISION::equals));
+            assertTrue(registry.rename(FOUNDER, FIRST, capital.revision(), town, "Capital")
+                    .isErrAnd(SettlementRegistry.NameFailure.STALE_REVISION::equals));
+            assertTrue(registry.rename(GUEST, FIRST, capital.revision(), town, "Guest")
+                    .isErrAnd(SettlementRegistry.NameFailure.FORBIDDEN::equals));
+            assertEquals(after, registry.archive());
+            assertThrows(NullPointerException.class, () -> registry.rename(FOUNDER, FIRST, null, town, "Name"));
+            var current = registry.find(FIRST).toOptional().orElseThrow().revision();
+            assertTrue(registry.rename(FOUNDER, FIRST, current, state, "Republic").isOk());
+            assertEquals(new SettlementNames("Capital", "Republic"), registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());
         }
         assertEquals(0, budget.reservedBytes());
     }

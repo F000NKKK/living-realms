@@ -108,8 +108,8 @@ final class SettlementArchiveTest {
                 new java.io.DataOutputStream(output).writeInt((int) checksum.getValue());
             }
             assertEquals(old, SettlementArchiveFile.load(path));
-            assertTrue(registry.rename(FOUNDER, FIRST, SettlementRegistry.NameTarget.SETTLEMENT, "Новый город").isOk());
-            assertTrue(registry.rename(FOUNDER, FIRST, SettlementRegistry.NameTarget.POLITY, "Республика").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), SettlementRegistry.NameTarget.SETTLEMENT, "Новый город").isOk());
+            assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), SettlementRegistry.NameTarget.POLITY, "Республика").isOk());
             SettlementArchiveFile.save(path, registry.archive());
         }
         try (var restored = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
@@ -180,7 +180,7 @@ final class SettlementArchiveTest {
         var archive = new SettlementArchive(new Revision(Long.MAX_VALUE),
                 List.of(new SettlementArchive.Entry(zone, CENTER)));
         try (var registry = SettlementRegistry.restore(archive, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
-            assertTrue(registry.rename(FOUNDER, FIRST, SettlementRegistry.NameTarget.SETTLEMENT, "Town")
+            assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), SettlementRegistry.NameTarget.SETTLEMENT, "Town")
                     .isErrAnd(SettlementRegistry.NameFailure.REVISION_EXHAUSTED::equals));
             assertEquals(archive, registry.archive());
             assertEquals(SettlementNames.EMPTY, registry.namesFor(FOUNDER, FIRST).toOptional().orElseThrow());

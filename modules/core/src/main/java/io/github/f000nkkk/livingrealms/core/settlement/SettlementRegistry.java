@@ -225,25 +225,29 @@ public final class SettlementRegistry implements AutoCloseable {
 
     public enum NameTarget { SETTLEMENT, POLITY }
 
-    public enum NameFailure { INVALID_NAME, FORBIDDEN, REVISION_EXHAUSTED }
+    public enum NameFailure { INVALID_NAME, FORBIDDEN, STALE_REVISION, REVISION_EXHAUSTED }
 
     /** Owner-only metadata edit; the state name belongs to its capital record. */
-    public Result<SettlementNames, NameFailure> rename(UUID actor, UUID id, NameTarget target, String name) {
+    public Result<SettlementNames, NameFailure> rename(UUID actor, UUID id, Revision expected, NameTarget target, String name) {
         requireNonNull(actor);
         requireNonNull(target);
+        requireNonNull(expected);
         var found = territories.find(id);
         if (!SettlementNames.validName(name)) {
             return err(NameFailure.INVALID_NAME);
         }
         return found.filter(zone -> zone.owner().equals(actor) && !TERRITORY.equals(zone.definition().type())
                 && (target != NameTarget.POLITY || CAPITAL.equals(zone.definition().type()))).match(zone -> {
+            if (!zone.revision().equals(expected)) {
+                return err(NameFailure.STALE_REVISION);
+            }
             var old = names.getOrDefault(id, SettlementNames.EMPTY);
             var next = target == NameTarget.POLITY ? new SettlementNames(old.settlement(), name)
                     : new SettlementNames(name, old.polity());
             if (next.equals(old)) {
                 return ok(old);
             }
-            return territories.refresh(actor, id, zone.revision()).<NameFailure>mapErr(error -> NameFailure.REVISION_EXHAUSTED)
+            return territories.refresh(actor, id, expected).<NameFailure>mapErr(error -> NameFailure.REVISION_EXHAUSTED)
                     .map(updated -> {
                         names.put(id, next);
                         return next;

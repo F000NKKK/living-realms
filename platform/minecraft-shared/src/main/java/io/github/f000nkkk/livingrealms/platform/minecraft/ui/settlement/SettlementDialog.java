@@ -6,6 +6,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.Optional;
 
+import com.google.gson.JsonPrimitive;
+import com.mojang.serialization.JsonOps;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerView;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -14,19 +17,30 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.dialog.CommonDialogData;
 import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.NoticeDialog;
+import net.minecraft.server.dialog.ActionButton;
+import net.minecraft.server.dialog.CommonButtonData;
+import net.minecraft.server.dialog.Input;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.action.CommandTemplate;
+import net.minecraft.server.dialog.action.ParsedTemplate;
+import net.minecraft.server.dialog.input.TextInput;
 import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.level.ServerPlayer;
 
-/** Native private, read-only snapshot; caller already authenticated the exact anchor and owner. */
+/** Native private snapshot and revision-qualified rename actions; the server reauthorizes every submission. */
 public final class SettlementDialog {
 
     private static final String KEY = "gui.livingrealms.settlement.";
     private static final int BODY_WIDTH = 260;
     private static final int MAX_MEMBER_ROWS = 12;
+    private static final String SETTLEMENT_INPUT = "settlement_name";
+    private static final String STATE_INPUT = "state_name";
+    public static final String RENAME_SETTLEMENT = "settlement_name_at";
+    public static final String RENAME_POLITY = "state_name_at";
 
     private SettlementDialog() {}
 
-    public static void open(ServerPlayer player, MarkerView view, BlockPoint anchor, List<PolityMember> members,
+    public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, Integer> population, String settlementName, String polityName) {
         var settlement = view.settlement();
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -54,9 +68,33 @@ public final class SettlementDialog {
             body.add(line("member_more", members.size() - MAX_MEMBER_ROWS));
         }
         body.add(line("snapshot"));
+        var inputs = new ArrayList<Input>();
+        var actions = new ArrayList<ActionButton>();
+        inputs.add(nameInput(SETTLEMENT_INPUT, settlementName));
+        actions.add(renameButton(commandRoot, RENAME_SETTLEMENT, SETTLEMENT_INPUT, view, "save_settlement_name"));
+        if (settlement.id().equals(view.polity())) {
+            inputs.add(nameInput(STATE_INPUT, polityName));
+            actions.add(renameButton(commandRoot, RENAME_POLITY, STATE_INPUT, view, "save_state_name"));
+        }
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
-                List.copyOf(body), List.of());
-        player.openDialog(Holder.direct(new NoticeDialog(common, NoticeDialog.DEFAULT_ACTION)));
+                List.copyOf(body), List.copyOf(inputs));
+        player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
+                Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    private static Input nameInput(String key, String initial) {
+        return new Input(key, new TextInput(BODY_WIDTH, Component.translatable(KEY + key + "_input"),
+                true, initial, SettlementNames.MAX_LENGTH, Optional.empty()));
+    }
+
+    private static ActionButton renameButton(String root, String command, String input, MarkerView view, String label) {
+        var settlement = view.settlement();
+        // Only the final greedy-string argument is user input; identifiers and revision are fixed at opening.
+        var text = "/" + root + " " + command + " " + settlement.id() + " "
+                + settlement.revision().value() + " $(" + input + ")";
+        var template = ParsedTemplate.CODEC.parse(JsonOps.INSTANCE, new JsonPrimitive(text)).getOrThrow();
+        return new ActionButton(new CommonButtonData(Component.translatable(KEY + label), Optional.empty(), BODY_WIDTH),
+                Optional.of(new CommandTemplate(template)));
     }
 
     private static Component displayName(String name) {

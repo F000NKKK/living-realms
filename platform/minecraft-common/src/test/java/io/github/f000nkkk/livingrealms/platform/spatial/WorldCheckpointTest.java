@@ -422,9 +422,13 @@ final class WorldCheckpointTest {
                 assertTrue(restored.inspectMarker(WORLD, dependent, ID, false).isNone());
                 assertTrue(restored.inspectMarker(WORLD, dependent, OWNER, true).isNone());
                 assertFalse(restored.isDirty());
-                assertTrue(restored.rename(OWNER, ID,
+                assertTrue(restored.rename(OWNER, ID, capitalView.settlement().revision(),
                         io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.NameTarget.POLITY, "State").isOk());
                 assertTrue(restored.isDirty());
+                assertEquals("State", restored.namesFor(OWNER, ID).toOptional().orElseThrow().polity());
+                assertTrue(restored.rename(OWNER, ID, capitalView.settlement().revision(),
+                        io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.NameTarget.POLITY, "Stale")
+                        .isErrAnd(io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.NameFailure.STALE_REVISION::equals));
                 assertEquals("State", restored.namesFor(OWNER, ID).toOptional().orElseThrow().polity());
             }
         }

@@ -85,9 +85,9 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.polityMembers(actor, polity);
     }
 
-    public Result<SettlementNames, SettlementRegistry.NameFailure> rename(UUID actor, UUID id,
+    public Result<SettlementNames, SettlementRegistry.NameFailure> rename(UUID actor, UUID id, Revision expected,
             SettlementRegistry.NameTarget target, String name) {
-        return registry.rename(actor, id, target, name);
+        return registry.rename(actor, id, expected, target, name);
     }
 
     public Option<SettlementNames> namesFor(UUID actor, UUID id) {

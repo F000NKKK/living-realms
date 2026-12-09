@@ -229,3 +229,7 @@ In experimental launch, stand inside your capital and run /realm state_name Repu
 ### Named roster and name archive hardening (F3e)
 
 Name the capital and a dependent settlement, reopen either overview, and verify both local names appear alongside positions and populations. Leave another settlement unnamed and check the localized fallback. Reopen after reload; names must remain literal text and other states must remain excluded. Invalid names, malformed stored fields and revision exhaustion are covered by added domain/archive regressions; game acceptance and fresh CI remain pending.
+
+### Native name editor (F3f)
+
+In experimental launch, open a registered owned marker with empty hands while standing inside its territory. Edit the local name and click its save button; reopen and check persistence. Only capital overview exposes the independent state-name input and button. Save closes the dialog; reopen before saving another field. The submission is bound to the displayed settlement UUID and revision and requires current authenticated ownership of that territory. Test a stale revision by changing the name through another command before replaying the old revision-bound command; it must not overwrite. Test wrong UUID, wrong owner, moved player, invalid name, ordinary launch, restart and all loaders. The command can be executed directly by the owner (no extra rights over the existing name command); a missing physical marker does not itself revoke ownership or command rights. Native dialog rendering and command submission still require game acceptance.
