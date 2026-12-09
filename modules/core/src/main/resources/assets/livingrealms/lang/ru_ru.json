@@ -184,6 +184,7 @@
   "message.livingrealms.realm.settlement_founded": "Основано поселение %s: от %s до %s. Запрошено сохранение.",
   "message.livingrealms.realm.settlement_here": "Ваше поселение %s (рев. %s): от %s до %s.",
   "message.livingrealms.realm.settlement_marker_conflict": "Конфликт установок в одной точке: поселение не основано.",
+  "message.livingrealms.realm.settlement_marker_protected": "Зарегистрированный блок основания нельзя разрушить. Расформирование поселения пока недоступно.",
   "message.livingrealms.realm.settlement_marker_registered": "Эта точка основания уже зарегистрирована.",
   "message.livingrealms.realm.settlement_marker_unavailable": "Блок основания недоступен или установка запрещена.",
   "message.livingrealms.realm.settlement_population": "Логическое население: %s.",

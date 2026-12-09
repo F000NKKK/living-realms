@@ -8,6 +8,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
@@ -28,8 +29,14 @@ public final class FoundingBlocks {
 
     private FoundingBlocks() {}
 
+    public static boolean isMarker(Block block) {
+        var id = BuiltInRegistries.BLOCK.getKey(block);
+        return CAPITAL.id.equals(id) || SETTLEMENT.id.equals(id);
+    }
+
     public static final class Definition {
         private final String path;
+        private final Identifier id;
         private final ResourceKey<Block> blockKey;
         private final ResourceKey<Item> itemKey;
         private final Supplier<Block> material;
@@ -37,7 +44,7 @@ public final class FoundingBlocks {
         private Definition(String path, Supplier<Block> material) {
             this.path = path;
             this.material = material;
-            var id = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, path);
+            id = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, path);
             blockKey = ResourceKey.create(Registries.BLOCK, id);
             itemKey = ResourceKey.create(Registries.ITEM, id);
         }

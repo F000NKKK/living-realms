@@ -27,6 +27,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -75,6 +76,8 @@ public final class LivingRealmsMod implements ModInitializer {
                 FoundingBlocks.SETTLEMENT.item(settlement, zones));
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, RealmCreativeTab.KEY,
                 RealmCreativeTab.create(FabricCreativeModeTab.builder(), () -> wand, () -> capitalItem, () -> settlementItem));
+        PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) ->
+                zones.allowFoundingBlockBreak(world, player, pos, state));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             zones.start(server);

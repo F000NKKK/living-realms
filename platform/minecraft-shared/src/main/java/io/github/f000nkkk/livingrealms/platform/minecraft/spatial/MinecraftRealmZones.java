@@ -12,6 +12,10 @@ import java.util.LinkedHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.LevelAccessor;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.entity.player.Player;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import java.util.Map;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
@@ -659,6 +663,33 @@ public final class MinecraftRealmZones {
     }
 
     private static final String SETTLEMENT_MESSAGE = "message.livingrealms.realm.settlement_";
+
+    /**
+     * Server-side cancellation policy shared by all loader player-break events.
+     * Registered markers cannot be mined, including by their founder or creative players.
+     * Other blocks retain vanilla and other mods' existing decisions.
+     */
+    public boolean allowFoundingBlockBreak(LevelAccessor level, Player player, BlockPos position, BlockState state) {
+        if (!experimental || !(level instanceof ServerLevel serverLevel) || activeServer == null
+                || serverLevel.getServer() != activeServer || !activeServer.isSameThread() || settlements == null
+                || state == null || !FoundingBlocks.isMarker(state.getBlock())) {
+            return true;
+        }
+        var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        if (settlements.markerAt(dimension(serverLevel), anchor).isSome()) {
+            if (player instanceof ServerPlayer serverPlayer && currentUiPlayer(serverPlayer)) {
+                settlementFeedback(serverPlayer, "marker_protected");
+            }
+            return false;
+        }
+        // An attempted break invalidates any queued founding at this location,
+        // even if another protection handler subsequently cancels the break.
+        var location = new FoundingLocation(serverLevel, position);
+        if (foundingPlacements.containsKey(location)) {
+            foundingPlacements.put(location, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none());
+        }
+        return true;
+    }
 
     /** Called only by successful vanilla BlockItem placement, never by a generic right-click or packet. */
     public void queueFoundingPlacement(ServerPlayer player, Level level, BlockPos position, Block block, boolean capital) {

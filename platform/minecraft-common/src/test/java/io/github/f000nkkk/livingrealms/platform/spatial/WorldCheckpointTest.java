@@ -388,6 +388,10 @@ final class WorldCheckpointTest {
             try (var restored = settlements(settlementPath, new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2)))) {
                 assertTrue(restored.at(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
                 assertTrue(restored.at(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
+                assertTrue(restored.markerAt(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
+                assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
+                assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 65, 0)).isNone());
+                assertTrue(restored.markerAt(WORLD, new BlockPoint(1, 64, 0)).isNone());
                 assertFalse(restored.isDirty());
             }
         }

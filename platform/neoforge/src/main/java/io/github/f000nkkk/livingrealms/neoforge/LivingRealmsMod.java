@@ -29,6 +29,7 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.level.block.BreakBlockEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -86,6 +87,12 @@ public final class LivingRealmsMod {
         tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get,
                 capitalItem::get, settlementItem::get));
         tabs.register(modBus);
+        NeoForge.EVENT_BUS.addListener((BreakBlockEvent event) -> {
+            if (!zones.allowFoundingBlockBreak(event.getLevel(), event.getPlayer(), event.getPos(), event.getState())) {
+                event.setCanceled(true);
+                event.setNotifyClient(true);
+            }
+        });
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> zones.register(event.getDispatcher()));
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> {
             zones.start(event.getServer());

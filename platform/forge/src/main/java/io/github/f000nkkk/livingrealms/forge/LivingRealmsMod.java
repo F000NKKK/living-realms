@@ -25,6 +25,8 @@ import net.minecraft.world.item.CreativeModeTab;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.level.LevelEvent;
+import net.minecraftforge.event.level.BlockEvent;
+import net.minecraftforge.common.util.Result;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.network.Connection;
 import net.minecraftforge.event.server.ServerStartedEvent;
@@ -65,6 +67,11 @@ public final class LivingRealmsMod {
         tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get,
                 capitalItem::get, settlementItem::get));
         tabs.register(context.getModBusGroup());
+        BlockEvent.BreakEvent.BUS.addListener(event -> {
+            if (!zones.allowFoundingBlockBreak(event.getLevel(), event.getPlayer(), event.getPos(), event.getState())) {
+                event.setResult(Result.DENY);
+            }
+        });
         RegisterCommandsEvent.BUS.addListener(event -> zones.register(event.getDispatcher()));
         ServerStartedEvent.BUS.addListener(event -> {
             zones.start(event.getServer());
