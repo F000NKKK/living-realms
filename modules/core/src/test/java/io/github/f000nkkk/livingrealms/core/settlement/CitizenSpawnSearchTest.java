@@ -1,0 +1,121 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch.Observation.BLOCKED;
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch.Observation.CANDIDATE;
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch.Observation.UNAVAILABLE;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenSpawnSearchTest {
+
+    private static final BlockPoint ANCHOR = new BlockPoint(0, 64, 0);
+    private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-16, -64, -16),
+            new BlockPoint(16, 319, 16));
+
+    @Test
+    void deterministicFullSearchAndEarlySuccess() {
+        var seen = new ArrayList<BlockPoint>();
+        assertTrue(CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> {
+            seen.add(point);
+            return BLOCKED;
+        }).isErrAnd(CitizenSpawnSearch.Failure.NO_CANDIDATE::equals));
+        assertEquals(75, CitizenSpawnSearch.MAX_PROBES);
+        assertEquals(CitizenSpawnSearch.MAX_PROBES, seen.size());
+        var expected = new ArrayList<BlockPoint>();
+        for (int y = 63; y <= 65; y++) {
+            for (int z = -2; z <= 2; z++) {
+                for (int x = -2; x <= 2; x++) {
+                    expected.add(new BlockPoint(x, y, z));
+                }
+            }
+        }
+        assertEquals(expected, seen);
+        seen.clear();
+        var target = expected.get(3);
+        assertEquals(target, CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> {
+            seen.add(point);
+            return point.equals(target) ? CANDIDATE : BLOCKED;
+        }).ok().toOptional().orElseThrow());
+        assertEquals(expected.subList(0, 4), seen);
+    }
+
+    @Test
+    void unavailableTerrainDoesNotMeanAbsenceOrPreventLaterCandidate() {
+        var first = new BlockPoint(-2, 63, -2);
+        var second = new BlockPoint(-1, 63, -2);
+        assertTrue(CitizenSpawnSearch.find(TERRITORY, ANCHOR,
+                point -> point.equals(first) ? UNAVAILABLE : BLOCKED)
+                .isErrAnd(CitizenSpawnSearch.Failure.INCOMPLETE::equals));
+        assertEquals(second, CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> {
+            if (point.equals(first)) {
+                return UNAVAILABLE;
+            }
+            return point.equals(second) ? CANDIDATE : BLOCKED;
+        }).ok().toOptional().orElseThrow());
+    }
+
+    @Test
+    void clipsAtEveryTerritoryEdgeAndRequiresSupportAndHeadroom() {
+        var small = new Cuboid(new BlockPoint(-1, 63, -1), new BlockPoint(1, 65, 1));
+        var seen = new ArrayList<BlockPoint>();
+        for (var anchor : List.of(small.min(), small.max())) {
+            seen.clear();
+            assertTrue(CitizenSpawnSearch.find(small, anchor, point -> {
+                seen.add(point);
+                return BLOCKED;
+            }).isErr());
+            assertEquals(9, seen.size());
+            assertEquals(new BlockPoint(-1, 64, -1), seen.getFirst());
+            assertEquals(new BlockPoint(1, 64, 1), seen.getLast());
+            assertTrue(seen.stream().allMatch(point -> point.y() == 64 && small.contains(point)));
+        }
+        for (int height : new int[]{0, 1}) {
+            var thin = new Cuboid(ANCHOR, new BlockPoint(0, ANCHOR.y() + height, 0));
+            assertTrue(CitizenSpawnSearch.find(thin, ANCHOR, point -> {
+                throw new AssertionError("No complete body column");
+            }).isErrAnd(CitizenSpawnSearch.Failure.NO_CANDIDATE::equals));
+        }
+    }
+
+    @Test
+    void coordinateExtremesDoNotWrapOrHang() {
+        var limits = new Cuboid(new BlockPoint(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE),
+                new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE));
+        for (var anchor : List.of(limits.min(), limits.max())) {
+            var seen = new ArrayList<BlockPoint>();
+            assertTrue(CitizenSpawnSearch.find(limits, anchor, point -> {
+                seen.add(point);
+                return BLOCKED;
+            }).isErr());
+            assertEquals(9, seen.size());
+            int expectedY = anchor.equals(limits.min()) ? Integer.MIN_VALUE + 1 : Integer.MAX_VALUE - 1;
+            assertTrue(seen.stream().allMatch(point -> point.y() == expectedY
+                    && Math.abs((long) point.x() - anchor.x()) <= 2
+                    && Math.abs((long) point.z() - anchor.z()) <= 2));
+            if (anchor.equals(limits.min())) {
+                assertEquals(new BlockPoint(Integer.MIN_VALUE, expectedY, Integer.MIN_VALUE), seen.getFirst());
+                assertEquals(new BlockPoint(Integer.MIN_VALUE + 2, expectedY, Integer.MIN_VALUE + 2), seen.getLast());
+            } else {
+                assertEquals(new BlockPoint(Integer.MAX_VALUE - 2, expectedY, Integer.MAX_VALUE - 2), seen.getFirst());
+                assertEquals(new BlockPoint(Integer.MAX_VALUE, expectedY, Integer.MAX_VALUE), seen.getLast());
+            }
+        }
+    }
+
+    @Test
+    void invalidScopeAndNullContractsDoNotProbe() {
+        assertTrue(CitizenSpawnSearch.find(TERRITORY, new BlockPoint(17, 64, 0), point -> {
+            throw new AssertionError("Outside scope");
+        }).isErrAnd(CitizenSpawnSearch.Failure.ANCHOR_OUTSIDE::equals));
+        assertThrows(NullPointerException.class, () -> CitizenSpawnSearch.find(null, ANCHOR, point -> BLOCKED));
+        assertThrows(NullPointerException.class, () -> CitizenSpawnSearch.find(TERRITORY, null, point -> BLOCKED));
+        assertThrows(NullPointerException.class, () -> CitizenSpawnSearch.find(TERRITORY, ANCHOR, null));
+        assertThrows(NullPointerException.class, () -> CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> null));
+    }
+}
