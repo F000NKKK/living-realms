@@ -3,6 +3,10 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.item;
 import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
@@ -55,8 +59,31 @@ public final class FoundingBlocks {
                     .setId(blockKey).strength(HARDNESS, RESISTANCE));
         }
 
-        public Item item(Block block) {
-            return new BlockItem(requireNonNull(block), new Item.Properties().setId(itemKey).useBlockDescriptionPrefix());
+        public Item item(Block block, MinecraftRealmZones zones) {
+            return new FoundingItem(requireNonNull(block),
+                    new Item.Properties().setId(itemKey).useBlockDescriptionPrefix(), requireNonNull(zones), this);
+        }
+    }
+
+    /** Vanilla placement first; the server checks the resulting block before founding. */
+    private static final class FoundingItem extends BlockItem {
+        private final MinecraftRealmZones zones;
+        private final Definition definition;
+
+        private FoundingItem(Block block, Item.Properties properties, MinecraftRealmZones zones, Definition definition) {
+            super(block, properties);
+            this.zones = zones;
+            this.definition = definition;
+        }
+
+        @Override
+        public InteractionResult place(BlockPlaceContext context) {
+            var position = context.getClickedPos().immutable();
+            var result = super.place(context);
+            if (result.consumesAction() && context.getPlayer() instanceof ServerPlayer player) {
+                zones.queueFoundingPlacement(player, context.getLevel(), position, getBlock(), definition == CAPITAL);
+            }
+            return result;
         }
     }
 }

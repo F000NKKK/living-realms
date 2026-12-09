@@ -8,6 +8,10 @@ import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
 import java.util.Map;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
@@ -99,6 +103,8 @@ public final class MinecraftRealmZones {
     private static final long MAX_ZONE_VOLUME = WandCoordinateLimits.MAX_ZONE_VOLUME;
     private static final int MAX_SELECTIONS = 256;
     private static final int MAX_SETTLEMENTS = 256;
+    private static final int MAX_FOUNDING_PLACEMENTS = 16;
+    private static final int CHUNK_BLOCKS = 16;
     private static final long SETTLEMENT_INDEX_BYTES = SpatialZoneRegistry.indexMemoryBytes(MAX_SETTLEMENTS);
     private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldZoneSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
     private static final long UI_INGRESS_MEMORY_BYTES = 16 * 1024L;
@@ -113,6 +119,13 @@ public final class MinecraftRealmZones {
     private static final long UI_TICKET_LIFETIME_TICKS = 1200;
     private static final long UI_ISSUE_INTERVAL_TICKS = 2;
     private static final long DELETE_CONFIRMATION_TICKS = 300;
+
+    private record FoundingLocation(ServerLevel level, BlockPos position) {}
+
+    private record FoundingPlacement(ServerPlayer player, Block block, boolean capital) {}
+
+    // Cold bounded adapter metadata; None marks competing placements in the same tick.
+    private final Map<FoundingLocation, Option<FoundingPlacement>> foundingPlacements = new LinkedHashMap<>();
 
     private record ActiveWandSurvey(ServerPlayer player, RealmZoneTargets.Target source) {}
 
@@ -267,6 +280,7 @@ public final class MinecraftRealmZones {
             sampleCapture.nextTick();
             tickSurvey();
             if (experimental) {
+                tickFoundingPlacements();
                 tickStorageSurvey();
             }
             uiPeers.retain((id, connection) -> {
@@ -350,6 +364,7 @@ public final class MinecraftRealmZones {
             // Release storage discovery -> sample capture -> citizens -> settlements -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
+            foundingPlacements.clear();
             activeServer = null;
             activeWorldBudget = null;
             session = null;
@@ -645,6 +660,69 @@ public final class MinecraftRealmZones {
 
     private static final String SETTLEMENT_MESSAGE = "message.livingrealms.realm.settlement_";
 
+    /** Called only by successful vanilla BlockItem placement, never by a generic right-click or packet. */
+    public void queueFoundingPlacement(ServerPlayer player, Level level, BlockPos position, Block block, boolean capital) {
+        if (!experimental || !isAvailable() || settlements == null || citizens == null
+                || !currentUiPlayer(player) || !activeServer.isSameThread()
+                || player.isSpectator() || !player.mayBuild()
+                || !(level instanceof ServerLevel serverLevel) || player.level() != serverLevel) {
+            return;
+        }
+        var location = new FoundingLocation(serverLevel, position.immutable());
+        if (foundingPlacements.containsKey(location)) {
+            foundingPlacements.put(location, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none());
+            settlementFeedback(player, "marker_conflict");
+            return;
+        }
+        if (foundingPlacements.size() >= MAX_FOUNDING_PLACEMENTS || !uiIngress.admit(player.getUUID())) {
+            settlementFeedback(player, "busy");
+            return;
+        }
+        foundingPlacements.put(location, fromNullable(new FoundingPlacement(player, block, capital)));
+    }
+
+    private void tickFoundingPlacements() {
+        // Process at most MAX_FOUNDING_PLACEMENTS once, no retry and no forced chunk load.
+        try {
+            foundingPlacements.forEach((location, pending) ->
+                    pending.inspect(placement -> activateFoundingPlacement(location, placement)));
+        } finally {
+            foundingPlacements.clear();
+        }
+    }
+
+    private void activateFoundingPlacement(FoundingLocation location, FoundingPlacement placement) {
+        var player = placement.player();
+        var level = location.level();
+        var position = location.position();
+        if (!currentUiPlayer(player) || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return;
+        }
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(position.getX(), CHUNK_BLOCKS),
+                Math.floorDiv(position.getZ(), CHUNK_BLOCKS));
+        if (chunk == null || chunk.getBlockState(position).getBlock() != placement.block()
+                || !level.mayInteract(player, position) || !level.getWorldBorder().isWithinBounds(position)) {
+            settlementFeedback(player, "marker_unavailable");
+            return;
+        }
+        var dimension = dimension(level);
+        var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        if (settlements.markerAt(dimension, anchor).isSome()) {
+            settlementFeedback(player, "marker_registered");
+            return;
+        }
+        if (WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {
+            settlementFeedback(player, "crew_capacity");
+            return;
+        }
+        var id = UUID.randomUUID();
+        var founded = placement.capital()
+                ? settlements.foundCapital(id, player.getUUID(), dimension, anchor)
+                : settlements.foundDependent(id, player.getUUID(), dimension, anchor);
+        founded.match(value -> finishFounding(player, value),
+                error -> settlementFeedback(player, "rejected", error.toString()));
+    }
+
     /** Administrative experimental diagnostic; not the final founding gameplay. */
     private int foundSettlement(ServerPlayer player) {
         if (!experimental || settlements == null || citizens == null || !currentUiPlayer(player)
@@ -660,15 +738,18 @@ public final class MinecraftRealmZones {
         }
         var position = player.blockPosition();
         return settlements.found(UUID.randomUUID(), player.getUUID(), dimension(player.level()),
-                new BlockPoint(position.getX(), position.getY(), position.getZ())).match(value -> {
-                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "founded", value.id().toString(),
-                            value.territory().min().toString(), value.territory().max().toString()));
-                    reportInitialCrew(player, value.id());
-                    // Settlement founding is committed even if crew admission is refused.
-                    // Coalesce with any existing save; an asynchronous failure leaves the world dirty.
-                    requestSave();
-                    return 1;
-                }, error -> settlementFeedback(player, "rejected", error.toString()));
+                new BlockPoint(position.getX(), position.getY(), position.getZ())).match(value -> finishFounding(player, value),
+                        error -> settlementFeedback(player, "rejected", error.toString()));
+    }
+
+    private int finishFounding(ServerPlayer player,
+            io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement value) {
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "founded", value.id().toString(),
+                value.territory().min().toString(), value.territory().max().toString()));
+        reportInitialCrew(player, value.id());
+        // A committed settlement remains valid even if initial crew admission is refused.
+        requestSave();
+        return 1;
     }
 
     private int reportInitialCrew(ServerPlayer player, UUID settlement) {

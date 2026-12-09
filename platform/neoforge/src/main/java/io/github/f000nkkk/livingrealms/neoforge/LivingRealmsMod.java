@@ -78,9 +78,9 @@ public final class LivingRealmsMod {
         blocks.register(modBus);
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         var wand = items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
-        var capitalItem = items.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.item(capital.get()));
+        var capitalItem = items.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.item(capital.get(), zones));
         var settlementItem = items.register(FoundingBlocks.SETTLEMENT.path(),
-                () -> FoundingBlocks.SETTLEMENT.item(settlement.get()));
+                () -> FoundingBlocks.SETTLEMENT.item(settlement.get(), zones));
         items.register(modBus);
         var tabs = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, LivingRealmsCore.MOD_ID);
         tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get,
