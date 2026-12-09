@@ -34,7 +34,11 @@ final class SettlementRegistryTest {
         var budget = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
         SettlementRegistry.Settlement first;
         try (var registry = SettlementRegistry.create(WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            assertEquals(Revision.INITIAL, registry.revision());
+            assertEquals(0, registry.count());
             first = registry.found(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            assertEquals(first.revision(), registry.revision());
+            assertEquals(1, registry.count());
             assertEquals(new SettlementRegistry.Settlement(FIRST, FOUNDER, WORLD,
                     new Cuboid(new BlockPoint(-16, -64, -16), new BlockPoint(16, 319, 16)), new Revision(1)), first);
             assertEquals(first, registry.find(FIRST).toOptional().orElseThrow());
@@ -56,6 +60,8 @@ final class SettlementRegistryTest {
                     .ok().toOptional().orElseThrow().revision());
             assertTrue(registry.found(new UUID(0, 5), FOUNDER, WORLD, new BlockPoint(33, 64, 0))
                     .isErrAnd(ZoneMutationError.CAPACITY_EXCEEDED::equals));
+            assertEquals(2, registry.count());
+            assertEquals(new Revision(2), registry.revision());
         }
         assertEquals(FIRST, first.id());
         assertEquals(0, budget.reservedBytes());
@@ -95,6 +101,8 @@ final class SettlementRegistryTest {
         registry.close();
         registry.close();
         assertThrows(IllegalStateException.class, () -> registry.found(FIRST, FOUNDER, UNKNOWN, CENTER));
+        assertThrows(IllegalStateException.class, registry::count);
+        assertThrows(IllegalStateException.class, registry::revision);
         assertEquals(0, budget.reservedBytes());
     }
 }

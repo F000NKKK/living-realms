@@ -390,25 +390,30 @@ final class WorldCheckpointTest {
     }
 
     @Test
-    void settlementFailureLeavesDirtyAndAcknowledgesEarlierSuccessfulZoneWrite() throws IOException {
+    void settlementFailureLeavesDirtyAndAcknowledgesEarlierSuccessfulWrites() throws IOException {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");
         var settlementPath = directory.resolve("missing").resolve("settlements.lrzn");
         var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
         var staging = new MemoryBudget(4096);
-        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+        var sampleBudget = new MemoryBudget(16);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, sampleBudget);
                 var settlements = settlements(settlementPath, memory)) {
-            create(zones);
+            var original = create(zones);
             assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
             var tooSmall = new MemoryBudget(WorldZoneSession.checkpointMemoryBytes(1));
             var denied = new WorldCheckpoint(zones, knowledge, knowledgePath, tooSmall, some(settlements));
             assertTrue(denied.request().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementPreparationFailure));
             assertEquals(0, tooSmall.reservedBytes());
             assertFalse(Files.exists(zonePath));
+            capture(zones, knowledge, original);
+            assertTrue(knowledge.isDirty());
             var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
             assertTrue(checkpoint.request().isOk());
             assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementFailure));
             assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertTrue(Files.exists(knowledgePath));
             assertTrue(settlements.isDirty());
             assertEquals(0, staging.reservedBytes());
             assertThrows(IOException.class, checkpoint::finish);
@@ -422,6 +427,39 @@ final class WorldCheckpointTest {
             assertThrows(NullPointerException.class, () -> settlements.prepareCheckpoint(null));
         }
         assertEquals(0, memory.reservedBytes());
+        assertEquals(0, sampleBudget.reservedBytes());
         assertThrows(IOException.class, () -> settlements(settlementPath, new MemoryBudget(0)));
+    }
+
+    @Test
+    void earlierKnowledgeFailureReleasesSettlementPayloadWithoutWritingIt() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("missing-knowledge").resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("settlements.lrzn");
+        var memory = new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(2));
+        var samples = new MemoryBudget(16);
+        var staging = new MemoryBudget(4096);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, samples);
+                var settlements = settlements(settlementPath, memory)) {
+            capture(zones, knowledge, create(zones));
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.KnowledgeFailure));
+            assertFalse(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertTrue(settlements.isDirty());
+            assertFalse(Files.exists(settlementPath));
+            assertEquals(0, staging.reservedBytes());
+            assertEquals(0, staging.snapshot().activeReservations());
+            Files.createDirectory(knowledgePath.getParent());
+            checkpoint.finish();
+            assertFalse(knowledge.isDirty());
+            assertFalse(settlements.isDirty());
+            assertTrue(Files.exists(settlementPath));
+            assertEquals(0, staging.reservedBytes());
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, samples.reservedBytes());
     }
 }
