@@ -277,3 +277,7 @@ Internal ECS recovery may remove a citizen's assigned coordinates without deleti
 ### Stabilization S5 — recipe advancement registry fix
 
 The Fabric 26.3 log supplied by the tester reports No key recipes for all three Living Realms recipe_unlocked criteria, followed by Registry Loading failure before world initialization. Minecraft 26.3 renamed the criterion field to recipes (single namespaced ID or list/tag); migrate the three shared advancement JSON files without changing recipe IDs, unlock rewards or saves. The artifact verifier now checks this project-specific criterion and exact criteria/requirements correspondence. Rebuild and reopen Create New World in experimental mode; create a disposable world and test recipe unlocks. The known parse failure is addressed in source; a successful client run remains necessary to exclude other errors.
+
+### Stabilization S6 — source resource gate parity
+
+The first S5 migration passed packaged resource verification but CI #476 failed the older :modules:core:checkFoundingContent assertion against conditions.recipe. The source gate now checks the 26.3 recipes field, rejects the obsolete key and validates criteria correspondence without relaxing other recipe/model fixtures. The new ECS regression covers a reverse position-component migration refused by a full bounded arena on both heap and native memory. No runtime feature or archive changes in S6; verify CI and retry Create New World locally to confirm the previous fix.

@@ -274,7 +274,11 @@ tasks.register('checkFoundingContent') {
             assert recipe.result == [id: id, count: 1]
             def unlock = parse(data + 'advancement/recipes/' + fixture.category + '/' + name + '.json')
             assert unlock.rewards.recipes == [id]
-            assert unlock.criteria.has_the_recipe.conditions.recipe == id
+            assert unlock.criteria.has_the_recipe.trigger == 'minecraft:recipe_unlocked'
+            def conditions = unlock.criteria.has_the_recipe.conditions
+            assert !conditions.containsKey('recipe')
+            assert conditions.recipes == id || conditions.recipes == [id]
+            assert unlock.requirements.flatten().toSet() == unlock.criteria.keySet()
             assert unlock.requirements == [['has_material', 'has_the_recipe']]
             assert parse(asset + 'items/' + name + '.json').model.model == 'livingrealms:item/' + name
             assert new File(resources, asset + 'models/item/' + name + '.json').isFile()

@@ -133,6 +133,45 @@ final class CitizenPositionTest {
     }
 
     @Test
+    void reverseMigrationRefusalRetainsPositionAndIdentity() {
+        var catalog = catalog(CitizenPosition.SCHEMA);
+        // Construct a positioned row directly so there is no cached identity-only chunk.
+        // The aligned one-slot registry/location prefix is 32 bytes; the combined
+        // layout fits, but there is no room for another 40-byte identity-only row.
+        var layout = new ArchetypeLayout(ArchetypeSignature.of(catalog,
+                List.of(CitizenPopulation.SCHEMA.id(), CitizenPosition.SCHEMA.id())));
+        int arenaBytes = Math.toIntExact(layout.endOffset(32, 1));
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(arenaBytes);
+            try (var settlements = settlements();
+                    var store = EcsStorage.open(budget, backend, arenaBytes, 1, catalog)
+                            .ok().toOptional().orElseThrow()) {
+                assertTrue(settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).isOk());
+                long handle = store.tryCreateLocal(layout, 1).ok().toOptional().orElseThrow();
+                int identity = catalog.find(CitizenPopulation.SCHEMA.id()).toOptional().orElseThrow().ordinal();
+                store.setLong(handle, identity, 0, CITIZEN.getMostSignificantBits());
+                store.setLong(handle, identity, 1, CITIZEN.getLeastSignificantBits());
+                store.setLong(handle, identity, 2, SETTLEMENT.getMostSignificantBits());
+                store.setLong(handle, identity, 3, SETTLEMENT.getLeastSignificantBits());
+                var reference = store.referenceLocal(handle).toOptional().orElseThrow();
+                var positions = new CitizenPosition(store, catalog);
+                var population = new CitizenPopulation(store, catalog);
+                assertTrue(positions.place(settlements, reference, WORLD, CENTER).isOk());
+                var before = positions.snapshot().ok().toOptional().orElseThrow();
+                assertTrue(positions.unplace(reference)
+                        .isErrAnd(error -> error instanceof CitizenPosition.AllocationRejected));
+                assertEquals(before, positions.snapshot().ok().toOptional().orElseThrow());
+                assertEquals(CENTER, positions.position(reference).toOptional().orElseThrow());
+                assertEquals(reference, population.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT),
+                        population.identity(reference).toOptional().orElseThrow());
+                assertEquals(1, store.size());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void requiresRegisteredCompatibleSchemaAndLocalCatalog() {
         var catalog = catalog(CitizenPosition.SCHEMA);
         var budget = new MemoryBudget(ARENA_BYTES);
