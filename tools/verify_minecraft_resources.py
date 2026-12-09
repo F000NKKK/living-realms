@@ -66,8 +66,22 @@ def verify(path):
                 raise ValueError(f"{path}: wrong recipe output for {item}")
             category = "building" if item in MARKERS else "equipment"
             advancement = document(DATA + "advancement/recipes/" + category + "/" + item + ".json")
-            if "livingrealms:" + item not in advancement.get("rewards", {}).get("recipes", []):
+            recipe_id = "livingrealms:" + item
+            if recipe_id not in advancement.get("rewards", {}).get("recipes", []):
                 raise ValueError(f"{path}: missing recipe unlock reward for {item}")
+            # 26.3 changed recipe_unlocked from recipe to recipes (ID or ID list).
+            criteria = advancement.get("criteria", {})
+            unlocked = criteria.get("has_the_recipe", {})
+            conditions = unlocked.get("conditions", {})
+            recipes = conditions.get("recipes")
+            if (unlocked.get("trigger") != "minecraft:recipe_unlocked"
+                    or "recipe" in conditions
+                    or not (recipes == recipe_id or recipes == [recipe_id])):
+                raise ValueError(f"{path}: invalid 26.3 recipe_unlocked condition for {item}")
+            requirements = advancement.get("requirements", [])
+            if (not requirements or any(not group for group in requirements)
+                    or {key for group in requirements for key in group} != set(criteria)):
+                raise ValueError(f"{path}: advancement criteria/requirements mismatch for {item}")
             item_def = document(ASSETS + "items/" + item + ".json")
             model = item_def.get("model", {}).get("model")
             if model != "livingrealms:item/" + item:

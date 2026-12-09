@@ -14,7 +14,7 @@
     "has_the_recipe": {
       "trigger": "minecraft:recipe_unlocked",
       "conditions": {
-        "recipe": "livingrealms:capital_block"
+        "recipes": "livingrealms:capital_block"
       }
     }
   },

@@ -273,3 +273,7 @@ After building a loader, run `python3 tools/verify_minecraft_resources.py platfo
 ### Citizen logical recovery (F2c)
 
 Internal ECS recovery may remove a citizen's assigned coordinates without deleting its identity or settlement membership. No gameplay command invokes this operation yet. Save/reopen retains the unassigned state in the existing archive, and a later placement may assign new coordinates to the same UUID. An idempotent retry must not mark the archive dirty. Physical entity creation remains withdrawn until verified client acceptance; report the Create New World crash separately.
+
+### Stabilization S5 — recipe advancement registry fix
+
+The Fabric 26.3 log supplied by the tester reports No key recipes for all three Living Realms recipe_unlocked criteria, followed by Registry Loading failure before world initialization. Minecraft 26.3 renamed the criterion field to recipes (single namespaced ID or list/tag); migrate the three shared advancement JSON files without changing recipe IDs, unlock rewards or saves. The artifact verifier now checks this project-specific criterion and exact criteria/requirements correspondence. Rebuild and reopen Create New World in experimental mode; create a disposable world and test recipe unlocks. The known parse failure is addressed in source; a successful client run remains necessary to exclude other errors.

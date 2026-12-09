@@ -17,7 +17,11 @@ def fixture():
         category = "building" if item in MARKERS else "equipment"
         add(DATA + f"recipe/{item}.json", {"result": {"id": "livingrealms:" + item, "count": 1}})
         add(DATA + f"advancement/recipes/{category}/{item}.json",
-            {"rewards": {"recipes": ["livingrealms:" + item]}})
+            {"rewards": {"recipes": ["livingrealms:" + item]},
+             "criteria": {"has_the_recipe": {"trigger": "minecraft:recipe_unlocked",
+                                             "conditions": {"recipes": "livingrealms:" + item}},
+                          "has_material": {"trigger": "minecraft:inventory_changed"}},
+             "requirements": [["has_material", "has_the_recipe"]]})
         add(ASSETS + f"items/{item}.json",
             {"model": {"model": "livingrealms:item/" + item}})
         add(ASSETS + f"models/item/{item}.json",
@@ -72,6 +76,25 @@ class ResourceTest(unittest.TestCase):
                 files = fixture()
                 files[name] = value
                 self.check(files, error)
+
+    def test_recipe_unlock_26_3_and_requirements(self):
+        for item in ITEMS:
+            category = "building" if item in MARKERS else "equipment"
+            name = DATA + f"advancement/recipes/{category}/{item}.json"
+            files = fixture()
+            document = json.loads(files[name])
+            conditions = document["criteria"]["has_the_recipe"]["conditions"]
+            conditions["recipe"] = conditions.pop("recipes")
+            files[name] = json.dumps(document)
+            self.check(files, "invalid 26.3 recipe_unlocked")
+            conditions["recipes"] = conditions.pop("recipe")
+            document["requirements"] = [["has_material", "unknown"]]
+            files[name] = json.dumps(document)
+            self.check(files, "criteria/requirements mismatch")
+            document["requirements"] = [["has_material", "has_the_recipe"]]
+            conditions["recipes"] = ["livingrealms:" + item]
+            files[name] = json.dumps(document)
+            self.check(files)
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()
