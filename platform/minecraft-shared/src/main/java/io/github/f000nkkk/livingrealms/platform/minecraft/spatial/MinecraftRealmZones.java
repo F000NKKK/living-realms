@@ -118,6 +118,7 @@ public final class MinecraftRealmZones {
     private static final int MAX_SELECTIONS = 256;
     private static final int MAX_SETTLEMENTS = 256;
     private static final int MAX_FOUNDING_PLACEMENTS = 16;
+    private static final int CITIZEN_PROJECTION_INTERVAL_TICKS = 20;
     private static final int CHUNK_BLOCKS = 16;
     private static final long SETTLEMENT_REGISTRY_BYTES = SettlementRegistry.memoryBytes(MAX_SETTLEMENTS);
     private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldSettlementSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
@@ -188,6 +189,7 @@ public final class MinecraftRealmZones {
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private long uiTick;
+    private int citizenProjectionCursor;
     private long uiDeliverySequence;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -261,6 +263,7 @@ public final class MinecraftRealmZones {
             uiRefresh = new UiRefreshQueue<>(MAX_SELECTIONS, UI_ISSUE_INTERVAL_TICKS);
             uiFeedback = new UiPendingFeedback<>(MAX_SELECTIONS);
             uiTick = 0;
+            citizenProjectionCursor = 0;
             uiDeliverySequence = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -292,6 +295,7 @@ public final class MinecraftRealmZones {
             sampleCapture.nextTick();
             tickSurvey();
             tickFoundingPlacements();
+            tickCitizenProjection(server);
             tickStorageSurvey();
             uiPeers.retain((id, connection) -> {
                 var player = server.getPlayerList().getPlayer(id);
@@ -375,6 +379,7 @@ public final class MinecraftRealmZones {
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
+            citizenProjectionCursor = 0;
             activeServer = null;
             activeWorldBudget = null;
             session = null;
@@ -884,7 +889,8 @@ public final class MinecraftRealmZones {
         var marker = new BlockPos(anchor.x(), anchor.y(), anchor.z());
         var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(anchor.x(), CHUNK_BLOCKS),
                 Math.floorDiv(anchor.z(), CHUNK_BLOCKS));
-        return chunk != null && level.mayInteract(player, marker)
+        return chunk != null && level.getWorldBorder().isWithinBounds(marker)
+                && level.mayInteract(player, marker)
                 && FoundingBlocks.isMarkerKind(chunk.getBlockState(marker).getBlock(), capital);
     }
 
@@ -900,30 +906,67 @@ public final class MinecraftRealmZones {
                 requestSave();
                 return settlementFeedback(player, "projection_pending_save");
             }
-            var level = player.level();
             var snapshot = citizens.positionedCitizens(value.id());
-            var adapter = new MinecraftCitizenProjection(level, player, (citizen, point) -> {
-                if (!currentUiPlayer(player) || player.level() != level || settlements.isDirty() || citizens.isDirty()) {
-                    return false;
-                }
-                var pos = player.blockPosition();
-                if (!settlements.at(dimension(level), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
-                        .isSomeAnd(value::equals)) {
-                    return false;
-                }
-                var members = settlements.ownedPolityMembers(player.getUUID());
-                if (members.isEmpty() || !foundingMarkerAvailable(player, anchor, members.getFirst().id().equals(value.id()))) {
-                    return false;
-                }
-                return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
-                        state.identity().citizen().equals(citizen) && state.position().isSomeAnd(point::equals));
-            });
+            var adapter = citizenProjectionAdapter(player, value, anchor);
             return CitizenProjectionBatch.reconcile(snapshot, value.id(), start, adapter).match(report -> {
                 player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "projection_result",
                         report.created(), report.present(), report.deferred(), report.conflicts(),
                         report.blocked(), report.rejected(), report.nextIndex(), snapshot.size()));
                 return 1;
             }, error -> settlementFeedback(player, "projection_cursor"));
+        });
+    }
+
+    private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,
+            SettlementRegistry.Settlement value, BlockPoint anchor) {
+        var level = player.level();
+        return new MinecraftCitizenProjection(level, player, (citizen, point) -> {
+            if (!currentUiPlayer(player) || player.level() != level || settlements.isDirty() || citizens.isDirty()) {
+                return false;
+            }
+            var pos = player.blockPosition();
+            if (!settlements.at(dimension(level), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                    .isSomeAnd(value::equals)) {
+                return false;
+            }
+            var members = settlements.ownedPolityMembers(player.getUUID());
+            if (members.isEmpty() || !foundingMarkerAvailable(player, anchor, members.getFirst().id().equals(value.id()))) {
+                return false;
+            }
+            return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
+                    state.identity().citizen().equals(citizen) && state.position().isSomeAnd(point::equals));
+        });
+    }
+
+    /** One global logical row per second, even when many settlements or players exist. */
+    private void tickCitizenProjection(MinecraftServer server) {
+        if (server != activeServer || settlements == null || citizens == null
+                || uiTick % CITIZEN_PROJECTION_INTERVAL_TICKS != 0
+                || settlements.isDirty() || citizens.isDirty()) {
+            return;
+        }
+        var turn = citizens.projectionTurn(citizenProjectionCursor);
+        citizenProjectionCursor = turn.nextIndex();
+        turn.candidate().inspect(candidate -> {
+            var value = candidate.settlement();
+            var player = server.getPlayerList().getPlayer(value.founder());
+            if (player == null || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
+                    || !dimension(player.level()).equals(value.dimension())) {
+                return;
+            }
+            var pos = player.blockPosition();
+            if (!value.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))) {
+                return;
+            }
+            var members = settlements.ownedPolityMembers(player.getUUID());
+            for (var member : members) {
+                if (member.id().equals(value.id()) && foundingMarkerAvailable(player, member.anchor(),
+                        members.getFirst().id().equals(value.id()))) {
+                    CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0,
+                            citizenProjectionAdapter(player, value, member.anchor()));
+                    return;
+                }
+            }
         });
     }
 

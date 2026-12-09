@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -223,6 +224,27 @@ public final class WorldCitizenSession implements AutoCloseable {
         requireNonNull(settlement);
         return positions.snapshot().ok().toOptional().orElseThrow().stream()
                 .filter(state -> settlement.equals(state.identity().settlement()) && state.position().isSome()).toList();
+    }
+
+    public record ProjectionCandidate(SettlementRegistry.Settlement settlement, CitizenPosition.State state) {}
+
+    public record ProjectionTurn(int nextIndex, Option<ProjectionCandidate> candidate) {}
+
+    /**
+     * Cold global round-robin visit, one row even if it is unplaced. The UUID-sorted
+     * snapshot is detached only for this call and never retained across ticks.
+     * Changes to the population may shift a turn; the next full rotation retries.
+     */
+    public ProjectionTurn projectionTurn(int cursor) {
+        var states = positions.snapshot().ok().toOptional().orElseThrow();
+        if (states.isEmpty()) {
+            return new ProjectionTurn(0, none());
+        }
+        int index = Math.floorMod(cursor, states.size());
+        var state = states.get(index);
+        var candidate = state.position().map(point -> new ProjectionCandidate(
+                settlements.registry().find(state.identity().settlement()).toOptional().orElseThrow(), state));
+        return new ProjectionTurn((index + 1) % states.size(), candidate);
     }
 
     public Option<CitizenPopulation.Identity> identity(EntityRef reference) {

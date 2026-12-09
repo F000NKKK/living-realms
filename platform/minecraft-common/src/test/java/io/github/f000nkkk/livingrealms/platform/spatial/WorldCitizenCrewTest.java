@@ -148,6 +148,51 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void projectionRotationVisitsPlacedAndUnplacedRowsAcrossSettlementsAndReload() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("projection.lrct");
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertEquals(0, citizens.projectionTurn(8).nextIndex());
+                assertTrue(citizens.projectionTurn(0).candidate().isNone());
+                var last = citizens.admit(new UUID(0, 3), SECOND).ok().toOptional().orElseThrow();
+                var first = citizens.admit(new UUID(0, 1), FIRST).ok().toOptional().orElseThrow();
+                assertTrue(citizens.admit(new UUID(0, 2), FIRST).isOk());
+                assertTrue(citizens.place(first, WORLD, new BlockPoint(0, 64, 0)).isOk());
+                assertTrue(citizens.place(last, WORLD, new BlockPoint(33, 64, 0)).isOk());
+                var turn = citizens.projectionTurn(0);
+                assertEquals(1, turn.nextIndex());
+                assertEquals(FIRST, turn.candidate().toOptional().orElseThrow().settlement().id());
+                assertEquals(new UUID(0, 1), turn.candidate().toOptional().orElseThrow().state().identity().citizen());
+                var waiting = citizens.projectionTurn(turn.nextIndex());
+                assertEquals(2, waiting.nextIndex());
+                assertTrue(waiting.candidate().isNone());
+                var end = citizens.projectionTurn(waiting.nextIndex());
+                assertEquals(0, end.nextIndex());
+                assertEquals(SECOND, end.candidate().toOptional().orElseThrow().settlement().id());
+                assertEquals(new UUID(0, 3), end.candidate().toOptional().orElseThrow().state().identity().citizen());
+                assertEquals(turn, citizens.projectionTurn(3));
+                assertEquals(end, citizens.projectionTurn(-1));
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+                assertFalse(citizens.isDirty());
+                assertEquals(turn, citizens.projectionTurn(0));
+                assertFalse(citizens.isDirty());
+            }
+            try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertEquals(new UUID(0, 3), restored.projectionTurn(2).candidate().toOptional().orElseThrow()
+                        .state().identity().citizen());
+                assertTrue(restored.projectionTurn(1).candidate().isNone());
+                assertFalse(restored.isDirty());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void unplacingKeepsIdentityAndDirtyStateAcrossCheckpoint() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
