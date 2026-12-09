@@ -20,7 +20,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuWirePlan;
 import net.minecraft.resources.Identifier;
 
 /**
- * Experimental opaque wireframe pipeline. Not registered or invoked by gameplay.
+ * Experimental opaque wireframe pipeline. No replacement of standard Gizmos.
  * Caller must provide a compatible RGBA8/depth pass and keep both device bytes
  * and matrix bytes alive until the submission fence completes. No fill/OIT parity.
  */

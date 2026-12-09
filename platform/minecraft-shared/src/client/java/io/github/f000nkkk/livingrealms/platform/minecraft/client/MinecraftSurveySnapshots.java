@@ -23,6 +23,7 @@ final class MinecraftSurveySnapshots {
     private record Storage(MemoryReservation scratchCharge, int[] scratch, SurveyFrameMailbox mailbox) {}
 
     private static volatile Storage storage;
+    private static volatile SurveyFrameMailbox.Key authorized;
 
     private MinecraftSurveySnapshots() {}
 
@@ -58,6 +59,7 @@ final class MinecraftSurveySnapshots {
     }
 
     static void invalidate() {
+        authorized = null;
         var current = storage;
         if (current != null) {
             current.mailbox().invalidate();
@@ -65,6 +67,7 @@ final class MinecraftSurveySnapshots {
     }
 
     static void clear() {
+        authorized = null;
         var current = storage;
         storage = null;
         if (current != null) {
@@ -90,25 +93,31 @@ final class MinecraftSurveySnapshots {
         // The fresh token is never the reused render state's identity.
         var key = new SurveyFrameMailbox.Key(connection, world, survey, new Object());
         if (current.mailbox().publish(key, current.scratch(), count)) {
+            authorized = key;
             carrier.livingrealms$surveyFrameKey(key);
         }
     }
 
-    /**
-     * Render-stage contract. Caller must supply the live authorized scope and
-     * guarantee the vanilla state is not being reused during this render pass.
-     * No consumer is registered yet. A missing/stale/claimed snapshot refuses.
-     */
-    static boolean consume(LevelRenderState state, Object connection, Object world, Object survey,
-            SurveyFrameMailbox.Reader reader) {
-        var current = storage;
-        if (current == null || !((Object) state instanceof SurveyFrameState carrier)) {
-            return false;
+    /** Render owner only reads extracted state and the producer's volatile authorization. */
+    static SurveyFrameMailbox.Key key(LevelRenderState state) {
+        if (!ENABLED || !((Object) state instanceof SurveyFrameState carrier)) {
+            return null;
         }
         var key = carrier.livingrealms$surveyFrameKey();
-        if (key == null || key.connection() != connection || key.world() != world || key.survey() != survey) {
-            return false;
-        }
-        return current.mailbox().consume(key, reader);
+        return key != null && isCurrent(state, key) ? key : null;
+    }
+
+    static boolean isCurrent(LevelRenderState state, SurveyFrameMailbox.Key key) {
+        return key != null && key == authorized
+                && (Object) state instanceof SurveyFrameState carrier
+                && carrier.livingrealms$surveyFrameKey() == key;
+    }
+
+    /** Claim once, with authorization checked both before and after the claim. */
+    static boolean consume(LevelRenderState state, SurveyFrameMailbox.Key key,
+            SurveyFrameMailbox.Reader reader) {
+        var current = storage;
+        return current != null && current.mailbox().consume(key,
+                () -> isCurrent(state, key), reader);
     }
 }

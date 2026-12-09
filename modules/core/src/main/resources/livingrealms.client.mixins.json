@@ -7,7 +7,8 @@
     "GuiRendererMixin",
     "ShaderManagerMixin",
     "LevelExtractorMixin",
-    "LevelRenderStateMixin"
+    "LevelRenderStateMixin",
+    "LevelRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

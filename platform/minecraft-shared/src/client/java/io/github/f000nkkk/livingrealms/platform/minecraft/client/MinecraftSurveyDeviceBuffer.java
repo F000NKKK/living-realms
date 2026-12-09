@@ -18,8 +18,8 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuDeviceBuffer;
 
 /**
- * RenderPearl allocation/retirement adapter. Not yet registered with a live render pass.
- * Future caller must order all GPU references before retire and poll outside render passes.
+ * RenderPearl allocation/retirement adapter. Uses the shared frame encoder;
+ * vanilla owns submission. All calls occur outside an active render pass.
  */
 final class MinecraftSurveyDeviceBuffer {
 
@@ -41,11 +41,10 @@ final class MinecraftSurveyDeviceBuffer {
         owner = new SurveyGpuFrameUpload<>(STAGING_BUDGET, device, (handle, bytes) -> {
             var encoder = RenderSystem.getDevice().createCommandEncoder();
             encoder.writeToBuffer(new GpuBufferSlice(handle, 0, bytes.remaining()), bytes);
-            encoder.submit();
         });
     }
 
-    /** Upload only; no live renderer or draw is registered yet. */
+    /** Upload only, on the shared encoder. Vanilla owns frame submission. */
     Result<Integer, SurveyGpuFrameUpload.Failure> upload(int[] source, int count, BlockPoint anchor,
             SurveyGpuBatchEncoder.Visibility visibility) {
         RenderSystem.assertOnRenderThread();
@@ -54,8 +53,8 @@ final class MinecraftSurveyDeviceBuffer {
 
     /**
      * The supplied pass factory must open a compatible pass on this encoder.
-     * Caller retains the compiled pipeline and render attachments through the fence.
-     * Not registered with gameplay.
+     * Caller retains the compiled pipeline; vanilla owns its external attachments.
+     * Pass closure precedes fence insertion; never submit the shared encoder here.
      */
     Result<Integer, SurveyGpuFrameUpload.Failure> draw(int[] source, int count, BlockPoint anchor,
             SurveyGpuBatchEncoder.Visibility visibility, float[] columnMajor,
@@ -72,8 +71,7 @@ final class MinecraftSurveyDeviceBuffer {
                     try (var pass = openPass.apply(encoder)) {
                         pipeline.draw(pass, compiled, handle, packed, matrix);
                     }
-                    encoder.submit();
-                });
+                        });
     }
 
     void retire() {
@@ -92,10 +90,9 @@ final class MinecraftSurveyDeviceBuffer {
     }
 
     private static SurveyGpuDeviceBuffer.Fence insertFence() {
-        // RenderPearl device supplies its command encoder; fence after the queued write.
+        // Append a fence to the shared encoder after the last copy/draw. Vanilla submits it.
         var encoder = RenderSystem.getDevice().createCommandEncoder();
         var fence = encoder.createFence();
-        encoder.submit();
         return new SurveyGpuDeviceBuffer.Fence() {
             @Override public boolean completed() {
                 return fence.awaitCompletion(NON_BLOCKING);

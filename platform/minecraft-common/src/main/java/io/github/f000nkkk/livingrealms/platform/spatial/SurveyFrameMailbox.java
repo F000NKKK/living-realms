@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.spatial;
 
+import java.util.function.BooleanSupplier;
+
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
@@ -87,13 +89,25 @@ public final class SurveyFrameMailbox implements AutoCloseable {
      * A caller must still validate render eligibility at actual submission.
      */
     public boolean consume(Key expected, Reader reader) {
+        return consume(expected, () -> true, reader);
+    }
+
+    /** Recheck external authorization around the claim; a revoked borrow is released. */
+    public boolean consume(Key expected, BooleanSupplier current, Reader reader) {
         requireNonNull(expected);
+        requireNonNull(current);
         requireNonNull(reader);
+        if (!current.getAsBoolean()) {
+            return false;
+        }
         var borrowed = claim(expected);
         if (borrowed == null) {
             return false;
         }
         try {
+            if (!current.getAsBoolean()) {
+                return false;
+            }
             reader.read(borrowed.data(), borrowed.count());
             return true;
         } finally {

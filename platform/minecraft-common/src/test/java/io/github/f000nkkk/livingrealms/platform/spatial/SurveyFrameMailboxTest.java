@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -156,6 +157,30 @@ final class SurveyFrameMailboxTest {
             assertTrue(box.consume(b,(data,count)->assertEquals(10,data[0])));
             assertTrue(box.publish(a,ONE,1));
             assertTrue(box.consume(a,(data,count)->assertEquals(1,data[0])));
+        }
+        assertEquals(0,budget.reservedBytes());
+    }
+
+    @Test
+    void authorizationRevocationBeforeAndAfterClaimDoesNotRead() {
+        var budget = new MemoryBudget(BYTES);
+        try (var box = create(budget)) {
+            var k = key();
+            assertTrue(box.publish(k,ONE,1));
+            assertThrows(NullPointerException.class, () -> box.consume(k,null,(data,count)->{}));
+            assertFalse(box.consume(k,()->false,(data,count)->fail("revoked before claim")));
+            var checks = new AtomicInteger();
+            assertFalse(box.consume(k,()->checks.getAndIncrement()==0,
+                    (data,count)->fail("revoked after claim")));
+            assertEquals(2,checks.get());
+            assertFalse(box.consume(k,(data,count)->fail("revoked frame consumed")));
+            assertTrue(box.publish(k,ONE,1));
+            checks.set(0);
+            assertTrue(box.consume(k,()->{checks.incrementAndGet();return true;},(data,count)->{
+                assertEquals(1,count);
+                assertEquals(1,data[0]);
+            }));
+            assertEquals(2,checks.get());
         }
         assertEquals(0,budget.reservedBytes());
     }
