@@ -422,6 +422,91 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void placementSessionOwnsOneTransactionAndStopsWithoutReopening() throws Exception {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var busy = ShelterWorkReservations.Admission.BUSY;
+        var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+        ShelterWorkReservations.NativePlacement never = (i, s) -> { throw new AssertionError(); };
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var session = new ShelterPlacementSession(work);
+            ShelterPlacementIo.Writer writer = request -> ShelterPlacementDispatch.Persistence.DURABLE;
+            assertFalse(session.stopped());
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            assertTrue(session.awaitPending().isErrAnd(busy::equals));
+            assertTrue(session.advance(id(11), APPROVAL, standing, never).isErrAnd(stale::equals));
+            assertTrue(session.begin(step, intent, intent.dimension(), id(12), APPROVAL, standing, writer).isErr());
+            assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer).isOk());
+            assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer).isErrAnd(busy::equals));
+            var foreign = new java.util.concurrent.FutureTask<>(() -> {
+                assertThrows(IllegalStateException.class, session::tick);
+                assertThrows(IllegalStateException.class, session::beginStop);
+                return true;
+            });
+            new Thread(foreign).start();
+            assertTrue(foreign.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            var phase = session.tick().ok().toOptional().orElseThrow();
+            while (phase.isNone() && System.nanoTime() < deadline) {
+                Thread.yield();
+                phase = session.tick().ok().toOptional().orElseThrow();
+            }
+            assertEquals(some(ShelterPlacementProtocol.Phase.READY), phase);
+            assertTrue(session.advance(id(11), APPROVAL, standing, (i, s) -> {
+                assertTrue(session.beginStop().isErrAnd(busy::equals));
+                assertTrue(session.tick().isErrAnd(busy::equals));
+                return ShelterWorkReservations.NativeOutcome.APPLIED;
+            }).isOk());
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            assertTrue(session.beginStop().isOk());
+            assertFalse(session.stopped());
+            assertTrue(session.advance(id(11), APPROVAL, standing, never).isErrAnd(busy::equals));
+            assertEquals(some(ShelterPlacementProtocol.Phase.CLEAR_PENDING),
+                    session.awaitPending().ok().toOptional().orElseThrow());
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            assertEquals(some(ShelterPlacementProtocol.Phase.RELEASED), session.awaitPending().ok().toOptional().orElseThrow());
+            assertTrue(session.stopped());
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            assertTrue(session.awaitPending().ok().toOptional().orElseThrow().isNone());
+            assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer).isErrAnd(busy::equals));
+            assertTrue(session.beginStop().isOk());
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.cancel(id(1)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void placementSessionRetainsQuarantineAndRejectsNewAdmission() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var session = new ShelterPlacementSession(work);
+            ShelterPlacementIo.Writer writer = request -> ShelterPlacementDispatch.Persistence.UNCERTAIN;
+            assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer).isOk());
+            assertTrue(session.beginStop().isOk());
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED),
+                    session.awaitPending().ok().toOptional().orElseThrow());
+            assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED), session.tick().ok().toOptional().orElseThrow());
+            assertFalse(session.stopped());
+            assertTrue(session.begin(step, intent, intent.dimension(), id(11), APPROVAL, standing, writer)
+                    .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void stoppingDrainsIntentAndAppliedCheckpointWithoutAdmittingNativeWrites() {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
