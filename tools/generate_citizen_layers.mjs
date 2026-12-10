@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 function generate(){
-const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots"],result=[];
+const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],hair:[[57,39,28],[122,75,38],[185,146,78]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[78,121,94],[65,101,146],[171,112,54]],trousers:[[78,67,61],[65,75,88],[112,96,72]],boots:[[54,41,33],[78,60,44],[44,46,49]]};
 const head=[0,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 for(const layer of layers) for(let variant=0;variant<3;variant++){
@@ -21,6 +21,8 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  case "hair": {const c=palette.hair[variant];caps(head,c,true,false);rect(0,8,8,variant===2?7:4,c);rect(16,8,8,variant===2?7:4,c);rect(24,8,8,variant===2?8:6,c);rect(8,8,8,variant===1?1:2,c);if(variant===1)rect(8,9,3,1,c);if(variant===2){rect(8,10,1,3,c);rect(15,10,1,3,c);}break;}
  case "shirt": {const c=palette.shirt[variant];box(body,c);for(const a of arms){sides(a,0,7,c);caps(a,c,true,false);sides(a,6,1,[170,155,121]);}rect(22,20,4,1,[190,179,146]);rect(23,21,2,1,[190,179,146]);rect(23,26,2,1,[119,105,82]);rect(20,30,8,2,[82,64,48]);break;}
  case "trousers": {const c=palette.trousers[variant];for(const l of legs){sides(l,0,10,c);caps(l,c,true,false);}break;}
+ case "coat": {if(variant!==0){const c=variant===1?[100,82,62]:[58,79,103];box(body,c);for(const a of arms){sides(a,0,10,c);caps(a,c,true,false);sides(a,9,1,[178,161,130]);}rect(22,20,4,2,[190,179,146]);rect(23,22,2,9,[70,53,40]);}break;}
+ case "apron": {if(variant!==0){const c=variant===1?[119,96,60]:[87,57,38];rect(22,20,4,2,c);rect(21,22,6,9,c);rect(20,25,8,2,[66,51,40]);rect(22,27,4,3,[139,113,80]);}break;}
  case "boots": {const c=palette.boots[variant];for(const l of legs){sides(l,9,3,c);caps(l,c,false,true);sides(l,9,1,[125,103,75]);}break;}
  }
  result.push({name:`${layer}/${variant}.png`,pixels});

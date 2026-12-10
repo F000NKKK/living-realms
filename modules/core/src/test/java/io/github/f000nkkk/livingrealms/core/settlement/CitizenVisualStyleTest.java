@@ -62,6 +62,19 @@ final class CitizenVisualStyleTest {
     }
 
     @Test
+    void wardrobeChangesOnlyOuterwearAndApron() {
+        int base = CitizenVisualStyle.derive(EMPTY, ID, FEMALE, ADULT);
+        var context = new CitizenWardrobe.Context(CitizenWardrobe.Climate.COLD,
+                CitizenWardrobe.Occupation.BUILDER, CitizenWardrobe.Means.COMFORTABLE);
+        int clothed = CitizenVisualStyle.derive(EMPTY, ID, FEMALE, ADULT, context);
+        for (var layer : CitizenVisualStyle.Layer.values()) {
+            int expected = layer == CitizenVisualStyle.Layer.COAT || layer == CitizenVisualStyle.Layer.APRON
+                    ? CitizenWardrobe.HEAVY : variant(base, layer);
+            assertEquals(expected, variant(clothed, layer));
+        }
+    }
+
+    @Test
     void invalidKeysFallbackAndNullContractsReject() {
         for (var layer : CitizenVisualStyle.Layer.values()) assertEquals(0, variant(CitizenVisualStyle.NO_STYLE, layer));
         assertThrows(NullPointerException.class, () -> CitizenVisualStyle.derive(null, ID, FEMALE, ADULT));
