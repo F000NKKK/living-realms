@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineageStorage;
@@ -50,6 +51,30 @@ final class WorldCitizenCrewTest {
         assertTrue(world.found(FIRST, OWNER, WORLD, new BlockPoint(0, 64, 0)).isOk());
         assertTrue(world.found(SECOND, OWNER, WORLD, new BlockPoint(33, 64, 0)).isOk());
         return world;
+    }
+
+    @Test
+    void foundersFillExactRemainingCapacityAndKeepTheirDeterministicGenomes() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("exact-crew.lrct"),
+                        settlements, memory, MemoryBackend.HEAP)) {
+            for (int i = 0; i < WorldCitizenSession.CAPACITY - WorldCitizenSession.INITIAL_CREW; i++) {
+                assertTrue(citizens.admit(new UUID(11, i), SECOND).isOk());
+            }
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOkAnd(n -> n == WorldCitizenSession.INITIAL_CREW));
+            assertEquals(WorldCitizenSession.CAPACITY, citizens.count());
+            long seed = FIRST.getMostSignificantBits() ^ FIRST.getLeastSignificantBits();
+            for (int i = 0; i < WorldCitizenSession.INITIAL_CREW; i++) {
+                var id = WorldCitizenSession.initialIdentity(FIRST, i);
+                var founderLife = CitizenLifeProfile.founder(id, i, 0);
+                assertTrue(citizens.appearance(id).isSomeAnd(appearance ->
+                        appearance.equals(CitizenAppearance.derive(CitizenGenetics.founder(seed, id), founderLife, 0))));
+            }
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+            assertEquals(WorldCitizenSession.CAPACITY, citizens.count());
+        }
+        assertEquals(0, memory.reservedBytes());
     }
 
     @Test
@@ -553,6 +578,9 @@ final class WorldCitizenCrewTest {
                 assertEquals(next, citizens.position(first).toOptional().orElseThrow());
                 assertEquals(occupied, citizens.position(second).toOptional().orElseThrow());
                 assertEquals(2, citizens.count());
+                var farther = new BlockPoint(0, 65, 2);
+                assertEquals(farther, citizens.step(firstId, WORLD, next, farther).ok().toOptional().orElseThrow());
+                assertEquals(next, citizens.step(firstId, WORLD, farther, next).ok().toOptional().orElseThrow());
                 try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
                     citizens.acknowledgeCheckpoint(checkpoint.write());
                 }

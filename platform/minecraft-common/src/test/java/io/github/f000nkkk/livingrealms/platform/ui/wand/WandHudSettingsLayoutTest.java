@@ -8,6 +8,29 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WandHudSettingsLayoutTest {
     @Test
+    void compactAndNormalRowsKeepTextGapsAndShareTheAvailableButtonWidth() {
+        var metrics = RealmUiThemes.DEFAULT.metrics();
+        for (int height : new int[]{167, 229}) {
+            var layout = WandHudSettingsLayout.fit(149 + (height == 229 ? 16 : 0), height, 9, metrics)
+                    .toOptional().orElseThrow();
+            int padding = height == 167 ? 4 : 8;
+            int gap = height == 167 ? 2 : 4;
+            assertEquals(layout.panel().y() + padding, layout.title().y());
+            assertEquals(layout.title().y() + layout.title().height() + gap, layout.scaleCaption().y());
+            assertEquals(layout.backdrop().y() + layout.backdrop().height() + gap, layout.status().y());
+            assertEquals(layout.status().y() + layout.status().height() + gap, layout.reset().y());
+            assertEquals(layout.reset().width(), layout.cancel().width());
+            assertEquals(layout.reset().width(), layout.save().width(), 2);
+            assertEquals(layout.reset().x() + layout.reset().width() + gap, layout.cancel().x());
+            assertEquals(layout.cancel().x() + layout.cancel().width() + gap, layout.save().x());
+            assertEquals(layout.panel().x() + layout.panel().width() - padding,
+                    layout.save().x() + layout.save().width());
+            int spaceForButtons = layout.panel().width() - 2 * padding - 2 * gap;
+            assertEquals(spaceForButtons / 3, layout.reset().width());
+        }
+    }
+
+    @Test
     void settingsFitAndHitTestingShareDisjointBounds() {
         var metrics = RealmUiThemes.DEFAULT.metrics();
         assertTrue(WandHudSettingsLayout.fit(100, 400, 9, metrics).isNone());

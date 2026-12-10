@@ -65,6 +65,26 @@ final class WandUiStateCodecTest {
     }
 
     @Test
+    void singletonTargetWithZeroRevisionsAndMaximumPacketBothRoundTrip() {
+        var point = new BlockPoint(Integer.MIN_VALUE, 0, Integer.MAX_VALUE);
+        var bounds = new Cuboid(point, point);
+        var target = new WandUiState.Target(ZONE, ROAD, bounds,
+                Revision.INITIAL, Revision.INITIAL, Revision.INITIAL);
+        roundTrip(new WandUiState(TICKET, WORLD, RealmWandMode.VIEW, ROAD,
+                List.of(), List.of(), none(), false, some(target), none()));
+
+        var largest = new NamespacedId("x", "a".repeat(253));
+        var widestTarget = new WandUiState.Target(ZONE, largest, bounds,
+                Revision.INITIAL, Revision.INITIAL, Revision.INITIAL);
+        var maximum = new WandUiState(TICKET, largest, RealmWandMode.EDIT, largest,
+                Collections.nCopies(32, largest),
+                Collections.nCopies(32, new WandUiState.Layer(largest, true)),
+                some(bounds), true, some(widestTarget), some(new WandUiState.Draft(largest, bounds)));
+        assertEquals(WandUiStateCodec.MAX_BYTES, WandUiStateCodec.encode(maximum).length);
+        roundTrip(maximum);
+    }
+
+    @Test
     void stableHeaderAndAllOptionalFields() {
         assertArrayEquals(ByteBuffer.allocate(29).put((byte) 3)
                 .putLong(Long.MIN_VALUE).putLong(Long.MAX_VALUE).put((byte) 0)
