@@ -58,6 +58,7 @@ public final class CitizenPosition {
     private final EcsStorage storage;
     private final CitizenPopulation population;
     private final int component;
+    private final Option<Integer> genomeComponent;
 
     public CitizenPosition(EcsStorage storage, ComponentTypeRegistry catalog) {
         this.storage = requireNonNull(storage);
@@ -69,6 +70,12 @@ public final class CitizenPosition {
         }
         component = type.ordinal();
         population = new CitizenPopulation(storage, catalog);
+        genomeComponent = catalog.find(CitizenGenomeStorage.SCHEMA.id()).map(genomeType -> {
+            if (!CitizenGenomeStorage.SCHEMA.equals(genomeType.schema())) {
+                throw new IllegalArgumentException("Incompatible citizen genome schema");
+            }
+            return genomeType.ordinal();
+        });
     }
 
     /**
@@ -128,7 +135,15 @@ public final class CitizenPosition {
                 chunk.signature().contains(component)
                         ? some(new BlockPoint(chunk.getInt(row, component, X),
                                 chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
-                        : none()), Comparator.comparing(state -> state.identity().citizen()));
+                        : none(), snapshotGenome(chunk, row)), Comparator.comparing(state -> state.identity().citizen()));
+    }
+
+    private Option<CitizenGenetics.Genome> snapshotGenome(
+            io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
+        if (genomeComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
+            return some(new CitizenGenetics.Genome(chunk.getLong(row, ordinal, 0)));
+        }
+        return none();
     }
 
     /** Detached block position; never return zero-filled coordinates for an absent component. */
