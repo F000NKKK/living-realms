@@ -54,6 +54,22 @@ public final class ShelterPlacementIo {
         });
     }
 
+    /**
+     * Begin or continue an orderly nonblocking stop. Once admitted, no more
+     * native placements are allowed on this dispatch. An unsaved intent still
+     * goes through persistence before being aborted; a known applied step
+     * must complete its checkpoint and removal. Stop driving on RELEASED or
+     * QUARANTINED; the latter requires independent reconciliation. The host
+     * must retain exclusive resources until that terminal acknowledgement.
+     */
+    public Result<Option<ShelterPlacementProtocol.Phase>, ShelterWorkReservations.Failure> stopTick() {
+        return dispatch.beginStop().andThen(phase -> switch (phase) {
+            case READY -> dispatch.abortBeforeWrite().map(next -> some(next));
+            case QUARANTINED -> ok(some(phase));
+            default -> tick();
+        });
+    }
+
     /** Shutdown-only drain; never submits a new request or releases a hold on its own. */
     public Result<Option<ShelterPlacementProtocol.Phase>, ShelterWorkReservations.Failure> awaitPending() {
         return observe(true);

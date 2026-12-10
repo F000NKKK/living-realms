@@ -422,6 +422,95 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void stoppingDrainsIntentAndAppliedCheckpointWithoutAdmittingNativeWrites() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var durable = ShelterPlacementDispatch.Persistence.DURABLE;
+        var busy = ShelterWorkReservations.Admission.BUSY;
+        ShelterWorkReservations.NativePlacement never = (i, s) -> { throw new AssertionError(); };
+        for (boolean applied : List.of(false, true)) {
+            try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+                var standing = req.plan().cellAt(0).point();
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+                var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                var intent = journalIntent(step);
+                var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                        standing).ok().toOptional().orElseThrow();
+                var requests = new java.util.concurrent.ConcurrentLinkedQueue<ShelterPlacementDispatch.Request>();
+                var io = new ShelterPlacementIo(dispatch, request -> {
+                    requests.add(request);
+                    return durable;
+                });
+                if (applied) {
+                    assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                    assertEquals(some(ShelterPlacementProtocol.Phase.READY),
+                            io.awaitPending().ok().toOptional().orElseThrow());
+                    assertTrue(dispatch.advance(id(11), APPROVAL, standing, (i, s) -> {
+                        assertTrue(io.stopTick().isErrAnd(busy::equals));
+                        return ShelterWorkReservations.NativeOutcome.APPLIED;
+                    }).isOk());
+                    assertTrue(io.stopTick().ok().toOptional().orElseThrow().isNone());
+                    assertTrue(dispatch.advance(id(11), APPROVAL, standing, never).isErrAnd(busy::equals));
+                    assertEquals(some(ShelterPlacementProtocol.Phase.CLEAR_PENDING),
+                            io.awaitPending().ok().toOptional().orElseThrow());
+                } else {
+                    assertTrue(io.stopTick().ok().toOptional().orElseThrow().isNone());
+                    assertTrue(dispatch.advance(id(11), APPROVAL, standing, never).isErrAnd(busy::equals));
+                    assertEquals(some(ShelterPlacementProtocol.Phase.READY),
+                            io.awaitPending().ok().toOptional().orElseThrow());
+                    assertTrue(dispatch.advance(id(11), APPROVAL, standing, never).isErrAnd(busy::equals));
+                    assertEquals(some(ShelterPlacementProtocol.Phase.CLEAR_PENDING),
+                            io.stopTick().ok().toOptional().orElseThrow());
+                }
+                assertTrue(work.cancel(id(1)).isErrAnd(busy::equals));
+                assertTrue(io.stopTick().ok().toOptional().orElseThrow().isNone());
+                assertEquals(some(ShelterPlacementProtocol.Phase.RELEASED),
+                        io.awaitPending().ok().toOptional().orElseThrow());
+                assertEquals(new ShelterPlacementDispatch.SaveIntent(intent), requests.remove());
+                if (applied) {
+                    assertInstanceOf(ShelterPlacementDispatch.SaveCheckpoint.class, requests.remove());
+                }
+                assertEquals(new ShelterPlacementDispatch.RemoveIntent(intent), requests.remove());
+                assertTrue(requests.isEmpty());
+                assertEquals(applied ? 190 : 192, work.reserved(ITEM));
+                assertTrue(io.stopTick().isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+                assertTrue(dispatch.advance(id(11), APPROVAL, standing, never)
+                        .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+                assertTrue(work.cancel(id(1)).isOk());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void stoppingReportsQuarantineAndDoesNotScheduleAnotherWrite() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                    standing).ok().toOptional().orElseThrow();
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            var io = new ShelterPlacementIo(dispatch, request -> {
+                calls.incrementAndGet();
+                return ShelterPlacementDispatch.Persistence.UNCERTAIN;
+            });
+            assertTrue(io.stopTick().ok().toOptional().orElseThrow().isNone());
+            assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED),
+                    io.awaitPending().ok().toOptional().orElseThrow());
+            assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED),
+                    io.stopTick().ok().toOptional().orElseThrow());
+            assertEquals(1, calls.get());
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+            assertEquals(192, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void diskBackedDispatchPersistsTwoPaidStepsAndAbortsThird(
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
         var req = requirements();

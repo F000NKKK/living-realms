@@ -32,6 +32,7 @@ public final class ShelterPlacementDispatch {
     private final ShelterWorkReservations.PlacementHold hold;
     private final ShelterPlacementIntent intent;
     private Request pending;
+    private boolean stopping;
 
     private ShelterPlacementDispatch(ShelterWorkReservations work,
             ShelterWorkReservations.PlacementHold hold, ShelterPlacementIntent intent) {
@@ -97,9 +98,17 @@ public final class ShelterPlacementDispatch {
         });
     }
 
+    /** Sticky owner-side stop admission. Existing persistence must still be reconciled. */
+    Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> beginStop() {
+        return work.journalPhase(hold).inspect(phase -> stopping = true);
+    }
+
     /** Fresh owner-thread native admission; the hold forbids premature execution. */
     public Result<ShelterConstructionOrder.Progress, ShelterWorkReservations.Failure> advance(
             UUID actor, Revision approval, BlockPoint standing, ShelterWorkReservations.NativePlacement nativePlacement) {
+        if (stopping) {
+            return work.journalPhase(hold).andThen(phase -> err(ShelterWorkReservations.Admission.BUSY));
+        }
         return work.advanceJournalPlacement(hold, actor, approval, standing, nativePlacement);
     }
 
