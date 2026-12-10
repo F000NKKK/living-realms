@@ -48,13 +48,9 @@ final class MinecraftSavedShelterObservation {
     static ShelterPlacementJournal.RecoveryInspection inspect(Path regionDirectory, int dataVersion,
             NamespacedId dimension, Path planPath, Path pendingPath, Path receiptPath) throws IOException {
         var reader = new ColdReader(regionDirectory, dataVersion, dimension);
-        // Reject even empty or receipt-only foreign archives before observation.
-        // Exclusive path ownership is required across both archive reads.
-        if (!ShelterPlacementJournal.loadPlan(planPath).dimension().equals(dimension)) {
-            throw new IOException("Archived shelter is outside the authenticated dimension");
-        }
+        // Validate the dimension on the exact archived snapshot being inspected.
         return ShelterPlacementJournal.inspectRecovery(planPath, pendingPath, receiptPath,
-                reader::prefix, intent -> {
+                dimension, reader::prefix, intent -> {
                     try {
                         return reader.pending(intent);
                     } catch (IOException unavailable) {

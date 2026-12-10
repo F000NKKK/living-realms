@@ -310,7 +310,30 @@ public final class ShelterPlacementJournal {
             PrefixReader prefixReader, PendingReader pendingReader) throws IOException {
         requireNonNull(prefixReader);
         requireNonNull(pendingReader);
+        return inspectRecovery(readApprovedRecovery(planPath, pendingPath, receiptPath), prefixReader, pendingReader);
+    }
+
+    /**
+     * Dimension-bound inspection of the same validated record snapshot used for
+     * the observations. No second archive read and no native reader invocation
+     * for a foreign dimension, including empty and receipt-only states.
+     * The caller still owns exclusion and authenticates the archived approval.
+     */
+    public static RecoveryInspection inspectRecovery(Path planPath, Path pendingPath, Path receiptPath,
+            NamespacedId expectedDimension, PrefixReader prefixReader, PendingReader pendingReader)
+            throws IOException {
+        requireNonNull(expectedDimension);
+        requireNonNull(prefixReader);
+        requireNonNull(pendingReader);
         var recovered = readApprovedRecovery(planPath, pendingPath, receiptPath);
+        if (!recovered.plan().dimension().equals(expectedDimension)) {
+            throw new IOException("Archived shelter is outside the authenticated dimension");
+        }
+        return inspectRecovery(recovered, prefixReader, pendingReader);
+    }
+
+    private static RecoveryInspection inspectRecovery(ApprovedRecovery recovered,
+            PrefixReader prefixReader, PendingReader pendingReader) throws IOException {
         var evidence = recovered.evidence();
         var plan = recovered.plan();
         if (evidence.pending().isNone()) {
