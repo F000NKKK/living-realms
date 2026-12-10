@@ -63,7 +63,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         NativeOutcome apply(ShelterPlacementIntent intent, PendingStep step);
     }
 
-    private record Claim(UUID order, UUID worker, ShelterMaterialRequirements requirements,
+    private record Claim(UUID order, UUID worker, NamespacedId dimension, ShelterMaterialRequirements requirements,
             ShelterConstructionOrder construction) {}
 
     private final MemoryScope scope;
@@ -197,9 +197,9 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     public Result<ShelterConstructionOrder.Progress, Failure> reserve(UUID order, UUID settlement,
-            UUID worker, Revision approval, ShelterMaterialRequirements requirements,
+            UUID worker, Revision approval, NamespacedId dimension, ShelterMaterialRequirements requirements,
             PlacementMaterialAvailability.Reader stock) {
-        return reserveAt(order, settlement, worker, approval, requirements, stock, 0);
+        return reserveAt(order, settlement, worker, approval, dimension, requirements, stock, 0);
     }
 
     /**
@@ -269,17 +269,18 @@ public final class ShelterWorkReservations implements AutoCloseable {
             busy = false;
         }
         return reserveAt(approvedPlan.order(), approvedPlan.settlement(), approvedPlan.worker(),
-                approvedPlan.approval(), requirements, stock, progress.verifiedCells());
+                approvedPlan.approval(), approvedPlan.dimension(), requirements, stock, progress.verifiedCells());
     }
 
     private Result<ShelterConstructionOrder.Progress, Failure> reserveAt(UUID order, UUID settlement,
-            UUID worker, Revision approval, ShelterMaterialRequirements requirements,
+            UUID worker, Revision approval, NamespacedId dimension, ShelterMaterialRequirements requirements,
             PlacementMaterialAvailability.Reader stock, int verified) {
         checkOpen();
         requireNonNull(order);
         requireNonNull(settlement);
         requireNonNull(worker);
         requireNonNull(approval);
+        requireNonNull(dimension);
         requireNonNull(requirements);
         requireNonNull(stock);
         if (busy || placement != null) return err(Admission.BUSY);
@@ -291,6 +292,10 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 if (free < 0) free = slot;
             } else if (claim.worker().equals(worker)) {
                 return err(Admission.WORKER_BUSY);
+            } else if (claim.dimension().equals(dimension)
+                    && claim.requirements().plan().geometry().bounds()
+                            .intersects(requirements.plan().geometry().bounds())) {
+                return err(Admission.OVERLAPPING_PLAN);
             }
         }
         if (free < 0) return err(Admission.CAPACITY);
@@ -316,7 +321,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
             for (int i = 0; i < demand.size(); i++) {
                 remaining.set(offset(free, i), needed.getOrDefault(demand.get(i).item(), 0));
             }
-            claims[free] = new Claim(order, worker, requirements, construction);
+            claims[free] = new Claim(order, worker, dimension, requirements, construction);
             return ok(construction.progress());
         } finally {
             busy = false;
@@ -371,9 +376,15 @@ public final class ShelterWorkReservations implements AutoCloseable {
         if (!intent.matches(expected, dimension)) {
             return err(Admission.STALE_PREVIEW);
         }
-        return holdPlacement(expected, actor, approval, standing).inspect(hold -> {
+        return holdPlacement(expected, actor, approval, standing).andThen(hold -> {
+            var claim = claims[find(expected.step().order())];
+            if (!claim.dimension().equals(dimension)) {
+                placement = null;
+                return err(Admission.STALE_PREVIEW);
+            }
             hold.protocol = new ShelterPlacementProtocol();
             hold.ticket = hold.protocol.begin(intent).ok().toOptional().orElseThrow();
+            return ok(hold);
         });
     }
 

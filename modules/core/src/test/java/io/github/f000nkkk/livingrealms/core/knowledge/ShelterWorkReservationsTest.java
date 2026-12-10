@@ -26,6 +26,13 @@ final class ShelterWorkReservationsTest {
 
     private static UUID id(int value) { return new UUID(0, value); }
 
+    // Stock-only tests use independent dimensions so geometry cannot mask
+    // worker, capacity or material-admission failures.
+    private static NamespacedId dimensionFor(UUID order) {
+        return order.equals(id(1)) ? new NamespacedId("minecraft", "overworld")
+                : new NamespacedId("livingrealms", "test/" + order);
+    }
+
     private static MaterializedShelter plan() {
         return planAt(ORIGIN);
     }
@@ -79,7 +86,7 @@ final class ShelterWorkReservationsTest {
         assertEquals(2, req.demand().size());
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(96)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(96)).isOk());
             for (int i = 0; i < plan.cellCount(); i++) {
                 assertTrue(work.advance(id(1), id(11), APPROVAL, plan.cellAt(i).point(),
                         (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
@@ -97,7 +104,7 @@ final class ShelterWorkReservationsTest {
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             assertTrue(work.preview(id(1), id(11), APPROVAL, ORIGIN)
                     .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> {
                 assertTrue(work.preview(id(1), id(11), APPROVAL, ORIGIN)
                         .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
                 return some(192);
@@ -128,7 +135,7 @@ final class ShelterWorkReservationsTest {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             var standing = req.plan().cellAt(0).point();
             var prepared = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             ShelterWorkReservations.Committer forbidden = (step, cost) -> {
@@ -190,12 +197,12 @@ final class ShelterWorkReservationsTest {
             try (var work = ShelterWorkReservations.open(budget, backend).ok().toOptional().orElseThrow()) {
                 var physical = new int[]{384};
                 PlacementMaterialAvailability.Reader stock = item -> some(physical[0]);
-                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, requirements, stock).isOk());
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), requirements, stock).isOk());
                 assertEquals(192, work.reserved(ITEM));
-                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, requirements, item -> some(383))
+                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), requirements, item -> some(383))
                         .isErrAnd(error -> error.equals(new ShelterWorkReservations.Shortage(
                                 new PlacementMaterialAvailability.Line(ITEM, 192, 191, 1)))));
-                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, requirements, stock).isOk());
+                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), requirements, stock).isOk());
                 assertEquals(384, work.reserved(ITEM));
                 assertEquals(0, work.reserved(BLOCK));
                 assertEquals(ShelterConstructionOrder.Status.BLOCKED, work.advance(id(1), id(11), APPROVAL,
@@ -216,7 +223,7 @@ final class ShelterWorkReservationsTest {
                 assertTrue(work.progress(id(1)).isNone());
                 assertTrue(work.cancel(id(2)).isOk());
                 assertEquals(0, work.reserved(ITEM));
-                assertTrue(work.reserve(id(3), HOME, id(11), APPROVAL, requirements, stock).isOk());
+                assertTrue(work.reserve(id(3), HOME, id(11), APPROVAL, dimensionFor(id(3)), requirements, stock).isOk());
                 assertEquals(192, work.reserved(ITEM));
             }
             assertEquals(0, budget.reservedBytes());
@@ -230,14 +237,14 @@ final class ShelterWorkReservationsTest {
         assertTrue(ShelterWorkReservations.open(new MemoryBudget(0), MemoryBackend.HEAP).isErr());
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             PlacementMaterialAvailability.Reader full = item -> some(Integer.MAX_VALUE);
-            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, req, item -> none())
+            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, dimensionFor(id(1)), req, item -> none())
                     .isErrAnd(error -> error.equals(new ShelterWorkReservations.StockRejected(
                             new PlacementMaterialAvailability.Unavailable(ITEM)))));
-            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, req, item -> some(-1))
+            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, dimensionFor(id(1)), req, item -> some(-1))
                     .isErrAnd(error -> error.equals(new ShelterWorkReservations.StockRejected(
                             new PlacementMaterialAvailability.InvalidStock(ITEM)))));
-            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, req, item -> {
-                assertTrue(work.reserve(id(2), HOME, id(102), APPROVAL, req, full)
+            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, dimensionFor(id(1)), req, item -> {
+                assertTrue(work.reserve(id(2), HOME, id(102), APPROVAL, dimensionFor(id(2)), req, full)
                         .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
                 assertTrue(work.advance(id(2), id(102), APPROVAL, ORIGIN, (s,c) -> {throw new AssertionError();})
                         .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
@@ -246,20 +253,20 @@ final class ShelterWorkReservationsTest {
                 return some(Integer.MAX_VALUE);
             }).isOk());
             assertTrue(work.progress(id(1)).isSome());
-            assertTrue(work.reserve(id(1), HOME, id(102), APPROVAL, req, full)
+            assertTrue(work.reserve(id(1), HOME, id(102), APPROVAL, dimensionFor(id(1)), req, full)
                     .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
-            assertTrue(work.reserve(id(2), HOME, id(101), APPROVAL, req, full)
+            assertTrue(work.reserve(id(2), HOME, id(101), APPROVAL, dimensionFor(id(2)), req, full)
                     .isErrAnd(ShelterWorkReservations.Admission.WORKER_BUSY::equals));
             assertTrue(work.advance(id(1), id(102), APPROVAL, ORIGIN, (s,c) -> {throw new AssertionError();})
                     .isErrAnd(error -> error.equals(new ShelterWorkReservations.StepRejected(
                             ShelterConstructionOrder.Failure.WRONG_WORKER))));
             for (int i = 2; i <= ShelterWorkReservations.CAPACITY; i++) {
-                assertTrue(work.reserve(id(i), HOME, id(100+i), APPROVAL, req, full).isOk());
+                assertTrue(work.reserve(id(i), HOME, id(100+i), APPROVAL, dimensionFor(id(i)), req, full).isOk());
             }
-            assertTrue(work.reserve(id(99), HOME, id(199), APPROVAL, req, full)
+            assertTrue(work.reserve(id(99), HOME, id(199), APPROVAL, dimensionFor(id(99)), req, full)
                     .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
             assertTrue(work.cancel(id(8)).isOk());
-            assertTrue(work.reserve(id(99), HOME, id(199), APPROVAL, req, full).isOk());
+            assertTrue(work.reserve(id(99), HOME, id(199), APPROVAL, dimensionFor(id(99)), req, full).isOk());
             assertTrue(work.advance(id(8), id(108), APPROVAL, ORIGIN, (s,c) -> {throw new AssertionError();})
                     .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
             assertTrue(work.cancel(id(8)).isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
@@ -276,8 +283,8 @@ final class ShelterWorkReservationsTest {
         ShelterWorkReservations.Committer never = (step, cost) -> { throw new AssertionError(); };
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             var standing = req.plan().cellAt(0).point();
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(384)).isOk());
-            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> some(384)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(384)).isOk());
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), req, item -> some(384)).isOk());
             var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             var wrongCost = new ShelterWorkReservations.PendingStep(pending.step(),
                     some(new PlacementMaterialDemand.Cost(ITEM, 1)));
@@ -290,7 +297,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.journalCheckpoint(hold).isErrAnd(stale::equals));
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing,
                     (s, c) -> { throw new AssertionError(); }).isErrAnd(stale::equals));
-            assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, req, item -> { throw new AssertionError(); })
+            assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, dimensionFor(id(3)), req, item -> { throw new AssertionError(); })
                     .isErrAnd(busy::equals));
             assertTrue(work.cancel(id(2)).isErrAnd(busy::equals));
             assertTrue(work.preview(id(2), id(12), APPROVAL, standing).isErrAnd(busy::equals));
@@ -326,7 +333,7 @@ final class ShelterWorkReservationsTest {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             var standing = req.plan().cellAt(0).point();
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             var hold = work.holdPlacement(pending, id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing,
@@ -342,7 +349,7 @@ final class ShelterWorkReservationsTest {
         var step = pending.step();
         var cost = pending.cost().toOptional().orElseThrow();
         return new ShelterPlacementIntent(step.order(), step.settlement(), step.worker(), step.approval(),
-                step.index(), new NamespacedId("minecraft", "overworld"), step.cell().point(),
+                step.index(), dimensionFor(step.order()), step.cell().point(),
                 new NamespacedId("minecraft", "air"), step.cell().block().toOptional().orElseThrow(),
                 new BlockPoint(0, 64, 0), 0, cost.item(), 32, cost.itemsPerCell());
     }
@@ -356,7 +363,7 @@ final class ShelterWorkReservationsTest {
         ShelterWorkReservations.NativePlacement never = (s, c) -> { throw new AssertionError(); };
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             var standing = req.plan().cellAt(0).point();
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             var intent = journalIntent(pending);
             assertTrue(work.holdJournalPlacement(pending, intent, new NamespacedId("minecraft", "the_nether"),
@@ -421,7 +428,7 @@ final class ShelterWorkReservationsTest {
         for (var outcome : List.of(ShelterWorkReservations.NativeOutcome.NO_EFFECT, ShelterWorkReservations.NativeOutcome.UNCERTAIN)) {
             try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
                 var standing = req.plan().cellAt(0).point();
-                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
                 var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
                 var intent = journalIntent(pending);
                 var hold = work.holdJournalPlacement(pending, intent, intent.dimension(), id(11), APPROVAL, standing)
@@ -453,7 +460,7 @@ final class ShelterWorkReservationsTest {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             var standing = req.plan().cellAt(0).point();
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             var intent = journalIntent(pending);
             var hold = work.holdJournalPlacement(pending, intent, intent.dimension(), id(11), APPROVAL, standing)
@@ -462,7 +469,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing,
                     (s, c) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
             var busy = ShelterWorkReservations.Admission.BUSY;
-            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> { throw new AssertionError(); })
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), req, item -> { throw new AssertionError(); })
                     .isErrAnd(busy::equals));
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.UNCERTAIN).isOk());
             var quarantined = new ShelterWorkReservations.JournalRejected(ShelterPlacementProtocol.Failure.QUARANTINED);
@@ -485,7 +492,7 @@ final class ShelterWorkReservationsTest {
         var quarantined = new ShelterWorkReservations.JournalRejected(ShelterPlacementProtocol.Failure.QUARANTINED);
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             var standing = req.plan().cellAt(0).point();
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             var intent = journalIntent(pending);
             var first = work.holdJournalPlacement(pending, intent, intent.dimension(), id(11), APPROVAL, standing)
@@ -521,7 +528,7 @@ final class ShelterWorkReservationsTest {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         ShelterWorkReservations.AppliedCheckpoint checkpoint;
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             int last = req.plan().cellCount() - 1;
             for (int i = 0; i < last; i++) {
                 assertTrue(work.advance(id(1), id(11), APPROVAL, req.plan().cellAt(i).point(),
@@ -542,7 +549,7 @@ final class ShelterWorkReservationsTest {
             assertEquals(intent, checkpoint.intent());
             assertEquals(new ShelterConstructionOrder.Progress(last + 1, last + 1,
                     ShelterConstructionOrder.Status.COMPLETE), checkpoint.progress());
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> { throw new AssertionError(); })
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> { throw new AssertionError(); })
                     .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED).isOk());
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED).isOk());
@@ -559,7 +566,7 @@ final class ShelterWorkReservationsTest {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         ShelterWorkReservations.AppliedCheckpoint checkpoint;
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             var standing = req.plan().cellAt(0).point();
             var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
             var intent = journalIntent(pending);
@@ -628,7 +635,7 @@ final class ShelterWorkReservationsTest {
                 assertEquals(req.plan().cellAt(0), cell);
                 assertTrue(work.restore(checkpoint, saved, neverRead, noStock)
                         .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
-                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, noStock)
+                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), req, noStock)
                         .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
                 return ShelterPlacementJournal.PrefixObservation.MATCH;
             }, item -> {
@@ -666,6 +673,42 @@ final class ShelterWorkReservationsTest {
                 new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.READY));
         return new ShelterPlacementJournal.ApprovedRecovery(plan,
                 new ShelterPlacementJournal.RecoveryEvidence(none(), some(receipt)));
+    }
+
+    @Test
+    void liveAdmissionRejectsOverlapsAndWrongDimensionIntent() {
+        var req = requirements();
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var dimension = dimensionFor(id(1));
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        PlacementMaterialAvailability.Reader neverStock = item -> { throw new AssertionError(); };
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimension, req, item -> some(576)).isOk());
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimension, req, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimension, adjacent, item -> some(576)).isOk());
+            assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, dimensionFor(id(3)), req, item -> some(576)).isOk());
+            assertEquals(576, work.reserved(ITEM));
+
+            var standing = req.plan().cellAt(0).point();
+            var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var exact = journalIntent(pending);
+            var wrong = new ShelterPlacementIntent(exact.order(), exact.settlement(), exact.worker(), exact.approval(),
+                    exact.cellIndex(), dimensionFor(id(3)), exact.target(), exact.beforeBlock(), exact.desiredBlock(),
+                    exact.source(), exact.slot(), exact.item(), exact.beforeCount(), exact.cost());
+            assertTrue(work.holdJournalPlacement(pending, wrong, wrong.dimension(), id(11), APPROVAL, standing)
+                    .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+            assertTrue(work.preview(id(1), id(11), APPROVAL, standing).isOk());
+            assertEquals(576, work.reserved(ITEM));
+            var hold = work.holdJournalPlacement(pending, exact, dimension, id(11), APPROVAL, standing)
+                    .ok().toOptional().orElseThrow();
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_SAVED).isOk());
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.ABORT_BEFORE_WRITE).isOk());
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED).isOk());
+            assertTrue(work.cancel(id(1)).isOk());
+            assertTrue(work.reserve(id(4), HOME, id(14), APPROVAL, dimension, req, item -> some(576)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 
     @Test
@@ -743,7 +786,7 @@ final class ShelterWorkReservationsTest {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         var req = requirements();
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             assertTrue(work.advance(id(1), id(11), APPROVAL, req.plan().cellAt(0).point(),
                     (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
             var standing = req.plan().cellAt(1).point();
@@ -759,7 +802,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing,
                     (step, cost) -> { throw new AssertionError(); }).isErrAnd(rejected::equals));
             assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.UNCERTAIN::equals));
-            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> some(381))
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), req, item -> some(381))
                     .isErrAnd(error -> error instanceof ShelterWorkReservations.Shortage));
         }
         assertEquals(0, budget.reservedBytes());
@@ -778,7 +821,7 @@ final class ShelterWorkReservationsTest {
         assertThrows(IllegalStateException.class, () -> work.progress(order));
         assertThrows(IllegalStateException.class, () -> work.preview(order, worker, APPROVAL, standing));
         assertThrows(IllegalStateException.class, () -> work.cancel(order));
-        assertThrows(IllegalStateException.class, () -> work.reserve(order, HOME, worker, APPROVAL, req,
+        assertThrows(IllegalStateException.class, () -> work.reserve(order, HOME, worker, APPROVAL, dimensionFor(order), req,
                 item -> { throw new AssertionError("closed domain read host stock"); }));
         assertThrows(IllegalStateException.class, () -> work.advance(order, worker, APPROVAL, standing,
                 (step, cost) -> { throw new AssertionError("closed domain called native placement"); }));
@@ -795,7 +838,7 @@ final class ShelterWorkReservationsTest {
         var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow();
         ShelterWorkReservations.PlacementHold hold;
         try (work) {
-            assertTrue(work.reserve(order, HOME, worker, APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(order, HOME, worker, APPROVAL, dimensionFor(order), req, item -> some(192)).isOk());
             var expected = work.preview(order, worker, APPROVAL, standing).ok().toOptional().orElseThrow();
             var intent = journalIntent(expected);
             hold = work.holdJournalPlacement(expected, intent, intent.dimension(), worker, APPROVAL, standing)
@@ -817,13 +860,13 @@ final class ShelterWorkReservationsTest {
         var req = requirements();
         var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow();
         try (work) {
-            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
             assertThrows(IllegalStateException.class, () -> work.advance(id(1), id(11), APPROVAL, ORIGIN,
                     (step,cost) -> {throw new IllegalStateException();}));
             assertEquals(192, work.reserved(ITEM));
             assertEquals(ShelterConstructionOrder.Status.UNCERTAIN, work.progress(id(1)).toOptional().orElseThrow().status());
             assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.UNCERTAIN::equals));
-            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> some(192))
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, dimensionFor(id(2)), req, item -> some(192))
                     .isErrAnd(error -> error instanceof ShelterWorkReservations.Shortage));
         }
         assertEquals(0, budget.reservedBytes());
