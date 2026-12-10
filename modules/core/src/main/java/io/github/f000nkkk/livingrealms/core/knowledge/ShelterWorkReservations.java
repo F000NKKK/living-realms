@@ -75,6 +75,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         private boolean attempted;
         private ShelterPlacementProtocol protocol;
         private ShelterPlacementProtocol.Ticket ticket;
+        private AppliedCheckpoint checkpoint;
 
         private PlacementHold(PendingStep expected) {
             this.expected = expected;
@@ -181,6 +182,14 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public record PendingStep(ShelterConstructionOrder.Step step, Option<PlacementMaterialDemand.Cost> cost) {}
 
     /**
+     * Detached logical evidence for the host's checkpoint writer. The exact
+     * intent identifies the approved cell and debit; progress includes the
+     * final completed cursor even after its active claim has been retired.
+     * This is not a full settlement archive or proof of native durability.
+     */
+    public record AppliedCheckpoint(ShelterPlacementIntent intent, ShelterConstructionOrder.Progress progress) {}
+
+    /**
      * Hold the entire logical stock domain across asynchronous journal I/O.
      * The owner must acquire before scheduling persistence and retain the hold
      * until a proven no-effect or durable applied outcome and journal removal.
@@ -216,6 +225,28 @@ public final class ShelterWorkReservations implements AutoCloseable {
             hold.protocol = new ShelterPlacementProtocol();
             hold.ticket = hold.protocol.begin(intent).ok().toOptional().orElseThrow();
         });
+    }
+
+    /**
+     * Capture the immutable applied-step checkpoint while the domain is held.
+     * The owner may pass this detached value to a persistence worker. Neither
+     * an unapplied intent nor a quarantined placement can produce a checkpoint.
+     */
+    public Result<AppliedCheckpoint, Failure> journalCheckpoint(PlacementHold hold) {
+        checkOpen();
+        requireNonNull(hold);
+        if (busy) {
+            return err(Admission.BUSY);
+        }
+        if (placement != hold || hold.protocol == null) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        var phase = hold.protocol.phase(hold.ticket).ok().toOptional().orElseThrow();
+        if (phase != ShelterPlacementProtocol.Phase.CHECKPOINT_PENDING) {
+            return err(new JournalRejected(phase == ShelterPlacementProtocol.Phase.QUARANTINED
+                    ? ShelterPlacementProtocol.Failure.QUARANTINED : ShelterPlacementProtocol.Failure.INVALID_PHASE));
+        }
+        return ok(hold.checkpoint);
     }
 
     /**
@@ -291,6 +322,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 } else if (result.ok().toOptional().orElseThrow().status() == ShelterConstructionOrder.Status.BLOCKED) {
                     journalEvent(hold, ShelterPlacementProtocol.Event.NATIVE_NO_EFFECT);
                 } else {
+                    hold.checkpoint = new AppliedCheckpoint(hold.ticket.intent(), result.ok().toOptional().orElseThrow());
                     journalEvent(hold, ShelterPlacementProtocol.Event.NATIVE_APPLIED);
                 }
             }

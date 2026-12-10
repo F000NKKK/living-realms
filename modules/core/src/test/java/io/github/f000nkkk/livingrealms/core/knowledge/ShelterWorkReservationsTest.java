@@ -144,6 +144,10 @@ final class ShelterWorkReservationsTest {
                     .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
             assertEquals(190, work.reserved(ITEM));
             assertEquals(1, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+            var checkpoint = work.journalCheckpoint(hold).ok().toOptional().orElseThrow();
+            assertEquals(intent, checkpoint.intent());
+            assertEquals(work.progress(id(1)).toOptional().orElseThrow(), checkpoint.progress());
+            assertSame(checkpoint, work.journalCheckpoint(hold).ok().toOptional().orElseThrow());
             assertTrue(work.cancel(id(1)).isOk());
             assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing, forbidden)
                     .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
@@ -278,6 +282,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.holdPlacement(pending, id(11), APPROVAL, standing).isErrAnd(busy::equals));
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_SAVED)
                     .isErrAnd(stale::equals));
+            assertTrue(work.journalCheckpoint(hold).isErrAnd(stale::equals));
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing,
                     (s, c) -> { throw new AssertionError(); }).isErrAnd(stale::equals));
             assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, req, item -> { throw new AssertionError(); })
@@ -356,6 +361,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing, (s, c) -> { throw new AssertionError(); }).isErrAnd(stale::equals));
             assertTrue(work.releasePlacement(hold).isErrAnd(stale::equals));
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing, never).isErrAnd(invalid::equals));
+            assertTrue(work.journalCheckpoint(hold).isErrAnd(invalid::equals));
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED)
                     .isErrAnd(invalid::equals));
             for (var event : List.of(ShelterPlacementProtocol.Event.START_MUTATION,
@@ -369,6 +375,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing, (saved, prepared) -> {
                 assertEquals(intent, saved);
                 assertEquals(pending, prepared);
+                assertTrue(work.journalCheckpoint(hold).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
                 assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing, never)
                         .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
                 assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED)
@@ -384,12 +391,14 @@ final class ShelterWorkReservationsTest {
                             .ok().toOptional().orElseThrow());
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED)
                     .isErrAnd(invalid::equals));
+            assertTrue(work.journalCheckpoint(hold).isErrAnd(invalid::equals));
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing, never).isErrAnd(invalid::equals));
             assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
             assertEquals(ShelterPlacementProtocol.Phase.RELEASED,
                     work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED)
                             .ok().toOptional().orElseThrow());
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED).isErrAnd(stale::equals));
+            assertTrue(work.journalCheckpoint(hold).isErrAnd(stale::equals));
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing, never).isErrAnd(stale::equals));
             assertTrue(work.cancel(id(1)).isOk());
         }
@@ -450,6 +459,7 @@ final class ShelterWorkReservationsTest {
             var quarantined = new ShelterWorkReservations.JournalRejected(ShelterPlacementProtocol.Failure.QUARANTINED);
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED)
                     .isErrAnd(quarantined::equals));
+            assertTrue(work.journalCheckpoint(hold).isErrAnd(quarantined::equals));
             assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED)
                     .isErrAnd(quarantined::equals));
             assertTrue(work.cancel(id(1)).isErrAnd(busy::equals));
@@ -494,6 +504,42 @@ final class ShelterWorkReservationsTest {
                     .isErrAnd(quarantined::equals));
         }
         assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void finalAppliedCellRetainsCompletedCheckpointAfterClaimRetirement() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterWorkReservations.AppliedCheckpoint checkpoint;
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            int last = req.plan().cellCount() - 1;
+            for (int i = 0; i < last; i++) {
+                assertTrue(work.advance(id(1), id(11), APPROVAL, req.plan().cellAt(i).point(),
+                        (s, c) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            }
+            assertEquals(2, work.reserved(ITEM));
+            var standing = req.plan().cellAt(last).point();
+            var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(pending);
+            var hold = work.holdJournalPlacement(pending, intent, intent.dimension(), id(11), APPROVAL, standing)
+                    .ok().toOptional().orElseThrow();
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_SAVED).isOk());
+            assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing,
+                    (s, c) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
+            assertTrue(work.progress(id(1)).isNone());
+            assertEquals(0, work.reserved(ITEM));
+            checkpoint = work.journalCheckpoint(hold).ok().toOptional().orElseThrow();
+            assertEquals(intent, checkpoint.intent());
+            assertEquals(new ShelterConstructionOrder.Progress(last + 1, last + 1,
+                    ShelterConstructionOrder.Status.COMPLETE), checkpoint.progress());
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> { throw new AssertionError(); })
+                    .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED).isOk());
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertEquals(ShelterConstructionOrder.Status.COMPLETE, checkpoint.progress().status());
     }
 
     @Test
