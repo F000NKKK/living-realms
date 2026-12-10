@@ -37,6 +37,24 @@ class BlockTaxonomyTest(unittest.TestCase):
         tags["livingrealms:construction/wall"] = list(blocks)[:4]
         self.assertEqual({}, audit(blocks, tags)["structural_material_issues"])
 
+    def test_processing_is_independent_of_material(self):
+        blocks = dict.fromkeys(("minecraft:oak_slab", "minecraft:stone_slab",
+                                "minecraft:oak_trapdoor", "minecraft:iron_trapdoor",
+                                "minecraft:stone_stairs", "example:unknown_stairs"))
+        tags = {"livingrealms:category/classified": list(blocks),
+                "livingrealms:processing/slabs": ["minecraft:oak_slab", "minecraft:stone_slab"],
+                "livingrealms:processing/trapdoors": ["minecraft:oak_trapdoor", "minecraft:iron_trapdoor"],
+                "livingrealms:processing/stairs": ["minecraft:stone_stairs", "example:unknown_stairs"],
+                "livingrealms:material/wood": ["minecraft:oak_slab", "minecraft:oak_trapdoor"],
+                "livingrealms:material/mineral": ["minecraft:stone_slab", "minecraft:stone_stairs"],
+                "livingrealms:material/metal": ["minecraft:iron_trapdoor"]}
+        self.assertEqual({"example:unknown_stairs": []}, audit(blocks, tags)["processing_material_issues"])
+        tags["livingrealms:material/mineral"].append("example:unknown_stairs")
+        self.assertEqual({}, audit(blocks, tags)["processing_material_issues"])
+        tags["livingrealms:material/wood"].append("minecraft:stone_slab")
+        self.assertEqual({"minecraft:stone_slab": ["livingrealms:material/mineral", "livingrealms:material/wood"]},
+                         audit(blocks, tags)["processing_material_issues"])
+
 
 if __name__ == "__main__":
     unittest.main()

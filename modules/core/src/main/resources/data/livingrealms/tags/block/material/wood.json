@@ -1,6 +1,12 @@
 {
   "replace": false,
   "values": [
-    "#livingrealms:category/wood"
+    "#livingrealms:category/wood",
+    "#livingrealms:processing/logs",
+    "#livingrealms:processing/stripped_logs",
+    "#livingrealms:processing/planks",
+    "minecraft:bamboo_mosaic",
+    "minecraft:bamboo_mosaic_slab",
+    "minecraft:bamboo_mosaic_stairs"
   ]
 }

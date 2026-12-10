@@ -1,0 +1,15 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:smooth_stone",
+    "minecraft:polished_andesite",
+    "minecraft:polished_diorite",
+    "minecraft:polished_granite",
+    "minecraft:polished_deepslate",
+    "minecraft:polished_tuff",
+    "minecraft:polished_blackstone",
+    "minecraft:smooth_sandstone",
+    "minecraft:smooth_red_sandstone",
+    "minecraft:smooth_quartz"
+  ]
+}

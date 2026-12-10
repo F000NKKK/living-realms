@@ -35,7 +35,16 @@ def audit(blocks, tags):
         matches = sorted(name for name, members in families.items() if block in members)
         if len(matches) != 1:
             family_issues[block] = matches
-    return {"structural_material_issues": family_issues, "vanilla_count": len(vanilla), "classified_vanilla_count": len(vanilla & classified),
+    processed = set()
+    for name, members in tags.items():
+        if name.startswith("livingrealms:processing/"):
+            processed.update(members)
+    processing_issues = {}
+    for block in sorted(processed):
+        matches = sorted(name for name, members in families.items() if block in members)
+        if len(matches) != 1:
+            processing_issues[block] = matches
+    return {"processing_material_issues": processing_issues, "structural_material_issues": family_issues, "vanilla_count": len(vanilla), "classified_vanilla_count": len(vanilla & classified),
             "missing": missing, "unknown": unknown, "dangerous_construction_members": conflicts}
 
 
@@ -47,7 +56,7 @@ def main():
     report = audit(json.loads(args.blocks.read_text(encoding="utf-8")),
                    json.loads(args.tags.read_text(encoding="utf-8")))
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    return int(bool(report["missing"] or report["unknown"] or report["dangerous_construction_members"] or report["structural_material_issues"]))
+    return int(bool(report["missing"] or report["unknown"] or report["dangerous_construction_members"] or report["structural_material_issues"] or report["processing_material_issues"]))
 
 
 if __name__ == "__main__":
