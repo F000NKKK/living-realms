@@ -73,6 +73,12 @@ def fixture():
 
 
 class ResourceTest(unittest.TestCase):
+    def test_double_resolution_mouth_uses_the_same_eye_clearance(self):
+        verify_layer_png(layer_png(size=128, pixel=(23, 28)), "layers/lips/0")
+        for pixel in ((19, 23), (29, 22), (83, 23), (93, 22)):
+            with self.subTest(pixel=pixel), self.assertRaisesRegex(ValueError, "lips layer obscures a pupil"):
+                verify_layer_png(layer_png(size=128, pixel=pixel), "layers/lips/0")
+
     def check(self, files, error=None):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "mod.jar"
@@ -160,7 +166,8 @@ class ResourceTest(unittest.TestCase):
         for layer in ("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"):
             with self.subTest(layer=layer):
                 with self.assertRaisesRegex(ValueError, "neutral grayscale"):
-                    verify_layer_png(layer_png(color=(100, 80, 60, 255)), f"layers/{layer}/1")
+                    variant = f"layers/{layer}/1"
+                    verify_layer_png(layer_png(color=(100, 80, 60, 255), size=texture_size(variant)), variant)
         # Eye pigments are intentionally colored, unlike the tinted masks.
         verify_layer_png(layer_png(color=(100, 80, 60, 255)), "layers/shirt/1")
         for pixel in ((9, 11), (10, 11), (13, 11), (14, 11), (41, 11), (42, 11), (45, 11), (46, 11)):
@@ -181,7 +188,10 @@ class ResourceTest(unittest.TestCase):
             for pixel in ((9, 11), (46, 11)):
                 with self.subTest(layer=layer, pixel=pixel):
                     with self.assertRaisesRegex(ValueError, "obscures a pupil"):
-                        verify_layer_png(layer_png(pixel=pixel), f"layers/{layer}/1")
+                        variant = f"layers/{layer}/1"
+                        size = texture_size(variant)
+                        pixel_at_size = tuple(value * (size // 64) for value in pixel)
+                        verify_layer_png(layer_png(pixel=pixel_at_size, size=size), variant)
 
     def test_flat_face_proof_uses_normalized_uv_and_renderer_tints(self):
         source = """
@@ -194,7 +204,7 @@ class ResourceTest(unittest.TestCase):
         assets = {}
         for layer in ORDER:
             for index in range(3):
-                size = 128 if layer == "eyes" else 64
+                size = texture_size(f"layers/{layer}/{index}")
                 pixels = bytearray(size * size * 4)
                 if layer == "skin":
                     pixels[:] = bytes((230, 181, 140, 255)) * (size * size)

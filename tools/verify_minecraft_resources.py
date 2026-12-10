@@ -28,7 +28,7 @@ EYE_PIXELS = frozenset((x, y) for x in (*range(18, 22), *range(26, 30)) for y in
 
 
 def texture_size(variant):
-    return EYE_SIZE if variant.startswith("layers/eyes/") else 64
+    return EYE_SIZE if variant.startswith(("layers/eyes/", "layers/lips/")) else 64
 
 
 # Generated bundled layers use noninterlaced RGBA and filter 0. Resource-pack
@@ -108,7 +108,10 @@ def verify_layer_png(data, variant):
                 red, green, blue, opacity = pixels[start + 4*x:start + 4*x + 4]
                 if opacity and not red == green == blue:
                     raise ValueError("tinted citizen layer must use neutral grayscale")
-    if layer in TINTED_LAYERS and any(alpha[y * size + x] for x, y in HAIR_PUPIL_UV):
+    scale = size // 64
+    if layer in TINTED_LAYERS and any(
+            alpha[(y * scale + dy) * size + x * scale + dx]
+            for x, y in HAIR_PUPIL_UV for dx in range(scale) for dy in range(scale)):
         raise ValueError(f"{layer} layer obscures a pupil")
     if any(value not in (0, 255) for value in alpha):
         raise ValueError("generated layer must use binary alpha")

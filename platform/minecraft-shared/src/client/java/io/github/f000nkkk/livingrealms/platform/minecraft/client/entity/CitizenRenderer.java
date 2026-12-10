@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
@@ -47,6 +48,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private int skinIndex;
         private int visualKey = CitizenVisualStyle.NO_STYLE;
         private CitizenBodyShape shape = CitizenBodyShape.NEUTRAL;
+        private CitizenRenderDetail detail = CitizenRenderDetail.FULL;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -68,6 +70,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         super.extractRenderState(entity, state, partialTicks);
         state.visualKey = CitizenVisualStyle.NO_STYLE;
         state.shape = CitizenBodyShape.NEUTRAL;
+        state.detail = CitizenRenderDetail.FULL;
         state.skinIndex = Math.floorMod(entity.getUUID().hashCode(), SKINS.size());
         if (entity.hasAppearance()) {
             var genome = entity.visualGenome();
@@ -75,6 +78,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             if (MODULAR_APPEARANCE) {
                 state.visualKey = entity.visualStyleKey();
                 state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
+                state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
             }
         }
     }
@@ -182,7 +186,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         @Override
         public void submit(PoseStack pose, SubmitNodeCollector collector, int light, State state,
                 float yRot, float xRot) {
-            if (state.visualKey == CitizenVisualStyle.NO_STYLE || state.isInvisible) return;
+            if (state.visualKey == CitizenVisualStyle.NO_STYLE || state.isInvisible || !state.detail.draws(layer)) return;
             if (switch (layer) {
                 case COAT, APRON, AGE_MARKS, BEARD -> CitizenVisualStyle.variant(state.visualKey, layer) == 0;
                 default -> false;

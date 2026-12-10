@@ -701,6 +701,9 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [ ] P1c command-free citizen interactions and basic autonomous activity, visible motion, stable appearance, first useful management loop. Full professions/house building remain later slices. Pause railway execution work until basic founding loop is proven in-game.
 
 
+- [x] Founding confirmation survives refused vanilla placement: retain the existing preview until placement succeeds, with an EN/RU retry hint. NeoForge 26.3 integrated smoke: the player obstructed the marker, moved clear, retried the same spot without requesting another preview, and founded a capital with four citizens.
+- [ ] Repeat obstructed founding and retry on Fabric, Forge and dedicated servers; include a protection mod and verify unauthorized attempts still refuse.
+
 ### P1d Demography and citizen appearance (current implementation track)
 
 - [x] P1d.1 Four deterministic founders; genome inheritance, life profile, sex, age and bounded ancestry checks; LRMS-owned gestation queue and strict combined LRCT v6 archive (no migration).
@@ -720,6 +723,9 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] P1d.8d.5 Second owner screenshot rejected v2 facial appearance, especially eyes. Rework 18 face/hair PNGs, use 128px symmetric eye masks with centered irises, require clear whole-eye UVs and softer facial shading; add package regression checks. New in-game acceptance remains open.
 - [x] P1d.8d.6 Add dependency-free 81-combination flat UV proof using packaged assets and actual renderer palettes; check complete eye clearance for every tinted face overlay. Tests cover normalized mixed-resolution sampling and tinting. Moving model alignment and visual approval remain open.
 - [x] P1d.8d.7 Explicit animated body-region masks for each layer (head, torso, arms, legs), shared shape/animation path and exhaustive semantic mask tests. Restrict resource-pack replacement to authored layer regions. Actual walking/head-turn alignment and measured rendering performance remain unverified.
+- [x] P1d expression refinement: muted eye corners and thin centered mouths using 128px decals, and lower-profile hair shells; full-eye clearance checks normalized UVs at both resolutions.
+- [x] P1d.8d camera detail policy: retain silhouette, eyes, wardrobe and beard while omitting small facial decals beyond 24 and 40 blocks. Test both boundaries and every retained layer combination.
+- [ ] Measure camera detail transitions at non-default FOV and with dense crowds on three loaders. Add hysteresis only if threshold flicker is observed; compare actual frame times before claiming a performance gain.
 - [ ] P1d.8b.2 Validate independent face texture rendering and reload on all loaders; actual face geometry, larger hair catalog, age/sex-specific proportions/animation, profession/climate/wealth wardrobe, extensible catalog and missing override fallback, reload/runtime/performance verification.
 - [ ] P1d.9 Runtime verify founding four adults, authorized resource observations, conception, delivery, safe placement, growth, restart and multiplayer on all loaders; test resource loss and collision. No 100,000-citizen claim before partitioning and measured workloads.
 - [x] P1d.10a First experimental work-site dispatch: select an idle placed adult deterministically from the existing ECS snapshot, reject occupied/outside goals, reserve route destinations, reuse authorized bounded movement and cancellation. Commands and both locales; tests and documentation. Actual construction, profession and runtime acceptance pending.

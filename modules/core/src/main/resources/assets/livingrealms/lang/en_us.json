@@ -239,6 +239,7 @@
   "message.livingrealms.realm.settlement_pickup_inventory_full": "Free an inventory slot before picking up the founding block.",
   "message.livingrealms.realm.settlement_pickup_stale": "The confirmation expired or the marker changed. Open the marker again nearby.",
   "message.livingrealms.realm.settlement_population": "Logical population: %s.",
+  "message.livingrealms.realm.settlement_preview_placement_blocked": "Could not place the founding block. Clear the space and retry at the same spot before the preview expires.",
   "message.livingrealms.realm.settlement_preview_ready": "Territory preview: %s × %s blocks. Sneak and right-click the same spot to confirm; switch items to cancel.",
   "message.livingrealms.realm.settlement_preview_rejected": "Cannot found here: %s. Choose another site.",
   "message.livingrealms.realm.settlement_preview_unavailable": "Founding preview unavailable. Check available territory, capacity and client support.",

@@ -882,7 +882,7 @@ public final class MinecraftRealmZones {
                 settlementFeedback(player, "busy");
                 return false;
             }
-            foundingPreviews.remove(player.getUUID());
+            // Consume the preview only once vanilla actually places the marker.
             return true;
         }
         if (previous == null && foundingPreviews.size() >= MAX_FOUNDING_PLACEMENTS) {
@@ -915,13 +915,27 @@ public final class MinecraftRealmZones {
         return new Cuboid(new BlockPoint(min.x(), y, min.z()), new BlockPoint(max.x(), y, max.z()));
     }
 
-    /** Called only by successful vanilla BlockItem placement, never by a generic right-click or packet. */
-    public void queueFoundingPlacement(ServerPlayer player, Level level, BlockPos position, Block block, boolean capital) {
+    /** Receives the vanilla result only after this player was authorized to attempt placement. */
+    public void finishFoundingBlockItemPlacement(ServerPlayer player, Level level, BlockPos position, Block block,
+            boolean capital, boolean placed) {
         if (!isAvailable() || settlements == null || citizens == null
                 || !currentUiPlayer(player) || !activeServer.isSameThread()
                 || player.isSpectator() || !player.mayBuild()
                 || !(level instanceof ServerLevel serverLevel) || player.level() != serverLevel) {
             return;
+        }
+        var preview = foundingPreviews.get(player.getUUID());
+        boolean matchesPreview = preview != null && preview.player() == player && preview.capital() == capital
+                && preview.dimension().equals(dimension(serverLevel)) && uiTick < preview.expires()
+                && preview.anchor().equals(new BlockPoint(position.getX(), position.getY(), position.getZ()));
+        if (!placed) {
+            if (matchesPreview && uiIngress.admit(player.getUUID())) {
+                settlementFeedback(player, "preview_placement_blocked");
+            }
+            return;
+        }
+        if (matchesPreview) {
+            foundingPreviews.remove(player.getUUID());
         }
         var location = new FoundingLocation(serverLevel, position.immutable());
         if (foundingPlacements.containsKey(location)) {
