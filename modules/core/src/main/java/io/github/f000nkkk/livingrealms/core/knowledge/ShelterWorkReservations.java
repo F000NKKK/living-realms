@@ -187,12 +187,17 @@ public final class ShelterWorkReservations implements AutoCloseable {
         while (!demand.get(item).item().equals(value.item())) item++;
         int index = offset(slot, item);
         int count = remaining.get(index);
-        if (count < value.itemsPerCell()) throw new IllegalStateException("Construction claim underflow");
+        int after = subtractClaim(count, value.itemsPerCell());
         var outcome = requireNonNull(committer.commit(step, cost));
         if (outcome == ShelterConstructionOrder.Outcome.COMMITTED) {
-            remaining.set(index, count - value.itemsPerCell());
+            remaining.set(index, after);
         }
         return outcome;
+    }
+
+    static int subtractClaim(int remaining, int cost) {
+        if (cost <= 0 || remaining < cost) throw new IllegalStateException("Invalid construction claim debit");
+        return remaining - cost;
     }
 
     public Result<ShelterConstructionOrder.Progress, Failure> cancel(UUID order) {

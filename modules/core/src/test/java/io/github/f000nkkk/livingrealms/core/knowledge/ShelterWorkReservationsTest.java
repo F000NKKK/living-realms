@@ -49,6 +49,39 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void debitInvariantAndMultipleDistinctItemClaims() {
+        assertEquals(0, ShelterWorkReservations.subtractClaim(2, 2));
+        assertEquals(3, ShelterWorkReservations.subtractClaim(5, 2));
+        assertThrows(IllegalStateException.class, () -> ShelterWorkReservations.subtractClaim(1, 2));
+        assertThrows(IllegalStateException.class, () -> ShelterWorkReservations.subtractClaim(2, 0));
+        var shape = ShelterPlan.create(ORIGIN, 5, 5, 3, new Cuboid(ORIGIN, new BlockPoint(7, 68, 9)))
+                .ok().toOptional().orElseThrow();
+        var other = new NamespacedId("minecraft", "andesite");
+        var pref = new MaterializedShelter.Preference(FAMILY, Set.of());
+        var tags = Set.of(new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof"));
+        var plan = MaterializedShelter.create(shape, pref, pref, pref, List.of(
+                new ConstructionPalette.Candidate(BLOCK, FAMILY, tags, 96, true),
+                new ConstructionPalette.Candidate(other, FAMILY, tags, 96, true)))
+                .ok().toOptional().orElseThrow();
+        var req = ShelterMaterialRequirements.resolve(plan, state -> some(new PlacementMaterialDemand.Cost(state.block(), 1)),
+                new MemoryBudget(64)).ok().toOptional().orElseThrow();
+        assertEquals(2, req.demand().size());
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(96)).isOk());
+            for (int i = 0; i < plan.cellCount(); i++) {
+                assertTrue(work.advance(id(1), id(11), APPROVAL, plan.cellAt(i).point(),
+                        (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            }
+            assertEquals(0, work.reserved(BLOCK));
+            assertEquals(0, work.reserved(other));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void exactCostsResolveBeforeAnyReservation() {
         var plan = plan();
         assertTrue(ShelterMaterialRequirements.resolve(plan, state -> none(), new MemoryBudget(64))
