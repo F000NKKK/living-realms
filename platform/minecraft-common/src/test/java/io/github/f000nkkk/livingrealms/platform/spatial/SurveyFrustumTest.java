@@ -26,6 +26,24 @@ final class SurveyFrustumTest {
     }
 
     @Test
+    void degenerateBoundsOutsideTheFrustumAreStillCulled() {
+        var frustum = create(0, 0, 0, cube());
+        assertFalse(frustum.includes(3, 0, 0, 3, 1, 1), "zero-width plane outside X");
+        assertFalse(frustum.includes(0, 3, 0, 1, 3, 1), "zero-height plane outside Y");
+        assertFalse(frustum.includes(0, 0, 3, 1, 1, 3), "zero-depth plane outside Z");
+        assertFalse(frustum.includes(3, 3, 3, 3, 3, 3), "point outside");
+        assertTrue(frustum.includes(2, 2, 2, 2, 2, 2), "point touching the corner");
+    }
+
+    @Test
+    void exactVisibilityMarginIsInclusive() {
+        var plane = new SurveyFrustum.Plane(1, 0, 0, 0);
+        var frustum = create(0, 0, 0, java.util.Collections.nCopies(6, plane));
+        assertTrue(frustum.includes(-1e-7, 0, 0, -1e-7, 1, 1));
+        assertFalse(frustum.includes(-1e-6, 0, 0, -1e-6, 1, 1));
+    }
+
+    @Test
     void rejectsOutsideEachPlaneButKeepsContactAndPartialIntersection() {
         var frustum = create(0, 0, 0, cube());
         assertTrue(frustum.includesBlock(0, 0, 0));

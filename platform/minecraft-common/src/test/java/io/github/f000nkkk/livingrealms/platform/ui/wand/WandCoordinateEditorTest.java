@@ -11,6 +11,90 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WandCoordinateEditorTest {
     @Test
+    void exactIntegerEdgesAreValidForEditingAndDraggingBothCorners() {
+        for (int edge : new int[]{Integer.MIN_VALUE, Integer.MAX_VALUE}) {
+            int delta = edge == Integer.MIN_VALUE ? -1 : 1;
+            var input = editorAtX(edge - delta, edge - delta);
+            assertTrue(input.nudge(delta, true));
+            assertEquals(Integer.toString(edge), input.value(0));
+            assertEquals(Integer.toString(edge), input.value(3));
+            assertTrue(input.selectedAll());
+            assertFalse(input.nudge(delta, true));
+            assertTrue(input.undo());
+            assertTrue(input.selectedAll());
+            assertTrue(input.beginAxisDrag(0, WandCoordinateStep.ONE, false, true));
+            assertTrue(input.dragAxis(6 * delta));
+            assertEquals(Integer.toString(edge), input.value(0));
+            assertEquals(Integer.toString(edge), input.value(3));
+            assertTrue(input.selectedAll());
+            assertFalse(input.dragAxis(12 * delta));
+            assertTrue(input.endAxisDrag(false));
+            assertEquals(Integer.toString(edge - delta), input.value(0));
+
+            var farAnchor = editorAtX(edge == Integer.MIN_VALUE ? Integer.MAX_VALUE : Integer.MIN_VALUE,
+                    edge == Integer.MIN_VALUE ? Integer.MAX_VALUE : Integer.MIN_VALUE);
+            assertTrue(farAnchor.beginAxisDrag(0, WandCoordinateStep.ONE, false, true));
+            assertTrue(farAnchor.dragAxis(0xffffffffL * 6.0 * delta));
+            assertEquals(Integer.toString(edge), farAnchor.value(0));
+            assertEquals(Integer.toString(edge), farAnchor.value(3));
+            assertFalse(farAnchor.dragAxis(0x100000000L * 6.0 * delta));
+        }
+    }
+
+    @Test
+    void pastedSizeAcceptsFullIntegerLatticeAndRejectsLargerExtent() {
+        var input = editorAtX(Integer.MIN_VALUE, Integer.MAX_VALUE);
+        input.moveToBoundary(false);
+        assertTrue(input.paste("size 4294967296 1 1"));
+        assertTrue(input.selectedAll());
+        assertEquals(Integer.toString(Integer.MIN_VALUE), input.value(0));
+        assertEquals(Integer.toString(Integer.MAX_VALUE), input.value(3));
+        assertFalse(input.paste("size 4294967297 1 1"));
+        assertFalse(input.resizeTo(4294967297L, 1, 1));
+        assertFalse(input.paste("size 00000000000 1 1"));
+        assertFalse(input.paste("size -1 1 1"));
+        assertFalse(input.pasteTranslation("1 2"));
+        assertFalse(input.pasteTranslation("1 2 nope"));
+
+        String padded = " ".repeat(255) + "0";
+        assertTrue(input.paste(padded));
+        assertEquals("0", input.value(0));
+        assertFalse(input.paste(" " + padded));
+    }
+
+    @Test
+    void movingGeometryReselectsTheFieldForKeyboardReplacement() {
+        var input = editorAtX(3, 10);
+        input.moveToBoundary(false);
+        assertTrue(input.translate(2, 0, 0));
+        assertTrue(input.selectedAll());
+        input.moveToBoundary(false);
+        assertTrue(input.resize(1));
+        assertTrue(input.selectedAll());
+        input.moveToBoundary(false);
+        assertTrue(input.resizeTo(1, 1, 1));
+        assertTrue(input.selectedAll());
+        input.moveToBoundary(true);
+        assertTrue(input.scrollAxis(0, 1, WandCoordinateStep.ONE, false, false));
+        assertEquals("13", input.value(0));
+        assertTrue(input.scrollAxis(5, -1, WandCoordinateStep.ONE, false, false));
+        assertEquals("-1", input.value(5));
+        assertFalse(input.scrollAxis(6, 1, WandCoordinateStep.ONE, false, false));
+        assertFalse(input.scrollAxis(0, 0, WandCoordinateStep.ONE, false, false));
+        input.focus(0);
+        input.placeCaret(1);
+        input.erase();
+        assertEquals("3", input.value(0));
+        input.placeCaret(0);
+        input.eraseForward();
+        assertEquals("", input.value(0));
+    }
+
+    private static WandCoordinateEditor editorAtX(int first, int second) {
+        return new WandCoordinateEditor(some(new BlockPoint(first, 0, 0)), some(new BlockPoint(second, 0, 0)));
+    }
+
+    @Test
     void numericProjectionReusesUnchangedCornersAcrossTextHistoryAndInvalidDrafts() {
         var input = new WandCoordinateEditor(some(new BlockPoint(1, 2, 0)),
                 some(new BlockPoint(4, 5, Integer.MIN_VALUE)));

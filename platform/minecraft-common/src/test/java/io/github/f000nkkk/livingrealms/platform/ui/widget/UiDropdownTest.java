@@ -13,6 +13,27 @@ final class UiDropdownTest {
     private record Choice(int id) implements UiAction {}
 
     @Test
+    void exactFitBelowTakesPrecedenceAndAboveKeepsHeaderAndActionAligned() {
+        var metrics = RealmUiThemes.DEFAULT.metrics();
+        var choices = List.of(new Choice(1), new Choice(2), new Choice(3));
+        var exactBelow = UiDropdown.fitAnchored(choices, 400, 208, 50, 80, 92, 220, metrics)
+                .toOptional().orElseThrow();
+        assertEquals(108, exactBelow.height());
+        assertEquals(92, exactBelow.y());
+        assertEquals(58, exactBelow.contentX());
+        assertEquals(100, exactBelow.contentY());
+        assertEquals(124, exactBelow.actionY());
+
+        var exactAbove = UiDropdown.fitAnchored(choices, 400, 240, 50, 116, 145, 220, metrics)
+                .toOptional().orElseThrow();
+        assertEquals(8, exactAbove.y());
+        assertEquals(58, exactAbove.contentX());
+        assertEquals(16, exactAbove.contentY());
+        assertEquals(40, exactAbove.actionY());
+        assertEquals(0, exactAbove.relativeY(40));
+    }
+
+    @Test
     void boundedGeometryAndSharedCaptureFocusAndScrolling() {
         var metrics = RealmUiThemes.DEFAULT.metrics();
         var choices = new ArrayList<Choice>();
