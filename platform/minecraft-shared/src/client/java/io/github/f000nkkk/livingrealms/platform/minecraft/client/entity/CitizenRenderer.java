@@ -8,6 +8,7 @@ import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import net.minecraft.client.model.HumanoidModel;
@@ -119,8 +120,15 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     /** Both the base and every reusable overlay evaluate the same proportions after
      * vanilla animation; no per-entity model, skeleton or collision change. */
     private static final class CitizenModel extends HumanoidModel<State> {
+        private final CitizenVisualStyle.Layer surfaceLayer;
+
         private CitizenModel(ModelPart root) {
+            this(root, CitizenVisualStyle.Layer.SKIN);
+        }
+
+        private CitizenModel(ModelPart root, CitizenVisualStyle.Layer surfaceLayer) {
             super(root);
+            this.surfaceLayer = surfaceLayer;
         }
 
         @Override
@@ -138,6 +146,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             proportionArm(leftArm, shape, upper);
             proportionLeg(rightLeg, shape, lower);
             proportionLeg(leftLeg, shape, lower);
+            // Reapply after vanilla animation so a reused model never inherits another layer's visibility.
+            head.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.HEAD);
+            body.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.TORSO);
+            rightArm.visible = leftArm.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.ARMS);
+            rightLeg.visible = leftLeg.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.LEGS);
         }
 
         private static void proportionArm(ModelPart arm, CitizenBodyShape shape, float upper) {
@@ -163,7 +176,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             super(parent);
             this.layer = layer;
             var mesh = PlayerModel.createMesh(new CubeDeformation(INFLATION[layer.ordinal()]), false);
-            model = new CitizenModel(LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot());
+            model = new CitizenModel(LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot(), layer);
         }
 
         @Override
