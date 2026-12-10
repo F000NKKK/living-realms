@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, SKIN_HEADER, verify
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, verify
 
 
 def fixture():
@@ -37,7 +37,7 @@ def fixture():
     for lang in ("en_us", "ru_ru"):
         add(ASSETS + f"lang/{lang}.json",
             {("block" if item in MARKERS else "item") + ".livingrealms." + item: item for item in ITEMS})
-    for variant in CITIZEN_SKINS:
+    for variant in CITIZEN_SKINS + CITIZEN_LAYERS:
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = SKIN_HEADER
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
@@ -99,7 +99,7 @@ class ResourceTest(unittest.TestCase):
             self.check(files)
 
     def test_citizen_skin_packaging_and_header(self):
-        for variant in CITIZEN_SKINS:
+        for variant in CITIZEN_SKINS + CITIZEN_LAYERS:
             name = ASSETS + f"textures/entity/citizen/{variant}.png"
             files = fixture()
             del files[name]

@@ -14,6 +14,9 @@ MARKERS = ITEMS[:2]
 MAX_JSON_BYTES = 1024 * 1024
 MIXINS = "livingrealms.client.mixins.json"
 CITIZEN_SKINS = ("green", "blue", "ochre")
+CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
+                       for layer in ("skin", "eyes", "face", "hair", "shirt", "trousers", "boots")
+                       for variant in range(3))
 SKIN_HEADER = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 64, 64, 8, 6, 0, 0, 0)
 
 
@@ -111,7 +114,7 @@ def verify(path):
                     link(model["parent"], "models", ".json")
                 for texture in model.get("textures", {}).values():
                     link(texture, "textures", ".png")
-        for variant in CITIZEN_SKINS:
+        for variant in CITIZEN_SKINS + CITIZEN_LAYERS:
             name = ASSETS + f"textures/entity/citizen/{variant}.png"
             require(name)
             with jar.open(name) as stream:

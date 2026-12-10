@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -77,8 +78,15 @@ public final class CitizenEntity extends PathfinderMob {
         return new CitizenGenetics.Genome(entityData.get(GENOME));
     }
 
-    public int visualProfile() {
-        return entityData.get(PROFILE);
+    private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
+    private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
+
+    public CitizenLifeProfile.Sex visualSex() {
+        return SEXES[entityData.get(PROFILE) >>> STAGE_BITS];
+    }
+
+    public CitizenLifeProfile.Stage visualStage() {
+        return STAGES[entityData.get(PROFILE) & ((1 << STAGE_BITS) - 1)];
     }
 
     public static AttributeSupplier.Builder attributes() {
