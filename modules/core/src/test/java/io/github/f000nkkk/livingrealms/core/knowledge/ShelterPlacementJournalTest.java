@@ -305,6 +305,94 @@ final class ShelterPlacementJournalTest {
                 value.approval(), WORLD, requirements);
     }
 
+    private static ShelterWorkReservations.AppliedCheckpoint receiptAt(ShelterPlacementJournal.SavedPlan plan,
+            int index) {
+        var req = plan.requirements();
+        var cell = req.plan().cellAt(index);
+        var cost = req.costAt(index).toOptional().orElseThrow();
+        var intent = new ShelterPlacementIntent(plan.order(), plan.settlement(), plan.worker(), plan.approval(),
+                index, plan.dimension(), cell.point(), AIR, cell.block().toOptional().orElseThrow(),
+                SOURCE, 3, cost.item(), 5, cost.itemsPerCell());
+        int total = req.plan().cellCount();
+        return new ShelterWorkReservations.AppliedCheckpoint(intent, new ShelterConstructionOrder.Progress(
+                index + 1, total, index + 1 == total
+                        ? ShelterConstructionOrder.Status.COMPLETE : ShelterConstructionOrder.Status.READY));
+    }
+
+    @Test
+    void receiptAdvancementRequiresExactPreviousAndPendingWithoutSkippingPaidCells() throws IOException {
+        var plan = archivedPlan();
+        var path = directory.resolve("applied.lrpc");
+        var pending = directory.resolve("pending.lrpj");
+        var first = receiptAt(plan, 0);
+        var second = receiptAt(plan, 1);
+        var third = receiptAt(plan, 2);
+        ShelterPlacementJournal.saveCheckpoint(path, first);
+        byte[] intact = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, second));
+        ShelterPlacementJournal.save(pending, third.intent());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, third));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, second));
+        ShelterPlacementJournal.remove(pending, third.intent());
+        ShelterPlacementJournal.save(pending, second.intent());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, second, first));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, first));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, second, third));
+        var unrelated = new ShelterPlacementJournal.SavedPlan(new UUID(9,9), plan.settlement(), plan.worker(),
+                plan.approval(), plan.dimension(), plan.requirements());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, unrelated, first, second));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan,
+                first, receiptAt(unrelated, 1)));
+        int total = plan.requirements().plan().cellCount();
+        var wrongTotal = new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                new ShelterConstructionOrder.Progress(1, total + 1, ShelterConstructionOrder.Status.READY));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, wrongTotal, second));
+        var wrongNext = new ShelterWorkReservations.AppliedCheckpoint(second.intent(),
+                new ShelterConstructionOrder.Progress(2, total + 1, ShelterConstructionOrder.Status.READY));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, wrongNext));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        assertEquals(second.intent(), ShelterPlacementJournal.load(pending));
+
+        ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, second);
+        assertEquals(second, ShelterPlacementJournal.loadCheckpoint(path));
+        assertEquals(second.intent(), ShelterPlacementJournal.load(pending));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, first, second));
+        ShelterPlacementJournal.remove(pending, second.intent());
+        ShelterPlacementJournal.save(pending, third.intent());
+        ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, second, third);
+        assertEquals(third, ShelterPlacementJournal.loadCheckpoint(path));
+        assertEquals(third.intent(), ShelterPlacementJournal.load(pending));
+    }
+
+    @Test
+    void receiptAdvancementCanCrossVerifiedClearanceButNotAnotherPaidCell() throws IOException {
+        var plan = archivedPlan();
+        var req = plan.requirements();
+        int previous = 0;
+        int next = 1;
+        // Locate two consecutive paid cells separated by clearance.
+        while (next < req.plan().cellCount()) {
+            if (req.costAt(next).isSome()) {
+                if (next > previous + 1) {
+                    break;
+                }
+                previous = next;
+            }
+            next++;
+        }
+        assertTrue(next < req.plan().cellCount());
+        assertTrue(next > previous + 1);
+        var before = receiptAt(plan, previous);
+        var after = receiptAt(plan, next);
+        var path = directory.resolve("applied.lrpc");
+        var pending = directory.resolve("pending.lrpj");
+        ShelterPlacementJournal.saveCheckpoint(path, before);
+        ShelterPlacementJournal.save(pending, after.intent());
+        ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, before, after);
+        assertEquals(after, ShelterPlacementJournal.loadCheckpoint(path));
+        assertEquals(after.intent(), ShelterPlacementJournal.load(pending));
+    }
+
     @Test
     void approvedPlanArchivePreservesGeometryPalettesAndFrozenCosts() throws IOException {
         var saved = archivedPlan();

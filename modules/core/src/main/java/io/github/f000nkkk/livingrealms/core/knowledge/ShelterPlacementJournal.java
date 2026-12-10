@@ -302,16 +302,59 @@ public final class ShelterPlacementJournal {
      */
     public static void saveCheckpoint(Path path, ShelterWorkReservations.AppliedCheckpoint checkpoint)
             throws IOException {
+        validateCheckpoint(checkpoint);
+        writeRecord(path, CHECKPOINT_MAGIC, data -> writeCheckpoint(data, checkpoint));
+    }
+
+    /**
+     * Replace an exact previous receipt only for the next paid cell of the
+     * independent approved plan, while its matching pending intent is intact.
+     * Intervening clearance cells must already have been verified by the host.
+     * Exclusive ownership of both paths and durable physical effects are host
+     * prerequisites. This is not a filesystem CAS or a durability acknowledgement.
+     * The pending intent is retained even after successful replacement.
+     */
+    public static void advanceCheckpoint(Path receiptPath, Path pendingPath, SavedPlan approved,
+            ShelterWorkReservations.AppliedCheckpoint previous,
+            ShelterWorkReservations.AppliedCheckpoint next) throws IOException {
+        requireNonNull(receiptPath);
+        requireNonNull(pendingPath);
+        requireNonNull(approved);
+        validateCheckpoint(previous);
+        validateCheckpoint(next);
+        int total = approved.requirements().plan().cellCount();
+        if (!approved.matches(previous.intent()) || !approved.matches(next.intent())
+                || previous.progress().totalCells() != total || next.progress().totalCells() != total
+                || next.intent().cellIndex() <= previous.intent().cellIndex()) {
+            throw new IOException("Receipt advancement does not match approved shelter");
+        }
+        for (int i = previous.progress().verifiedCells(); i < next.intent().cellIndex(); i++) {
+            if (approved.requirements().costAt(i).isSome()) {
+                throw new IOException("Receipt advancement skips a paid cell");
+            }
+        }
+        if (!loadCheckpoint(receiptPath).equals(previous)) {
+            throw new IOException("Previous placement receipt changed");
+        }
+        if (!load(pendingPath).equals(next.intent())) {
+            throw new IOException("Pending placement differs from next receipt");
+        }
+        replaceRecord(receiptPath, CHECKPOINT_MAGIC, data -> writeCheckpoint(data, next));
+    }
+
+    private static void validateCheckpoint(ShelterWorkReservations.AppliedCheckpoint checkpoint) {
         requireNonNull(checkpoint);
         var intent = requireNonNull(checkpoint.intent());
         var progress = requireNonNull(checkpoint.progress());
         if (!progress.equals(appliedProgress(intent, progress.totalCells()))) {
             throw new IllegalArgumentException("Invalid applied placement progress");
         }
-        writeRecord(path, CHECKPOINT_MAGIC, data -> {
-            writeIntent(data, intent);
-            data.writeInt(progress.totalCells());
-        });
+    }
+
+    private static void writeCheckpoint(DataOutputStream data, ShelterWorkReservations.AppliedCheckpoint checkpoint)
+            throws IOException {
+        writeIntent(data, checkpoint.intent());
+        data.writeInt(checkpoint.progress().totalCells());
     }
 
     public static ShelterWorkReservations.AppliedCheckpoint loadCheckpoint(Path path) throws IOException {
@@ -346,6 +389,10 @@ public final class ShelterPlacementJournal {
         if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Unresolved or inaccessible placement record");
         }
+        replaceRecord(path, magic, writer);
+    }
+
+    private static void replaceRecord(Path path, int magic, RecordWriter writer) throws IOException {
         var buffer = new ByteArrayOutputStream();
         try (var data = new DataOutputStream(buffer)) {
             data.writeInt(magic);
