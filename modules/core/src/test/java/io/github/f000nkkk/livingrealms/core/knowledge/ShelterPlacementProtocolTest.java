@@ -28,6 +28,7 @@ final class ShelterPlacementProtocolTest {
         var protocol = new ShelterPlacementProtocol();
         var ticket = protocol.begin(INTENT).ok().toOptional().orElseThrow();
         assertSame(INTENT, ticket.intent());
+        assertEquals(JOURNAL_PENDING, protocol.phase(ticket).ok().toOptional().orElseThrow());
         assertTrue(protocol.begin(INTENT).isErrAnd(BUSY::equals));
         assertTrue(protocol.acknowledge(ticket, START_MUTATION).isErrAnd(INVALID_PHASE::equals));
         assertTrue(protocol.acknowledge(ticket, ABORT_BEFORE_WRITE).isErrAnd(INVALID_PHASE::equals));
@@ -52,6 +53,8 @@ final class ShelterPlacementProtocolTest {
         assertTrue(protocol.acknowledge(ticket, JOURNAL_REMOVED).isErrAnd(STALE_TICKET::equals));
         var replacement = protocol.begin(INTENT).ok().toOptional().orElseThrow();
         assertNotSame(ticket, replacement);
+        assertTrue(protocol.phase(ticket).isErrAnd(STALE_TICKET::equals));
+        assertEquals(JOURNAL_PENDING, protocol.phase(replacement).ok().toOptional().orElseThrow());
         assertTrue(protocol.acknowledge(ticket, JOURNAL_SAVED).isErrAnd(STALE_TICKET::equals));
         assertEquals(READY, protocol.acknowledge(replacement, JOURNAL_SAVED).ok().toOptional().orElseThrow());
     }

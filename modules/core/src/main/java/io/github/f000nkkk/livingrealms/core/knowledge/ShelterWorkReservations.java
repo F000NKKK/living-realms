@@ -44,6 +44,19 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 Option<PlacementMaterialDemand.Cost> cost);
     }
 
+    public enum NativeOutcome { APPLIED, NO_EFFECT, UNCERTAIN }
+
+    @FunctionalInterface
+    public interface NativePlacement {
+        /**
+         * Execute only the exact persisted intent after fresh authorization,
+         * worker, collision, terrain and slot admission. APPLIED means both
+         * physical effects are known to have occurred, not that they are saved.
+         * NO_EFFECT requires proof that neither side changed.
+         */
+        NativeOutcome apply(ShelterPlacementIntent intent, PendingStep step);
+    }
+
     private record Claim(UUID order, UUID worker, ShelterMaterialRequirements requirements,
             ShelterConstructionOrder construction) {}
 
@@ -206,8 +219,9 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
-     * Trusted host notifications only. Mutation and applied-checkpoint events
-     * are emitted exclusively by advanceJournalPlacement, not by this entry point.
+     * Trusted host notifications only. Mutation outcomes are emitted only
+     * by advanceJournalPlacement. CHECKPOINT_SAVED confirms that the physical
+     * effects and provisional logical progress are durably persisted.
      * An unresolved or ambiguous journal retains the entire logical hold.
      */
     public Result<ShelterPlacementProtocol.Phase, Failure> acknowledgeJournal(PlacementHold hold,
@@ -222,7 +236,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
             return err(Admission.STALE_PREVIEW);
         }
         switch (event) {
-            case JOURNAL_SAVED, ABORT_BEFORE_WRITE, JOURNAL_REMOVED, UNCERTAIN -> {
+            case JOURNAL_SAVED, ABORT_BEFORE_WRITE, CHECKPOINT_SAVED, JOURNAL_REMOVED, UNCERTAIN -> {
                 return hold.protocol.acknowledge(hold.ticket, event).<Failure>mapErr(JournalRejected::new)
                         .inspect(phase -> {
                             if (phase == ShelterPlacementProtocol.Phase.RELEASED) {
@@ -237,13 +251,14 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
-     * A synchronous native committer must still establish durable applied
-     * effects and the resulting logical checkpoint before returning COMMITTED.
-     * This bridge gates execution on journal acknowledgement and translates
-     * the trusted result; it does not schedule I/O or perform native mutation.
+     * Perform one native mutation after intent persistence. A successful
+     * result updates provisional in-memory progress and claims; the domain
+     * stays exclusively held until the host separately acknowledges the
+     * durable world/inventory/logical checkpoint and journal removal.
+     * No disk I/O, scheduling or native mutation is performed by this class.
      */
     public Result<ShelterConstructionOrder.Progress, Failure> advanceJournalPlacement(PlacementHold hold,
-            UUID actor, Revision approval, BlockPoint standing, Committer committer) {
+            UUID actor, Revision approval, BlockPoint standing, NativePlacement committer) {
         checkOpen();
         requireNonNull(hold);
         requireNonNull(committer);
@@ -261,7 +276,13 @@ public final class ShelterWorkReservations implements AutoCloseable {
         try {
             var result = advanceHeldInternal(hold, actor, approval, standing, (step, cost) -> {
                 journalEvent(hold, ShelterPlacementProtocol.Event.START_MUTATION);
-                return committer.commit(step, cost);
+                // The private adapter publishes only provisional in-memory progress.
+                // Exclusive domain ownership prevents subsequent use until durable acknowledgement.
+                return switch (requireNonNull(committer.apply(hold.ticket.intent(), new PendingStep(step, cost)))) {
+                    case APPLIED -> ShelterConstructionOrder.Outcome.COMMITTED;
+                    case NO_EFFECT -> ShelterConstructionOrder.Outcome.BLOCKED;
+                    case UNCERTAIN -> ShelterConstructionOrder.Outcome.UNCERTAIN;
+                };
             });
             if (hold.protocol.phase(hold.ticket).ok().toOptional().orElseThrow()
                     == ShelterPlacementProtocol.Phase.MUTATING) {
@@ -271,7 +292,6 @@ public final class ShelterWorkReservations implements AutoCloseable {
                     journalEvent(hold, ShelterPlacementProtocol.Event.NATIVE_NO_EFFECT);
                 } else {
                     journalEvent(hold, ShelterPlacementProtocol.Event.NATIVE_APPLIED);
-                    journalEvent(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED);
                 }
             }
             return result;
