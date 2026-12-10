@@ -2,6 +2,10 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import java.util.function.Function;
+
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
@@ -27,12 +31,14 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private final ServerPlayer player;
     private final MinecraftCitizenSpawnProbe probe;
     private final BiPredicate<UUID, BlockPoint> authorized;
+    private final Function<UUID, Option<CitizenAppearance>> appearances;
 
     MinecraftCitizenProjection(ServerLevel level, ServerPlayer player,
-            BiPredicate<UUID, BlockPoint> authorized) {
+            BiPredicate<UUID, BlockPoint> authorized, Function<UUID, Option<CitizenAppearance>> appearances) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         this.authorized = requireNonNull(authorized);
+        this.appearances = requireNonNull(appearances);
         probe = new MinecraftCitizenSpawnProbe(level);
     }
 
@@ -132,6 +138,31 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 && projection.getZ() == sample.z();
     }
 
+    /** Existing projections grow only while the whole adult collision envelope is safe.
+     * The site contract already verifies the loaded neighborhood.
+     */
+    void refreshAppearance(CitizenEntity entity, UUID settlement, BlockPoint point) {
+        UUID citizen = entity.getUUID();
+        if (!current() || !authorized.test(citizen, point)
+                || identity(citizen, settlement, point) != CitizenProjectionBatch.Identity.MATCHING
+                || site(settlement, point) != CitizenProjectionBatch.Site.READY) return;
+        appearances.apply(citizen).inspect(appearance -> {
+            var old = entity.getBoundingBox();
+            double currentScale = entity.getScale();
+            if (appearance.scale() > currentScale) {
+                double ratio = appearance.scale() / currentScale;
+                double halfWidth = (old.maxX - old.minX) * ratio / 2.0;
+                double halfDepth = (old.maxZ - old.minZ) * ratio / 2.0;
+                var expanded = new AABB(entity.getX() - halfWidth, old.minY, entity.getZ() - halfDepth,
+                        entity.getX() + halfWidth, old.minY + (old.maxY - old.minY) * ratio,
+                        entity.getZ() + halfDepth);
+                if (!level.noCollision(entity, expanded)
+                        || !level.getEntities(entity, expanded, candidate -> true).isEmpty()) return;
+            }
+            entity.applyAppearance(appearance);
+        });
+    }
+
     @Override
     public boolean createIfAbsent(UUID citizen, UUID settlement, BlockPoint point) {
         if (!current() || !authorized.test(citizen, point)
@@ -142,6 +173,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var entity = new CitizenEntity(CitizenEntities.type(), level);
         entity.setUUID(citizen);
         entity.bindProjection(settlement);
+        appearances.apply(citizen).inspect(entity::applyAppearance);
         entity.setNoGravity(true);
         entity.snapTo(point.x() + 0.5, point.y(), point.z() + 0.5, 0.0F, 0.0F);
         if (!level.noCollision(entity)
