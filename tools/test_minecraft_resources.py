@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
+from preview_citizen_faces import composite_face, renderer_palette, contact_sheet, ORDER
 from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_layer_png
 
 
@@ -174,6 +175,43 @@ class ResourceTest(unittest.TestCase):
             verify_layer_png(layer_png(), "layers/eyes/0")
         with self.assertRaisesRegex(ValueError, "symmetric centered apertures"):
             verify_layer_png(layer_png(size=128, pixel=(18, 22)), "layers/eyes/0")
+
+    def test_all_face_layers_must_leave_eye_apertures_clear(self):
+        for layer in ("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"):
+            for pixel in ((9, 11), (46, 11)):
+                with self.subTest(layer=layer, pixel=pixel):
+                    with self.assertRaisesRegex(ValueError, "obscures a pupil"):
+                        verify_layer_png(layer_png(pixel=pixel), f"layers/{layer}/1")
+
+    def test_flat_face_proof_uses_normalized_uv_and_renderer_tints(self):
+        source = """
+        SKIN_TINT = {0xffe6b58c, 0xffb17a55, 0xff6b4835};
+        LIP_TINT = {0xffb77d70, 0xff90584b, 0xff633b32};
+        HAIR_TINT = {0xff493328, 0xff925c37, 0xffc7a263};
+        GREY_HAIR = 0xffaaa69c;
+        """
+        palette = renderer_palette(source)
+        assets = {}
+        for layer in ORDER:
+            for index in range(3):
+                size = 128 if layer == "eyes" else 64
+                pixels = bytearray(size * size * 4)
+                if layer == "skin":
+                    pixels[:] = bytes((230, 181, 140, 255)) * (size * size)
+                if layer == "eyes":
+                    pixels[(22 * size + 19) * 4:(22 * size + 19) * 4 + 4] = bytes((20, 40, 60, 255))
+                if layer == "hair":
+                    pixels[(8 * size + 40) * 4:(8 * size + 40) * 4 + 4] = bytes((255, 255, 255, 255))
+                assets[layer, index] = size, pixels
+        indices = dict.fromkeys(ORDER, 0)
+        face = composite_face(assets, palette, indices, 1)
+        self.assertEqual(bytes((146, 92, 55, 255)), face[:4])
+        self.assertEqual(bytes((20, 40, 60, 255)), face[(6 * 16 + 3) * 4:(6 * 16 + 4) * 4])
+        self.assertEqual(bytes((230, 181, 140, 255)), composite_face(assets, palette, indices, 1, outer=False)[:4])
+        self.assertEqual(bytes((170, 166, 156, 255)), composite_face(assets, palette, indices, 1, elder=True)[:4])
+        self.assertTrue(contact_sheet(assets, palette, 1).startswith(b"\x89PNG\r\n\x1a\n"))
+        with self.assertRaises(ValueError):
+            contact_sheet(assets, palette, 0)
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()

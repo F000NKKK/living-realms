@@ -40,7 +40,7 @@ TINTED_LAYERS = frozenset(("face", "nose", "eyebrows", "lips", "hair", "age_mark
 HAIR_PUPIL_UV = tuple((x, 11) for x in (9, 10, 13, 14, 41, 42, 45, 46))
 
 
-def verify_layer_png(data, variant):
+def decode_layer_png(data, variant):
     size = texture_size(variant)
     row_bytes = size * 4 + 1
     raw_bytes = size * row_bytes
@@ -77,12 +77,18 @@ def verify_layer_png(data, variant):
     if (len(raw) != raw_bytes or not decoder.eof or decoder.unused_data
             or decoder.unconsumed_tail):
         raise ValueError("invalid layer decoded size")
-    alpha = []
+    pixels = bytearray()
     for row in range(size):
         start = row * row_bytes
         if raw[start] != 0:
             raise ValueError("unexpected generated layer row filter")
-        alpha.extend(raw[start + 4:start + row_bytes:4])
+        pixels.extend(raw[start + 1:start + row_bytes])
+    return size, bytes(pixels)
+
+
+def verify_layer_png(data, variant):
+    size, pixels = decode_layer_png(data, variant)
+    alpha = pixels[3::4]
     layer = variant.split("/")[1]
     if layer == "eyes":
         actual = frozenset((i % size, i // size) for i, opacity in enumerate(alpha) if opacity)
@@ -91,19 +97,19 @@ def verify_layer_png(data, variant):
         for x in (18, 26):
             for y in (22, 23):
                 def brightness(px):
-                    offset = y * row_bytes + 1 + px * 4
-                    return sum(raw[offset:offset + 3])
+                    offset = (y * size + px) * 4
+                    return sum(pixels[offset:offset + 3])
                 if min(brightness(x), brightness(x + 3)) <= max(brightness(x + 1), brightness(x + 2)):
                     raise ValueError("iris must be centered between brighter sclera pixels")
     if layer in TINTED_LAYERS:
         for y in range(size):
-            start = y * row_bytes + 1
+            start = y * size * 4
             for x in range(size):
-                red, green, blue, opacity = raw[start + 4*x:start + 4*x + 4]
+                red, green, blue, opacity = pixels[start + 4*x:start + 4*x + 4]
                 if opacity and not red == green == blue:
                     raise ValueError("tinted citizen layer must use neutral grayscale")
-    if layer == "hair" and any(alpha[y * size + x] for x, y in HAIR_PUPIL_UV):
-        raise ValueError("hair layer obscures a pupil")
+    if layer in TINTED_LAYERS and any(alpha[y * size + x] for x, y in HAIR_PUPIL_UV):
+        raise ValueError(f"{layer} layer obscures a pupil")
     if any(value not in (0, 255) for value in alpha):
         raise ValueError("generated layer must use binary alpha")
     empty = variant in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0")
