@@ -222,10 +222,68 @@ final class KnowledgeArchiveCodecTest {
         assertEquals(0L, budget.reservedBytes());
         try (var repository = new SampleRepository(1)) {
             assertTrue(repository.store(sample(FIRST, 1, new NamespacedId("test", "x".repeat(256)), budget)).isOk());
+            assertTrue(KnowledgeArchiveCodec.encodedSize(repository)
+                    .isErrAnd(KnowledgeArchiveCodec.ArchiveError.INVALID_FRAME::equals));
             assertTrue(KnowledgeArchiveCodec.encode(repository)
                     .isErrAnd(KnowledgeArchiveCodec.ArchiveError.INVALID_FRAME::equals));
             assertTrue(repository.stateAt(FIRST, 0).isSomeAnd(STONE::equals));
         }
         assertEquals(0L, budget.reservedBytes());
+    }
+
+    @Test
+    void fullSampleCountRoundTripsAtTheExactArchiveByteCeiling() {
+        int count = KnowledgeArchiveCodec.MAX_SAMPLES;
+        var budget = new MemoryBudget(2L * count * Integer.BYTES);
+        try (var source = new SampleRepository(count + 1)) {
+            for (int i = 0; i < count; i++) {
+                assertTrue(source.store(sample(new UUID(0, i), 1, WORLD, budget)).isOk());
+            }
+            int measured = KnowledgeArchiveCodec.encodedSize(source)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            var bytes = KnowledgeArchiveCodec.encode(source, measured)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertEquals(measured, bytes.length);
+            assertEquals(count, ByteBuffer.wrap(bytes).getInt(2 * Integer.BYTES));
+            assertTrue(KnowledgeArchiveCodec.encode(source, measured - 1)
+                    .isErrAnd(KnowledgeArchiveCodec.ArchiveError.LIMIT::equals));
+            try (var restored = KnowledgeArchiveCodec.decode(bytes, budget)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                assertArrayEquals(bytes, encode(restored));
+                assertTrue(restored.stateAt(new UUID(0, count - 1), 0).isSomeAnd(STONE::equals));
+                assertEquals(2L * count * Integer.BYTES, budget.reservedBytes());
+            }
+            assertEquals((long) count * Integer.BYTES, budget.reservedBytes());
+            assertTrue(source.store(sample(new UUID(0, count), 1, WORLD, budget)).isOk());
+            assertTrue(KnowledgeArchiveCodec.encodedSize(source)
+                    .isErrAnd(KnowledgeArchiveCodec.ArchiveError.LIMIT::equals));
+            assertTrue(KnowledgeArchiveCodec.encode(source)
+                    .isErrAnd(KnowledgeArchiveCodec.ArchiveError.LIMIT::equals));
+            assertTrue(source.stateAt(new UUID(0, count), 0).isSomeAnd(STONE::equals));
+        }
+        assertEquals(0L, budget.reservedBytes());
+    }
+
+    @Test
+    void emptyRepositoryFitsTheMinimumEnvelopeAndTheMaximumLengthReachesChecksumValidation() {
+        var budget = new MemoryBudget(0);
+        try (var empty = new SampleRepository(1)) {
+            var bytes = KnowledgeArchiveCodec.encode(empty, KnowledgeArchiveCodec.MIN_BYTES)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); });
+            assertArrayEquals(raw(MAGIC, VERSION, 0, new byte[0]), bytes);
+            assertEquals(KnowledgeArchiveCodec.MIN_BYTES, bytes.length);
+            try (var restored = KnowledgeArchiveCodec.decode(bytes, budget)
+                    .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+                assertTrue(restored.provenance().isEmpty());
+            }
+        }
+        // A file exactly at the global ceiling is admitted to envelope validation.
+        // Its deliberately incorrect checksum prevents frame parsing or reservations.
+        byte[] atLimit = new byte[KnowledgeArchiveCodec.MAX_BYTES];
+        int footer = atLimit.length - Integer.BYTES;
+        var checksum = new CRC32C();
+        checksum.update(atLimit, 0, footer);
+        ByteBuffer.wrap(atLimit).putInt(footer, (int) checksum.getValue() ^ 1);
+        rejected(atLimit, KnowledgeArchiveCodec.ArchiveError.CHECKSUM, budget);
     }
 }
