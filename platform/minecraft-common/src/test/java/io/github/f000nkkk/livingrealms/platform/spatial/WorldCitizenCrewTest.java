@@ -90,6 +90,49 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void newbornInheritsParentsAndSurvivesCheckpointWithoutDuplication() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("birth.lrct");
+        var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
+        var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+        var child = new UUID(101, 103);
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+                assertTrue(citizens.birth(42, 0, child, mother, father, false).isErr());
+                assertEquals(4, citizens.count());
+                var born = citizens.birth(42, 0, child, mother, father, true).ok().toOptional().orElseThrow();
+                assertEquals(child, born.id());
+                assertEquals(mother, born.lineage().mother());
+                assertEquals(father, born.lineage().father());
+                assertEquals(0, born.life().birthDay());
+                assertEquals(5, citizens.count());
+                assertTrue(citizens.birth(42, 0, child, mother, father, true)
+                        .isErrAnd(WorldCitizenSession.BirthAdmission.DUPLICATE_CHILD::equals));
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+                var saved = CitizenArchiveFile.load(path).stream()
+                        .filter(state -> child.equals(state.identity().citizen())).findFirst().orElseThrow();
+                assertEquals(born.genome(), saved.genome().toOptional().orElseThrow());
+                assertEquals(born.life(), saved.life().toOptional().orElseThrow());
+                assertEquals(born.lineage(), saved.lineage().toOptional().orElseThrow());
+                assertTrue(saved.position().isNone());
+            }
+            try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertEquals(5, restored.count());
+                assertFalse(restored.isDirty());
+                assertTrue(restored.birth(42, 0, child, mother, father, true)
+                        .isErrAnd(WorldCitizenSession.BirthAdmission.DUPLICATE_CHILD::equals));
+                assertFalse(restored.isDirty());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void placementIsBoundedDistinctRetryableAndPersistent() throws IOException {
         var memory = memory();
         var path = directory.resolve("placed.lrct");
