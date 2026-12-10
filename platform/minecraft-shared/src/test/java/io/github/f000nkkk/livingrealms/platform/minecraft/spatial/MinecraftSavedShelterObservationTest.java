@@ -114,8 +114,8 @@ final class MinecraftSavedShelterObservationTest {
     @Test
     void mixedPaletteRoundTripAndDefaultBarrelState() throws IOException {
         var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
-        for (var source : new Tag[]{barrelState(), new StringTag("barrel")}) {
-            var root = chunk(-1, 0, new StringTag("minecraft:stone"), source,
+        for (var source : new Tag[]{barrelState(), StringTag.valueOf("barrel")}) {
+            var root = chunk(-1, 0, StringTag.valueOf("minecraft:stone"), source,
                     list(barrel(intent.source(), list(stack(3, 30), stack(7, 4)))));
             var path = write(-1, 0, root);
             var original = Files.readAllBytes(path);
@@ -129,15 +129,16 @@ final class MinecraftSavedShelterObservationTest {
     @Test
     void distinctRegionsAndExhaustedOrDefaultCountSlot() throws IOException {
         var intent = intent(new BlockPoint(512, 64, 0), 1, 1);
-        write(-1, 0, chunk(-1, 0, new StringTag("stone"), null, list()));
-        var source = chunk(32, 0, new StringTag("minecraft:barrel"), null,
+        write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));
+        var source = chunk(32, 0, StringTag.valueOf("minecraft:barrel"), null,
                 list(barrel(intent.source(), list(stack(5, 2)))));
         write(32, 0, source);
         var empty = MinecraftSavedShelterObservation.read(directory, VERSION, intent);
         assertEquals(0, empty.count());
         assertEquals(ShelterPlacementIntent.Recovery.APPLIED, intent.classify(some(empty)));
-        write(32, 0, chunk(32, 0, new StringTag("barrel"), null,
-                list(barrel(intent.source(), list(stack(3, 1)))));
+        var defaultCount = barrel(intent.source(), list(stack(3, 1)));
+        var defaultChunk = chunk(32, 0, StringTag.valueOf("barrel"), null, list(defaultCount));
+        write(32, 0, defaultChunk);
         var one = MinecraftSavedShelterObservation.read(directory, VERSION, intent);
         assertEquals(1, one.count());
         assertEquals(ShelterPlacementIntent.Recovery.BLOCK_ONLY, intent.classify(some(one)));
@@ -147,9 +148,9 @@ final class MinecraftSavedShelterObservationTest {
     void rejectsWrongVersionCoordinatesAndUnexpectedTargetProperties() throws IOException {
         var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
         var entities = list(barrel(intent.source(), list(stack(3, 30))));
-        write(-1, 0, chunk(-1, 0, new StringTag("stone"), barrelState(), entities));
+        write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), barrelState(), entities));
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION - 1, intent));
-        write(-1, 0, chunk(0, 0, new StringTag("stone"), barrelState(), entities));
+        write(-1, 0, chunk(0, 0, StringTag.valueOf("stone"), barrelState(), entities));
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
         write(-1, 0, chunk(-1, 0, barrelState(), barrelState(), entities));
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
@@ -161,14 +162,14 @@ final class MinecraftSavedShelterObservationTest {
         for (String key : new String[]{"lock", "Lock", "LootTable", "loot_table", "components", "keepPacked"}) {
             var row = barrel(intent.source(), list(stack(3, 30)));
             row.putString(key, "fixture");
-            write(-1, 0, chunk(-1, 0, new StringTag("stone"), barrelState(), list(row)));
+            write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), barrelState(), list(row)));
             assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent), key);
         }
         var modified = stack(3, 30);
         modified.put("components", new CompoundTag());
         for (var items : new ListTag[]{list(stack(3, 30), stack(3, 30)), list(stack(27, 1)),
                 list(stack(3, 0)), list(modified)}) {
-            write(-1, 0, chunk(-1, 0, new StringTag("stone"), barrelState(),
+            write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), barrelState(),
                     list(barrel(intent.source(), items))));
             assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
         }

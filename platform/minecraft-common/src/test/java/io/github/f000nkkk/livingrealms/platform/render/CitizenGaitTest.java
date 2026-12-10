@@ -81,6 +81,39 @@ final class CitizenGaitTest {
     }
 
     @Test
+    void invalidProjectionSamplesResetRatherThanPropagateNonfiniteValues() {
+        var gait = new CitizenGait();
+        double[][] invalidPositions = {{Double.NaN, 0}, {0, Double.POSITIVE_INFINITY}};
+        for (var position : invalidPositions) {
+            gait.sample(0, 0, 0, true, 1, 0);
+            assertTrue(gait.sample(1, 0.1, 0, true, 1, 1).strength() > 0);
+            assertEquals(new CitizenGait.Pose(0, 0),
+                    gait.sample(2, position[0], position[1], true, 1, 1));
+            assertEquals(new CitizenGait.Pose(0, 0), gait.sample(3, 0.2, 0, true, 1, 1));
+        }
+        for (float scale : new float[]{Float.NaN, Float.POSITIVE_INFINITY, 0F, -1F}) {
+            gait.sample(0, 0, 0, true, 1, 0);
+            assertTrue(gait.sample(1, 0.1, 0, true, 1, 1).strength() > 0);
+            assertEquals(new CitizenGait.Pose(0, 0), gait.sample(2, 0.2, 0, true, scale, 1));
+            assertEquals(new CitizenGait.Pose(0, 0), gait.sample(3, 0.3, 0, true, 1, 1));
+        }
+    }
+
+    @Test
+    void invalidRenderFractionsDoNotAdvanceDistanceAndFiniteFractionsClamp() {
+        var gait = new CitizenGait();
+        gait.sample(0, 0, 0, true, 1, 0);
+        var beginning = gait.sample(1, 0.2, 0, true, 1, 0);
+        var end = gait.sample(1, 0.2, 0, true, 1, 1);
+        assertTrue(end.position() > beginning.position());
+        assertTrue(end.strength() > beginning.strength());
+        for (float fraction : new float[]{Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, -0.5F}) {
+            assertEquals(beginning, gait.sample(1, 99, 99, true, 1, fraction));
+        }
+        assertEquals(end, gait.sample(1, 99, 99, true, 1, 1.5F));
+    }
+
+    @Test
     void supportFallbackIsLimitedToFlatNoAiNoGravityProjections() {
         assertTrue(CitizenGait.canSampleFlatProjectionSupport(true, true, -60));
         assertTrue(CitizenGait.canSampleFlatProjectionSupport(true, true, -60 + 0.00005));
