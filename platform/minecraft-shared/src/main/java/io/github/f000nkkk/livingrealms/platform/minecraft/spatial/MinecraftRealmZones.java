@@ -1440,15 +1440,14 @@ public final class MinecraftRealmZones {
             return;
         }
         long seed = server.overworld().getSeed();
-        citizens.advanceDemography(seed, Math.incrementExact(citizens.day()),
-                DEMOGRAPHY_EVENT_BUDGET, this::demographicResourcesAvailable);
-        citizens.planFamilies(seed, DEMOGRAPHY_PAIR_BUDGET,
-                (mother, father) -> false, this::demographicResourcesAvailable);
+        citizens.simulateDay(seed, Math.incrementExact(citizens.day()),
+                DEMOGRAPHY_EVENT_BUDGET, DEMOGRAPHY_PAIR_BUDGET,
+                this::demographicResources, (mother, father) -> false);
     }
 
-    private boolean demographicResourcesAvailable(UUID settlement) {
+    private WorldCitizenSession.ResourceObservation demographicResources(UUID settlement) {
         // Never infer food or beds from a storage-zone declaration alone.
-        return false;
+        return new WorldCitizenSession.ResourceObservation(false, 0, 0);
     }
 
     /** One global logical row per second, even when many settlements or players exist. */
@@ -1479,9 +1478,6 @@ public final class MinecraftRealmZones {
                 // Retry only on a later rotation, after vanilla has retired the old entity.
                 return;
             }
-            if (candidate.state().position().isNone()) {
-                return;
-            }
             var player = server.getPlayerList().getPlayer(value.founder());
             if (player == null || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
                     || !dimension(player.level()).equals(value.dimension())) {
@@ -1495,6 +1491,10 @@ public final class MinecraftRealmZones {
             for (var member : members) {
                 if (member.id().equals(value.id()) && foundingMarkerAvailable(player, member.anchor(),
                         members.getFirst().id().equals(value.id()))) {
+                    if (candidate.state().position().isNone()) {
+                        placeWaitingCitizens(player, value.id(), member.anchor());
+                        return; // Projection waits for the logical placement checkpoint.
+                    }
                     CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0,
                             citizenProjectionAdapter(player, value, member.anchor()));
                     return;
@@ -1504,6 +1504,13 @@ public final class MinecraftRealmZones {
     }
 
     private int reportCrewPlacement(ServerPlayer player, UUID settlement, BlockPoint anchor) {
+        var report = placeWaitingCitizens(player, settlement, anchor);
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "crew_placed",
+                report.placed(), report.remaining()));
+        return 1;
+    }
+
+    private WorldCitizenSession.PlacementReport placeWaitingCitizens(ServerPlayer player, UUID settlement, BlockPoint anchor) {
         var level = player.level();
         var probe = new MinecraftCitizenSpawnProbe(level);
         var report = citizens.placeUnassigned(settlement, anchor, feet -> {
@@ -1517,9 +1524,7 @@ public final class MinecraftRealmZones {
         if (report.placed() > 0) {
             requestSave();
         }
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "crew_placed",
-                report.placed(), report.remaining()));
-        return 1;
+        return report;
     }
 
     /** Read-only owner interaction at the actual founding block, not the player's feet. */
