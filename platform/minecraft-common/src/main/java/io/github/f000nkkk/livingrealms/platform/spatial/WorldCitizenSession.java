@@ -24,6 +24,9 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineageStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthPlanner;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthQueue;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthEvent;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
@@ -48,7 +51,9 @@ import static java.util.Objects.requireNonNull;
 public final class WorldCitizenSession implements AutoCloseable {
 
     public static final int CAPACITY = CitizenPopulation.MAX_ADMISSION_ROWS;
-    public static final int ARENA_BYTES = 65536;
+    public static final int BIRTH_CAPACITY = CAPACITY / 2;
+    private static final int ECS_BYTES = 65536;
+    public static final int ARENA_BYTES = ECS_BYTES + CitizenBirthQueue.memoryBytes(BIRTH_CAPACITY);
     public static final int INITIAL_CREW = CitizenLifeProfile.FOUNDER_COUNT;
     private static final String INITIAL_ID_PREFIX = "livingrealms:initial_citizen:v1:";
 
@@ -60,11 +65,17 @@ public final class WorldCitizenSession implements AutoCloseable {
     private final CitizenGenomeStorage genomes;
     private final CitizenLifeStorage lives;
     private final CitizenLineageStorage lineages;
+    private final MemoryScope birthScope;
+    private final CitizenBirthQueue births;
+    private long day;
     private Revision revision = Revision.INITIAL;
     private Revision savedRevision = Revision.INITIAL;
 
     private WorldCitizenSession(Path path, WorldSettlementSession settlements, EcsStorage storage,
-            ComponentTypeRegistry catalog) {
+            ComponentTypeRegistry catalog, MemoryScope birthScope, CitizenBirthQueue births, long day) {
+        this.birthScope = birthScope;
+        this.births = births;
+        this.day = day;
         this.path = path;
         this.settlements = settlements;
         this.storage = storage;
@@ -78,7 +89,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     /** Only absent files initialize empty; corrupt or orphaned records fail startup. */
     public static WorldCitizenSession open(Path path, WorldSettlementSession settlements,
             MemoryBudget budget, MemoryBackend backend) throws IOException {
-        return open(path, settlements, budget, backend, ARENA_BYTES);
+        return open(path, settlements, budget, backend, ECS_BYTES);
     }
 
     /** Explicit arena limit for constrained hosts and allocation-failure regression tests. */
@@ -86,11 +97,11 @@ public final class WorldCitizenSession implements AutoCloseable {
             MemoryBudget budget, MemoryBackend backend, int arenaBytes) throws IOException {
         requireNonNull(path);
         requireNonNull(settlements);
-        List<CitizenPosition.State> states;
+        CitizenArchiveFile.Snapshot snapshot;
         try {
-            states = CitizenArchiveFile.load(path);
+            snapshot = CitizenArchiveFile.loadSnapshot(path);
         } catch (NoSuchFileException missing) {
-            states = List.of();
+            snapshot = new CitizenArchiveFile.Snapshot(List.of(), List.of(), 0);
         }
         var builder = new ComponentTypeRegistry.Builder();
         builder.register(CitizenPopulation.SCHEMA);
@@ -99,13 +110,30 @@ public final class WorldCitizenSession implements AutoCloseable {
         builder.register(CitizenLifeStorage.SCHEMA);
         builder.register(CitizenLineageStorage.SCHEMA);
         var catalog = builder.build(Revision.INITIAL);
-        var restored = CitizenArchiveFile.restore(states, settlements.registry(), budget, backend,
+        var restored = CitizenArchiveFile.restore(snapshot.citizens(), settlements.registry(), budget, backend,
                 arenaBytes, CAPACITY, catalog);
         if (restored instanceof Err(var failure)) {
             throw new IOException("Cannot restore logical citizens: " + failure);
         }
         var store = restored.ok().toOptional().orElseThrow();
-        return new WorldCitizenSession(path, settlements, store, catalog);
+        var scope = new MemoryScope(budget, backend);
+        boolean retained = false;
+        try {
+            var arena = scope.allocateArena(CitizenBirthQueue.memoryBytes(BIRTH_CAPACITY));
+            if (arena.isErr()) throw new IOException("Cannot allocate birth queue");
+            var queue = CitizenBirthQueue.allocate(arena.ok().toOptional().orElseThrow(), BIRTH_CAPACITY)
+                    .ok().toOptional().orElseThrow();
+            for (var event : snapshot.births()) {
+                if (queue.schedule(event).isErr()) throw new IOException("Cannot restore birth queue");
+            }
+            var session = new WorldCitizenSession(path, settlements, store, catalog, scope, queue, snapshot.day());
+            retained = true;
+            return session;
+        } finally {
+            if (!retained) {
+                try { scope.close(); } finally { store.close(); }
+            }
+        }
     }
 
     /** Trusted server action; this session is the only structural admission owner. */
@@ -177,7 +205,7 @@ public final class WorldCitizenSession implements AutoCloseable {
             var reference = population.referenceFor(id).toOptional().orElseThrow();
             if (lives.profile(reference).isNone()) {
                 var next = revision.next().ok().toOptional().orElseThrow();
-                var initialized = lives.initialize(reference, CitizenLifeProfile.founder(id, index, 0));
+                var initialized = lives.initialize(reference, CitizenLifeProfile.founder(id, index, day));
                 if (initialized instanceof Err(var failure)) {
                     return err(new CitizenPopulation.AllocationRejected(
                             ((CitizenLifeStorage.AllocationRejected) failure).cause()));
@@ -213,6 +241,11 @@ public final class WorldCitizenSession implements AutoCloseable {
      * No partial child survives a typed rejection; checkpoint revision advances only on success. */
     public Result<CitizenBirthPlanner.Newborn, BirthFailure> birth(long seed, long day, UUID child,
             UUID mother, UUID father, boolean resourcesAvailable) {
+        return planBirth(seed, day, child, mother, father, resourcesAvailable).andThen(this::commitBirth);
+    }
+
+    private Result<CitizenBirthPlanner.Newborn, BirthFailure> planBirth(long seed, long day, UUID child,
+            UUID mother, UUID father, boolean resourcesAvailable) {
         requireNonNull(child);
         requireNonNull(mother);
         requireNonNull(father);
@@ -226,7 +259,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         return CitizenBirthPlanner.plan(seed, day, child, first.toOptional().orElseThrow(),
                 second.toOptional().orElseThrow(), resourcesAvailable,
                 id -> { var reference = population.referenceFor(id); return reference.isNone() ? none() : lineages.lineage(reference.toOptional().orElseThrow()); })
-                .<BirthFailure>mapErr(BirthPlanning::new).andThen(this::commitBirth);
+                .<BirthFailure>mapErr(BirthPlanning::new);
     }
 
     private Option<CitizenBirthPlanner.Parent> birthParent(EntityRef reference) {
@@ -259,6 +292,56 @@ public final class WorldCitizenSession implements AutoCloseable {
                         }
                     }
                 });
+    }
+
+    public long day() { storage.size(); return day; }
+
+    public List<CitizenBirthEvent> pendingBirths() { return births.snapshot(); }
+
+    public sealed interface ScheduleFailure permits SchedulePlanning, ScheduleQueue {}
+    public record SchedulePlanning(BirthFailure cause) implements ScheduleFailure {}
+    public record ScheduleQueue(CitizenBirthQueue.Rejection cause) implements ScheduleFailure {}
+
+    /** Caller supplies the authoritative household and resource decision. */
+    public Result<CitizenBirthEvent, ScheduleFailure> scheduleBirth(long seed, UUID mother, UUID father,
+            boolean resourcesAvailable) {
+        var maternal = population.referenceFor(mother);
+        if (maternal.isNone()) return err(new SchedulePlanning(BirthAdmission.UNKNOWN_PARENT));
+        var identity = population.identity(maternal.toOptional().orElseThrow()).toOptional().orElseThrow();
+        if (mother.equals(father)) return err(new SchedulePlanning(new BirthPlanning(CitizenBirthPlanner.Failure.SAME_PARENT)));
+        var event = CitizenBirthEvent.schedule(identity.settlement(), mother, father, day);
+        var planned = planBirth(seed, day, event.id(), mother, father, resourcesAvailable);
+        if (planned instanceof Err(var failure)) return err(new SchedulePlanning(failure));
+        return births.schedule(event).<ScheduleFailure>mapErr(ScheduleQueue::new).map(value -> {
+            revision = revision.next().ok().toOptional().orElseThrow();
+            return value;
+        });
+    }
+
+    /** Monotonic calendar; at most budget pending events are inspected. */
+    public CitizenBirthQueue.Report advanceDemography(long seed, long targetDay, int budget,
+            java.util.function.Predicate<UUID> resourcesAvailable) {
+        requireNonNull(resourcesAvailable);
+        storage.size();
+        if (targetDay < day || budget < 0) throw new IllegalArgumentException("Invalid demographic advance");
+        if (targetDay != day) {
+            day = targetDay;
+            revision = revision.next().ok().toOptional().orElseThrow();
+        }
+        var report = births.process(day, budget, event -> {
+            var outcome = birth(seed, day, event.id(), event.mother(), event.father(),
+                    resourcesAvailable.test(event.settlement()));
+            if (outcome.isOk()) return CitizenBirthQueue.Outcome.COMPLETED;
+            var failure = outcome.err().toOptional().orElseThrow();
+            if (failure instanceof BirthPlanning(var reason)) {
+                return reason == CitizenBirthPlanner.Failure.INSUFFICIENT_RESOURCES
+                        ? CitizenBirthQueue.Outcome.RETRY : CitizenBirthQueue.Outcome.CANCELLED;
+            }
+            if (failure instanceof BirthAdmission) return CitizenBirthQueue.Outcome.CANCELLED;
+            return CitizenBirthQueue.Outcome.RETRY;
+        });
+        if (report.inspected() > 0) revision = revision.next().ok().toOptional().orElseThrow();
+        return report;
     }
 
     /** Bounded cold founder-facing statistic; no per-tick scan. */
@@ -463,7 +546,7 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     /** Conservative existing reference-graph accounting policy, not measured object size. */
     public static long checkpointMemoryBytes() {
-        return WorldZoneSession.checkpointMemoryBytes(CAPACITY);
+        return WorldZoneSession.checkpointMemoryBytes(CAPACITY + BIRTH_CAPACITY);
     }
 
     Result<Option<Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) {
@@ -472,9 +555,9 @@ public final class WorldCitizenSession implements AutoCloseable {
             return ok(none());
         }
         int count = count();
-        return budget.reserve(WorldZoneSession.checkpointMemoryBytes(count)).map(reservation -> {
+        return budget.reserve(WorldZoneSession.checkpointMemoryBytes(count + births.size())).map(reservation -> {
             return some(Checkpoint.capture(path, reservation, revision,
-                    () -> positions.snapshot().ok().toOptional().orElseThrow()));
+                    () -> new CitizenArchiveFile.Snapshot(positions.snapshot().ok().toOptional().orElseThrow(), births.snapshot(), day)));
         });
     }
 
@@ -490,9 +573,9 @@ public final class WorldCitizenSession implements AutoCloseable {
         private final Path path;
         private final MemoryReservation reservation;
         private final Revision revision;
-        private List<CitizenPosition.State> states;
+        private CitizenArchiveFile.Snapshot states;
 
-        private Checkpoint(Path path, MemoryReservation reservation, Revision revision, List<CitizenPosition.State> states) {
+        private Checkpoint(Path path, MemoryReservation reservation, Revision revision, CitizenArchiveFile.Snapshot states) {
             this.path = path;
             this.reservation = reservation;
             this.revision = revision;
@@ -500,7 +583,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         }
 
         static Checkpoint capture(Path path, MemoryReservation reservation, Revision revision,
-                Supplier<List<CitizenPosition.State>> snapshot) {
+                Supplier<CitizenArchiveFile.Snapshot> snapshot) {
             boolean retained = false;
             try {
                 var result = new Checkpoint(path, reservation, revision, requireNonNull(snapshot.get()));
@@ -517,7 +600,7 @@ public final class WorldCitizenSession implements AutoCloseable {
             if (states == null) {
                 throw new IllegalStateException("Citizen checkpoint is closed");
             }
-            CitizenArchiveFile.save(path, states);
+            CitizenArchiveFile.saveSnapshot(path, states);
             return revision;
         }
 
@@ -530,6 +613,6 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     @Override
     public void close() {
-        storage.close();
+        try { birthScope.close(); } finally { storage.close(); }
     }
 }
