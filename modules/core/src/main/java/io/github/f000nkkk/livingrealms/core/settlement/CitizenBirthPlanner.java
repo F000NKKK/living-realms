@@ -7,7 +7,6 @@ import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
-import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
@@ -74,8 +73,7 @@ public final class CitizenBirthPlanner {
         var lineage = lookup.apply(id);
         if (lineage.isNone()) return false;
         boolean valid = true;
-        if (depth > 0 && lineage instanceof Some<CitizenLineage>(var value)
-                && value instanceof CitizenLineage.Parents(var mother, var father)) {
+        if (depth > 0 && lineage.toOptional().orElseThrow() instanceof CitizenLineage.Parents(var mother, var father)) {
             valid = ancestors(mother, depth - 1, lookup, result, path)
                     && ancestors(father, depth - 1, lookup, result, path);
         }

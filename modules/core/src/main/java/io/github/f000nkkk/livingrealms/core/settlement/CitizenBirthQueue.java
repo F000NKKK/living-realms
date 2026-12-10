@@ -103,13 +103,12 @@ public final class CitizenBirthQueue {
             var event = read(cursor);
             inspected++;
             var outcome = event.isDue(day) ? requireNonNull(handler.apply(event)) : Outcome.RETRY;
-            switch (outcome) {
-                case RETRY -> cursor = (cursor + 1) % size;
-                case COMPLETED, CANCELLED -> {
-                    if (outcome == Outcome.COMPLETED) completed++;
-                    else cancelled++;
-                    remove(cursor);
-                }
+            if (outcome == Outcome.RETRY) {
+                cursor = (cursor + 1) % size;
+            } else {
+                if (outcome == Outcome.COMPLETED) completed++;
+                else cancelled++;
+                remove(cursor);
             }
         }
         return new Report(inspected, completed, cancelled, size);

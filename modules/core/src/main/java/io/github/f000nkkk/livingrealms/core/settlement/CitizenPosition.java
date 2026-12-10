@@ -80,23 +80,17 @@ public final class CitizenPosition {
         }
         component = type.ordinal();
         population = new CitizenPopulation(storage, catalog);
-        genomeComponent = catalog.find(CitizenGenomeStorage.SCHEMA.id()).map(genomeType -> {
-            if (!CitizenGenomeStorage.SCHEMA.equals(genomeType.schema())) {
-                throw new IllegalArgumentException("Incompatible citizen genome schema");
+        genomeComponent = optionalComponent(catalog, CitizenGenomeStorage.SCHEMA);
+        lifeComponent = optionalComponent(catalog, CitizenLifeStorage.SCHEMA);
+        lineageComponent = optionalComponent(catalog, CitizenLineageStorage.SCHEMA);
+    }
+
+    private static Option<Integer> optionalComponent(ComponentTypeRegistry catalog, ComponentSchema schema) {
+        return catalog.find(schema.id()).map(type -> {
+            if (!schema.equals(type.schema())) {
+                throw new IllegalArgumentException("Incompatible optional citizen schema: " + schema.id());
             }
-            return genomeType.ordinal();
-        });
-        lifeComponent = catalog.find(CitizenLifeStorage.SCHEMA.id()).map(lifeType -> {
-            if (!CitizenLifeStorage.SCHEMA.equals(lifeType.schema())) {
-                throw new IllegalArgumentException("Incompatible citizen life schema");
-            }
-            return lifeType.ordinal();
-        });
-        lineageComponent = catalog.find(CitizenLineageStorage.SCHEMA.id()).map(lineageType -> {
-            if (!CitizenLineageStorage.SCHEMA.equals(lineageType.schema())) {
-                throw new IllegalArgumentException("Incompatible citizen lineage schema");
-            }
-            return lineageType.ordinal();
+            return type.ordinal();
         });
     }
 
