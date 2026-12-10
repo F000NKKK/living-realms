@@ -28,7 +28,12 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final List<Identifier> SKINS = List.of(skin("green"), skin("blue"), skin("ochre"));
     private static final float SHADOW_RADIUS = 0.4F;
     private static final int TEXTURE_SIZE = 64;
-    private static final float LAYER_SPACING = 0.035F;
+    // Face decals stay close to the skin; the hair and clothing have outer shells.
+    private static final float[] INFLATION = {0, 0.008F, 0.016F, 0.024F, 0.032F, 0.040F,
+            0.16F, 0.07F, 0.08F, 0.13F, 0.23F, 0.28F};
+    private static final int[] SKIN_TINT = {0xffe6b58c, 0xffb17a55, 0xff6b4835};
+    private static final int[] LIP_TINT = {0xffb77d70, 0xff90584b, 0xff633b32};
+    private static final int[] HAIR_TINT = {0xff493328, 0xff925c37, 0xffc7a263};
     private static final int WHITE = 0xffffffff;
     private static final CitizenVisualStyle.Layer[] LAYERS = CitizenVisualStyle.Layer.values();
     private static final Identifier[][] TEXTURES = catalog();
@@ -74,7 +79,20 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     }
 
     private static Identifier texture(State state, CitizenVisualStyle.Layer layer) {
-        return TEXTURES[layer.ordinal()][CitizenVisualStyle.variant(state.visualKey, layer)];
+        int variant = layer == CitizenVisualStyle.Layer.HAIR ? CitizenVisualStyle.hairStyle(state.visualKey)
+                : CitizenVisualStyle.variant(state.visualKey, layer);
+        return TEXTURES[layer.ordinal()][variant];
+    }
+
+    private static int tint(State state, CitizenVisualStyle.Layer layer) {
+        int skin = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.SKIN);
+        int hair = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.HAIR);
+        return switch (layer) {
+            case FACE, NOSE -> SKIN_TINT[skin];
+            case LIPS -> LIP_TINT[skin];
+            case HAIR, EYEBROWS -> HAIR_TINT[hair];
+            default -> WHITE;
+        };
     }
 
     private static Identifier[][] catalog() {
@@ -98,7 +116,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private TextureLayer(CitizenRenderer parent, CitizenVisualStyle.Layer layer) {
             super(parent);
             this.layer = layer;
-            var mesh = PlayerModel.createMesh(new CubeDeformation(LAYER_SPACING * layer.ordinal()), false);
+            var mesh = PlayerModel.createMesh(new CubeDeformation(INFLATION[layer.ordinal()]), false);
             model = new HumanoidModel<>(LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot());
         }
 
@@ -109,7 +127,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             if ((layer == CitizenVisualStyle.Layer.COAT || layer == CitizenVisualStyle.Layer.APRON)
                     && CitizenVisualStyle.variant(state.visualKey, layer) == 0) return;
             coloredCutoutModelCopyLayerRender(model, texture(state, layer), pose, collector, light,
-                    state, WHITE, layer.ordinal());
+                    state, tint(state, layer), layer.ordinal());
         }
     }
 }

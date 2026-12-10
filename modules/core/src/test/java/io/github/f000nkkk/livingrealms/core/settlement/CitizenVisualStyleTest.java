@@ -55,10 +55,27 @@ final class CitizenVisualStyleTest {
         for (var stage : CitizenLifeProfile.Stage.values()) {
             int key = CitizenVisualStyle.derive(EMPTY, ID, FEMALE, stage);
             assertEquals(Math.floorMod(ID.hashCode() + stage.ordinal(), 3), variant(key, CitizenVisualStyle.Layer.SHIRT));
-            assertEquals(Math.floorMod(Integer.rotateRight(ID.hashCode(), 8) + stage.ordinal(), 3), variant(key, CitizenVisualStyle.Layer.TROUSERS));
-            assertEquals(Math.floorMod(Integer.rotateRight(ID.hashCode(), 16) + stage.ordinal(), 3), variant(key, CitizenVisualStyle.Layer.BOOTS));
+            assertEquals(variant(key, CitizenVisualStyle.Layer.SHIRT), variant(key, CitizenVisualStyle.Layer.TROUSERS));
+            assertEquals(variant(key, CitizenVisualStyle.Layer.SHIRT), variant(key, CitizenVisualStyle.Layer.BOOTS));
         }
-        assertEquals(1, variant(CitizenVisualStyle.derive(EMPTY, ID, CitizenLifeProfile.Sex.MALE, ADULT), CitizenVisualStyle.Layer.HAIR));
+        assertEquals(0, variant(CitizenVisualStyle.derive(EMPTY, ID, CitizenLifeProfile.Sex.MALE, ADULT), CitizenVisualStyle.Layer.HAIR));
+    }
+
+    @Test
+    void hairstylesAreIndependentOfPigmentAndInfantsHaveShortHair() {
+        for (int i = 0; i < 6; i++) {
+            var id = new UUID(0, i);
+            int male = CitizenVisualStyle.derive(EMPTY, id, CitizenLifeProfile.Sex.MALE, ADULT);
+            int female = CitizenVisualStyle.derive(EMPTY, id, FEMALE, ADULT);
+            assertEquals(i % 2, CitizenVisualStyle.hairStyle(male));
+            assertEquals(i % 2 + 1, CitizenVisualStyle.hairStyle(female));
+            int recolored = CitizenVisualStyle.derive(new CitizenGenetics.Genome(1L << 16), id, FEMALE, ADULT);
+            assertEquals(CitizenVisualStyle.hairStyle(female), CitizenVisualStyle.hairStyle(recolored));
+            assertEquals(1, variant(recolored, CitizenVisualStyle.Layer.HAIR));
+            assertEquals(0, CitizenVisualStyle.hairStyle(CitizenVisualStyle.derive(EMPTY, id, FEMALE,
+                    CitizenLifeProfile.Stage.INFANT)));
+        }
+        assertEquals(0, CitizenVisualStyle.hairStyle(CitizenVisualStyle.NO_STYLE));
     }
 
     @Test

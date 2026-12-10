@@ -10,6 +10,7 @@ public final class CitizenVisualStyle {
     public static final int NO_STYLE = -1;
     private static final int BITS_PER_LAYER = 2;
     private static final int MASK = (1 << BITS_PER_LAYER) - 1;
+    private static final int HAIR_STYLE_SHIFT = 24;
 
     private CitizenVisualStyle() {}
 
@@ -28,6 +29,9 @@ public final class CitizenVisualStyle {
         requireNonNull(stage);
         int identity = citizen.hashCode();
         int age = stage.ordinal();
+        int family = Math.floorMod(identity + age, VARIANTS);
+        int hairStyle = stage == CitizenLifeProfile.Stage.INFANT ? 0
+                : Math.floorMod(identity, 2) + (sex == CitizenLifeProfile.Sex.FEMALE ? 1 : 0);
         var outfit = CitizenWardrobe.select(wardrobe, stage);
         return pack(Layer.SKIN, genetic(genome, CitizenGenetics.Locus.SKIN))
                 | pack(Layer.EYES, genetic(genome, CitizenGenetics.Locus.EYES))
@@ -35,12 +39,12 @@ public final class CitizenVisualStyle {
                 | pack(Layer.NOSE, genetic(genome, CitizenGenetics.Locus.NOSE))
                 | pack(Layer.EYEBROWS, genetic(genome, CitizenGenetics.Locus.EYEBROWS))
                 | pack(Layer.LIPS, genetic(genome, CitizenGenetics.Locus.LIPS))
-                | pack(Layer.HAIR, (genome.phenotype(CitizenGenetics.Locus.HAIR) + sex.ordinal()) % VARIANTS)
-                | pack(Layer.SHIRT, Math.floorMod(identity + age, VARIANTS))
-                | pack(Layer.TROUSERS, Math.floorMod(Integer.rotateRight(identity, 8) + age, VARIANTS))
-                | pack(Layer.BOOTS, Math.floorMod(Integer.rotateRight(identity, 16) + age, VARIANTS))
+                | pack(Layer.HAIR, genetic(genome, CitizenGenetics.Locus.HAIR))
+                | pack(Layer.SHIRT, family)
+                | pack(Layer.TROUSERS, family)
+                | pack(Layer.BOOTS, family)
                 | pack(Layer.COAT, outfit.coat())
-                | pack(Layer.APRON, outfit.apron());
+                | pack(Layer.APRON, outfit.apron()) | (hairStyle << HAIR_STYLE_SHIFT);
     }
 
     private static int genetic(CitizenGenetics.Genome genome, CitizenGenetics.Locus locus) {
@@ -52,7 +56,16 @@ public final class CitizenVisualStyle {
     }
 
     public static int variant(int key, Layer layer) {
-        int value = (key >>> (requireNonNull(layer).ordinal() * BITS_PER_LAYER)) & MASK;
+        return unpack(key, requireNonNull(layer).ordinal() * BITS_PER_LAYER);
+    }
+
+    /** Geometry/texture shape is independent of the inherited hair pigment. */
+    public static int hairStyle(int key) {
+        return unpack(key, HAIR_STYLE_SHIFT);
+    }
+
+    private static int unpack(int key, int shift) {
+        int value = (key >>> shift) & MASK;
         return value < VARIANTS ? value : 0;
     }
 }
