@@ -88,6 +88,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
@@ -230,6 +231,7 @@ public final class MinecraftRealmZones {
     private record RailPreview(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             boolean capital, Cuboid selection, List<BlockPoint> cells, long expires) {}
     private final Map<UUID, ActiveCitizenStep> activeCitizenSteps = new LinkedHashMap<>();
+    private final CitizenArrivalFacing citizenArrivalFacing = new CitizenArrivalFacing();
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
     private static final long ROUTE_TIMEOUT_TICKS = 1200;
@@ -460,6 +462,7 @@ public final class MinecraftRealmZones {
             }
             activeCitizenSteps.clear();
             activeCitizenRoutes.clear();
+            citizenArrivalFacing.clear();
             activeServer = null;
             activeWorldBudget = null;
             session = null;
@@ -1419,6 +1422,7 @@ public final class MinecraftRealmZones {
                 projection.setYHeadRot(yaw);
             }
             if (sample.arrived()) {
+                citizenArrivalFacing.remember(active.citizen(), active.settlement().id(), active.motion().end(), yaw);
                 player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
                         active.citizen().toString(), active.motion().end().toString()));
             } else {
@@ -1497,7 +1501,7 @@ public final class MinecraftRealmZones {
             }
             return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
                     state.identity().citizen().equals(citizen) && state.position().isSomeAnd(point::equals));
-        }, citizens::appearance);
+        }, citizens::appearance, citizenArrivalFacing);
     }
 
     /**

@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -33,13 +34,16 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private final MinecraftCitizenSpawnProbe probe;
     private final BiPredicate<UUID, BlockPoint> authorized;
     private final Function<UUID, Option<CitizenAppearance>> appearances;
+    private final CitizenArrivalFacing arrivals;
 
     MinecraftCitizenProjection(ServerLevel level, ServerPlayer player,
-            BiPredicate<UUID, BlockPoint> authorized, Function<UUID, Option<CitizenAppearance>> appearances) {
+            BiPredicate<UUID, BlockPoint> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
+            CitizenArrivalFacing arrivals) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         this.authorized = requireNonNull(authorized);
         this.appearances = requireNonNull(appearances);
+        this.arrivals = requireNonNull(arrivals);
         probe = new MinecraftCitizenSpawnProbe(level);
     }
 
@@ -184,7 +188,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         entity.bindProjection(settlement);
         appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
         entity.setNoGravity(true);
-        entity.snapTo(point.x() + 0.5, point.y(), point.z() + 0.5, 0.0F, 0.0F);
+        float yaw = arrivals.yawAt(citizen, settlement, point);
+        entity.snapTo(point.x() + 0.5, point.y(), point.z() + 0.5, yaw, 0.0F);
+        entity.setYBodyRot(yaw);
+        entity.setYHeadRot(yaw);
         if (!level.noCollision(entity)
                 || !level.getEntities(entity, entity.getBoundingBox(), candidate -> true).isEmpty()) {
             return false;
