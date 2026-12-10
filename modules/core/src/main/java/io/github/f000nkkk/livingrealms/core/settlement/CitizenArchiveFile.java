@@ -35,8 +35,7 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int LEGACY_VERSION = 2;
-    private static final int GENOME_VERSION = 3;
+    private static final int VERSION = 3;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
@@ -60,8 +59,7 @@ public final class CitizenArchiveFile {
             if (data.readInt() != MAGIC) {
                 throw new IOException("Unknown citizen archive magic");
             }
-            int version = data.readInt();
-            if (version != LEGACY_VERSION && version != GENOME_VERSION) {
+            if (data.readInt() != VERSION) {
                 throw new IOException("Unsupported citizen archive version");
             }
             int count = data.readInt();
@@ -70,7 +68,7 @@ public final class CitizenArchiveFile {
             for (int index = 0; index < count; index++) {
                 var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
                 var position = readPosition(data);
-                Option<CitizenGenetics.Genome> genome = version == GENOME_VERSION ? readGenome(data) : none();
+                var genome = readGenome(data);
                 values.add(new CitizenPosition.State(identity, position, genome));
             }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
@@ -90,20 +88,17 @@ public final class CitizenArchiveFile {
         checkCount(requireNonNull(states).size());
         var values = List.copyOf(states);
         validate(values);
-        boolean withGenomes = values.stream().anyMatch(state -> !state.genome().isNone());
         AtomicFile.replace(path, output -> {
             var checksum = new CRC32C();
             var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
             data.writeInt(MAGIC);
-            data.writeInt(withGenomes ? GENOME_VERSION : LEGACY_VERSION);
+            data.writeInt(VERSION);
             data.writeInt(values.size());
             for (var state : values) {
                 writeUuid(data, state.identity().citizen());
                 writeUuid(data, state.identity().settlement());
                 writePosition(data, state.position());
-                if (withGenomes) {
-                    writeGenome(data, state.genome());
-                }
+                writeGenome(data, state.genome());
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
