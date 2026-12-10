@@ -332,3 +332,6 @@ The cold recoverCatalogDomain entry point connects LRBC decoding and exact catal
 
 
 The shared Minecraft cold catalog gate binds both detached record lists to the authenticated saved dimension before catalog or region reads and uses one invocation-local bounded native chunk reader for physical prefix verification. Authorized stock quantities still come from a stable host-supplied reader; saved-prefix agreement is not proof of reconciliation. This adapter does not install a runtime domain, accept the server EULA, or perform a native save. Synthetic region tests exercise the cleared-record gate, not a real reconciliation sequence.
+
+
+The common server simulation lifecycle now accepts an explicit owner-side recovered-domain callback while a running server has no shelter attachment. Failed recovery leaves no attachment; successful recovery transfers work-domain ownership and pairs it with one placement session. Reentrant stop/attachment is rejected during recovery. Shutdown drains the placement session first, closes the transferred work domain only on a clean drain, then permits world cleanup and simulation shutdown. The legacy externally owned attachment remains unchanged. This API is not automatically invoked by loaders; trusted completeness, exclusion and durability remain host prerequisites.

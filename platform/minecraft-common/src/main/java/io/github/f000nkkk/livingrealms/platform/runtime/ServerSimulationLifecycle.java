@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.runtime;
 
+import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
@@ -36,6 +37,8 @@ public final class ServerSimulationLifecycle {
     private final int stopTimeoutSeconds;
     private SimulationSession session;
     private ShelterPlacementSession shelter;
+    private ShelterWorkReservations ownedShelterWork;
+    private boolean recoveringShelter;
     private boolean stopping;
 
     public ServerSimulationLifecycle() {
@@ -63,10 +66,49 @@ public final class ServerSimulationLifecycle {
      */
     public void attachShelter(ShelterPlacementSession placement) {
         requireNonNull(placement);
-        if (session == null || stopping || shelter != null) {
+        requireShelterAttachment();
+        shelter = placement;
+    }
+
+    /** Trusted cold recovery under host-controlled native and logical exclusion. */
+    @FunctionalInterface
+    public interface ShelterRecovery {
+        Result<ShelterWorkReservations, ShelterWorkReservations.Failure> recover() throws IOException;
+    }
+
+    /** Owner-confined handles; the lifecycle owns and closes the work domain. */
+    public record RecoveredShelter(ShelterWorkReservations work, ShelterPlacementSession placement) {}
+
+    /**
+     * Explicit startup-only admission after start(), before enabling gameplay.
+     * The caller authenticates all records and supplies the cold recovery gate
+     * under exclusion. A successful result transfers exclusive lifecycle
+     * ownership of the recovered domain; callers must not close it themselves.
+     * Failure leaves no attachment and permits an explicit retry. No loader
+     * currently invokes this automatically; no native save or replay authority.
+     */
+    public Result<RecoveredShelter, ShelterWorkReservations.Failure> attachRecoveredShelter(
+            ShelterRecovery recovery) throws IOException {
+        requireNonNull(recovery);
+        requireShelterAttachment();
+        recoveringShelter = true;
+        try {
+            return requireNonNull(recovery.recover()).map(work -> {
+                var placement = new ShelterPlacementSession(work);
+                var handles = new RecoveredShelter(work, placement);
+                ownedShelterWork = work;
+                shelter = placement;
+                return handles;
+            });
+        } finally {
+            recoveringShelter = false;
+        }
+    }
+
+    private void requireShelterAttachment() {
+        if (session == null || stopping || shelter != null || recoveringShelter) {
             throw new IllegalStateException("Shelter attachment requires an unoccupied running server");
         }
-        shelter = placement;
     }
 
     /**
@@ -132,6 +174,12 @@ public final class ServerSimulationLifecycle {
                 TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(1)));
             }
         }
+        // Only a clean drain permits releasing a domain transferred by recovery.
+        // On a failed drain both the placement and the owned work remain attached.
+        if (ownedShelterWork != null) {
+            ownedShelterWork.close();
+            ownedShelterWork = null;
+        }
         shelter = null;
     }
 
@@ -154,6 +202,7 @@ public final class ServerSimulationLifecycle {
      */
     public void stop(Runnable closeWorld) {
         requireNonNull(closeWorld);
+        if (recoveringShelter) throw new IllegalStateException("Cannot stop during shelter recovery");
         stopping = true;
         try {
             stopShelter();

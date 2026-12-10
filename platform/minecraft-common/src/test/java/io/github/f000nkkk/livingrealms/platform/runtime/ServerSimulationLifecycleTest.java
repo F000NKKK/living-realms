@@ -114,6 +114,49 @@ final class ServerSimulationLifecycleTest {
     }
 
     @Test
+    void recoveredCatalogDomainTransfersOwnershipAndClosesBeforeWorld(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var lifecycle = new ServerSimulationLifecycle();
+        var catalog = directory.resolve("completed.lrbc");
+        ServerSimulationLifecycle.ShelterRecovery recover = () ->
+                io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.recoverCatalogDomain(
+                        catalog, budget, MemoryBackend.HEAP, List.of(), List.of(),
+                        (dimension, cell) -> { throw new AssertionError("unexpected world read"); },
+                        item -> { throw new AssertionError("unexpected stock read"); });
+        assertThrows(IllegalStateException.class, () -> lifecycle.attachRecoveredShelter(recover));
+        lifecycle.start();
+        assertThrows(java.io.IOException.class, () -> lifecycle.attachRecoveredShelter(recover));
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(lifecycle.attachRecoveredShelter(() ->
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                        ShelterWorkReservations.Admission.CAPACITY))
+                .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+        io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.saveCompletedCatalog(catalog, List.of());
+        var handles = lifecycle.attachRecoveredShelter(() -> {
+            assertThrows(IllegalStateException.class, lifecycle::stop);
+            assertThrows(IllegalStateException.class, () -> lifecycle.attachRecoveredShelter(recover));
+            return recover.recover();
+        }).ok().toOptional().orElseThrow();
+        assertEquals(ShelterWorkReservations.MEMORY_BYTES, budget.reservedBytes());
+        assertTrue(handles.work().completedSnapshot().isEmpty());
+        assertThrows(IllegalStateException.class, () -> lifecycle.attachRecoveredShelter(recover));
+        lifecycle.tick();
+        var closed = new java.util.concurrent.atomic.AtomicBoolean();
+        lifecycle.stop(() -> {
+            assertTrue(handles.placement().stopped());
+            assertEquals(0, budget.reservedBytes());
+            assertTrue(closed.compareAndSet(false, true));
+        });
+        assertTrue(closed.get());
+        assertThrows(IllegalStateException.class, handles.work()::completedSnapshot);
+        lifecycle.start();
+        lifecycle.attachRecoveredShelter(recover).ok().toOptional().orElseThrow();
+        lifecycle.stop();
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void explicitSaveNotificationDoesNotAuthorizeUnattachedOrGenericSession() {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
