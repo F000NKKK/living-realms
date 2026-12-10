@@ -198,6 +198,84 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
+    void archivedRecoveryChecksSavedPrefixBeforePendingAndNeverMutatesRecords() throws IOException {
+        var origin = new BlockPoint(-16, 64, 0);
+        var plot = new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(origin, new BlockPoint(-9, 74, 10));
+        var geometry = ShelterPlan.create(origin, 6, 7, 4, plot).ok().toOptional().orElseThrow();
+        var family = new NamespacedId("livingrealms", "material/mineral");
+        var pref = new MaterializedShelter.Preference(family, java.util.Set.of());
+        var tags = java.util.Set.of(new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof"));
+        var material = new io.github.f000nkkk.livingrealms.core.knowledge.ConstructionPalette.Candidate(
+                STONE, family, tags, 300, true);
+        var plan = MaterializedShelter.create(geometry, pref, pref, pref, java.util.List.of(material))
+                .ok().toOptional().orElseThrow();
+        var requirements = io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements.resolve(
+                plan, state -> some(new io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand.Cost(STONE, 2)),
+                new io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget(64)).ok().toOptional().orElseThrow();
+        var seed = intent(new BlockPoint(512, 64, 0), 32, 2);
+        var approved = new ShelterPlacementJournal.SavedPlan(seed.order(), seed.settlement(), seed.worker(),
+                seed.approval(), WORLD, requirements);
+        var archive = directory.resolve("approved.lrps");
+        var pending = directory.resolve("pending.lrpj");
+        var receipt = directory.resolve("applied.lrpc");
+        ShelterPlacementJournal.savePlan(archive, approved);
+        var first = new ShelterPlacementIntent(seed.order(), seed.settlement(), seed.worker(), seed.approval(),
+                0, WORLD, plan.cellAt(0).point(), AIR, STONE, seed.source(), 3, STONE, 32, 2);
+        var second = new ShelterPlacementIntent(seed.order(), seed.settlement(), seed.worker(), seed.approval(),
+                1, WORLD, plan.cellAt(1).point(), AIR, STONE, seed.source(), 3, STONE, 30, 2);
+        // Both first paid floor cells are in the same section and chunk.
+        for (var step : java.util.List.of(first, second)) {
+            assertEquals(-1, Math.floorDiv(step.target().x(), 16));
+            assertEquals(4, Math.floorDiv(step.target().y(), 16));
+            assertEquals(0, Math.floorDiv(step.target().z(), 16));
+        }
+        var checkpoint = new io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations.AppliedCheckpoint(
+                first, new io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.Progress(
+                        1, plan.cellCount(),
+                        io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.Status.READY));
+        ShelterPlacementJournal.saveCheckpoint(receipt, checkpoint);
+        ShelterPlacementJournal.save(pending, second);
+        var archiveBytes = Files.readAllBytes(archive);
+        var pendingBytes = Files.readAllBytes(pending);
+        var receiptBytes = Files.readAllBytes(receipt);
+        var sequence = ShelterPlacementJournal.RecoverySequence.PREDECESSOR;
+
+        // A missing prefix blocks the pending read even though its barrel is also missing.
+        var missing = MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt);
+        assertEquals(sequence, missing.sequence());
+        assertEquals(some(new ShelterPlacementJournal.PrefixCheck(0,
+                ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)), missing.prefix());
+        assertTrue(missing.pendingState().isNone());
+
+        write(-1, 0, chunk(-1, 0, StringTag.valueOf("dirt"), null, list()));
+        var conflict = MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt);
+        assertEquals(sequence, conflict.sequence());
+        assertEquals(some(new ShelterPlacementJournal.PrefixCheck(0,
+                ShelterPlacementJournal.PrefixObservation.CONFLICT)), conflict.prefix());
+        assertTrue(conflict.pendingState().isNone());
+
+        var targetRegion = write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));
+        var sourceRegion = write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
+                list(barrel(seed.source(), list(stack(3, 28))))));
+        var targetBytes = Files.readAllBytes(targetRegion);
+        var sourceBytes = Files.readAllBytes(sourceRegion);
+        var applied = MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt);
+        assertEquals(sequence, applied.sequence());
+        assertEquals(some(new ShelterPlacementJournal.PrefixCheck(1,
+                ShelterPlacementJournal.PrefixObservation.MATCH)), applied.prefix());
+        assertEquals(some(ShelterPlacementIntent.Recovery.APPLIED), applied.pendingState());
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.inspect(directory, VERSION,
+                new NamespacedId("minecraft", "the_nether"), archive, pending, receipt));
+        assertArrayEquals(archiveBytes, Files.readAllBytes(archive));
+        assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+        assertArrayEquals(receiptBytes, Files.readAllBytes(receipt));
+        assertArrayEquals(targetBytes, Files.readAllBytes(targetRegion));
+        assertArrayEquals(sourceBytes, Files.readAllBytes(sourceRegion));
+    }
+
+    @Test
     void mixedPaletteRoundTripAndDefaultBarrelState() throws IOException {
         var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
         for (var source : new Tag[]{barrelState(), StringTag.valueOf("barrel")}) {
