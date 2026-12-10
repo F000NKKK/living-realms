@@ -89,8 +89,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
                 state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
                 if (state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater && !state.isUsingItem) {
-                    state.yRot += CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
+                    float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
                             state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
+                    state.yRot += idleYaw;
+                    state.xRot += CitizenIdleGaze.pitch(idleYaw, state.xRot, identityHash);
                 }
             }
         }
