@@ -167,7 +167,14 @@ final class WorldCitizenCrewTest {
                 assertEquals(new UUID(0, 1), turn.candidate().toOptional().orElseThrow().state().identity().citizen());
                 var waiting = citizens.projectionTurn(turn.nextIndex());
                 assertEquals(2, waiting.nextIndex());
-                assertTrue(waiting.candidate().isNone());
+                var unplaced = waiting.candidate().toOptional().orElseThrow();
+                assertEquals(new UUID(0, 2), unplaced.state().identity().citizen());
+                assertTrue(unplaced.state().position().isNone());
+                var origin = new BlockPoint(0, 64, 0);
+                assertTrue(turn.candidate().toOptional().orElseThrow().matchesLocation(WORLD, origin));
+                assertFalse(turn.candidate().toOptional().orElseThrow().matchesLocation(WORLD, new BlockPoint(1, 64, 0)));
+                assertFalse(turn.candidate().toOptional().orElseThrow().matchesLocation(new NamespacedId("test", "other"), origin));
+                assertFalse(unplaced.matchesLocation(WORLD, origin));
                 var end = citizens.projectionTurn(waiting.nextIndex());
                 assertEquals(0, end.nextIndex());
                 assertEquals(SECOND, end.candidate().toOptional().orElseThrow().settlement().id());
@@ -184,7 +191,7 @@ final class WorldCitizenCrewTest {
             try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
                 assertEquals(new UUID(0, 3), restored.projectionTurn(2).candidate().toOptional().orElseThrow()
                         .state().identity().citizen());
-                assertTrue(restored.projectionTurn(1).candidate().isNone());
+                assertTrue(restored.projectionTurn(1).candidate().toOptional().orElseThrow().state().position().isNone());
                 assertFalse(restored.isDirty());
             }
         }

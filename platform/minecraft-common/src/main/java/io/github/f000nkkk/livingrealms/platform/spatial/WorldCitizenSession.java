@@ -226,7 +226,13 @@ public final class WorldCitizenSession implements AutoCloseable {
                 .filter(state -> settlement.equals(state.identity().settlement()) && state.position().isSome()).toList();
     }
 
-    public record ProjectionCandidate(SettlementRegistry.Settlement settlement, CitizenPosition.State state) {}
+    public record ProjectionCandidate(SettlementRegistry.Settlement settlement, CitizenPosition.State state) {
+
+        /** Position absence is authoritative: a native entity must not represent an unplaced row. */
+        public boolean matchesLocation(NamespacedId dimension, BlockPoint point) {
+            return settlement.dimension().equals(dimension) && state.position().isSomeAnd(point::equals);
+        }
+    }
 
     public record ProjectionTurn(int nextIndex, Option<ProjectionCandidate> candidate) {}
 
@@ -242,9 +248,9 @@ public final class WorldCitizenSession implements AutoCloseable {
         }
         int index = Math.floorMod(cursor, states.size());
         var state = states.get(index);
-        var candidate = state.position().map(point -> new ProjectionCandidate(
-                settlements.registry().find(state.identity().settlement()).toOptional().orElseThrow(), state));
-        return new ProjectionTurn((index + 1) % states.size(), candidate);
+        var candidate = new ProjectionCandidate(
+                settlements.registry().find(state.identity().settlement()).toOptional().orElseThrow(), state);
+        return new ProjectionTurn((index + 1) % states.size(), some(candidate));
     }
 
     public Option<CitizenPopulation.Identity> identity(EntityRef reference) {

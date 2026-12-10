@@ -50,7 +50,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         }
         var existing = level.getEntityInAnyDimension(citizen);
         if (existing != null) {
-            return existing instanceof CitizenEntity && existing.level() == level
+            return existing instanceof CitizenEntity projection && projection.belongsToProjection(settlement)
+                    && existing.level() == level
                     && existing.isAlive() && existing.blockPosition().equals(block(point))
                     ? CitizenProjectionBatch.Identity.MATCHING : CitizenProjectionBatch.Identity.CONFLICT;
         }
@@ -97,6 +98,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         }
         var entity = new CitizenEntity(CitizenEntities.type(), level);
         entity.setUUID(citizen);
+        entity.bindProjection(settlement);
         entity.setNoGravity(true);
         entity.snapTo(point.x() + 0.5, point.y(), point.z() + 0.5, 0.0F, 0.0F);
         if (!level.noCollision(entity)

@@ -15,6 +15,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.player.Player;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import java.util.Map;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
@@ -949,6 +950,23 @@ public final class MinecraftRealmZones {
         citizenProjectionCursor = turn.nextIndex();
         turn.candidate().inspect(candidate -> {
             var value = candidate.settlement();
+            var existing = server.overworld().getEntityInAnyDimension(candidate.state().identity().citizen());
+            if (existing != null) {
+                // A collision with an unrelated or unbound entity is never authorization to delete it.
+                if (existing instanceof CitizenEntity projection && projection.belongsToProjection(value.id())
+                        && projection.isAlive()) {
+                    var position = projection.blockPosition();
+                    if (!candidate.matchesLocation(dimension(projection.level()),
+                            new BlockPoint(position.getX(), position.getY(), position.getZ()))) {
+                        projection.discard();
+                    }
+                }
+                // Retry only on a later rotation, after vanilla has retired the old entity.
+                return;
+            }
+            if (candidate.state().position().isNone()) {
+                return;
+            }
             var player = server.getPlayerList().getPlayer(value.founder());
             if (player == null || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
                     || !dimension(player.level()).equals(value.dimension())) {
