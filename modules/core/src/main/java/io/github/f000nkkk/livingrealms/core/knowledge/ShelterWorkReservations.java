@@ -6,6 +6,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.IntColumn;
@@ -70,6 +71,10 @@ public final class ShelterWorkReservations implements AutoCloseable {
     private final IntColumn remaining;
     // Fixed bounded reference metadata, not a population or second ECS.
     private final Claim[] claims = new Claim[CAPACITY];
+    // At most CAPACITY authenticated restored footprints. No material plans,
+    // workers or stock claims are retained for these completed buildings.
+    private record CompletedFootprint(UUID order, NamespacedId dimension, Cuboid bounds) {}
+    private List<CompletedFootprint> completedFootprints = List.of();
     private boolean busy;
     private PlacementHold placement;
 
@@ -127,9 +132,10 @@ public final class ShelterWorkReservations implements AutoCloseable {
      * buildings alongside up to CAPACITY incomplete orders. Completed buildings
      * participate in identity and geometry checks, not worker exclusivity or
      * stock claims. The host supplies the relevant complete set, authenticates
-     * all records, and maintains exclusion. This bounded startup check does not
-     * install a permanent building registry: later live admission must still
-     * enforce completed-building and external-domain protection.
+     * all records, and maintains exclusion. Verified completed footprints
+     * remain protected for the lifetime of the returned domain. This is not a
+     * persistent registry or a registration path for newly finished buildings;
+     * the host still protects other completed buildings and external domains.
      */
     public static Result<ShelterWorkReservations, Failure> recoverDomain(MemoryBudget budget,
             MemoryBackend backend, List<ShelterPlacementJournal.ApprovedRecovery> orders,
@@ -215,6 +221,12 @@ public final class ShelterWorkReservations implements AutoCloseable {
                         return err(new RecoveryRejected(building.plan().order(), checked.err().toOptional().orElseThrow()));
                     }
                 }
+                // Keep only verified immutable footprints, not full archived plans.
+                domain.completedFootprints = terminal.stream().map(building -> {
+                    var plan = building.plan();
+                    return new CompletedFootprint(plan.order(), plan.dimension(),
+                            plan.requirements().plan().geometry().bounds());
+                }).toList();
                 // Geometry, exact receipts and physical prefixes have all passed.
                 // Read each distinct suffix item once for this cold batch; all
                 // claims subtract from the same authorized quantity. This detached
@@ -422,6 +434,13 @@ public final class ShelterWorkReservations implements AutoCloseable {
     private Result<Integer, Failure> availableSlot(UUID order, UUID worker, NamespacedId dimension,
             ShelterMaterialRequirements requirements) {
         if (find(order) >= 0) return err(Admission.DUPLICATE_ORDER);
+        for (var building : completedFootprints) {
+            if (building.order().equals(order)) return err(Admission.DUPLICATE_ORDER);
+            if (building.dimension().equals(dimension)
+                    && building.bounds().intersects(requirements.plan().geometry().bounds())) {
+                return err(Admission.OVERLAPPING_PLAN);
+            }
+        }
         int free = -1;
         for (int slot = 0; slot < CAPACITY; slot++) {
             var claim = claims[slot];
@@ -830,5 +849,6 @@ public final class ShelterWorkReservations implements AutoCloseable {
         scope.close();
         placement = null;
         java.util.Arrays.fill(claims, null);
+        completedFootprints = List.of();
     }
 }

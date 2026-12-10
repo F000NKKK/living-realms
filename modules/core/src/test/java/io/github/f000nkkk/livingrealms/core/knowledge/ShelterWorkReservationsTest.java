@@ -1710,6 +1710,39 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void restoredCompletedFootprintsProtectLaterAdmissionsWithoutOccupyingWorkers() {
+        var req = requirements();
+        var finished = completedRecovery(1, 11, req);
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader matches =
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected world read");
+        PlacementMaterialAvailability.Reader neverStock = item -> fail("unexpected stock read");
+        var world = finished.plan().dimension();
+        var nether = new NamespacedId("minecraft", "the_nether");
+        try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(), List.of(finished), matches, neverStock).ok().toOptional().orElseThrow()) {
+            assertEquals(0, work.reserved(ITEM));
+            assertTrue(work.progress(id(1)).isNone());
+            assertTrue(work.reserve(id(1), HOME, id(12), APPROVAL, nether, adjacent, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, world, req, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertTrue(work.resumeCleared(recovery(2, 12, req), neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertTrue(work.reserve(id(2), HOME, id(11), APPROVAL, world, adjacent, item -> some(384)).isOk());
+            assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, nether, req, item -> some(384)).isOk());
+            assertEquals(384, work.reserved(ITEM));
+            assertTrue(work.cancel(id(2)).isOk());
+            assertTrue(work.reserve(id(4), HOME, id(11), APPROVAL, world, req, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertEquals(192, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);

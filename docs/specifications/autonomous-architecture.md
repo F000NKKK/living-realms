@@ -314,3 +314,6 @@ Cold batch stock admission reuses the first authorized quantity for each distinc
 
 
 Mixed cold recovery accepts separate bounded lists of incomplete and completed orders (at most the claim capacity each). Completed orders participate in identity and geometry preflight, but do not occupy workers or stock claims. Exact cleared terminal receipts and all completed cells must be verified before any stock admission. No permanent completed-building registry is installed by this check; the host must supply the relevant complete set and protect completed geometry on later live admission. This remains a cold, independently reconciled startup operation, not a native save or replay authority.
+
+
+Recovered completed footprints now remain in the returned owner-confined claim domain (at most CAPACITY records). Only order identity, dimension and inclusive bounds are retained; later reserve/resume rejects reused order IDs and intersecting same-dimension footprints before querying stock or world. Former workers remain free, other dimensions remain independent, and close discards the metadata. This is a bounded transient index, not a persistent registry or live completion registration path; host protection for newly completed buildings and external domains is still mandatory. Reference metadata must be explicitly accounted before scale claims.
