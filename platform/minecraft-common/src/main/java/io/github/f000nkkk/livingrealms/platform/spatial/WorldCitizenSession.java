@@ -267,7 +267,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     }
 
     public enum StepFailure {
-        UNKNOWN_CITIZEN, STALE_POSITION, INVALID_STEP, OUTSIDE_TERRITORY, OCCUPIED, STORAGE_REJECTED
+        UNKNOWN_CITIZEN, STALE_POSITION, INVALID_STEP, OUTSIDE_TERRITORY, OCCUPIED
     }
 
     /**
@@ -308,7 +308,11 @@ public final class WorldCitizenSession implements AutoCloseable {
                 return err(StepFailure.OCCUPIED);
             }
         }
-        return place(handle, dimension, destination).mapErr(failure -> StepFailure.STORAGE_REJECTED);
+        // The qualified row already has the position component (checked above).
+        // On this owner thread there are no intervening callbacks or structural
+        // changes, so place only overwrites existing primitive columns. A refusal
+        // here would violate the validated ECS invariant, not be a normal outcome.
+        return ok(place(handle, dimension, destination).ok().toOptional().orElseThrow());
     }
 
     /** Trusted server recovery: no identity is destroyed and only an actual removal dirties the archive. */

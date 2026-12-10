@@ -63,7 +63,8 @@ public final class CitizenPathSearch {
         if (admission.isErr()) {
             return err(Failure.MEMORY_REFUSED);
         }
-        try (var reservation = admission.ok().toOptional().orElseThrow()) {
+        var reservation = admission.ok().toOptional().orElseThrow();
+        try {
             int[] queue = new int[MAX_CELLS];
             int[] first = new int[MAX_CELLS];
             Arrays.fill(first, UNVISITED);
@@ -111,6 +112,8 @@ public final class CitizenPathSearch {
                 }
             }
             return err(incomplete ? Failure.INCOMPLETE : Failure.NO_PATH);
+        } finally {
+            reservation.close();
         }
     }
 
