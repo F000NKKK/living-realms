@@ -21,6 +21,9 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineageStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthPlanner;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
@@ -56,6 +59,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     private final CitizenPosition positions;
     private final CitizenGenomeStorage genomes;
     private final CitizenLifeStorage lives;
+    private final CitizenLineageStorage lineages;
     private Revision revision = Revision.INITIAL;
     private Revision savedRevision = Revision.INITIAL;
 
@@ -68,6 +72,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         positions = new CitizenPosition(storage, catalog);
         genomes = new CitizenGenomeStorage(storage, catalog);
         lives = new CitizenLifeStorage(storage, catalog);
+        lineages = new CitizenLineageStorage(storage, catalog);
     }
 
     /** Only absent files initialize empty; corrupt or orphaned records fail startup. */
@@ -92,6 +97,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         builder.register(CitizenPosition.SCHEMA);
         builder.register(CitizenGenomeStorage.SCHEMA);
         builder.register(CitizenLifeStorage.SCHEMA);
+        builder.register(CitizenLineageStorage.SCHEMA);
         var catalog = builder.build(Revision.INITIAL);
         var restored = CitizenArchiveFile.restore(states, settlements.registry(), budget, backend,
                 arenaBytes, CAPACITY, catalog);
@@ -179,7 +185,80 @@ public final class WorldCitizenSession implements AutoCloseable {
                 revision = next;
             }
         }
+        for (int index = 0; index < INITIAL_CREW; index++) {
+            var reference = population.referenceFor(initialIdentity(settlement, index)).toOptional().orElseThrow();
+            if (lineages.lineage(reference).isNone()) {
+                var next = revision.next().ok().toOptional().orElseThrow();
+                var initialized = lineages.initialize(reference, new CitizenLineage.Founder());
+                if (initialized instanceof Err(var failure)) {
+                    return err(new CitizenPopulation.AllocationRejected(
+                            ((CitizenLineageStorage.AllocationRejected) failure).cause()));
+                }
+                revision = next;
+            }
+        }
         return ok(INITIAL_CREW);
+    }
+
+    public sealed interface BirthFailure permits BirthAdmission, BirthPlanning, BirthPopulation,
+            BirthGenome, BirthLife, BirthLineage {}
+    public enum BirthAdmission implements BirthFailure { UNKNOWN_PARENT, INCOMPLETE_PARENT, DUPLICATE_CHILD }
+    public record BirthPlanning(CitizenBirthPlanner.Failure cause) implements BirthFailure {}
+    public record BirthPopulation(CitizenPopulation.Failure cause) implements BirthFailure {}
+    public record BirthGenome(CitizenGenomeStorage.Failure cause) implements BirthFailure {}
+    public record BirthLife(CitizenLifeStorage.Failure cause) implements BirthFailure {}
+    public record BirthLineage(CitizenLineageStorage.Failure cause) implements BirthFailure {}
+
+    /** Trusted owner-thread action; resources and consent must be validated by the caller.
+     * No partial child survives a typed rejection; checkpoint revision advances only on success. */
+    public Result<CitizenBirthPlanner.Newborn, BirthFailure> birth(long seed, long day, UUID child,
+            UUID mother, UUID father, boolean resourcesAvailable) {
+        requireNonNull(child);
+        requireNonNull(mother);
+        requireNonNull(father);
+        if (population.referenceFor(child).isSome()) return err(BirthAdmission.DUPLICATE_CHILD);
+        var maternal = population.referenceFor(mother);
+        var paternal = population.referenceFor(father);
+        if (maternal.isNone() || paternal.isNone()) return err(BirthAdmission.UNKNOWN_PARENT);
+        var first = birthParent(maternal.toOptional().orElseThrow());
+        var second = birthParent(paternal.toOptional().orElseThrow());
+        if (first.isNone() || second.isNone()) return err(BirthAdmission.INCOMPLETE_PARENT);
+        return CitizenBirthPlanner.plan(seed, day, child, first.toOptional().orElseThrow(),
+                second.toOptional().orElseThrow(), resourcesAvailable,
+                id -> { var reference = population.referenceFor(id); return reference.isNone() ? none() : lineages.lineage(reference.toOptional().orElseThrow()); })
+                .<BirthFailure>mapErr(BirthPlanning::new).andThen(this::commitBirth);
+    }
+
+    private Option<CitizenBirthPlanner.Parent> birthParent(EntityRef reference) {
+        var identity = population.identity(reference).toOptional().orElseThrow();
+        var life = lives.profile(reference);
+        var genome = genomes.genome(reference);
+        if (life.isNone() || genome.isNone()) return none();
+        return some(new CitizenBirthPlanner.Parent(identity.citizen(), identity.settlement(),
+                life.toOptional().orElseThrow(), genome.toOptional().orElseThrow()));
+    }
+
+    private Result<CitizenBirthPlanner.Newborn, BirthFailure> commitBirth(CitizenBirthPlanner.Newborn child) {
+        var next = revision.next().ok().toOptional().orElseThrow();
+        return population.admit(settlements.registry(), child.id(), child.settlement())
+                .<BirthFailure>mapErr(BirthPopulation::new).andThen(reference -> {
+                    boolean committed = false;
+                    try {
+                        var genome = genomes.initialize(reference, child.genome());
+                        if (genome instanceof Err(var failure)) return err(new BirthGenome(failure));
+                        var life = lives.initialize(reference, child.life());
+                        if (life instanceof Err(var failure)) return err(new BirthLife(failure));
+                        var lineage = lineages.initialize(reference, child.lineage());
+                        if (lineage instanceof Err(var failure)) return err(new BirthLineage(failure));
+                        revision = next;
+                        committed = true;
+                        return ok(child);
+                    } finally {
+                        if (!committed && !storage.destroyLocal(reference.handle())) {
+                            throw new IllegalStateException("Cannot roll back incomplete newborn");
+                        }
+                    }
+                });
     }
 
     /** Bounded cold founder-facing statistic; no per-tick scan. */
