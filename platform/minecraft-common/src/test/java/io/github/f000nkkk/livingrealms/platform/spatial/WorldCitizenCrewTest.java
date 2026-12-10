@@ -154,6 +154,9 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
                 event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
                 assertTrue(citizens.scheduleBirth(42, mother, father, true).isErr());
+                assertTrue(citizens.admit(event.id(), FIRST).isErrAnd(CitizenPopulation.Admission.DUPLICATE::equals));
+                assertTrue(citizens.birth(42, 0, event.id(), mother, father, true)
+                        .isErrAnd(WorldCitizenSession.BirthAdmission.DUPLICATE_CHILD::equals));
                 assertEquals(0, citizens.advanceDemography(42, event.dueDay() - 1, 1, id -> true).completed());
                 try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
                     citizens.acknowledgeCheckpoint(checkpoint.write());
