@@ -20,7 +20,21 @@ public final class SingleFlight<T> {
     private static final Executor WORKER = Thread::startVirtualThread;
 
     private final Thread owner = Thread.currentThread();
+    private final Executor worker;
     private CompletableFuture<T> pending;
+
+    public SingleFlight() {
+        this(WORKER);
+    }
+
+    /**
+     * Trusted asynchronous executor. It must not run tasks on the owner
+     * thread or silently discard accepted tasks. The caller owns its lifecycle.
+     * Admission and completion remain bounded to one operation.
+     */
+    public SingleFlight(Executor worker) {
+        this.worker = requireNonNull(worker);
+    }
 
     /** Refusal leaves ownership of the operation and its resources with the caller. */
     public boolean submit(Supplier<T> operation) {
@@ -29,7 +43,7 @@ public final class SingleFlight<T> {
         if (pending != null) {
             return false;
         }
-        pending = CompletableFuture.supplyAsync(() -> requireNonNull(operation.get()), WORKER);
+        pending = CompletableFuture.supplyAsync(() -> requireNonNull(operation.get()), worker);
         return true;
     }
 

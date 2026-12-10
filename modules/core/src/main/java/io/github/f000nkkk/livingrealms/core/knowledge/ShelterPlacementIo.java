@@ -23,13 +23,19 @@ public final class ShelterPlacementIo {
 
     private final ShelterPlacementDispatch dispatch;
     private final Writer writer;
-    private final SingleFlight<ShelterPlacementDispatch.Persistence> flight = new SingleFlight<>();
+    private final SingleFlight<ShelterPlacementDispatch.Persistence> flight;
     private ShelterPlacementDispatch.Request outstanding;
 
     /** Host must retain exclusive ownership of the dispatch and its journal paths. */
     public ShelterPlacementIo(ShelterPlacementDispatch dispatch, Writer writer) {
+        this(dispatch, writer, new SingleFlight<>());
+    }
+
+    ShelterPlacementIo(ShelterPlacementDispatch dispatch, Writer writer,
+            SingleFlight<ShelterPlacementDispatch.Persistence> flight) {
         this.dispatch = requireNonNull(dispatch);
         this.writer = requireNonNull(writer);
+        this.flight = requireNonNull(flight);
     }
 
     /**

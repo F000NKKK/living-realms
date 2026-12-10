@@ -207,3 +207,7 @@ A placement I/O adapter uses Foundation SingleFlight to submit at most one detac
 ### A4ab Monotonic applied receipt advancement
 
 Subsequent paid placements may atomically replace the exact prior receipt under exclusive path ownership, retaining the matching pending intent throughout. Both receipts must match the independent approved plan and total, advance strictly, and skip no paid cell; intervening clearance requires independent host verification. Missing, corrupt, stale or mismatched records fail without intentional replacement. The original create-only receipt API remains unchanged. This is a trusted cold operation, not a filesystem compare-and-swap, directory durability proof or automatic recovery policy. The host must still establish physical durability and independently reconcile mismatched pending/receipt evidence before gameplay activation.
+
+### A4ac Persistence submission refusal and thread-isolation regression
+
+The existing bounded SingleFlight supports a trusted asynchronous executor, keeping its default virtual-thread behavior and one-operation capacity. A controlled executor reproduces submission rejection and verifies that the shelter adapter quarantines the outstanding journal request rather than leaving an apparently retryable phase. Foreign-thread drain/tick attempts cannot consume or quarantine accepted work; the owner can still observe the original completion. Tests exercise nonblocking tick completion as well as shutdown drain. No quality gate is relaxed. Concrete disk/world durability integration remains disabled.

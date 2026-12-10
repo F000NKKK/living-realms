@@ -487,6 +487,57 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void placementIoRejectsForeignObservationAndQuarantinesSubmissionRejection() throws Exception {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        for (boolean reject : List.of(false, true)) {
+            try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+                var standing = req.plan().cellAt(0).point();
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+                var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                var intent = journalIntent(step);
+                var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                        standing).ok().toOptional().orElseThrow();
+                var rejection = new java.util.concurrent.RejectedExecutionException("fixture");
+                var queued = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+                var flight = new io.github.f000nkkk.livingrealms.foundation.async.SingleFlight<ShelterPlacementDispatch.Persistence>(
+                        task -> {
+                            if (reject) {
+                                throw rejection;
+                            }
+                            queued.set(task);
+                        });
+                var io = new ShelterPlacementIo(dispatch, request -> ShelterPlacementDispatch.Persistence.DURABLE, flight);
+                if (reject) {
+                    assertSame(rejection, assertThrows(java.util.concurrent.RejectedExecutionException.class, io::tick));
+                    assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                    assertTrue(io.awaitPending().ok().toOptional().orElseThrow().isNone());
+                    assertTrue(dispatch.abortBeforeWrite().isErr());
+                } else {
+                    assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                    var foreign = new java.util.concurrent.FutureTask<>(() -> {
+                        assertThrows(IllegalStateException.class, io::awaitPending);
+                        assertThrows(IllegalStateException.class, io::tick);
+                        return true;
+                    });
+                    new Thread(foreign).start();
+                    assertTrue(foreign.get(5, java.util.concurrent.TimeUnit.SECONDS));
+                    assertTrue(flight.isOccupied());
+                    assertTrue(Thread.startVirtualThread(queued.get()).join(java.time.Duration.ofSeconds(5)));
+                    assertEquals(some(ShelterPlacementProtocol.Phase.READY), io.tick().ok().toOptional().orElseThrow());
+                    assertTrue(dispatch.abortBeforeWrite().isOk());
+                    assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                    assertTrue(Thread.startVirtualThread(queued.get()).join(java.time.Duration.ofSeconds(5)));
+                    assertEquals(some(ShelterPlacementProtocol.Phase.RELEASED),
+                            io.tick().ok().toOptional().orElseThrow());
+                }
+                assertEquals(192, work.reserved(ITEM));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void placementIoQuarantinesFailedPersistenceAndUnexpectedWorkerFault() {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);

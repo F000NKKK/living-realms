@@ -78,6 +78,28 @@ final class SingleFlightTest {
     }
 
     @Test
+    void executorRejectionLeavesSlotEmptyAndAllowsFreshAdmission() throws InterruptedException {
+        var queued = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        var rejection = new java.util.concurrent.RejectedExecutionException("fixture");
+        var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var flight = new SingleFlight<Integer>(task -> {
+            if (first.getAndSet(false)) {
+                throw rejection;
+            }
+            queued.set(task);
+        });
+        assertThrows(NullPointerException.class, () -> new SingleFlight<Integer>(null));
+        assertSame(rejection, assertThrows(java.util.concurrent.RejectedExecutionException.class,
+                () -> flight.submit(() -> 7)));
+        assertFalse(flight.isOccupied());
+        assertTrue(flight.submit(() -> 13));
+        assertTrue(flight.poll().isNone());
+        Thread.startVirtualThread(queued.get()).join(java.time.Duration.ofSeconds(5));
+        assertTrue(flight.await().isSomeAnd(value -> value == 13));
+        assertFalse(flight.isOccupied());
+    }
+
+    @Test
     void foreignThreadCannotObserveOrAdmit() throws Exception {
         var flight = new SingleFlight<Integer>();
         var worker = new FutureTask<>(() -> {
