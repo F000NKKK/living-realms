@@ -150,6 +150,23 @@ public final class ShelterWorkReservations implements AutoCloseable {
         return slot < 0 ? none() : some(claims[slot].construction().progress());
     }
 
+    public record PendingStep(ShelterConstructionOrder.Step step, Option<PlacementMaterialDemand.Cost> cost) {}
+
+    /** Read-only proposal; no mutation, claim debit, or physical inventory lock. */
+    public Result<PendingStep, Failure> preview(UUID order, UUID actor, Revision approval, BlockPoint standing) {
+        checkOpen();
+        requireNonNull(order);
+        requireNonNull(actor);
+        requireNonNull(approval);
+        requireNonNull(standing);
+        if (busy) return err(Admission.BUSY);
+        int slot = find(order);
+        if (slot < 0) return err(Admission.UNKNOWN_ORDER);
+        var claim = claims[slot];
+        return claim.construction().preview(actor, approval, standing).<Failure>mapErr(StepRejected::new)
+                .map(step -> new PendingStep(step, claim.requirements().costAt(step.index())));
+    }
+
     public Result<ShelterConstructionOrder.Progress, Failure> advance(UUID order, UUID actor,
             Revision approval, BlockPoint standing, Committer committer) {
         checkOpen();

@@ -62,13 +62,12 @@ public final class ShelterConstructionOrder {
         return new Progress(index, plan.cellCount(), status);
     }
 
-    /** One cell at most per invocation, no implicit retries or world calls on rejection. */
-    public Result<Progress, Failure> advance(UUID actor, Revision currentApproval,
-            BlockPoint standing, Committer committer) {
+    /** Detached, read-only proposal for native preflight and checkpoint preparation.
+     * Advance repeats these checks; a proposal does not reserve a physical slot. */
+    public Result<Step, Failure> preview(UUID actor, Revision currentApproval, BlockPoint standing) {
         requireNonNull(actor);
         requireNonNull(currentApproval);
         requireNonNull(standing);
-        requireNonNull(committer);
         if (executing) return err(Failure.REENTRANT);
         if (status == Status.COMPLETE || status == Status.CANCELLED) return err(Failure.FINISHED);
         if (status == Status.UNCERTAIN) return err(Failure.RECONCILIATION_REQUIRED);
@@ -79,9 +78,19 @@ public final class ShelterConstructionOrder {
         long distance = Math.abs((long) point.x() - standing.x())
                 + Math.abs((long) point.y() - standing.y()) + Math.abs((long) point.z() - standing.z());
         if (distance > MAX_REACH) return err(Failure.OUT_OF_REACH);
+        return ok(new Step(order, settlement, worker, approval, index, cell));
+    }
+
+    /** One cell at most per invocation, no implicit retries or world calls on rejection. */
+    public Result<Progress, Failure> advance(UUID actor, Revision currentApproval,
+            BlockPoint standing, Committer committer) {
+        requireNonNull(committer);
+        var proposal = preview(actor, currentApproval, standing);
+        if (proposal.isErr()) return err(proposal.err().toOptional().orElseThrow());
+        var step = proposal.ok().toOptional().orElseThrow();
         executing = true;
         try {
-            var outcome = requireNonNull(committer.commit(new Step(order, settlement, worker, approval, index, cell)));
+            var outcome = requireNonNull(committer.commit(step));
             if (outcome == Outcome.COMMITTED) {
                 index++;
                 status = index == plan.cellCount() ? Status.COMPLETE : Status.READY;

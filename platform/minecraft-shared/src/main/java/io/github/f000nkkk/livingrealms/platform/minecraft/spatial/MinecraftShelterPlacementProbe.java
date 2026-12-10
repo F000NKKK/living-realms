@@ -1,0 +1,121 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.Map;
+import java.util.function.Predicate;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static java.util.Objects.requireNonNull;
+
+/** Loaded-only, read-only bridge to the first physical placement transaction.
+ * No mutation or journal write. Initial capability deliberately admits only a
+ * single ordinary stack in an explicitly authorized unlocked vanilla barrel.
+ */
+final class MinecraftShelterPlacementProbe {
+
+    enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK }
+    private static final int CHUNK_BLOCKS = 16;
+    private static final int BARREL_SLOTS = 27;
+
+    private final ServerLevel level;
+    private final ServerPlayer player;
+    private final Cuboid territory;
+    private final Predicate<ShelterConstructionOrder.Step> approved;
+    private final Predicate<BlockPoint> extractionAuthorized;
+
+    MinecraftShelterPlacementProbe(ServerLevel level, ServerPlayer player, Cuboid territory,
+            Predicate<ShelterConstructionOrder.Step> approved, Predicate<BlockPoint> extractionAuthorized) {
+        this.level = requireNonNull(level);
+        this.player = requireNonNull(player);
+        this.territory = requireNonNull(territory);
+        this.approved = requireNonNull(approved);
+        this.extractionAuthorized = requireNonNull(extractionAuthorized);
+    }
+
+    private static BlockPos position(BlockPoint point) {
+        return new BlockPos(point.x(), point.y(), point.z());
+    }
+
+    private LevelChunk loaded(BlockPoint point) {
+        if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()) return null;
+        return level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), CHUNK_BLOCKS),
+                Math.floorDiv(point.z(), CHUNK_BLOCKS));
+    }
+
+    private boolean permitted(BlockPoint point) {
+        var pos = position(point);
+        return territory.contains(point) && level.getWorldBorder().isWithinBounds(pos)
+                && level.mayInteract(player, pos);
+    }
+
+    Result<ShelterPlacementIntent, Failure> prepare(ShelterWorkReservations.PendingStep pending,
+            BlockPoint standing, BlockPoint source) {
+        requireNonNull(pending);
+        requireNonNull(standing);
+        requireNonNull(source);
+        var step = pending.step();
+        var target = step.cell().point();
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator()
+                || !player.mayBuild() || !approved.test(step) || !extractionAuthorized.test(source)
+                || !permitted(standing) || !permitted(target) || !permitted(source)) return err(Failure.DENIED);
+        var targetChunk = loaded(target);
+        var sourceChunk = loaded(source);
+        if (targetChunk == null || sourceChunk == null || loaded(standing) == null) return err(Failure.UNAVAILABLE);
+        var entity = level.getEntityInAnyDimension(step.worker());
+        long distance = Math.abs((long) standing.x() - target.x()) + Math.abs((long) standing.y() - target.y())
+                + Math.abs((long) standing.z() - target.z());
+        if (!(entity instanceof CitizenEntity citizen) || !citizen.belongsToProjection(step.settlement())
+                || citizen.level() != level || !citizen.isAlive() || !citizen.blockPosition().equals(position(standing))
+                || distance > ShelterConstructionOrder.MAX_REACH) return err(Failure.WORKER);
+        if (target.equals(source) || target.equals(standing)
+                || (target.x() == standing.x() && target.z() == standing.z()
+                && (long) target.y() == (long) standing.y() + 1)) return err(Failure.TARGET);
+        var state = targetChunk.getBlockState(position(target));
+        if (!MinecraftCitizenSpawnProbe.isClear(state.getBlock()) || !state.getProperties().isEmpty()) {
+            return err(Failure.TARGET);
+        }
+        // Clearance verification has no material intent and is handled separately.
+        if (step.cell().block().isNone() || pending.cost().isNone()) return err(Failure.COST);
+        var block = step.cell().block().toOptional().orElseThrow();
+        var cost = pending.cost().toOptional().orElseThrow();
+        if (!MinecraftPlacementMaterials.resolve(new SampleBlockState(block, Map.of())).isSomeAnd(cost::equals)) {
+            return err(Failure.COST);
+        }
+        var sourcePos = position(source);
+        if (sourceChunk.getBlockState(sourcePos).getBlock() != Blocks.BARREL) return err(Failure.SOURCE);
+        var container = level.getBlockEntity(sourcePos);
+        if (!(container instanceof BarrelBlockEntity barrel) || barrel.getClass() != BarrelBlockEntity.class
+                || barrel.isRemoved() || barrel.getLevel() != level || barrel.isLocked()
+                || barrel.getLootTable() != null || barrel.getContainerSize() != BARREL_SLOTS) return err(Failure.SOURCE);
+        for (int slot = 0; slot < BARREL_SLOTS; slot++) {
+            var stack = barrel.getItem(slot);
+            if (stack.isEmpty() || !stack.getComponentsPatch().isEmpty() || stack.getCount() < cost.itemsPerCell()) continue;
+            var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (id == null || BuiltInRegistries.ITEM.getValue(id) != stack.getItem()
+                    || !cost.item().equals(new NamespacedId(id.getNamespace(), id.getPath()))) continue;
+            var old = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            return ok(new ShelterPlacementIntent(step.order(), step.settlement(), step.worker(), step.approval(),
+                    step.index(), MinecraftRealmZones.dimension(level), target,
+                    new NamespacedId(old.getNamespace(), old.getPath()), block, source, slot, cost.item(),
+                    stack.getCount(), cost.itemsPerCell()));
+        }
+        return err(Failure.STOCK);
+    }
+}

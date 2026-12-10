@@ -82,6 +82,39 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void preflightDoesNotDebitAndMatchesTheLaterCommit() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.preview(id(1), id(11), APPROVAL, ORIGIN)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> {
+                assertTrue(work.preview(id(1), id(11), APPROVAL, ORIGIN)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                return some(192);
+            }).isOk());
+            assertTrue(work.preview(id(1), id(12), APPROVAL, ORIGIN)
+                    .isErrAnd(error -> error.equals(new ShelterWorkReservations.StepRejected(
+                            ShelterConstructionOrder.Failure.WRONG_WORKER))));
+            for (int i = 0; i < req.plan().cellCount(); i++) {
+                var standing = req.plan().cellAt(i).point();
+                int before = work.reserved(ITEM);
+                var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                assertEquals(i, pending.step().index());
+                assertEquals(before, work.reserved(ITEM));
+                assertEquals(pending, work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow());
+                assertTrue(work.advance(id(1), id(11), APPROVAL, standing, (step, cost) -> {
+                    assertEquals(pending.step(), step);
+                    assertEquals(pending.cost(), cost);
+                    return ShelterConstructionOrder.Outcome.COMMITTED;
+                }).isOk());
+            }
+            assertEquals(0, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void exactCostsResolveBeforeAnyReservation() {
         var plan = plan();
         assertTrue(ShelterMaterialRequirements.resolve(plan, state -> none(), new MemoryBudget(64))
