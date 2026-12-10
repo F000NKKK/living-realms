@@ -18,8 +18,11 @@ final class ClothedCitizenTorso {
     private static final int UV = 64;
     private static final float JACKET = 0.25F;
     private static final Set<Direction> CAPS = Set.of(Direction.UP, Direction.DOWN);
-    private static final Set<Direction> SIDES = Set.of(
-            Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST);
+    private static final Set<Direction> SIDES = Set.of(Direction.SOUTH, Direction.EAST, Direction.WEST);
+    private static final Set<Direction> FRONT = Set.of(Direction.NORTH);
+    private static final float[] ROWS = {0, 1.5F, 3, 4.5F, 6, 9, 12};
+    // A single, rounded garment front, not two separately shaped forms.
+    private static final float[] ACROSS_DEPTH = {0.32F, 0.90F, 1, 0.90F, 0.32F};
 
     private ClothedCitizenTorso() {}
 
@@ -48,25 +51,68 @@ final class ClothedCitizenTorso {
     private static void shell(List<ModelPart.Cube> cubes, int v, float grow, CitizenClothedBuild build) {
         cubes.add(new ModelPart.Cube(16, v, -4, 0, -2, 8, 12, 4,
                 grow, grow, grow, false, UV, UV, CAPS));
-        for (int y=0; y<12; y+=3) {
-            var strip = new ModelPart.Cube(16, v+y, -4, y, -2, 8, 3, 4,
-                    grow, 0, grow, false, UV, UV, SIDES);
-            for (int i=0; i<strip.polygons.length; i++) {
-                var old = strip.polygons[i];
+        for (int row = 1; row < ROWS.length; row++) {
+            float top = ROWS[row - 1];
+            float height = ROWS[row] - top;
+            var sides = strip(v, top, height, grow, SIDES);
+            for (int i = 0; i < sides.polygons.length; i++) {
+                var old = sides.polygons[i];
                 var vertices = old.vertices().clone();
-                for (int j=0; j<vertices.length; j++) {
+                for (int j = 0; j < vertices.length; j++) {
                     var p = vertices[j];
-                    float py = p.y() == 0 ? -grow : p.y() == 12 ? 12 + grow : p.y();
-                    float pz = p.z() < 0 ? p.z() - build.frontOffset(p.y()) : p.z();
-                    vertices[j] = new ModelPart.Vertex(p.x(), py, pz, p.u(), p.v());
+                    vertices[j] = vertex(p, p.x(), p.u(), top, grow, ACROSS_DEPTH[0], build);
                 }
-                var a = point(vertices[0]);
-                var n = point(vertices[1]).sub(a).cross(point(vertices[2]).sub(a)).normalize();
-                if (n.dot(old.normal()) < 0) n.negate();
-                strip.polygons[i] = new ModelPart.Polygon(vertices, n);
+                sides.polygons[i] = polygon(old, vertices);
             }
-            cubes.add(strip);
+            cubes.add(sides);
+
+            for (int col = 1; col < ACROSS_DEPTH.length; col++) {
+                // Inherit vanilla vertex order and derive sub-UVs from the actual atlas mapping.
+                var front = strip(v, top, height, grow, FRONT);
+                var old = front.polygons[0];
+                var vertices = old.vertices().clone();
+                float leftU = 0;
+                float rightU = 0;
+                for (var p : vertices) {
+                    if (p.x() < 0) leftU = p.u();
+                    else rightU = p.u();
+                }
+                for (int j = 0; j < vertices.length; j++) {
+                    var p = vertices[j];
+                    int column = p.x() < 0 ? col - 1 : col;
+                    float t = (float) column / (ACROSS_DEPTH.length - 1);
+                    float x = column == 0 || column == ACROSS_DEPTH.length - 1
+                            ? p.x() : (4 + grow) * (2 * t - 1);
+                    vertices[j] = vertex(p, x, leftU + (rightU - leftU) * t,
+                            top, grow, ACROSS_DEPTH[column], build);
+                }
+                front.polygons[0] = polygon(old, vertices);
+                cubes.add(front);
+            }
         }
+    }
+
+    private static ModelPart.Cube strip(int v, float y, float height, float grow, Set<Direction> faces) {
+        return new ModelPart.Cube(16, v, -4, y, -2, 8, height, 4,
+                grow, 0, grow, false, UV, UV, faces);
+    }
+
+    private static ModelPart.Vertex vertex(ModelPart.Vertex p, float x, float u,
+            float top, float grow, float depth, CitizenClothedBuild build) {
+        float y = p.y() == 0 ? -grow : p.y() == 12 ? 12 + grow : p.y();
+        float z = p.z() < 0 ? p.z() - depth * build.frontOffset(p.y()) : p.z();
+        return new ModelPart.Vertex(x, y, z, u, p.v() + top / UV);
+    }
+
+    private static ModelPart.Polygon polygon(ModelPart.Polygon old, ModelPart.Vertex[] vertices) {
+        // Sum the two triangle normals for quads whose four corners are slightly non-planar.
+        var a = point(vertices[0]);
+        var b = point(vertices[1]).sub(a);
+        var c = point(vertices[2]).sub(a);
+        var d = point(vertices[3]).sub(a);
+        var normal = b.cross(c, new Vector3f()).add(c.cross(d)).normalize();
+        if (normal.dot(old.normal()) < 0) normal.negate();
+        return new ModelPart.Polygon(vertices, normal);
     }
 
     private static Vector3f point(ModelPart.Vertex p) {

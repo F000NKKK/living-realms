@@ -21,37 +21,76 @@ final class ClothedCitizenTorsoTest {
                 var shape = torso.getChild(build.name());
                 List<ModelPart.Cube> cubes = new ArrayList<>();
                 shape.visit(new PoseStack(), (pose, path, i, cube) -> cubes.add(cube));
-                assertEquals(10, cubes.size());
-                for (int shell=0; shell<2; shell++) {
-                    int start = shell*5;
-                    float grow = layerGrow + shell*0.25F;
-                    for (int strip=1; strip<=4; strip++) {
-                        for (var face : cubes.get(start+strip).polygons) {
-                            for (var p : face.vertices()) {
-                                float y = Math.max(0, Math.min(12, p.y()));
-                                assertEquals(p.z()<0 ? -2-grow-build.frontOffset(y) : 2+grow, p.z(), 1e-6F);
-                            }
-                        }
-                        if (strip<4) {
-                            float seamY = strip*3;
-                            assertEquals(frontSeam(cubes.get(start+strip),seamY),
-                                    frontSeam(cubes.get(start+strip+1),seamY));
-                        }
-                    }
+                assertEquals(62, cubes.size());
+                for (int shell = 0; shell < 2; shell++) {
+                    checkShell(cubes.subList(shell * 31, (shell + 1) * 31),
+                            layerGrow + shell * 0.25F, 16 + shell * 16, build);
                 }
             }
         }
     }
 
-    private static List<ModelPart.Vertex> frontSeam(ModelPart.Cube strip, float y) {
-        for (var face : strip.polygons) {
-            if (face.normal().z() < -0.5F) {
-                return java.util.Arrays.stream(face.vertices())
-                        .filter(p -> p.y()==y)
-                        .sorted(java.util.Comparator.comparingDouble(ModelPart.Vertex::x))
-                        .toList();
+    private static void checkShell(List<ModelPart.Cube> cubes, float grow, int v, CitizenClothedBuild build) {
+        float[] rows = {-grow, 1.5F, 3, 4.5F, 6, 9, 12 + grow};
+        float[] cols = {-4 - grow, -(4 + grow) / 2, 0, (4 + grow) / 2, 4 + grow};
+        for (int row = 0; row < 6; row++) {
+            int strip = 1 + row * 5;
+            for (var side : cubes.get(strip).polygons) {
+                for (var p : side.vertices()) {
+                    if (p.z() > 0) assertEquals(2 + grow, p.z(), 1e-6F);
+                }
+            }
+            for (int col = 0; col < 4; col++) {
+                int i = strip + col + 1;
+                var face = cubes.get(i).polygons[0];
+                assertTrue(face.normal().z() < -0.95F);
+                assertEquals(1, face.normal().length(), 1e-6F);
+                for (var p : face.vertices()) {
+                    float y = Math.max(0, Math.min(12, p.y()));
+                    float depth = -2 - grow - p.z();
+                    float expected = build.frontOffset(y);
+                    assertTrue(depth >= -1e-6F && depth <= expected + 1e-6F);
+                    if (p.x() == 0) assertEquals(expected, depth, 1e-6F);
+                    if (y == 0 || y == 9 || y == 12) assertEquals(0, depth, 1e-6F);
+                    assertEquals((v + 4 + y) / 64, p.v(), 1e-6F);
+                    assertTrue(p.x() == cols[col] || p.x() == cols[col + 1]);
+                }
+                if (col < 3) {
+                    float x = cols[col + 1];
+                    assertEquals(edge(face, p -> p.x() == x),
+                            edge(cubes.get(i + 1).polygons[0], p -> p.x() == x));
+                }
+                if (row < 5) {
+                    float y = rows[row + 1];
+                    assertEquals(edge(face, p -> p.y() == y),
+                            edge(cubes.get(i + 5).polygons[0], p -> p.y() == y));
+                }
+                if (col == 0 || col == 3) {
+                    float x = cols[col == 0 ? 0 : 4];
+                    var side = java.util.Arrays.stream(cubes.get(strip).polygons)
+                            .filter(q -> Math.abs(q.normal().x()) > .99F
+                                    && java.util.Arrays.stream(q.vertices()).allMatch(p -> p.x() == x))
+                            .findFirst().orElseThrow();
+                    assertEquals(positions(edge(face, p -> p.x() == x)),
+                            positions(edge(side, p -> p.z() < 0)));
+                }
             }
         }
-        throw new AssertionError("Missing front face");
+        var edge = edge(cubes.get(12).polygons[0], p -> p.y() == 3);
+        assertTrue(edge.get(1).z() < edge.get(0).z());
+    }
+
+    private static List<List<Float>> positions(List<ModelPart.Vertex> vertices) {
+        return vertices.stream().map(p -> List.of(p.x(), p.y(), p.z())).toList();
+    }
+
+    private static List<ModelPart.Vertex> edge(ModelPart.Polygon face,
+            java.util.function.Predicate<ModelPart.Vertex> onEdge) {
+        var edge = java.util.Arrays.stream(face.vertices()).filter(onEdge)
+                .sorted(java.util.Comparator.comparingDouble(ModelPart.Vertex::y)
+                        .thenComparingDouble(ModelPart.Vertex::x))
+                .toList();
+        assertEquals(2, edge.size());
+        return edge;
     }
 }
