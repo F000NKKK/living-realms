@@ -56,6 +56,24 @@ final class VanillaRailRouteSearchTest {
     }
 
     @Test
+    void preservesCostlierArrivalWithCompatibleIncomingHeading() {
+        var b = memory();
+        var east = p(1,64,0);
+        var south = p(0,64,1);
+        var junction = p(1,64,1);
+        var goal = p(2,65,1);
+        var costs = Map.of(new Edge(START,START),1,new Edge(START,east),1,
+                new Edge(east,junction),1,new Edge(START,south),5,
+                new Edge(south,junction),5,new Edge(junction,goal),1);
+        var route = find(PLOT,EXCLUDED,START,b,reader(costs),goal::equals).ok().toOptional().orElseThrow();
+        assertEquals(12,route.cost());
+        assertEquals(List.of(START,south,junction,goal),route.segments().stream()
+                .map(VanillaRailGeometry.Segment::point).toList());
+        assertEquals(VanillaRailGeometry.Shape.ASCENDING_EAST,route.segments().get(2).shape());
+        assertEquals(0,b.reservedBytes());
+    }
+
+    @Test
     void costedAlternativesUnknownAndCycleRejection() {
         var b=memory();
         var east=p(1,64,0);var south=p(0,64,1);var corner=p(1,64,1);var goal=p(2,64,0);

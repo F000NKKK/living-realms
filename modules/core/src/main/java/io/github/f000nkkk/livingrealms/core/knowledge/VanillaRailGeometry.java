@@ -74,30 +74,33 @@ public final class VanillaRailGeometry {
             var point = cells.get(i);
             var previous = cells.get(i - 1);
             var next = cells.get(i + 1);
-            var a = direction(point, previous);
-            var b = direction(point, next);
-            // Equal horizontal directions would retrace the same column at a
-            // different height. There is no vanilla U-turn rail shape.
-            if (a == b) {
+            var shape = turnShape(previous, point, next);
+            if (shape == null) {
                 return err(Failure.INVALID_SLOPE);
             }
-            boolean higherA = previous.y() > point.y();
-            boolean higherB = next.y() > point.y();
-            if (higherA && higherB) {
-                return err(Failure.INVALID_SLOPE);
-            }
-            var flat = FLAT.get(a.mask() | b.mask());
-            if (a.straight() != b.straight()) {
-                if (previous.y() != point.y() || next.y() != point.y()) {
-                    return err(Failure.INVALID_SLOPE);
-                }
-                segments.add(new Segment(point, flat));
-            } else {
-                segments.add(new Segment(point, higherA ? a.ascending() : higherB ? b.ascending() : flat));
-            }
+            segments.add(new Segment(point, shape));
         }
         segments.add(endpoint(cells.getLast(), cells.get(cells.size() - 2)));
         return ok(List.copyOf(segments));
+    }
+
+    /**
+     * Shared local geometry rule. Caller has validated adjacent cardinal
+     * steps and elevation differences. Null denotes an impossible shape.
+     * Avoids constructing a temporary route and collection per search edge.
+     */
+    static Shape turnShape(BlockPoint previous, BlockPoint point, BlockPoint next) {
+        var a = direction(point, previous);
+        var b = direction(point, next);
+        if (a == b) return null;
+        boolean higherA = previous.y() > point.y();
+        boolean higherB = next.y() > point.y();
+        if (higherA && higherB) return null;
+        var flat = FLAT.get(a.mask() | b.mask());
+        if (a.straight() != b.straight()) {
+            return previous.y() == point.y() && next.y() == point.y() ? flat : null;
+        }
+        return higherA ? a.ascending() : higherB ? b.ascending() : flat;
     }
 
     private static Segment endpoint(BlockPoint point, BlockPoint neighbor) {

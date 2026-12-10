@@ -32,6 +32,24 @@ final class VanillaRailGeometryTest {
     }
 
     @Test
+    void all144LocalHeadingPairsAgreeWithFullRouteValidation() {
+        int[] dx = {1, -1, 0, 0};
+        int[] dz = {0, 0, 1, -1};
+        for (int in = 0; in < 12; in++) {
+            for (int out = 0; out < 12; out++) {
+                var previous = p(-dx[in / 3], 64 - (in % 3 - 1), -dz[in / 3]);
+                var next = p(dx[out / 3], 64 + (out % 3 - 1), dz[out / 3]);
+                var expected = VanillaRailGeometry.plan(List.of(previous, C, next));
+                var local = VanillaRailGeometry.turnShape(previous, C, next);
+                assertEquals(expected.isOk(), local != null, "heading pair " + in + "," + out);
+                if (expected.isOk()) {
+                    assertEquals(expected.ok().toOptional().orElseThrow().get(1).shape(), local);
+                }
+            }
+        }
+    }
+
+    @Test
     void allStraightAndCornerShapesAreDirectionIndependent() {
         shape(N,S,NORTH_SOUTH);
         shape(E,W,EAST_WEST);

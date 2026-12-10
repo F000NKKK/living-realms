@@ -92,8 +92,8 @@ public final class VanillaRailRouteSearch {
                         if (!inside(plot, start, x, y, z)) continue;
                         var next = new BlockPoint((int) x, (int) y, (int) z);
                         if (excluded.contains(next) || current.contains(next)) continue;
-                        if (current.parent() != null && VanillaRailGeometry.plan(List.of(
-                                current.parent().point(), current.point(), next)).isErr()) continue;
+                        if (current.parent() != null && VanillaRailGeometry.turnShape(
+                                current.parent().point(), current.point(), next) == null) continue;
                         int cost = checkedCost(reader, current.point(), next);
                         if (cost == EngineeringRouteSearch.UNAVAILABLE) incomplete = true;
                         if (cost <= 0) continue;
