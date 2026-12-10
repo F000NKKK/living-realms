@@ -29,6 +29,7 @@ public final class ServerSimulationLifecycle {
     private final int stopTimeoutSeconds;
     private SimulationSession session;
     private ShelterPlacementSession shelter;
+    private boolean stopping;
 
     public ServerSimulationLifecycle() {
         this(() -> SimulationSession.open(new MemoryBudget(MEMORY_BYTES), MemoryBackend.HEAP,
@@ -45,6 +46,7 @@ public final class ServerSimulationLifecycle {
             throw new IllegalStateException("Server simulation session already exists");
         }
         session = requireNonNull(factory.get());
+        stopping = false;
     }
 
     /**
@@ -54,7 +56,7 @@ public final class ServerSimulationLifecycle {
      */
     public void attachShelter(ShelterPlacementSession placement) {
         requireNonNull(placement);
-        if (session == null || shelter != null) {
+        if (session == null || stopping || shelter != null) {
             throw new IllegalStateException("Shelter attachment requires an unoccupied running server");
         }
         shelter = placement;
@@ -105,11 +107,36 @@ public final class ServerSimulationLifecycle {
 
     /** Called at server stopping, never on a normal tick. Retain session on failure. */
     public void stop() {
+        stop(() -> {});
+    }
+
+    /**
+     * All loaders use the same ordering: stop placement while world resources
+     * are still available, then close the world and finally drain simulation.
+     * A failed placement drain must not invoke world cleanup. The world
+     * callback is responsible for its own idempotence on explicit retry.
+     */
+    public void stop(Runnable closeWorld) {
+        requireNonNull(closeWorld);
+        stopping = true;
+        try {
+            stopShelter();
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while stopping shelter placement", failure);
+        }
+        try {
+            closeWorld.run();
+        } finally {
+            stopSimulation();
+        }
+    }
+
+    private void stopSimulation() {
         if (session == null) {
             return;
         }
         try {
-            stopShelter();
             session.beginStop();
             if (!session.awaitWorkers(stopTimeoutSeconds, TimeUnit.SECONDS) || !session.pollStop()) {
                 throw new IllegalStateException("Simulation resources still live at server stop");

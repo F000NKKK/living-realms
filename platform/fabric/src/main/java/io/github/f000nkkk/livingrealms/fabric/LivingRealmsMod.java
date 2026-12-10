@@ -94,11 +94,7 @@ public final class LivingRealmsMod implements ModInitializer {
         });
         ServerLifecycleEvents.AFTER_SAVE.register((server, flush, force) -> zones.requestSave());
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
-            try {
-                zones.stop();
-            } finally {
-                lifecycle.stop();
-            }
+            lifecycle.stop(zones::stop);
         });
         LOGGER.info("Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
     }

@@ -116,11 +116,7 @@ public final class LivingRealmsMod {
             }
         });
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> {
-            try {
-                zones.stop();
-            } finally {
-                lifecycle.stop();
-            }
+            lifecycle.stop(zones::stop);
         });
         LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
                 "Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);

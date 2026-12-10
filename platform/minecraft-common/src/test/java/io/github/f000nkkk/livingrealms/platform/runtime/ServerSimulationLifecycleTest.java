@@ -92,7 +92,14 @@ final class ServerSimulationLifecycleTest {
             lifecycle.attachShelter(placement);
             assertThrows(IllegalStateException.class, () -> lifecycle.attachShelter(placement));
             lifecycle.tick();
-            lifecycle.stop();
+            var closed = new java.util.concurrent.atomic.AtomicBoolean();
+            lifecycle.stop(() -> {
+                assertTrue(placement.stopped());
+                assertEquals(2, requests.size());
+                assertTrue(closed.compareAndSet(false, true));
+                assertThrows(IllegalStateException.class, () -> lifecycle.attachShelter(placement));
+            });
+            assertTrue(closed.get());
             assertTrue(placement.stopped());
             assertEquals(2, requests.size());
             assertTrue(requests.remove() instanceof ShelterPlacementDispatch.SaveIntent);
@@ -114,7 +121,7 @@ final class ServerSimulationLifecycleTest {
             var placement = activeShelter(work, request -> ShelterPlacementDispatch.Persistence.UNCERTAIN);
             lifecycle.start();
             lifecycle.attachShelter(placement);
-            assertThrows(IllegalStateException.class, lifecycle::stop);
+            assertThrows(IllegalStateException.class, () -> lifecycle.stop(() -> { throw new AssertionError(); }));
             assertThrows(IllegalStateException.class, lifecycle::start);
             assertEquals(128, simulationBudget.reservedBytes());
             assertTrue(work.cancel(new UUID(0, 1)).isErr());
@@ -132,6 +139,67 @@ final class ServerSimulationLifecycleTest {
         }
         assertEquals(0, budget.reservedBytes());
         assertEquals(0, simulationBudget.reservedBytes());
+    }
+
+    @Test
+    void worldCloseFailureStillDrainsSimulationAndIdleStopStillClosesWorld() {
+        var budget = new MemoryBudget(1024);
+        var simulation = SimulationSession.open(budget, MemoryBackend.HEAP, 128, 2, 1, 1, 1);
+        var lifecycle = new ServerSimulationLifecycle(() -> simulation, 10);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        lifecycle.stop(calls::incrementAndGet);
+        assertEquals(1, calls.get());
+        lifecycle.start();
+        var failure = new IllegalStateException("world close fixture");
+        org.junit.jupiter.api.Assertions.assertSame(failure, assertThrows(IllegalStateException.class,
+                () -> lifecycle.stop(() -> { throw failure; })));
+        assertEquals(0, budget.reservedBytes());
+        assertThrows(NullPointerException.class, () -> lifecycle.stop(null));
+    }
+
+    @Test
+    void interruptedShelterDrainDoesNotCloseWorldOrDiscardSimulation() throws Exception {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var simulationBudget = new MemoryBudget(1024);
+        var simulation = SimulationSession.open(simulationBudget, MemoryBackend.HEAP, 128, 2, 1, 1, 1);
+        var lifecycle = new ServerSimulationLifecycle(() -> simulation, 10);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var placement = activeShelter(work, request -> {
+                if (request instanceof ShelterPlacementDispatch.SaveIntent) {
+                    entered.countDown();
+                    try {
+                        assertTrue(release.await(10, TimeUnit.SECONDS));
+                    } catch (InterruptedException failure) {
+                        throw new AssertionError(failure);
+                    }
+                }
+                return ShelterPlacementDispatch.Persistence.DURABLE;
+            });
+            lifecycle.start();
+            lifecycle.attachShelter(placement);
+            lifecycle.tick();
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                Thread.currentThread().interrupt();
+                try {
+                    var failure = assertThrows(IllegalStateException.class,
+                            () -> lifecycle.stop(() -> { throw new AssertionError(); }));
+                    assertTrue(failure.getCause() instanceof InterruptedException);
+                    assertTrue(Thread.currentThread().isInterrupted());
+                } finally {
+                    Thread.interrupted();
+                }
+                assertEquals(128, simulationBudget.reservedBytes());
+                assertThrows(IllegalStateException.class, lifecycle::start);
+            } finally {
+                release.countDown();
+            }
+            lifecycle.stop(() -> assertTrue(placement.stopped()));
+            assertEquals(0, simulationBudget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 
     @Test
