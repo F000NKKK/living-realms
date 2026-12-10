@@ -422,6 +422,116 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void dispatchCorrelatesEveryPersistenceCompletionAndNeverReissuesAnOutstandingRequest() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var durable = ShelterPlacementDispatch.Persistence.DURABLE;
+        var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            assertTrue(ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(12), APPROVAL,
+                    standing).isErr());
+            var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                    standing).ok().toOptional().orElseThrow();
+            assertTrue(dispatch.abortBeforeWrite().isErr());
+            assertTrue(dispatch.advance(id(11), APPROVAL, standing, (i, s) -> { throw new AssertionError(); }).isErr());
+            assertTrue(dispatch.complete(new ShelterPlacementDispatch.SaveIntent(intent), durable).isErrAnd(stale::equals));
+            var save = dispatch.poll().ok().toOptional().orElseThrow().toOptional().orElseThrow();
+            assertEquals(new ShelterPlacementDispatch.SaveIntent(intent), save);
+            assertTrue(dispatch.poll().ok().toOptional().orElseThrow().isNone());
+            assertTrue(dispatch.complete(new ShelterPlacementDispatch.SaveIntent(intent), durable).isErrAnd(stale::equals));
+            assertThrows(NullPointerException.class, () -> dispatch.complete(null, durable));
+            assertThrows(NullPointerException.class, () -> dispatch.complete(save, null));
+            assertEquals(ShelterPlacementProtocol.Phase.READY,
+                    dispatch.complete(save, durable).ok().toOptional().orElseThrow());
+            assertTrue(dispatch.complete(save, durable).isErrAnd(stale::equals));
+            assertTrue(dispatch.poll().ok().toOptional().orElseThrow().isNone());
+            assertTrue(dispatch.advance(id(12), APPROVAL, standing, (i, s) -> { throw new AssertionError(); }).isErr());
+            assertTrue(dispatch.advance(id(11), APPROVAL, standing, (i, s) -> {
+                assertEquals(intent, i);
+                assertEquals(step, s);
+                assertTrue(dispatch.poll().isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertTrue(dispatch.complete(save, durable).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                return ShelterWorkReservations.NativeOutcome.APPLIED;
+            }).isOk());
+            var checkpoint = assertInstanceOf(ShelterPlacementDispatch.SaveCheckpoint.class,
+                    dispatch.poll().ok().toOptional().orElseThrow().toOptional().orElseThrow());
+            assertEquals(intent, checkpoint.checkpoint().intent());
+            assertEquals(1, checkpoint.checkpoint().progress().verifiedCells());
+            assertTrue(dispatch.poll().ok().toOptional().orElseThrow().isNone());
+            assertTrue(dispatch.complete(save, durable).isErrAnd(stale::equals));
+            assertTrue(dispatch.complete(new ShelterPlacementDispatch.SaveCheckpoint(checkpoint.checkpoint()), durable)
+                    .isErrAnd(stale::equals));
+            assertEquals(ShelterPlacementProtocol.Phase.CLEAR_PENDING,
+                    dispatch.complete(checkpoint, durable).ok().toOptional().orElseThrow());
+            var remove = dispatch.poll().ok().toOptional().orElseThrow().toOptional().orElseThrow();
+            assertEquals(new ShelterPlacementDispatch.RemoveIntent(intent), remove);
+            assertTrue(dispatch.poll().ok().toOptional().orElseThrow().isNone());
+            assertTrue(dispatch.complete(checkpoint, durable).isErrAnd(stale::equals));
+            assertTrue(dispatch.complete(new ShelterPlacementDispatch.RemoveIntent(intent), durable).isErrAnd(stale::equals));
+            assertEquals(ShelterPlacementProtocol.Phase.RELEASED,
+                    dispatch.complete(remove, durable).ok().toOptional().orElseThrow());
+            assertTrue(dispatch.complete(remove, durable).isErrAnd(stale::equals));
+            assertTrue(dispatch.poll().isErrAnd(stale::equals));
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.cancel(id(1)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void dispatchQuarantinesUncertainPersistenceAndSupportsPreWriteAbort() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var durable = ShelterPlacementDispatch.Persistence.DURABLE;
+        var uncertain = ShelterPlacementDispatch.Persistence.UNCERTAIN;
+        for (int failureStage = 0; failureStage < 4; failureStage++) {
+            try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+                var standing = req.plan().cellAt(0).point();
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+                var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                var intent = journalIntent(step);
+                var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                        standing).ok().toOptional().orElseThrow();
+                var request = dispatch.poll().ok().toOptional().orElseThrow().toOptional().orElseThrow();
+                if (failureStage > 0) {
+                    assertTrue(dispatch.complete(request, durable).isOk());
+                    if (failureStage == 3) {
+                        assertTrue(dispatch.abortBeforeWrite().isOk());
+                    } else {
+                        assertTrue(dispatch.advance(id(11), APPROVAL, standing,
+                                (i, s) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
+                    }
+                    request = dispatch.poll().ok().toOptional().orElseThrow().toOptional().orElseThrow();
+                    if (failureStage == 2) {
+                        assertTrue(dispatch.complete(request, durable).isOk());
+                        request = dispatch.poll().ok().toOptional().orElseThrow().toOptional().orElseThrow();
+                    }
+                }
+                if (failureStage == 3) {
+                    assertInstanceOf(ShelterPlacementDispatch.RemoveIntent.class, request);
+                    assertEquals(ShelterPlacementProtocol.Phase.RELEASED,
+                            dispatch.complete(request, durable).ok().toOptional().orElseThrow());
+                    assertEquals(192, work.reserved(ITEM));
+                    assertTrue(work.cancel(id(1)).isOk());
+                } else {
+                    assertEquals(ShelterPlacementProtocol.Phase.QUARANTINED,
+                            dispatch.complete(request, uncertain).ok().toOptional().orElseThrow());
+                    assertTrue(dispatch.poll().ok().toOptional().orElseThrow().isNone());
+                    assertTrue(dispatch.complete(request, durable)
+                            .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+                    assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                    assertEquals(failureStage == 0 ? 192 : 190, work.reserved(ITEM));
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void journalPhaseDistinguishesPersistenceRefusalAndQuarantineWithoutMutation() {
         var req = requirements();
         var budget = new MemoryBudget(2L * ShelterWorkReservations.MEMORY_BYTES);

@@ -195,3 +195,7 @@ After validating the saved receipt against the approved plan, individual recover
 ### A4y Owner-side journal phase observation
 
 An exact active journal hold exposes its authoritative phase to an owner-thread coordinator without invoking native callbacks, inspecting mutable world state or acknowledging persistence. A rejected logical step can remain READY; applied work requires CHECKPOINT_PENDING, proven no-effect or durable checkpoint requires CLEAR_PENDING, and uncertainty remains explicitly QUARANTINED. Reentrant reads are refused and ordinary, foreign or released holds are stale; the successful removal acknowledgement is the RELEASED evidence. This does not schedule I/O or activate construction. No timeout or phase observation grants native authority or durability.
+
+### A4z Correlated owner-side persistence dispatch
+
+A single-placement dispatcher owns the journal hold and publishes detached SaveIntent, SaveCheckpoint and RemoveIntent requests at the corresponding authoritative phase. Exactly one request may be outstanding; the owner accepts only the original reference, not an equal copy, duplicate or late completion. Durable completion advances the existing journal protocol, while ambiguous submission or persistence quarantines the domain without retry. Native mutation and pre-write abort delegate to the existing held admission. The host must return the original request on the owner thread and establish all physical and durability prerequisites; no executor, disk operations, native activation or crash-safe runtime claim is introduced.
