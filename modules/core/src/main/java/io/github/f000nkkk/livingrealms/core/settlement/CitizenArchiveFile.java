@@ -35,11 +35,11 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 3;
+    private static final int VERSION = 4;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
-    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected {}
+    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected {}
 
     public record MemoryRejected(MemoryError cause) implements RestoreFailure {}
 
@@ -48,6 +48,8 @@ public final class CitizenArchiveFile {
     public record PositionRejected(CitizenPosition.Failure cause) implements RestoreFailure {}
 
     public record GenomeRejected(CitizenGenomeStorage.Failure cause) implements RestoreFailure {}
+
+    public record LifeRejected(CitizenLifeStorage.Failure cause) implements RestoreFailure {}
 
     private CitizenArchiveFile() {}
 
@@ -69,7 +71,7 @@ public final class CitizenArchiveFile {
                 var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
                 var position = readPosition(data);
                 var genome = readGenome(data);
-                values.add(new CitizenPosition.State(identity, position, genome));
+                values.add(new CitizenPosition.State(identity, position, genome, readLife(data)));
             }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
                 throw new IOException("Citizen archive checksum mismatch");
@@ -99,6 +101,7 @@ public final class CitizenArchiveFile {
                 writeUuid(data, state.identity().settlement());
                 writePosition(data, state.position());
                 writeGenome(data, state.genome());
+                writeLife(data, state.life());
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
@@ -142,6 +145,13 @@ public final class CitizenArchiveFile {
                                         .initialize(admission.ok().toOptional().orElseThrow(), genome);
                                 if (initialized instanceof Err(var failure)) {
                                     return err(new GenomeRejected(failure));
+                                }
+                            }
+                            if (state.life() instanceof Some<CitizenLifeProfile>(var life)) {
+                                var initialized = new CitizenLifeStorage(store, catalog)
+                                        .initialize(admission.ok().toOptional().orElseThrow(), life);
+                                if (initialized instanceof Err(var failure)) {
+                                    return err(new LifeRejected(failure));
                                 }
                             }
                         }
@@ -204,6 +214,24 @@ public final class CitizenArchiveFile {
         if (genome instanceof Some<CitizenGenetics.Genome>(var value)) {
             data.writeByte(1);
             data.writeLong(value.packed());
+        } else {
+            data.writeByte(0);
+        }
+    }
+
+    private static Option<CitizenLifeProfile> readLife(DataInputStream data) throws IOException {
+        return switch (data.readUnsignedByte()) {
+            case 0 -> none();
+            case 1 -> some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, data.readLong()));
+            case 2 -> some(new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, data.readLong()));
+            default -> throw new IOException("Invalid citizen life flag");
+        };
+    }
+
+    private static void writeLife(DataOutputStream data, Option<CitizenLifeProfile> life) throws IOException {
+        if (life instanceof Some<CitizenLifeProfile>(var value)) {
+            data.writeByte(value.sex() == CitizenLifeProfile.Sex.FEMALE ? 1 : 2);
+            data.writeLong(value.birthDay());
         } else {
             data.writeByte(0);
         }
