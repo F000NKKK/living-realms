@@ -1,0 +1,42 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.List;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
+
+import static java.util.Objects.requireNonNull;
+
+/** Shared explicit startup bridge for Fabric, Forge and NeoForge. */
+public final class MinecraftShelterStartup {
+    private MinecraftShelterStartup() {}
+
+    /**
+     * Owner-thread opt-in only after simulation start and before construction.
+     * The host must authenticate the complete reconciled records and dimension,
+     * supply stable authorized stock quantities, and hold native exclusion
+     * across recovery and publication. Region files must be quiescent; a
+     * normal server-start event alone does not establish that condition.
+     * No loader invokes this automatically. On success the lifecycle owns
+     * the domain; on rejection or I/O failure no attachment is installed.
+     */
+    public static Result<ServerSimulationLifecycle.RecoveredShelter, ShelterWorkReservations.Failure>
+            attachCatalog(ServerSimulationLifecycle lifecycle,
+            Path regionDirectory, int dataVersion, NamespacedId dimension, Path catalogPath,
+            MemoryBudget budget, MemoryBackend backend,
+            List<ShelterPlacementJournal.ApprovedRecovery> incomplete,
+            List<ShelterPlacementJournal.ApprovedRecovery> completed,
+            PlacementMaterialAvailability.Reader stock) throws IOException {
+        return requireNonNull(lifecycle).attachRecoveredShelter(() ->
+                MinecraftSavedShelterObservation.recoverCatalog(regionDirectory, dataVersion,
+                        dimension, catalogPath, budget, backend, incomplete, completed, stock));
+    }
+}

@@ -336,6 +336,43 @@ final class MinecraftSavedShelterObservationTest {
             assertTrue(work.completedSnapshot().isEmpty());
         }
         assertEquals(0, budget.reservedBytes());
+
+        // Exercise the same native recovery through the shared server owner.
+        var lifecycle = new io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle();
+        assertThrows(IllegalStateException.class, () -> MinecraftShelterStartup.attachCatalog(
+                lifecycle, directory, VERSION, WORLD, catalog, budget, MemoryBackend.HEAP,
+                List.of(cleared), List.of(), item -> fail("unexpected stock read")));
+        lifecycle.start();
+        try {
+            assertThrows(IOException.class, () -> MinecraftShelterStartup.attachCatalog(
+                    lifecycle, directory, VERSION, WORLD, missingCatalog, budget, MemoryBackend.HEAP,
+                    List.of(cleared), List.of(), item -> fail("unexpected stock read")));
+            assertTrue(MinecraftShelterStartup.attachCatalog(lifecycle, directory, VERSION - 1, WORLD,
+                    catalog, budget, MemoryBackend.HEAP, List.of(cleared), List.of(),
+                    item -> fail("unexpected stock read")).isErr());
+            assertEquals(0, budget.reservedBytes());
+            var attached = MinecraftShelterStartup.attachCatalog(lifecycle, directory, VERSION, WORLD,
+                    catalog, budget, MemoryBackend.HEAP, List.of(cleared), List.of(), item -> some(1000))
+                    .ok().toOptional().orElseThrow();
+            assertEquals(checkpoint.progress(), attached.work().progress(seed.order()).toOptional().orElseThrow());
+            assertEquals(requirements.demand().getFirst().count() - first.cost(), attached.work().reserved(STONE));
+            assertEquals(ShelterWorkReservations.MEMORY_BYTES, budget.reservedBytes());
+            assertThrows(IllegalStateException.class, () -> MinecraftShelterStartup.attachCatalog(
+                    lifecycle, directory, VERSION, WORLD, catalog, budget, MemoryBackend.HEAP,
+                    List.of(cleared), List.of(), item -> fail("unexpected stock read")));
+            lifecycle.tick();
+            var closed = new java.util.concurrent.atomic.AtomicBoolean();
+            lifecycle.stop(() -> {
+                assertTrue(attached.placement().stopped());
+                assertEquals(0, budget.reservedBytes());
+                closed.set(true);
+            });
+            assertTrue(closed.get());
+            assertThrows(IllegalStateException.class, attached.work()::completedSnapshot);
+        } finally {
+            lifecycle.stop();
+        }
+        assertEquals(0, budget.reservedBytes());
         assertFalse(Files.exists(pending));
         assertArrayEquals(archiveBytes, Files.readAllBytes(archive));
         assertArrayEquals(receiptBytes, Files.readAllBytes(receipt));
