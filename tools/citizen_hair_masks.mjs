@@ -66,3 +66,30 @@ export function composeHair(masks) {
     }
     return merged;
 }
+
+// These auxiliary UV strips map the volume on FemaleCitizenHair's three head boxes
+// and four optional tapered tips. Keep crown/face pixels on the existing shells.
+export function femaleHair(long) {
+    const atlas = composeHair(hairMasks(long ? 2 : 1));
+    const cube = (u,v,w,h,d,shade) => {
+        fill(atlas,u+d,v,w,d,shade+7);
+        fill(atlas,u+d+w,v,w,d,shade-19);
+        fill(atlas,u,v+d,2*w+2*d,h,shade);
+        fill(atlas,u,v+d,d,h,shade-9);
+        fill(atlas,u+d+w,v+d,d,h,shade-3);
+        // Longitudinal neighboring shades distinguish locks without dark outlines.
+        for (const x of [u+d,u+2*d+w]) {
+            if (w>2) fill(atlas,x+1,v+d+1,1,h-2,shade+11);
+            if (w>4) fill(atlas,x+w-2,v+d+2,1,h-3,shade-12);
+            fill(atlas,x,v+d+h-1,w,1,shade-9);
+        }
+    };
+    cube(0,24,8,long?10:8,2,225);
+    cube(24,24,2,6,long?5:6,232);
+    cube(44,24,2,6,long?5:6,229);
+    if (long) {
+        cube(0,48,3,5,2,226); cube(16,48,3,4,2,224);
+        cube(32,48,2,4,2,227); cube(44,48,2,3,2,229);
+    }
+    return atlas;
+}

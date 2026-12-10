@@ -31,7 +31,12 @@ final class JointedCitizenLimbs {
     private JointedCitizenLimbs() {}
 
     static ModelPart bake(float grow, boolean jointsInArms, boolean jointsInLegs) {
+        return bake(grow, jointsInArms, jointsInLegs, false);
+    }
+
+    static ModelPart bake(float grow, boolean jointsInArms, boolean jointsInLegs, boolean extendedHair) {
         var mesh = PlayerModel.createMesh(new CubeDeformation(grow), false);
+        if (extendedHair) FemaleCitizenHair.attach(mesh.getRoot().getChild("head"));
         var original = LayerDefinition.create(mesh, UV_SIZE, UV_SIZE).bakeRoot();
         if (!jointsInArms && !jointsInLegs) return original;
         Map<String, ModelPart> children = new LinkedHashMap<>();

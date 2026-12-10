@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { composeHair, hairMasks } from "./citizen_hair_masks.mjs";
+import { composeHair, femaleHair, hairMasks } from "./citizen_hair_masks.mjs";
 
 const alpha = (data,x,y) => data[(y*64+x)*4+3];
 const opaque = mask => [...mask].filter((v,i) => i%4===3 && v===255).length;
@@ -51,4 +51,17 @@ test("the reworked short part stays distinct from the fuller approved sweep", ()
     assert.equal(alpha(joined,12,9),255);
     for (let x=40;x<48;x++) assert.equal(alpha(short.locks,x,9),0);
     assert.equal(alpha(joined,8,11),0);
+});
+
+test("female textures preserve the original eye gap and paint only their own extension UVs", () => {
+    const bob = femaleHair(false), long = femaleHair(true);
+    for (const texture of [bob,long]) {
+        for (const x of [9,10,13,14,41,42,45,46]) assert.equal(alpha(texture,x,11),0);
+        for (const x of [2,10,26,32,46,52]) assert.equal(alpha(texture,x,32),255);
+    }
+    for (const x of [2,18,34,46]) {
+        assert.equal(alpha(bob,x,51),0);
+        assert.equal(alpha(long,x,51),255);
+    }
+    assert.ok(opaque(long)>opaque(bob));
 });

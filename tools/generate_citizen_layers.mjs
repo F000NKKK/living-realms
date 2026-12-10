@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { deflateSync } from "node:zlib";
-import { composeHair, hairMasks } from "./citizen_hair_masks.mjs";
+import { composeHair, femaleHair, hairMasks } from "./citizen_hair_masks.mjs";
 function generate(){
 const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
@@ -139,6 +139,8 @@ for (const frame of ["half", "closed"]) {
  }
  result.push({name:`eyes/${frame}.png`,pixels,size});
 }
+result.push({name:"hair/female-bob.png",pixels:femaleHair(false),size:64});
+result.push({name:"hair/female-long.png",pixels:femaleHair(true),size:64});
 return result;
 }
 function png(pixels, compress=false){

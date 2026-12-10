@@ -22,6 +22,9 @@ CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
                            for direction in ("left", "right") for variant in range(3)) + tuple(
                            f"layers/eyes/dim-{direction}{variant}"
                            for direction in ("", "left-", "right-") for variant in range(3))
+CITIZEN_LAYERS += ("layers/hair/female-bob", "layers/hair/female-long")
+
+
 def png_header(size):
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", size, size, 8, 6, 0, 0, 0)
 
