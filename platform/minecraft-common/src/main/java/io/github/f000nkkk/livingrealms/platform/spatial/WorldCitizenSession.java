@@ -296,6 +296,56 @@ public final class WorldCitizenSession implements AutoCloseable {
     }
 
     private long pairingCursor;
+
+    /** A derived household index: successful conceptions and surviving lineage
+     * are authoritative, so no additional archive or mutable pair table is needed.
+     * Conflicting historical links fail closed rather than choosing an arbitrary partner.
+     */
+    private static final class HouseholdIndex {
+        private final Map<UUID, UUID> partners = new HashMap<>();
+        private final HashSet<UUID> conflicts = new HashSet<>();
+
+        void link(UUID first, UUID second) {
+            linkOne(first, second);
+            linkOne(second, first);
+        }
+
+        private void linkOne(UUID citizen, UUID partner) {
+            var previous = partners.putIfAbsent(citizen, partner);
+            if (previous != null && !previous.equals(partner)) {
+                conflicts.add(citizen);
+                conflicts.add(previous);
+                conflicts.add(partner);
+            }
+        }
+
+        boolean allows(UUID first, UUID second) {
+            return !conflicts.contains(first) && !conflicts.contains(second)
+                    && partners.getOrDefault(first, second).equals(second)
+                    && partners.getOrDefault(second, first).equals(first);
+        }
+    }
+
+    private HouseholdIndex householdIndex(List<CitizenPosition.State> states, List<CitizenBirthEvent> pending) {
+        var index = new HouseholdIndex();
+        for (var event : pending) index.link(event.mother(), event.father());
+        for (var state : states) {
+            if (state.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
+                index.link(parents.mother(), parents.father());
+            }
+        }
+        return index;
+    }
+
+    /** Existing couples remain exclusive across checkpoint reloads. */
+    public boolean householdAllows(UUID first, UUID second) {
+        requireNonNull(first);
+        requireNonNull(second);
+        if (first.equals(second)) return false;
+        return householdIndex(positions.snapshot().ok().toOptional().orElseThrow(), births.snapshot())
+                .allows(first, second);
+    }
+
     public static final long BIRTH_COOLDOWN_DAYS = 365;
     public record PairingReport(int inspected, int scheduled) {}
 
@@ -314,7 +364,9 @@ public final class WorldCitizenSession implements AutoCloseable {
         var fathers = new ArrayList<CitizenPosition.State>();
         var lastBirth = new HashMap<UUID, Long>();
         var busy = new HashSet<UUID>();
-        for (var event : births.snapshot()) busy.add(event.mother());
+        var pending = births.snapshot();
+        var households = householdIndex(states, pending);
+        for (var event : pending) busy.add(event.mother());
         for (var state : states) {
             if (state.life().isNone()) continue;
             var life = state.life().toOptional().orElseThrow();
@@ -342,9 +394,11 @@ public final class WorldCitizenSession implements AutoCloseable {
             if (!settlement.equals(father.identity().settlement()) || busy.contains(maternal)) continue;
             Long previous = lastBirth.get(maternal);
             if (previous != null && day - previous < BIRTH_COOLDOWN_DAYS) continue;
-            if (!householdEligible.test(maternal, paternal) || !resourcesAvailable.test(settlement)) continue;
+            if (!households.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
+                    || !resourcesAvailable.test(settlement)) continue;
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
                 busy.add(maternal);
+                households.link(maternal, paternal);
                 scheduled++;
             }
         }
