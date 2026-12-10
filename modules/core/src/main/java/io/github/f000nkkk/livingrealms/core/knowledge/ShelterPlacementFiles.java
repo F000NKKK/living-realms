@@ -5,6 +5,7 @@ import java.nio.file.Path;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -28,6 +29,7 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
     private final Durability durability;
     private enum Stage { NEW, INTENT_DURABLE, RECEIPT_DURABLE, CLOSED, UNCERTAIN }
     private Stage stage = Stage.NEW;
+    private Option<ShelterWorkReservations.AppliedCheckpoint> retainedReceipt;
 
     public ShelterPlacementFiles(Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
             ShelterPlacementIntent intent, Option<ShelterWorkReservations.AppliedCheckpoint> previous,
@@ -37,6 +39,7 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
         this.approved = requireNonNull(approved);
         this.intent = requireNonNull(intent);
         this.previous = requireNonNull(previous);
+        this.retainedReceipt = previous;
         this.durability = requireNonNull(durability);
         if (this.pendingPath.equals(this.receiptPath)) {
             throw new IllegalArgumentException("Placement paths must be distinct");
@@ -79,6 +82,7 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
                     } else {
                         ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
                     }
+                    retainedReceipt = some(checkpoint);
                     yield Stage.RECEIPT_DURABLE;
                 }
                 case ShelterPlacementDispatch.RemoveIntent(var value) -> {
@@ -86,6 +90,9 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
                         throw new IOException("Placement is not ready for journal removal");
                     }
                     requireIntent(value);
+                    // Preserve recovery evidence if the retained receipt vanished,
+                    // changed or became unreadable after the last acknowledgement.
+                    requireReceipt(retainedReceipt);
                     ShelterPlacementJournal.remove(pendingPath, intent);
                     yield Stage.CLOSED;
                 }
@@ -117,12 +124,16 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
         }
     }
 
+    private void requireReceipt(Option<ShelterWorkReservations.AppliedCheckpoint> expected) throws IOException {
+        var actual = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath).receipt();
+        if (!actual.equals(expected)) {
+            throw new IOException("Unexpected retained placement receipt");
+        }
+    }
+
     /** Verify the exact persisted predecessor and forbid gaps containing paid cells. */
     private void verifyPredecessor() throws IOException {
-        var actual = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath).receipt();
-        if (!actual.equals(previous)) {
-            throw new IOException("Unexpected previous placement receipt");
-        }
+        requireReceipt(previous);
         int start = 0;
         if (previous.isSome()) {
             var receipt = previous.toOptional().orElseThrow();

@@ -223,3 +223,7 @@ The single-placement file port independently enforces NEW, durable intent, durab
 ### A4af Sticky nonblocking placement stop
 
 An owner can drive a placement through stopTick without admitting any new native mutation. Stop admission is sticky on the exact dispatch and cannot be entered reentrantly during a native callback. A pending journal is persisted before a pre-write abort, while an applied step must finish its existing checkpoint and removal handshake. Each stop tick either observes one completion, submits one request, aborts a READY intent, or reports quarantine; it never blocks. The host must retain exclusivity, stop driving at a terminal result and independently reconcile uncertainty. No automatic server shutdown hook, timeout, physical durability or gameplay activation is introduced.
+
+### A4ag Receipt continuity at journal retirement
+
+The file port retains the exact expected receipt (the original predecessor for a proven no-effect step, or the new applied receipt after checkpoint creation). Before conditional journal removal it re-reads the bounded recovery records and requires that receipt to remain intact and equal. Missing, changed or damaged receipt evidence poisons the port without deleting the pending intent. A successful comparison still is not physical durability or permission to replay. Disk fixtures also cover a foreign archived predecessor and allowed clearance gaps reported missing by CI run 48579961380. No quality gate is relaxed or native lifecycle enabled.
