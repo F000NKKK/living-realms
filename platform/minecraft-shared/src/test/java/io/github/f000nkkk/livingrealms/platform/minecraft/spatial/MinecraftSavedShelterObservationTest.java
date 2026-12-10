@@ -327,11 +327,11 @@ final class MinecraftSavedShelterObservationTest {
                     return some(1000);
                 }).ok().toOptional().orElseThrow()) {
             assertEquals(checkpoint.progress(), work.progress(seed.order()).toOptional().orElseThrow());
-            int expected = 0;
-            for (int i = 1; i < plan.cellCount(); i++) {
-                expected += requirements.costAt(i).map(cost -> cost.itemsPerCell()).toOptional().orElse(0);
-            }
-            assertEquals(expected, work.reserved(STONE));
+            // The fixture uses one material and one fixed unit cost.
+            // Compare against public demand minus the acknowledged first debit.
+            assertEquals(1, requirements.demand().size());
+            assertEquals(STONE, requirements.demand().getFirst().item());
+            assertEquals(requirements.demand().getFirst().count() - first.cost(), work.reserved(STONE));
             assertEquals(1, reads.get());
             assertTrue(work.completedSnapshot().isEmpty());
         }
