@@ -116,5 +116,12 @@ final class CitizenFootSupportTest {
         assertThrows(IllegalArgumentException.class, () -> raised(cell, -0.01));
         assertThrows(IllegalArgumentException.class,
                 () -> new CitizenFootSupport(cell, new BlockPoint(2, 64, 0), 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CitizenFootSupport(cell, new BlockPoint(1, 64, 1), 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CitizenFootSupport(cell, new BlockPoint(1, 65, 0), 0));
+        assertThrows(IllegalArgumentException.class,
+                () -> new CitizenFootSupport(cell, new BlockPoint(1, 62, 0), 0));
+        assertThrows(IllegalArgumentException.class, () -> raised(cell, Double.POSITIVE_INFINITY));
     }
 }

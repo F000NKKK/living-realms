@@ -22,6 +22,12 @@ neoForge {
     mods {
         livingrealms { sourceSet sourceSets.main }
     }
+    // Shared NBT tests reference Minecraft classes. ModDevGradle must
+    // configure the test source set and its runtime, not only main.
+    unitTest {
+        enable()
+        testedMod = mods.livingrealms
+    }
 }
 processResources {
     def metadata = [version: project.version.toString(), minecraft: minecraft_version, neo: neo_version]

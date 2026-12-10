@@ -51,6 +51,35 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void rejectsInvalidWidthAndDepthAndKeepsHalfBlockStepLimit() {
+        var flat = surface(1, 64, 0, 0);
+        for (double invalid : new double[]{0, -0.5, Double.NaN, Double.POSITIVE_INFINITY, 1.01}) {
+            assertTrue(CitizenAscentRehearsal.plan(BASE, flat, 1.8, invalid, 0.6).isNone());
+            assertTrue(CitizenAscentRehearsal.plan(BASE, flat, 1.8, 0.6, invalid).isNone());
+        }
+        // Even a two-block-tall citizen must climb beyond the half-block step cap.
+        var upper = surface(1, 64, 0, 0.625);
+        assertEquals(CLIMB, CitizenAscentRehearsal.plan(BASE, upper, 2, 0.6, 0.6)
+                .toOptional().orElseThrow().mode());
+        assertTrue(CitizenAscentRehearsal.plan(BASE, surface(0, 65, 1, 0), 1.8, 0.6, 1).isNone());
+    }
+
+    @Test
+    void stepClearanceNeverRequiresGripsAndChecksBothDirections() {
+        var plan = CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, 0.5), 1.8, 0.6, 0.6)
+                .toOptional().orElseThrow();
+        assertEquals(STEP, plan.mode());
+        assertTrue(plan.grasp().isNone());
+        var seen = new ArrayList<CitizenFootSupport.Sweep>();
+        assertTrue(plan.clears(seen::add, grasp -> fail("step requested grips")));
+        assertEquals(4, seen.size());
+        for (int i = 0; i < 2; i++) {
+            assertEquals(seen.get(i).from(), seen.get(3 - i).to());
+            assertEquals(seen.get(i).to(), seen.get(3 - i).from());
+        }
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {
