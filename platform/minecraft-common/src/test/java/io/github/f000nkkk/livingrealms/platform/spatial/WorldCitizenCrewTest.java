@@ -200,6 +200,59 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void logicalStepChecksExpectedLocationOccupancyAndTerritoryAndPersists() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("steps.lrct");
+        var firstId = new UUID(0, 1);
+        var secondId = new UUID(0, 2);
+        var origin = new BlockPoint(0, 64, 0);
+        var occupied = new BlockPoint(1, 64, 0);
+        var next = new BlockPoint(0, 65, 1);
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                var first = citizens.admit(firstId, FIRST).ok().toOptional().orElseThrow();
+                var second = citizens.admit(secondId, FIRST).ok().toOptional().orElseThrow();
+                assertEquals(WorldCitizenSession.StepFailure.UNKNOWN_CITIZEN,
+                        citizens.step(new UUID(0, 9), WORLD, origin, next).err().toOptional().orElseThrow());
+                assertEquals(WorldCitizenSession.StepFailure.STALE_POSITION,
+                        citizens.step(firstId, WORLD, origin, next).err().toOptional().orElseThrow());
+                assertTrue(citizens.place(first, WORLD, origin).isOk());
+                assertTrue(citizens.place(second, WORLD, occupied).isOk());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+                assertEquals(WorldCitizenSession.StepFailure.OCCUPIED,
+                        citizens.step(firstId, WORLD, origin, occupied).err().toOptional().orElseThrow());
+                for (var invalid : java.util.List.of(origin, new BlockPoint(1, 64, 1),
+                        new BlockPoint(0, 66, 1), new BlockPoint(Integer.MIN_VALUE, 64, 0))) {
+                    assertEquals(WorldCitizenSession.StepFailure.INVALID_STEP,
+                            citizens.step(firstId, WORLD, origin, invalid).err().toOptional().orElseThrow());
+                }
+                assertEquals(WorldCitizenSession.StepFailure.OUTSIDE_TERRITORY,
+                        citizens.step(firstId, new NamespacedId("test", "other"), origin, next).err().toOptional().orElseThrow());
+                assertFalse(citizens.isDirty());
+                assertEquals(next, citizens.step(firstId, WORLD, origin, next).ok().toOptional().orElseThrow());
+                assertTrue(citizens.isDirty());
+                assertEquals(WorldCitizenSession.StepFailure.STALE_POSITION,
+                        citizens.step(firstId, WORLD, origin, new BlockPoint(-1, 64, 0)).err().toOptional().orElseThrow());
+                assertEquals(next, citizens.position(first).toOptional().orElseThrow());
+                assertEquals(occupied, citizens.position(second).toOptional().orElseThrow());
+                assertEquals(2, citizens.count());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+            }
+            try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertTrue(restored.projectionTurn(0).candidate().toOptional().orElseThrow().matchesLocation(WORLD, next));
+                assertFalse(restored.isDirty());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void unplacingKeepsIdentityAndDirtyStateAcrossCheckpoint() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());

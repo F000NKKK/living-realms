@@ -266,6 +266,51 @@ public final class WorldCitizenSession implements AutoCloseable {
         });
     }
 
+    public enum StepFailure {
+        UNKNOWN_CITIZEN, STALE_POSITION, INVALID_STEP, OUTSIDE_TERRITORY, OCCUPIED, STORAGE_REJECTED
+    }
+
+    /**
+     * Trusted owner-thread logical movement of a positioned citizen by one horizontal
+     * cardinal cell (with at most one block of elevation change). Expected position
+     * prevents stale movement tasks from overwriting a newer location. The native
+     * adapter must separately validate terrain, collision and authorization.
+     */
+    public Result<BlockPoint, StepFailure> step(UUID citizen, NamespacedId dimension,
+            BlockPoint expected, BlockPoint destination) {
+        requireNonNull(citizen);
+        requireNonNull(dimension);
+        requireNonNull(expected);
+        requireNonNull(destination);
+        var reference = population.referenceFor(citizen);
+        if (reference.isNone()) {
+            return err(StepFailure.UNKNOWN_CITIZEN);
+        }
+        var handle = reference.toOptional().orElseThrow();
+        if (!positions.position(handle).isSomeAnd(expected::equals)) {
+            return err(StepFailure.STALE_POSITION);
+        }
+        long horizontal = Math.abs((long) destination.x() - expected.x())
+                + Math.abs((long) destination.z() - expected.z());
+        long vertical = Math.abs((long) destination.y() - expected.y());
+        if (horizontal != 1 || vertical > 1) {
+            return err(StepFailure.INVALID_STEP);
+        }
+        var identity = population.identity(handle).toOptional().orElseThrow();
+        var settlement = settlements.registry().find(identity.settlement()).toOptional().orElseThrow();
+        if (!settlement.dimension().equals(dimension) || !settlement.territory().contains(destination)) {
+            return err(StepFailure.OUTSIDE_TERRITORY);
+        }
+        for (var state : positions.snapshot().ok().toOptional().orElseThrow()) {
+            if (state.identity().settlement().equals(identity.settlement())
+                    && !state.identity().citizen().equals(citizen)
+                    && state.position().isSomeAnd(destination::equals)) {
+                return err(StepFailure.OCCUPIED);
+            }
+        }
+        return place(handle, dimension, destination).mapErr(failure -> StepFailure.STORAGE_REJECTED);
+    }
+
     /** Trusted server recovery: no identity is destroyed and only an actual removal dirties the archive. */
     public Result<Boolean, CitizenPosition.Failure> unplace(EntityRef reference) {
         var next = revision.next().ok().toOptional().orElseThrow();
