@@ -37,7 +37,10 @@ public final class CitizenPosition {
                     new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT)));
 
     public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
-            Option<CitizenGenetics.Genome> genome) {
+            Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life) {
+        public State(CitizenPopulation.Identity identity, Option<BlockPoint> position, Option<CitizenGenetics.Genome> genome) {
+            this(identity, position, genome, none());
+        }
         public State(CitizenPopulation.Identity identity, Option<BlockPoint> position) {
             this(identity, position, none());
         }
@@ -46,6 +49,7 @@ public final class CitizenPosition {
             requireNonNull(identity);
             requireNonNull(position);
             requireNonNull(genome);
+            requireNonNull(life);
         }
     }
 
@@ -59,6 +63,7 @@ public final class CitizenPosition {
     private final CitizenPopulation population;
     private final int component;
     private final Option<Integer> genomeComponent;
+    private final Option<Integer> lifeComponent;
 
     public CitizenPosition(EcsStorage storage, ComponentTypeRegistry catalog) {
         this.storage = requireNonNull(storage);
@@ -75,6 +80,12 @@ public final class CitizenPosition {
                 throw new IllegalArgumentException("Incompatible citizen genome schema");
             }
             return genomeType.ordinal();
+        });
+        lifeComponent = catalog.find(CitizenLifeStorage.SCHEMA.id()).map(lifeType -> {
+            if (!CitizenLifeStorage.SCHEMA.equals(lifeType.schema())) {
+                throw new IllegalArgumentException("Incompatible citizen life schema");
+            }
+            return lifeType.ordinal();
         });
     }
 
@@ -135,13 +146,22 @@ public final class CitizenPosition {
                 chunk.signature().contains(component)
                         ? some(new BlockPoint(chunk.getInt(row, component, X),
                                 chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
-                        : none(), snapshotGenome(chunk, row)), Comparator.comparing(state -> state.identity().citizen()));
+                        : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row)), Comparator.comparing(state -> state.identity().citizen()));
     }
 
     private Option<CitizenGenetics.Genome> snapshotGenome(
             io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
         if (genomeComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
             return some(new CitizenGenetics.Genome(chunk.getLong(row, ordinal, 0)));
+        }
+        return none();
+    }
+
+    private Option<CitizenLifeProfile> snapshotLife(
+            io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
+        if (lifeComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
+            return some(new CitizenLifeProfile(CitizenLifeProfile.Sex.values()[chunk.getInt(row, ordinal, 0)],
+                    chunk.getLong(row, ordinal, 1)));
         }
         return none();
     }
