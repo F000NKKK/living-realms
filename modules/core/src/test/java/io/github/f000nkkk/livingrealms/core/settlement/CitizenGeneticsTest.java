@@ -58,6 +58,25 @@ class CitizenGeneticsTest {
     }
 
     @Test
+    void versionOneGenomesRemainCompatibleWithPersistedReferenceVectors() {
+        assertEquals(1, CitizenGenetics.VERSION);
+        var first = new CitizenGenetics.Genome(0xfedcba9876543210L);
+        var second = new CitizenGenetics.Genome(0x0123456789abcdefL);
+        // Fixed unsigned 64-bit reference vectors, including signed seed boundaries.
+        long[][] vectors = {
+                {42L, 12L, 34L, 0x8fb487c819688311L, 0x0e3d5b7997a5c2f1L},
+                {-1L, -2L, -3L, 0xa9ec5453a48f171dL, 0x0e2c4a6886b4c2f0L},
+                {0L, 0L, 0L, 0xf410799101f1511fL, 0x0e3d4a7887b4c2e1L},
+                {42L, 19L, 7L, 0xda81f382c4da32c1L, 0x0f2c4b7997b4c3e0L}
+        };
+        for (long[] vector : vectors) {
+            var id = new UUID(vector[1], vector[2]);
+            assertEquals(vector[3], CitizenGenetics.founder(vector[0], id).packed());
+            assertEquals(vector[4], CitizenGenetics.inherit(vector[0], id, first, second).packed());
+        }
+    }
+
+    @Test
     void homozygousParentsTransmitFixedAlleles() {
         var first = new CitizenGenetics.Genome(0x1111111111111111L);
         var second = new CitizenGenetics.Genome(0xeeeeeeeeeeeeeeeeL);

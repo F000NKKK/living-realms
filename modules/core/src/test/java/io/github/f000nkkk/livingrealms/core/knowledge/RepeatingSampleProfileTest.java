@@ -643,6 +643,8 @@ final class RepeatingSampleProfileTest {
                     assertThrows(IllegalStateException.class, map::committedCells);
                     assertThrows(IllegalStateException.class, map::markers);
                     assertThrows(IllegalStateException.class, () -> map.observationAt(0));
+                    assertThrows(IllegalStateException.class, map::cancel);
+                    assertThrows(IllegalStateException.class, () -> map.advance(1, reader, isAir));
                 }
                 assertEquals(0, mapBudget.reservedBytes());
                 assertEquals(0, mapBudget.snapshot().activeReservations());
@@ -688,8 +690,15 @@ final class RepeatingSampleProfileTest {
                     map.cancel();
                     return none();
                 }, isAir));
-                assertEquals(1, map.committedCells());
-                assertTrue(map.advance(3, unavailable, isAir).isOk());
+                // The map itself must reject a nested call even if the session also rejects it.
+                var scratch = new MemoryBudget(MOTIF_BYTES);
+                assertTrue(map.advance(1, (x, y, z) -> {
+                    assertThrows(IllegalStateException.class, () -> map.placementCounts(scratch));
+                    assertEquals(0, scratch.reservedBytes());
+                    return none();
+                }, isAir).isOk());
+                assertEquals(2, map.committedCells());
+                assertTrue(map.advance(2, unavailable, isAir).isOk());
                 assertEquals(4, map.committedCells());
                 assertEquals(some(StraightSamplePlan.Observation.UNAVAILABLE), map.observationAt(1));
                 var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
