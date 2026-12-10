@@ -265,6 +265,94 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void rejectsInvalidSchedulingAndRetriesWhenPopulationPartitionIsFull() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("capacity-birth.lrct"), settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+            var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
+            var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+            var child = new UUID(0, 900);
+            assertTrue(citizens.scheduleBirth(42, UNKNOWN, father, true).isErr());
+            assertTrue(citizens.scheduleBirth(42, mother, mother, true).isErr());
+            assertTrue(citizens.scheduleBirth(42, father, mother, true).isErr());
+            assertTrue(citizens.birth(42, 0, child, UNKNOWN, father, true)
+                    .isErrAnd(WorldCitizenSession.BirthAdmission.UNKNOWN_PARENT::equals));
+            assertTrue(citizens.birth(42, 0, child, mother, UNKNOWN, true)
+                    .isErrAnd(WorldCitizenSession.BirthAdmission.UNKNOWN_PARENT::equals));
+            var incomplete = new UUID(0, 901);
+            assertTrue(citizens.admit(incomplete, FIRST).isOk());
+            assertTrue(citizens.birth(42, 0, child, incomplete, father, true)
+                    .isErrAnd(WorldCitizenSession.BirthAdmission.INCOMPLETE_PARENT::equals));
+            assertTrue(citizens.birth(42, 0, child, mother, incomplete, true)
+                    .isErrAnd(WorldCitizenSession.BirthAdmission.INCOMPLETE_PARENT::equals));
+            var event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+            for (int index = citizens.count(); index < WorldCitizenSession.CAPACITY; index++) {
+                assertTrue(citizens.admit(new UUID(0, index + 1000), FIRST).isOk());
+            }
+            assertTrue(citizens.birth(42, 0, child, mother, father, true)
+                    .isErrAnd(error -> error.equals(new WorldCitizenSession.BirthPopulation(CitizenPopulation.Admission.CAPACITY))));
+            assertEquals(new WorldCitizenSession.PairingReport(0, 0),
+                    citizens.planFamilies(42, 32, (m, f) -> true, id -> true));
+            var report = citizens.advanceDemography(42, event.dueDay(), 8, id -> true);
+            assertEquals(0, report.completed());
+            assertEquals(0, report.cancelled());
+            assertEquals(1, report.remaining());
+            assertEquals(WorldCitizenSession.CAPACITY, citizens.count());
+            assertThrows(IllegalArgumentException.class, () -> citizens.advanceDemography(42, 0, 8, id -> true));
+            assertThrows(IllegalArgumentException.class, () -> citizens.advanceDemography(42, citizens.day(), -1, id -> true));
+            assertThrows(IllegalArgumentException.class, () -> citizens.simulateDay(42, citizens.day(), 0, -1,
+                    id -> new WorldCitizenSession.ResourceObservation(true, 1000, 1000), (m, f) -> true));
+            assertThrows(IllegalArgumentException.class, () -> citizens.simulateDay(42, citizens.day(), -1, 0,
+                    id -> new WorldCitizenSession.ResourceObservation(true, 1000, 1000), (m, f) -> true));
+            assertThrows(IllegalArgumentException.class, () -> citizens.simulateDay(42, 0, 0, 0,
+                    id -> new WorldCitizenSession.ResourceObservation(true, 1000, 1000), (m, f) -> true));
+            assertThrows(IllegalArgumentException.class, () -> new WorldCitizenSession.ResourceObservation(true, -1, 0));
+            assertThrows(IllegalArgumentException.class, () -> new WorldCitizenSession.ResourceObservation(true, 0, -1));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void conflictingHistoricalHouseholdsFailClosedAndExpiredBirthsCancel() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("conflicts.lrct"), settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+            var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
+            var otherMother = WorldCitizenSession.initialIdentity(FIRST, 1);
+            var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+            var otherFather = WorldCitizenSession.initialIdentity(FIRST, 3);
+            // Trusted direct admission can represent previously existing historical links.
+            assertTrue(citizens.birth(42, 0, new UUID(0, 500), mother, father, true).isOk());
+            assertTrue(citizens.birth(42, 0, new UUID(0, 501), mother, otherFather, true).isOk());
+            assertFalse(citizens.householdAllows(mother, father));
+            assertFalse(citizens.householdAllows(otherMother, otherFather));
+            assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> true, id -> true).scheduled());
+            assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
+            var event = citizens.scheduleBirth(42, WorldCitizenSession.initialIdentity(SECOND, 0),
+                    WorldCitizenSession.initialIdentity(SECOND, 2), true).ok().toOptional().orElseThrow();
+            var report = citizens.advanceDemography(42, 65L * 365, 8, id -> true);
+            assertEquals(1, report.cancelled());
+            assertFalse(citizens.pendingBirths().contains(event));
+            assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> true, id -> true).scheduled());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void failureToAllocateBirthQueueClosesRestoredEcs() throws IOException {
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2) + 65536);
+        try (var settlements = settlements(memory)) {
+            long baseline = memory.reservedBytes();
+            assertThrows(IOException.class, () -> WorldCitizenSession.open(directory.resolve("queue-memory.lrct"),
+                    settlements, memory, MemoryBackend.HEAP));
+            assertEquals(baseline, memory.reservedBytes());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void pairingBudgetAndMaternalCooldownAreEnforced() throws IOException {
         var memory = memory();
         try (var settlements = settlements(memory);
