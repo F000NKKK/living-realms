@@ -34,6 +34,7 @@ public final class ShelterPlacementJournal {
     private static final int MAGIC = 0x4c52504a; // LRPJ
     private static final int CHECKPOINT_MAGIC = 0x4c525043; // LRPC
     private static final int PLAN_MAGIC = 0x4c525053; // LRPS
+    private static final int COMPLETED_MAGIC = 0x4c524243; // LRBC
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -135,6 +136,67 @@ public final class ShelterPlacementJournal {
                 data.writeInt(cost.itemsPerCell());
             }
         });
+    }
+
+    /**
+     * Immutable cold catalog snapshot; use a new exclusively owned path.
+     * The catalog is only an index. Host must authenticate each original
+     * archive and terminal receipt and verify the world independently before
+     * admitting any restored footprint. Never infer completion from this file.
+     */
+    public static void saveCompletedCatalog(Path path, List<ShelterWorkReservations.CompletedFootprint> footprints)
+            throws IOException {
+        var entries = validateCompletedCatalog(footprints);
+        writeRecord(path, COMPLETED_MAGIC, data -> {
+            data.writeInt(entries.size());
+            for (var entry : entries) {
+                writeUuid(data, entry.order());
+                data.writeUTF(entry.dimension().toString());
+                writePoint(data, entry.bounds().min());
+                writePoint(data, entry.bounds().max());
+            }
+        });
+    }
+
+    /** Bounded read-only decode; does not publish claims or grant authority. */
+    public static List<ShelterWorkReservations.CompletedFootprint> loadCompletedCatalog(Path path) throws IOException {
+        return readRecord(path, COMPLETED_MAGIC, MAX_PLAN_BYTES, data -> {
+            int count = data.readInt();
+            if (count < 0 || count > ShelterWorkReservations.CAPACITY) {
+                throw new IOException("Invalid completed catalog count");
+            }
+            var entries = new ArrayList<ShelterWorkReservations.CompletedFootprint>(count);
+            for (int i = 0; i < count; i++) {
+                entries.add(new ShelterWorkReservations.CompletedFootprint(readUuid(data), readId(data),
+                        new Cuboid(readPoint(data), readPoint(data))));
+            }
+            return validateCompletedCatalog(entries);
+        });
+    }
+
+    private static List<ShelterWorkReservations.CompletedFootprint> validateCompletedCatalog(
+            List<ShelterWorkReservations.CompletedFootprint> entries) throws IOException {
+        requireNonNull(entries);
+        if (entries.size() > ShelterWorkReservations.CAPACITY) throw new IOException("Completed catalog capacity");
+        var snapshot = List.copyOf(entries);
+        for (int i = 0; i < snapshot.size(); i++) {
+            var current = snapshot.get(i);
+            if (!new SampleBlockState(current.dimension(), Map.of()).fitsMetadata()) {
+                throw new IOException("Invalid completed catalog dimension");
+            }
+            if (!current.bounds().fitsVolume(MAX_SHELTER_CELLS)) {
+                throw new IOException("Invalid completed catalog bounds");
+            }
+            for (int j = 0; j < i; j++) {
+                var previous = snapshot.get(j);
+                if (current.order().equals(previous.order())) throw new IOException("Duplicate completed order");
+                if (current.dimension().equals(previous.dimension())
+                        && current.bounds().intersects(previous.bounds())) {
+                    throw new IOException("Overlapping completed footprints");
+                }
+            }
+        }
+        return snapshot;
     }
 
     /** Restore the original palette order and unit costs, without querying stock. */

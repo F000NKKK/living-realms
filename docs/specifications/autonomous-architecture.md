@@ -320,3 +320,6 @@ Recovered completed footprints now remain in the returned owner-confined claim d
 
 
 Explicit completed-footprint registration is available to the owner after independently authenticating and reconciling the exact terminal archive/receipt and durably clearing its intent. Preflight rejects live or completed identity/geometry conflicts and capacity exhaustion; a guarded full-prefix verification precedes publication. Failed or throwing readers leave the existing index unchanged. Registration consumes neither stock nor worker slots and never writes world or archive data. The host retains protection until registration succeeds; automatic publication and persistent storage remain separate gates.
+
+
+The owner may detach the immutable completed-footprint snapshot and persist it as a bounded LRBC catalog using the existing versioned CRC32C atomic-file envelope. New-file publication refuses overwrite; decoding validates count, metadata size, bounded volume, unique order IDs and same-dimension non-overlap. This is only an index, not proof of completion: it is never directly admitted into the work domain. The host must authenticate every original archive and cleared terminal receipt, verify physical state and ensure catalog completeness and durable publication before using it. No automatic discovery or retirement is implied.

@@ -1724,6 +1724,8 @@ final class ShelterWorkReservationsTest {
         try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
                 List.of(), List.of(finished), matches, neverStock).ok().toOptional().orElseThrow()) {
             assertEquals(0, work.reserved(ITEM));
+            assertEquals(List.of(new ShelterWorkReservations.CompletedFootprint(id(1), world,
+                    req.plan().geometry().bounds())), work.completedSnapshot());
             assertTrue(work.progress(id(1)).isNone());
             assertTrue(work.reserve(id(1), HOME, id(12), APPROVAL, nether, adjacent, neverStock)
                     .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
@@ -1777,6 +1779,8 @@ final class ShelterWorkReservationsTest {
             assertThrows(IllegalStateException.class, () -> work.registerCompleted(finished,
                     (dimension, cell) -> { throw new IllegalStateException("read failed"); }));
             assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, nether, req, item -> some(192)).isOk());
+            var before = work.completedSnapshot();
+            assertTrue(before.isEmpty());
             var visited = new java.util.concurrent.atomic.AtomicInteger();
             assertTrue(work.registerCompleted(finished, (dimension, cell) -> {
                 visited.incrementAndGet();
@@ -1788,6 +1792,10 @@ final class ShelterWorkReservationsTest {
                 return ShelterPlacementJournal.PrefixObservation.MATCH;
             }).isOk());
             assertEquals(req.plan().cellCount(), visited.get());
+            assertTrue(before.isEmpty());
+            assertEquals(List.of(new ShelterWorkReservations.CompletedFootprint(id(1), world,
+                    req.plan().geometry().bounds())), work.completedSnapshot());
+            assertThrows(UnsupportedOperationException.class, () -> work.completedSnapshot().clear());
             assertEquals(192, work.reserved(ITEM));
             assertTrue(work.registerCompleted(finished, neverRead)
                     .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));

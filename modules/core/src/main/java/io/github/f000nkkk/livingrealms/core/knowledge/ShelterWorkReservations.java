@@ -73,7 +73,20 @@ public final class ShelterWorkReservations implements AutoCloseable {
     private final Claim[] claims = new Claim[CAPACITY];
     // At most CAPACITY authenticated restored footprints. No material plans,
     // workers or stock claims are retained for these completed buildings.
-    private record CompletedFootprint(UUID order, NamespacedId dimension, Cuboid bounds) {}
+    /** Detached index metadata only; never proof of completion or placement authority. */
+    public record CompletedFootprint(UUID order, NamespacedId dimension, Cuboid bounds) {
+        public CompletedFootprint {
+            requireNonNull(order);
+            requireNonNull(dimension);
+            requireNonNull(bounds);
+        }
+    }
+
+    /** Immutable snapshot for cold persistence by the host; no disk I/O here. */
+    public List<CompletedFootprint> completedSnapshot() {
+        checkOpen();
+        return completedFootprints;
+    }
     private List<CompletedFootprint> completedFootprints = List.of();
     private boolean busy;
     private PlacementHold placement;

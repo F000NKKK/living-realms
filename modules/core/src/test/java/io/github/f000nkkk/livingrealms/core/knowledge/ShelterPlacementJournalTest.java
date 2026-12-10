@@ -320,6 +320,60 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void completedCatalogRoundTripsAndRejectsUnsafeOrCorruptSnapshots() throws IOException {
+        var plan = archivedPlan();
+        var bounds = plan.requirements().plan().geometry().bounds();
+        var first = new ShelterWorkReservations.CompletedFootprint(plan.order(), WORLD, bounds);
+        var other = new ShelterWorkReservations.CompletedFootprint(new UUID(7, 8),
+                new NamespacedId("minecraft", "the_nether"), bounds);
+        var adjacent = new ShelterWorkReservations.CompletedFootprint(new UUID(9, 10), WORLD,
+                new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(
+                        new BlockPoint(100, 64, 100), new BlockPoint(105, 69, 105)));
+        var path = directory.resolve("completed.lrbc");
+        var entries = new java.util.ArrayList<>(java.util.List.of(first, other, adjacent));
+        ShelterPlacementJournal.saveCompletedCatalog(path, entries);
+        entries.clear();
+        var decoded = ShelterPlacementJournal.loadCompletedCatalog(path);
+        assertEquals(java.util.List.of(first, other, adjacent), decoded);
+        assertThrows(UnsupportedOperationException.class, () -> decoded.add(first));
+        var intact = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveCompletedCatalog(path, java.util.List.of()));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        var empty = directory.resolve("empty.lrbc");
+        ShelterPlacementJournal.saveCompletedCatalog(empty, java.util.List.of());
+        assertTrue(ShelterPlacementJournal.loadCompletedCatalog(empty).isEmpty());
+
+        var tooLarge = new ShelterWorkReservations.CompletedFootprint(new UUID(11, 12), WORLD,
+                new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(
+                        new BlockPoint(Integer.MIN_VALUE, 0, 0), new BlockPoint(Integer.MAX_VALUE, 0, 0)));
+        var longDimension = new ShelterWorkReservations.CompletedFootprint(new UUID(13, 14),
+                new NamespacedId("minecraft", "a".repeat(257)), bounds);
+        var overlap = new ShelterWorkReservations.CompletedFootprint(new UUID(15, 16), WORLD, bounds);
+        var invalid = directory.resolve("invalid.lrbc");
+        for (var rejected : java.util.List.of(java.util.List.of(first, first), java.util.List.of(first, overlap),
+                java.util.List.of(tooLarge), java.util.List.of(longDimension),
+                java.util.Collections.nCopies(ShelterWorkReservations.CAPACITY + 1, first))) {
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveCompletedCatalog(invalid, rejected));
+            assertFalse(Files.exists(invalid));
+        }
+        var corrupt = intact.clone();
+        corrupt[0] ^= 1;
+        Files.write(path, corrupt);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadCompletedCatalog(path));
+        for (int count : new int[]{-1, ShelterWorkReservations.CAPACITY + 1}) {
+            var malformed = intact.clone();
+            ByteBuffer.wrap(malformed).putInt(2 * Integer.BYTES, count);
+            var crc = new CRC32C();
+            crc.update(malformed, 0, malformed.length - Integer.BYTES);
+            ByteBuffer.wrap(malformed).putInt(malformed.length - Integer.BYTES, (int) crc.getValue());
+            Files.write(path, malformed);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadCompletedCatalog(path));
+        }
+        Files.write(path, intact);
+        assertEquals(decoded, ShelterPlacementJournal.loadCompletedCatalog(path));
+    }
+
+    @Test
     void terminalVerificationRequiresClearedExactReceiptAndChecksEveryCell() throws IOException {
         var plan = archivedPlan();
         var archive = directory.resolve("approved.lrps");
