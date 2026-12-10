@@ -103,13 +103,50 @@ final class ShelterWorkReservationsTest {
                 assertEquals(i, pending.step().index());
                 assertEquals(before, work.reserved(ITEM));
                 assertEquals(pending, work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow());
-                assertTrue(work.advance(id(1), id(11), APPROVAL, standing, (step, cost) -> {
+                assertTrue(work.advancePrepared(pending, id(11), APPROVAL, standing, (step, cost) -> {
                     assertEquals(pending.step(), step);
                     assertEquals(pending.cost(), cost);
                     return ShelterConstructionOrder.Outcome.COMMITTED;
                 }).isOk());
             }
             assertEquals(0, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void preparedCommitRejectsStaleCellAndChangedCostWithoutSideEffects() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            var standing = req.plan().cellAt(0).point();
+            var prepared = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            ShelterWorkReservations.Committer forbidden = (step, cost) -> {
+                throw new AssertionError("Rejected preparation must not invoke native code");
+            };
+            var wrongCost = new ShelterWorkReservations.PendingStep(prepared.step(),
+                    some(new PlacementMaterialDemand.Cost(ITEM, 1)));
+            assertTrue(work.advancePrepared(wrongCost, id(11), APPROVAL, standing, forbidden)
+                    .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+            assertTrue(work.advancePrepared(prepared, id(12), APPROVAL, standing, forbidden)
+                    .isErrAnd(error -> error.equals(new ShelterWorkReservations.StepRejected(
+                            ShelterConstructionOrder.Failure.WRONG_WORKER))));
+            assertEquals(192, work.reserved(ITEM));
+            assertEquals(0, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+            assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing,
+                    (step, cost) -> ShelterConstructionOrder.Outcome.BLOCKED).isOk());
+            assertEquals(192, work.reserved(ITEM));
+            assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing,
+                    (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            var nextStanding = req.plan().cellAt(1).point();
+            assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, nextStanding, forbidden)
+                    .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+            assertEquals(190, work.reserved(ITEM));
+            assertEquals(1, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+            assertTrue(work.cancel(id(1)).isOk());
+            assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing, forbidden)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
         }
         assertEquals(0, budget.reservedBytes());
     }

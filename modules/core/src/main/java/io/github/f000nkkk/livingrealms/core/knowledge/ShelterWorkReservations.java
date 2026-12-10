@@ -32,7 +32,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
 
     public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected {}
-    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN }
+    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
     public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
@@ -165,6 +165,24 @@ public final class ShelterWorkReservations implements AutoCloseable {
         var claim = claims[slot];
         return claim.construction().preview(actor, approval, standing).<Failure>mapErr(StepRejected::new)
                 .map(step -> new PendingStep(step, claim.requirements().costAt(step.index())));
+    }
+
+    /**
+     * Execute only the exact previously prepared logical step and frozen cost.
+     * The owner must still revalidate native state and durability in the committer.
+     * Rejection leaves progress and claims unchanged and never invokes the committer.
+     */
+    public Result<ShelterConstructionOrder.Progress, Failure> advancePrepared(PendingStep expected,
+            UUID actor, Revision approval, BlockPoint standing, Committer committer) {
+        requireNonNull(expected);
+        requireNonNull(committer);
+        var order = expected.step().order();
+        var current = preview(order, actor, approval, standing);
+        if (current.isErr()) return err(current.err().toOptional().orElseThrow());
+        if (!expected.equals(current.ok().toOptional().orElseThrow())) return err(Admission.STALE_PREVIEW);
+        // Owner confinement and absence of external callbacks between the check
+        // and advance prevent another logical step from replacing this proposal.
+        return advance(order, actor, approval, standing, committer);
     }
 
     public Result<ShelterConstructionOrder.Progress, Failure> advance(UUID order, UUID actor,
