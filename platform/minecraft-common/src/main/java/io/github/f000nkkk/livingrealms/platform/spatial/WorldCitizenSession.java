@@ -294,6 +294,60 @@ public final class WorldCitizenSession implements AutoCloseable {
                 });
     }
 
+    private long pairingCursor;
+    public static final long BIRTH_COOLDOWN_DAYS = 365;
+    public record PairingReport(int inspected, int scheduled) {}
+
+    /** Bounded candidate-pair rotation. Household eligibility is an external policy;
+     * existing children enforce maternal cooldown even after checkpoint reload. */
+    public PairingReport planFamilies(long seed, int budget,
+            java.util.function.BiPredicate<UUID, UUID> householdEligible,
+            java.util.function.Predicate<UUID> resourcesAvailable) {
+        requireNonNull(householdEligible);
+        requireNonNull(resourcesAvailable);
+        if (budget < 0) throw new IllegalArgumentException("Negative pairing budget");
+        var states = positions.snapshot().ok().toOptional().orElseThrow();
+        var mothers = new ArrayList<CitizenPosition.State>();
+        var fathers = new ArrayList<CitizenPosition.State>();
+        var lastBirth = new HashMap<UUID, Long>();
+        var busy = new HashSet<UUID>();
+        for (var event : births.snapshot()) busy.add(event.mother());
+        for (var state : states) {
+            if (state.life().isNone()) continue;
+            var life = state.life().toOptional().orElseThrow();
+            if (state.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
+                lastBirth.merge(parents.mother(), life.birthDay(), Math::max);
+            }
+            if (life.birthDay() > day || life.stage(day) != CitizenLifeProfile.Stage.ADULT
+                    || state.genome().isNone() || state.lineage().isNone()) continue;
+            if (life.sex() == CitizenLifeProfile.Sex.FEMALE) mothers.add(state);
+            else fathers.add(state);
+        }
+        long pairs = (long) mothers.size() * fathers.size();
+        if (pairs == 0) return new PairingReport(0, 0);
+        int inspected = 0;
+        int scheduled = 0;
+        while (inspected < Math.min(pairs, budget) && count() + births.size() < CAPACITY) {
+            long index = Math.floorMod(pairingCursor, pairs);
+            pairingCursor = (index + 1) % pairs;
+            inspected++;
+            var mother = mothers.get((int) (index / fathers.size()));
+            var father = fathers.get((int) (index % fathers.size()));
+            UUID maternal = mother.identity().citizen();
+            UUID paternal = father.identity().citizen();
+            UUID settlement = mother.identity().settlement();
+            if (!settlement.equals(father.identity().settlement()) || busy.contains(maternal)) continue;
+            Long previous = lastBirth.get(maternal);
+            if (previous != null && day - previous < BIRTH_COOLDOWN_DAYS) continue;
+            if (!householdEligible.test(maternal, paternal) || !resourcesAvailable.test(settlement)) continue;
+            if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
+                busy.add(maternal);
+                scheduled++;
+            }
+        }
+        return new PairingReport(inspected, scheduled);
+    }
+
     public long day() { storage.size(); return day; }
 
     public List<CitizenBirthEvent> pendingBirths() { return births.snapshot(); }
