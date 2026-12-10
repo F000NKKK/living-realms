@@ -18,7 +18,8 @@ import static java.util.Objects.requireNonNull;
  */
 public final class CitizenProjectionBatch {
 
-    public static final int LIMIT = WorldCitizenSession.INITIAL_CREW;
+    // Projection work budget is independent of founder population size.
+    public static final int LIMIT = 3;
 
     public enum Identity { ABSENT, MATCHING, CONFLICT, UNKNOWN }
     public enum Site { READY, BLOCKED, UNAVAILABLE }
