@@ -28,6 +28,9 @@ final class DemographicSupplySurveyTest {
         var outside = new Cuboid(new BlockPoint(-1, 0, 0), new BlockPoint(0, 0, 0));
         assertEquals(DemographicSupplySurvey.UNKNOWN, DemographicSupplySurvey.observe(outside, TERRITORY,
                 point -> { throw new AssertionError("Unexpected read"); }));
+        var outsideMax = new Cuboid(new BlockPoint(31, 31, 31), new BlockPoint(32, 31, 31));
+        assertEquals(DemographicSupplySurvey.UNKNOWN, DemographicSupplySurvey.observe(outsideMax, TERRITORY,
+                point -> { throw new AssertionError("Unexpected read"); }));
         assertEquals(DemographicSupplySurvey.UNKNOWN, DemographicSupplySurvey.observe(TERRITORY, TERRITORY,
                 point -> { throw new AssertionError("Unexpected read"); }));
     }
