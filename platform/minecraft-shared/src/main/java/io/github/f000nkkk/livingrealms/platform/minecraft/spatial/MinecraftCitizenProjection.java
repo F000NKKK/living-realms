@@ -4,6 +4,7 @@ import java.util.UUID;
 import java.util.function.BiPredicate;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
@@ -91,14 +92,15 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     /**
-     * Resolve a live, centered projection and conservatively check its whole
-     * horizontal swept volume. The caller must commit the logical step first,
-     * then publish the native position without yielding the server owner thread.
+     * Resolve the exact bound projection at an expected interpolation sample.
+     * Both endpoint sites and the whole swept corridor are checked again every
+     * tick, including the path back to the authoritative starting cell.
      */
-    CitizenEntity movable(UUID citizen, UUID settlement, BlockPoint from, BlockPoint to) {
+    CitizenEntity movable(UUID citizen, UUID settlement, CitizenStepMotion motion, int tick) {
+        var from = motion.start();
+        var to = motion.end();
+        var expected = motion.sample(tick).ok().toOptional().orElseThrow();
         if (!current() || !authorized.test(citizen, from)
-                || from.y() != to.y()
-                || Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) != 1
                 || site(settlement, from) != CitizenProjectionBatch.Site.READY
                 || site(settlement, to) != CitizenProjectionBatch.Site.READY) {
             return null;
@@ -106,24 +108,28 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var existing = level.getEntityInAnyDimension(citizen);
         if (!(existing instanceof CitizenEntity projection) || !projection.belongsToProjection(settlement)
                 || projection.level() != level || !projection.isAlive()
-                || projection.getX() != from.x() + 0.5 || projection.getY() != from.y()
-                || projection.getZ() != from.z() + 0.5) {
+                || !atSample(projection, expected)) {
             return null;
         }
-        double dx = (long) to.x() - from.x();
-        double dz = (long) to.z() - from.z();
+        double x0 = from.x() + 0.5 - expected.x();
+        double z0 = from.z() + 0.5 - expected.z();
+        double x1 = to.x() + 0.5 - expected.x();
+        double z1 = to.z() + 0.5 - expected.z();
         var box = projection.getBoundingBox();
-        var swept = new AABB(box.minX + Math.min(0, dx), box.minY, box.minZ + Math.min(0, dz),
-                box.maxX + Math.max(0, dx), box.maxY, box.maxZ + Math.max(0, dz));
+        var swept = new AABB(box.minX + Math.min(x0, x1), box.minY, box.minZ + Math.min(z0, z1),
+                box.maxX + Math.max(x0, x1), box.maxY, box.maxZ + Math.max(z0, z1));
         if (!level.noCollision(projection, swept)
                 || !level.getEntities(projection, swept, candidate -> true).isEmpty()) {
             return null;
         }
         return current() && authorized.test(citizen, from)
                 && level.getEntityInAnyDimension(citizen) == projection
-                && projection.isAlive() && projection.getX() == from.x() + 0.5
-                && projection.getY() == from.y() && projection.getZ() == from.z() + 0.5
-                ? projection : null;
+                && projection.isAlive() && atSample(projection, expected) ? projection : null;
+    }
+
+    private static boolean atSample(CitizenEntity projection, CitizenStepMotion.Sample sample) {
+        return projection.getX() == sample.x() && projection.getY() == sample.y()
+                && projection.getZ() == sample.z();
     }
 
     @Override

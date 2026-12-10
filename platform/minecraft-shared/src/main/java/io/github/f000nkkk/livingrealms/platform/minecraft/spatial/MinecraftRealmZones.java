@@ -84,6 +84,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -193,6 +194,11 @@ public final class MinecraftRealmZones {
     private long uiTick;
     private int citizenProjectionCursor;
     private long lastCitizenPathTick;
+    private ActiveCitizenStep activeCitizenStep;
+
+    /** One transient motion per world; no native references escape the owner thread. */
+    private record ActiveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, UUID citizen, CitizenEntity projection, CitizenStepMotion motion, int tick) {}
     private long uiDeliverySequence;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -299,6 +305,7 @@ public final class MinecraftRealmZones {
             sampleCapture.nextTick();
             tickSurvey();
             tickFoundingPlacements();
+            tickCitizenMotion(server);
             tickCitizenProjection(server);
             tickStorageSurvey();
             uiPeers.retain((id, connection) -> {
@@ -384,6 +391,7 @@ public final class MinecraftRealmZones {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
             citizenProjectionCursor = 0;
+            activeCitizenStep = null;
             activeServer = null;
             activeWorldBudget = null;
             session = null;
@@ -932,7 +940,7 @@ public final class MinecraftRealmZones {
     /** Local route preview or an explicit single-cell diagnostic movement toward the founder. */
     private int inspectCitizenRoute(ServerPlayer player, int index, boolean move) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
-            if (lastCitizenPathTick == uiTick) {
+            if (lastCitizenPathTick == uiTick || (move && activeCitizenStep != null)) {
                 return settlementFeedback(player, "busy");
             }
             var snapshot = citizens.positionedCitizens(value.id());
@@ -968,31 +976,89 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "step_arrived");
         }
         var citizen = state.identity().citizen();
-        var next = route.next();
+        var motion = CitizenStepMotion.between(start, route.next()).ok().toOptional().orElseThrow();
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
-        var projection = adapter.movable(citizen, settlement.id(), start, next);
+        var projection = adapter.movable(citizen, settlement.id(), motion, 0);
         if (projection == null) {
             return settlementFeedback(player, "step_blocked");
         }
-        // The logical commit is authoritative. Never publish native movement if
-        // another citizen occupies the target or the expected position is stale.
-        var result = citizens.step(citizen, settlement.dimension(), start, next);
-        if (result.isErr()) {
-            return settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
-        }
-        try {
-            projection.snapTo(next.x() + 0.5, next.y(), next.z() + 0.5, 0.0F, 0.0F);
-        } catch (RuntimeException failure) {
-            // The committed ECS row stays authoritative; a later clean rotation
-            // retires a mismatched transient projection and recreates it if eligible.
-            LOGGER.error("Cannot publish committed Living Realms citizen step {}", citizen, failure);
-            return settlementFeedback(player, "step_projection_deferred");
-        } finally {
-            requestSave();
-        }
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
-                citizen.toString(), next.toString()));
+        activeCitizenStep = new ActiveCitizenStep(player, settlement, anchor, citizen, projection, motion, 0);
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
+                citizen.toString(), motion.end().toString()));
         return 1;
+    }
+
+    private void tickCitizenMotion(MinecraftServer server) {
+        var active = activeCitizenStep;
+        if (active == null) {
+            return;
+        }
+        // Take ownership of the slot for this tick. Any failed validation or
+        // exception leaves it empty; only a successful intermediate sample renews it.
+        activeCitizenStep = null;
+        boolean committed = false;
+        boolean renewed = false;
+        try {
+            var player = active.player();
+            if (server != activeServer || !currentUiPlayer(player) || settlements.isDirty() || citizens.isDirty()
+                    || !dimension(player.level()).equals(active.settlement().dimension())) {
+                return;
+            }
+            var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor());
+            var projection = adapter.movable(active.citizen(), active.settlement().id(), active.motion(), active.tick());
+            if (projection != active.projection()) {
+                return;
+            }
+            int nextTick = active.tick() + 1;
+            var sample = active.motion().sample(nextTick).ok().toOptional().orElseThrow();
+            if (sample.arrived()) {
+                // Commit only at the final sample. Failed or interrupted motion
+                // leaves the saved starting cell intact.
+                var result = citizens.step(active.citizen(), active.settlement().dimension(),
+                        active.motion().start(), active.motion().end());
+                if (result.isErr()) {
+                    settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
+                    return;
+                }
+                committed = true;
+            }
+            projection.snapTo(sample.x(), sample.y(), sample.z(), 0.0F, 0.0F);
+            if (sample.arrived()) {
+                player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
+                        active.citizen().toString(), active.motion().end().toString()));
+            } else {
+                activeCitizenStep = new ActiveCitizenStep(player, active.settlement(), active.anchor(),
+                        active.citizen(), projection, active.motion(), nextTick);
+                renewed = true;
+            }
+        } catch (RuntimeException failure) {
+            LOGGER.error("Cannot advance Living Realms citizen step {}", active.citizen(), failure);
+        } finally {
+            if (committed) {
+                requestSave();
+                // Reconcile even if native publication failed after logical commit.
+                if (!active.projection().isAlive()
+                        || !active.projection().blockPosition().equals(new BlockPos(active.motion().end().x(),
+                                active.motion().end().y(), active.motion().end().z()))) {
+                    retireInterruptedCitizen(server, active);
+                }
+            } else if (!renewed) {
+                retireInterruptedCitizen(server, active);
+                if (currentUiPlayer(active.player())) {
+                    settlementFeedback(active.player(), "step_interrupted");
+                }
+            }
+        }
+    }
+
+    private void retireInterruptedCitizen(MinecraftServer server, ActiveCitizenStep active) {
+        // Only discard the exact transient entity that participated in this step.
+        // Never teleport back through a newly obstructed corridor or delete a replacement.
+        var existing = server.overworld().getEntityInAnyDimension(active.citizen());
+        if (existing == active.projection() && active.projection().isAlive()
+                && active.projection().belongsToProjection(active.settlement().id())) {
+            active.projection().discard();
+        }
     }
 
     private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,
@@ -1027,6 +1093,9 @@ public final class MinecraftRealmZones {
         citizenProjectionCursor = turn.nextIndex();
         turn.candidate().inspect(candidate -> {
             var value = candidate.settlement();
+            if (activeCitizenStep != null && activeCitizenStep.citizen().equals(candidate.state().identity().citizen())) {
+                return; // A transient intermediate sample is not a stale projection.
+            }
             var existing = server.overworld().getEntityInAnyDimension(candidate.state().identity().citizen());
             if (existing != null) {
                 // A collision with an unrelated or unbound entity is never authorization to delete it.
