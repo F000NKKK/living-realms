@@ -81,6 +81,34 @@ final class CitizenWorkDispatchTest {
     }
 
     @Test
+    void admitsExactSearchRadiusOnBothAxesAndComparesDistanceFromTranslatedGoal() {
+        int radius = CitizenPathSearch.HORIZONTAL_RADIUS;
+        var goal = new BlockPoint(-23, 64, 37);
+        var territory = new Cuboid(new BlockPoint(goal.x() - radius - 1, 63, goal.z() - radius - 1),
+                new BlockPoint(goal.x() + radius + 1, 66, goal.z() + radius + 1));
+        for (int direction : new int[]{-1, 1}) {
+            for (boolean xAxis : new boolean[]{false, true}) {
+                var boundary = new BlockPoint(goal.x() + (xAxis ? direction * radius : 0), 64,
+                        goal.z() + (xAxis ? 0 : direction * radius));
+                var outside = new BlockPoint(goal.x() + (xAxis ? direction * (radius + 1) : 0), 64,
+                        goal.z() + (xAxis ? 0 : direction * (radius + 1)));
+                var eligible = worker(2, HOME, boundary, ADULT);
+                var rejected = worker(1, HOME, outside, ADULT);
+                var assignment = CitizenWorkDispatch.select(HOME, territory, goal, 0,
+                        List.of(rejected, eligible), id -> false).ok().toOptional().orElseThrow();
+                assertEquals(eligible.identity().citizen(), assignment.citizen());
+                assertEquals(CitizenRouteTask.start(boundary, goal), assignment.route());
+                assertTrue(CitizenWorkDispatch.select(HOME, territory, goal, 0, List.of(rejected), id -> false)
+                        .isErrAnd(CitizenWorkDispatch.Failure.NO_WORKER::equals));
+            }
+        }
+        var diagonal = worker(1, HOME, new BlockPoint(goal.x() + 2, 64, goal.z() - 2), ADULT);
+        var closer = worker(2, HOME, new BlockPoint(goal.x() + 3, 64, goal.z()), ADULT);
+        assertEquals(closer.identity().citizen(), CitizenWorkDispatch.select(HOME, territory, goal, 0,
+                List.of(diagonal, closer), id -> false).ok().toOptional().orElseThrow().citizen());
+    }
+
+    @Test
     void extremeCoordinatesCannotWrapIntoTheLocalSearchWindow() {
         var wide = new Cuboid(new BlockPoint(Integer.MIN_VALUE, 63, Integer.MIN_VALUE),
                 new BlockPoint(Integer.MAX_VALUE, 66, Integer.MAX_VALUE));

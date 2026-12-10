@@ -186,6 +186,68 @@ final class VanillaRailRouteSearchTest {
     }
 
     @Test
+    void translatedWindowsAdmitEveryFaceAndNeverReadBeyondIt() {
+        var budget = memory();
+        // Nonzero coordinates expose accidental absolute-coordinate indexing.
+        var start = p(-71, 83, 119);
+        var plot = new Cuboid(p(-90, 60, 100), p(-50, 100, 140));
+        var excluded = new Cuboid(p(-90, 60, 100), p(-90, 60, 100));
+        for (int direction : new int[]{-1, 1}) {
+            for (boolean xAxis : new boolean[]{false, true}) {
+                for (int slope : new int[]{-1, 0, 1}) {
+                    int length = slope == 0 ? HORIZONTAL_RADIUS : VERTICAL_RADIUS;
+                    var costs = new HashMap<Edge, Integer>();
+                    costs.put(new Edge(start, start), EngineeringRouteSearch.MAX_COST);
+                    var path = new ArrayList<BlockPoint>();
+                    path.add(start);
+                    for (int i = 1; i <= length; i++) {
+                        var next = p(start.x() + (xAxis ? direction * i : 0),
+                                start.y() + slope * i, start.z() + (xAxis ? 0 : direction * i));
+                        costs.put(new Edge(path.getLast(), next), i);
+                        path.add(next);
+                    }
+                    var reads = new HashMap<Edge, Integer>();
+                    EngineeringRouteSearch.Reader checked = (from, to) -> {
+                        assertTrue(plot.contains(to));
+                        assertTrue(Math.abs((long) to.x() - start.x()) <= HORIZONTAL_RADIUS);
+                        assertTrue(Math.abs((long) to.y() - start.y()) <= VERTICAL_RADIUS);
+                        assertTrue(Math.abs((long) to.z() - start.z()) <= HORIZONTAL_RADIUS);
+                        assertEquals(1, reads.merge(new Edge(from, to), 1, Integer::sum));
+                        return costs.getOrDefault(new Edge(from, to), BLOCKED);
+                    };
+                    var route = find(plot, excluded, start, budget, checked, path.getLast()::equals)
+                            .ok().toOptional().orElseThrow();
+                    assertEquals(path, route.segments().stream().map(VanillaRailGeometry.Segment::point).toList());
+                    assertEquals(EngineeringRouteSearch.MAX_COST + length * (length + 1) / 2, route.cost());
+                    assertEquals(0, budget.reservedBytes());
+                    reads.clear();
+                    assertEquals(Failure.NO_ROUTE, find(plot, excluded, start, budget, checked, point -> false)
+                            .err().toOptional().orElseThrow());
+                    assertEquals(0, budget.reservedBytes());
+                }
+            }
+        }
+    }
+
+    @Test
+    void exactPlotFacesAreAdmittedExceptVerticalSupportAndHeadroom() {
+        var budget = memory();
+        var start = p(-11, 64, 13);
+        var plot = new Cuboid(p(-12, 63, 12), p(-10, 65, 14));
+        var excluded = new Cuboid(p(0, 0, 0), p(0, 0, 0));
+        for (var goal : List.of(p(-12, 64, 13), p(-10, 64, 13), p(-11, 64, 12), p(-11, 64, 14))) {
+            var route = find(plot, excluded, start, budget, (from, to) -> {
+                assertTrue(plot.contains(to));
+                assertEquals(64, to.y());
+                return from.equals(to) || to.equals(goal) ? 1 : UNAVAILABLE;
+            }, goal::equals).ok().toOptional().orElseThrow();
+            assertEquals(2, route.cost());
+            assertEquals(goal, route.segments().getLast().point());
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void rejectsInvalidInputsAndCostsWithoutLeakingBudget() {
         var b=new MemoryBudget(SCRATCH_BYTES-1);
         for(var start:List.of(p(21,64,0),p(0,0,0),p(0,100,0),p(0,64,-1))) {
