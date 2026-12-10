@@ -117,6 +117,11 @@ public final class ShelterPlacementDispatch {
         return work.journalCheckpoint(hold);
     }
 
+    /** Only used by the session before publishing a save proof or issuing checkpoint I/O. */
+    Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> failCheckpointSave() {
+        return work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.UNCERTAIN);
+    }
+
     /** Sticky owner-side stop admission. Existing persistence must still be reconciled. */
     Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> beginStop() {
         return work.journalPhase(hold).inspect(phase -> stopping = true);

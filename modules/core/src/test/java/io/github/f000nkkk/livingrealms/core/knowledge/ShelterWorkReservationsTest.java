@@ -489,6 +489,7 @@ final class ShelterWorkReservationsTest {
             assertTrue(session.awaitPending().ok().toOptional().orElseThrow().isNone());
             assertTrue(session.confirmSaved(actual, applied).isOk()); // fixture-only native save acknowledgement
             assertTrue(session.confirmSaved(actual, applied).isErrAnd(stale::equals));
+            assertTrue(session.failSaved(actual).isErrAnd(stale::equals));
             assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
             assertEquals(some(ShelterPlacementProtocol.Phase.CLEAR_PENDING),
                     session.awaitPending().ok().toOptional().orElseThrow());
@@ -503,6 +504,65 @@ final class ShelterWorkReservationsTest {
             assertEquals(3, barriers.size());
             assertEquals(190, work.reserved(ITEM));
             assertTrue(work.cancel(id(1)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void definitiveNativeSaveFailureQuarantinesExactCheckpointWithoutReceipt(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var pendingPath = directory.resolve("pending.lrpj");
+        var receiptPath = directory.resolve("applied.lrpc");
+        var plan = new ShelterPlacementJournal.SavedPlan(id(1), HOME, id(11), APPROVAL,
+                dimensionFor(id(1)), req);
+        var barriers = new java.util.concurrent.ConcurrentLinkedQueue<java.nio.file.Path>();
+        var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, plan.dimension(), req, item -> some(192)).isOk());
+            var standing = req.plan().cellAt(0).point();
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var expected = new ShelterWorkReservations.AppliedCheckpoint(intent,
+                    new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.READY));
+            var session = new ShelterPlacementSession(work);
+            assertTrue(session.failSaved(expected).isErrAnd(stale::equals));
+            assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(11), APPROVAL, standing,
+                    pendingPath, receiptPath, plan, none(), (pending, receipt, proof) ->
+                            new ShelterPlacementDurability(pending, receipt, proof, barriers::add)).isOk());
+            assertTrue(session.failSaved(expected).isErr());
+            assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            var phase = session.tick().ok().toOptional().orElseThrow();
+            while (phase.isNone() && System.nanoTime() < deadline) {
+                Thread.yield();
+                phase = session.tick().ok().toOptional().orElseThrow();
+            }
+            assertEquals(some(ShelterPlacementProtocol.Phase.READY), phase);
+            assertTrue(session.advance(id(11), APPROVAL, standing,
+                    (i, s) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
+            var actual = session.checkpoint().ok().toOptional().orElseThrow();
+            assertEquals(expected, actual);
+            assertTrue(session.failSaved(expected).isErrAnd(stale::equals));
+            var foreign = new java.util.concurrent.FutureTask<>(() ->
+                    assertThrows(IllegalStateException.class, () -> session.failSaved(actual)));
+            new Thread(foreign).start();
+            assertNotNull(foreign.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(session.beginStop().isOk());
+            assertEquals(ShelterPlacementProtocol.Phase.QUARANTINED,
+                    session.failSaved(actual).ok().toOptional().orElseThrow());
+            assertTrue(session.failSaved(actual).isErr());
+            assertTrue(session.confirmSaved(actual, some(new ShelterPlacementIntent.Observation(
+                    intent.desiredBlock(), intent.item(), intent.afterCount()))).isErr());
+            assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED), session.tick().ok().toOptional().orElseThrow());
+            assertTrue(session.awaitPending().ok().toOptional().orElseThrow().isNone());
+            assertFalse(session.stopped());
+            assertFalse(java.nio.file.Files.exists(receiptPath));
+            assertEquals(intent, ShelterPlacementJournal.load(pendingPath));
+            assertEquals(1, barriers.size());
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
         }
         assertEquals(0, budget.reservedBytes());
     }

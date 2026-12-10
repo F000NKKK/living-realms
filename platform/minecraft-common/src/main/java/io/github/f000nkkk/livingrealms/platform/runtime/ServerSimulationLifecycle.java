@@ -85,6 +85,16 @@ public final class ServerSimulationLifecycle {
         return shelter.confirmSaved(checkpoint, observation);
     }
 
+    /** Definitive native save failure for the exact unconfirmed placement. */
+    public Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> failShelterSaved(
+            ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+        requireNonNull(checkpoint);
+        if (shelter == null) {
+            return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+        }
+        return shelter.failSaved(checkpoint);
+    }
+
     public void tick() {
         if (session != null) {
             session.runtime().tick(PARTITION_BUDGET, RESULT_BUDGET);

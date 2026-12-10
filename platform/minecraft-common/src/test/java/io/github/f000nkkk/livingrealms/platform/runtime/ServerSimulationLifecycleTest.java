@@ -128,10 +128,12 @@ final class ServerSimulationLifecycleTest {
             var observation = some(new ShelterPlacementIntent.Observation(intent.desiredBlock(), intent.item(), intent.afterCount()));
             var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
             assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
+            assertTrue(lifecycle.failShelterSaved(checkpoint).isErrAnd(stale::equals));
             lifecycle.start();
             lifecycle.attachShelter(placement);
             assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
             assertTrue(lifecycle.confirmShelterSaved(checkpoint, none()).isErrAnd(stale::equals));
+            assertTrue(lifecycle.failShelterSaved(checkpoint).isErrAnd(stale::equals));
             lifecycle.stop();
             assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
         }

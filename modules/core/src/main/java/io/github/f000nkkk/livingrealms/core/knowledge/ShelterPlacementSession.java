@@ -121,8 +121,30 @@ public final class ShelterPlacementSession {
             ShelterWorkReservations.AppliedCheckpoint checkpoint,
             Option<ShelterPlacementIntent.Observation> observation) {
         checkOwner();
-        requireNonNull(checkpoint);
         requireNonNull(observation);
+        return unconfirmed(checkpoint).andThen(proof -> {
+            if (checkpoint.intent().classify(observation) != ShelterPlacementIntent.Recovery.APPLIED) {
+                return err(ShelterWorkReservations.Admission.UNCERTAIN);
+            }
+            proof.publish(checkpoint);
+            return ok(true);
+        });
+    }
+
+    /**
+     * Definitive failure/ambiguity reported by the trusted save authority.
+     * Unlike waiting for an observation, this permanently quarantines the
+     * exact unconfirmed placement. Never issue a receipt, retry or refund.
+     */
+    public Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> failSaved(
+            ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+        checkOwner();
+        return unconfirmed(checkpoint).andThen(proof -> active.dispatch().failCheckpointSave());
+    }
+
+    private Result<SaveProof, ShelterWorkReservations.Failure> unconfirmed(
+            ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+        requireNonNull(checkpoint);
         if (active == null || active.proof().isNone()) {
             return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
         }
@@ -134,11 +156,7 @@ public final class ShelterPlacementSession {
             if (proof.confirmed(current)) {
                 return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
             }
-            if (current.intent().classify(observation) != ShelterPlacementIntent.Recovery.APPLIED) {
-                return err(ShelterWorkReservations.Admission.UNCERTAIN);
-            }
-            proof.publish(current);
-            return ok(true);
+            return ok(proof);
         });
     }
 
