@@ -6,7 +6,7 @@ const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trou
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
 const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 for(const layer of layers) for(let variant=0;variant<3;variant++){
- const size=layer==='eyes'?128:64;
+ const size=layer==="eyes" || layer==="lips" ? 128 : 64;
  const pixels=new Uint8Array(size*size*4);
  const rect=(x,y,w,h,color,shade=0)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){if(i<0||i>=size||j<0||j>=size)throw Error("UV out of range");const k=(j*size+i)*4,noise=((i*7+j*11+variant*3)%5)-2;for(let z=0;z<3;z++)pixels[k+z]=Math.max(0,Math.min(255,color[z]+shade+noise));pixels[k+3]=255;}};
  const sides=(part,start,len,color)=>{const [u,v,w,h,d]=part;rect(u,v+d+start,d,len,color,-9);rect(u+d,v+d+start,w,len,color,2);rect(u+d+w,v+d+start,d,len,color,-5);rect(u+2*d+w,v+d+start,w,len,color,-12);};
@@ -15,11 +15,12 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  switch(layer){
  case "skin": {const skin=palette.skin[variant];box(head,skin);box(body,[115,105,90]);for(const a of arms){box(a,skin);sides(a,0,7,[115,105,90]);caps(a,[115,105,90],true,false);}for(const l of legs)box(l,[81,75,68]);break;}
  case "eyes": {const c=palette.eyes[variant];
- // Double-resolution eye decal: equal whites and a centered iris, not inward-facing pupils.
+ // Matte eye corners under a shaded upper lid; keep both irises centered.
  for(const x of [18,26]){
-   rect(x,22,4,2,[212,204,190]);
-   rect(x+1,22,2,2,c,-12);
-   rect(x+1,22,2,1,c,-32);
+   rect(x,22,4,1,[137,126,112]);
+   rect(x,23,4,1,[170,158,139]);
+   rect(x+1,22,2,1,c,-33);
+   rect(x+1,23,2,1,c,-11);
  }
  break;}
  case "face": {const shadow=[238,238,238];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[247,247,247]);rect(14,13,1,1,[247,247,247]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
@@ -28,19 +29,28 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  rect(9,10,1,1,c);rect(14,10,1,1,c);
  if(variant===1){rect(10,10,1,1,c);rect(13,10,1,1,c);}
  if(variant===2){rect(9,9,1,1,c);rect(14,9,1,1,c);}break;}
- case "lips": {rect(11,14,2,1,[252,252,252]);if(variant===1)rect(10,14,1,1,[252,252,252]);if(variant===2)rect(13,14,1,1,[252,252,252]);break;}
+ case "lips": {
+   // Half-texel mouth lines avoid the oversized solid mouth on the 8px head.
+   const width=variant===1?6:4, left=24-width/2;
+   rect(left,28,width,1,[247,247,247]);
+   if(variant===2)rect(23,29,2,1,[255,255,255]);
+   break;}
  case "hair": {
  const c=[246,246,246];caps(head,c,true,false);
  const side=variant===0?3:variant===1?4:7;
  rect(0,8,8,side,c,-15);rect(16,8,8,side,c,-8);rect(24,8,8,variant===2?8:5,c,-12);
  rect(8,8,8,1,c);if(variant!==0){rect(8,9,1,1,c);rect(15,9,1,1,c);}
  if(variant===2){rect(8,10,1,3,c);rect(15,10,1,3,c);}
- // Leave the crown on the primary head; use the outer shell for selective locks.
- if(variant===2)rect(42,1,4,6,c,-8);
- rect(32,8,8,variant===2?5:1,c,-12);rect(48,8,8,variant===2?5:1,c,-8);
- rect(56,8,8,variant===2?6:1,c,-17);
- if(variant===1){rect(40,8,2,1,c);rect(46,8,2,1,c);}
- if(variant===2){rect(40,9,1,4,c);rect(47,9,1,4,c);}
+ // Short hair stays flush. Longer locks wrap below the crown instead
+ // of leaving isolated inflated corners that read as horns from the front.
+ if(variant===1){
+   rect(32,9,8,2,c,-12);rect(48,9,8,2,c,-8);rect(56,9,8,2,c,-17);
+   rect(40,9,1,2,c);rect(47,9,1,2,c);
+ }
+ if(variant===2){
+   rect(32,9,8,5,c,-12);rect(48,9,8,5,c,-8);rect(56,9,8,6,c,-17);
+   rect(40,10,1,3,c);rect(47,10,1,3,c);
+ }
  for(const x of [10,13])rect(x,2,1,5,c,-22);
  break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];
