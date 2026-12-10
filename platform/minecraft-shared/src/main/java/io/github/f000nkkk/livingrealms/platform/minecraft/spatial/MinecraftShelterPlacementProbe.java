@@ -15,12 +15,15 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -28,9 +31,11 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
-/** Loaded-only, read-only bridge to the first physical placement transaction.
- * No mutation or journal write. Initial capability deliberately admits only a
- * single ordinary stack in an explicitly authorized unlocked vanilla barrel.
+/** Loaded-only admission and experimental native placement bridge.
+ * Initial capability deliberately admits only a single ordinary stack in
+ * an explicitly authorized unlocked vanilla barrel and a stateless block.
+ * The write path is not a standalone capability; the host must establish
+ * durable intent, exclusive access and platform-specific protection admission.
  */
 final class MinecraftShelterPlacementProbe {
 
@@ -85,6 +90,72 @@ final class MinecraftShelterPlacementProbe {
         var fresh = prepareSlots(pending, standing, expected.source(), expected.slot(), expected.slot() + 1);
         if (fresh.isErr()) return fresh;
         return fresh.ok().toOptional().orElseThrow().equals(expected) ? fresh : err(Failure.STALE_INTENT);
+    }
+
+    /**
+     * Experimental native callback for a journal-bound placement. The host
+     * must exclude competing physical mutations and provide a platform-specific
+     * protection check; no caller may infer that mayInteract covers mod claims.
+     * Only pre-write refusals are NO_EFFECT. After a write attempt, any
+     * unexpected state is UNCERTAIN, never an automatic retry or rollback.
+     * Neighbor notifications are native side effects and are not transactional.
+     */
+    ShelterWorkReservations.NativeOutcome apply(ShelterPlacementIntent intent,
+            ShelterWorkReservations.PendingStep pending, BlockPoint standing,
+            Predicate<ShelterPlacementIntent> protectionAdmission) {
+        requireNonNull(protectionAdmission);
+        if (!level.getServer().isSameThread() || !protectionAdmission.test(intent)
+                || revalidate(intent, pending, standing).isErr()) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        var target = position(intent.target());
+        var desiredId = Identifier.fromNamespaceAndPath(intent.desiredBlock().namespace(), intent.desiredBlock().path());
+        var desired = BuiltInRegistries.BLOCK.getValue(desiredId);
+        if (desired == null || !desiredId.equals(BuiltInRegistries.BLOCK.getKey(desired))
+                || !desired.defaultBlockState().getProperties().isEmpty()
+                || desired.defaultBlockState().hasBlockEntity()) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        // Conservative full-cell occupancy, including non-collidable entities.
+        if (!level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        if (intent.classify(observe(intent)) != ShelterPlacementIntent.Recovery.UNCHANGED) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        // Do not call arbitrary admission callbacks between final occupancy
+        // validation and the first write. Both chunks must still be loaded.
+        if (loaded(intent.target()) == null || loaded(intent.source()) == null
+                || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        if (!level.setBlockAndUpdate(target, desired.defaultBlockState())) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        // Notifications may have changed the source or the new block. Never
+        // debit another slot, and never undo a block on ambiguous evidence.
+        if (intent.classify(observe(intent)) != ShelterPlacementIntent.Recovery.BLOCK_ONLY) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        var sourceChunk = loaded(intent.source());
+        if (sourceChunk == null) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        var barrel = ordinaryBarrel(sourceChunk, position(intent.source()));
+        if (barrel == null) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        var removed = barrel.removeItem(intent.slot(), intent.cost());
+        barrel.setChanged();
+        var removedId = BuiltInRegistries.ITEM.getKey(removed.getItem());
+        if (removed.isEmpty() || removed.getCount() != intent.cost()
+                || !removed.getComponentsPatch().isEmpty() || removedId == null
+                || BuiltInRegistries.ITEM.getValue(removedId) != removed.getItem()
+                || !intent.item().equals(new NamespacedId(removedId.getNamespace(), removedId.getPath()))) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        return intent.classify(observe(intent)) == ShelterPlacementIntent.Recovery.APPLIED
+                ? ShelterWorkReservations.NativeOutcome.APPLIED : ShelterWorkReservations.NativeOutcome.UNCERTAIN;
     }
 
     /**
