@@ -326,3 +326,6 @@ The owner may detach the immutable completed-footprint snapshot and persist it a
 
 
 Before using an LRBC catalog the host can compare it against its independently authenticated complete set of approved terminal archives and cleared receipts. The structural comparison is order-independent and requires exact equality of identities, dimensions and bounds; missing, extra or invalid records fail before physical reads. The host still establishes completeness independently, verifies all relevant cells, and maintains native/logical durability and exclusion. Matching the index is not permission to restore or mutate a world.
+
+
+The cold recoverCatalogDomain entry point connects LRBC decoding and exact catalog/terminal comparison to the mixed work-domain recovery. It snapshots both bounded input lists, rejects missing, damaged or mismatched catalogs before allocation and any world/stock observation, then verifies physical prefixes and admits claims using those same detached records. The returned domain protects verified completed footprints. This is a callable host gate, not server lifecycle wiring; independent authentication/completeness, exclusion and durability remain host prerequisites. The operation never modifies the catalog or native state.

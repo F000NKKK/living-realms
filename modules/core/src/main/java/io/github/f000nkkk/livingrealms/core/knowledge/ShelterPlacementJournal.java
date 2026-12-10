@@ -21,8 +21,11 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -201,6 +204,33 @@ public final class ShelterPlacementJournal {
         if (!new HashSet<>(index).equals(new HashSet<>(verified))) {
             throw new IOException("Completed catalog differs from approved records");
         }
+    }
+
+    /**
+     * Cold host startup gate. A missing, damaged or inconsistent catalog
+     * aborts before allocating a claim domain or observing world/stock.
+     * Both lists must be the independently authenticated, complete and
+     * reconciled records for the protected domain, not derived from the
+     * catalog. Keep native exclusion and path ownership for this entire call.
+     * The same immutable terminal list is used for catalog comparison and
+     * world verification; the catalog is never directly installed as authority.
+     * No records or native state are changed by this operation.
+     */
+    public static Result<ShelterWorkReservations, ShelterWorkReservations.Failure> recoverCatalogDomain(
+            Path catalogPath, MemoryBudget budget, MemoryBackend backend,
+            List<ApprovedRecovery> incomplete, List<ApprovedRecovery> completed,
+            PrefixReader prefix, PlacementMaterialAvailability.Reader stock) throws IOException {
+        requireNonNull(incomplete);
+        requireNonNull(completed);
+        if (incomplete.size() > ShelterWorkReservations.CAPACITY
+                || completed.size() > ShelterWorkReservations.CAPACITY) {
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err(
+                    ShelterWorkReservations.Admission.CAPACITY);
+        }
+        var active = List.copyOf(incomplete);
+        var terminal = List.copyOf(completed);
+        verifyCompletedCatalog(loadCompletedCatalog(catalogPath), terminal);
+        return ShelterWorkReservations.recoverDomain(budget, backend, active, terminal, prefix, stock);
     }
 
     private static List<ShelterWorkReservations.CompletedFootprint> validateCompletedCatalog(

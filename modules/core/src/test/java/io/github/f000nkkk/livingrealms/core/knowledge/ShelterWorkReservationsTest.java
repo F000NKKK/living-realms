@@ -1857,6 +1857,88 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void catalogStartupUsesSameTerminalSnapshotAndRejectsBadIndexBeforeHostReads(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws java.io.IOException {
+        var req = requirements();
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var active = recovery(1, 11, req);
+        var finished = completedRecovery(2, 11, adjacent);
+        var entry = new ShelterWorkReservations.CompletedFootprint(finished.plan().order(),
+                finished.plan().dimension(), adjacent.plan().geometry().bounds());
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var catalog = directory.resolve("completed.lrbc");
+        var wrong = directory.resolve("wrong.lrbc");
+        var empty = directory.resolve("empty.lrbc");
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected world read");
+        PlacementMaterialAvailability.Reader neverStock = item -> fail("unexpected stock read");
+        assertThrows(java.io.IOException.class, () -> ShelterPlacementJournal.recoverCatalogDomain(
+                catalog, budget, MemoryBackend.HEAP, List.of(active), List.of(finished), neverRead, neverStock));
+        ShelterPlacementJournal.saveCompletedCatalog(catalog, List.of(entry));
+        ShelterPlacementJournal.saveCompletedCatalog(wrong, List.of(new ShelterWorkReservations.CompletedFootprint(
+                id(99), entry.dimension(), entry.bounds())));
+        ShelterPlacementJournal.saveCompletedCatalog(empty, List.of());
+        for (var path : List.of(wrong, empty)) {
+            assertThrows(java.io.IOException.class, () -> ShelterPlacementJournal.recoverCatalogDomain(
+                    path, budget, MemoryBackend.HEAP, List.of(active), List.of(finished), neverRead, neverStock));
+            assertEquals(0, budget.reservedBytes());
+        }
+        assertTrue(ShelterPlacementJournal.recoverCatalogDomain(catalog, budget, MemoryBackend.HEAP,
+                java.util.Collections.nCopies(ShelterWorkReservations.CAPACITY + 1, active),
+                List.of(finished), neverRead, neverStock).isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+        assertTrue(ShelterPlacementJournal.recoverCatalogDomain(catalog, budget, MemoryBackend.HEAP,
+                List.of(active), java.util.Collections.nCopies(ShelterWorkReservations.CAPACITY + 1, finished),
+                neverRead, neverStock).isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+        var intact = java.nio.file.Files.readAllBytes(catalog);
+        var corrupt = intact.clone();
+        corrupt[0] ^= 1;
+        java.nio.file.Files.write(catalog, corrupt);
+        assertThrows(java.io.IOException.class, () -> ShelterPlacementJournal.recoverCatalogDomain(
+                catalog, budget, MemoryBackend.HEAP, List.of(active), List.of(finished), neverRead, neverStock));
+        assertEquals(0, budget.reservedBytes());
+        java.nio.file.Files.write(catalog, intact);
+        assertTrue(ShelterPlacementJournal.recoverCatalogDomain(catalog, new MemoryBudget(1), MemoryBackend.HEAP,
+                List.of(active), List.of(finished), neverRead, neverStock)
+                .isErrAnd(ShelterWorkReservations.MemoryRejected.class::isInstance));
+        var last = adjacent.plan().cellAt(adjacent.plan().cellCount() - 1);
+        assertTrue(ShelterPlacementJournal.recoverCatalogDomain(catalog, budget, MemoryBackend.HEAP,
+                List.of(active), List.of(finished), (dimension, cell) -> cell.equals(last)
+                        ? ShelterPlacementJournal.PrefixObservation.UNAVAILABLE
+                        : ShelterPlacementJournal.PrefixObservation.MATCH, neverStock)
+                .isErrAnd(new ShelterWorkReservations.RecoveryRejected(id(2),
+                        new ShelterWorkReservations.PrefixRejected(new ShelterPlacementJournal.PrefixCheck(
+                                adjacent.plan().cellCount() - 1, ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)))::equals));
+        assertEquals(0, budget.reservedBytes());
+        var terminal = new java.util.ArrayList<>(List.of(finished));
+        var incomplete = new java.util.ArrayList<>(List.of(active));
+        var seen = new java.util.concurrent.atomic.AtomicInteger();
+        try (var work = ShelterPlacementJournal.recoverCatalogDomain(catalog, budget, MemoryBackend.HEAP,
+                incomplete, terminal, (dimension, cell) -> {
+                    incomplete.clear();
+                    terminal.clear();
+                    seen.incrementAndGet();
+                    return ShelterPlacementJournal.PrefixObservation.MATCH;
+                }, item -> {
+                    assertEquals(adjacent.plan().cellCount() + 1, seen.get());
+                    return some(190);
+                }).ok().toOptional().orElseThrow()) {
+            assertEquals(List.of(entry), work.completedSnapshot());
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.progress(id(1)).isSome());
+            assertTrue(work.progress(id(2)).isNone());
+            assertTrue(work.reserve(id(3), HOME, id(12), APPROVAL, entry.dimension(), adjacent, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertArrayEquals(intact, java.nio.file.Files.readAllBytes(catalog));
+        try (var work = ShelterPlacementJournal.recoverCatalogDomain(empty, budget, MemoryBackend.HEAP,
+                List.of(), List.of(), neverRead, neverStock).ok().toOptional().orElseThrow()) {
+            assertTrue(work.completedSnapshot().isEmpty());
+            assertEquals(0, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);
