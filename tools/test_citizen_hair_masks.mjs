@@ -65,3 +65,22 @@ test("female textures preserve the original eye gap and paint only their own ext
     }
     assert.ok(opaque(long)>opaque(bob));
 });
+
+test("long female fringe stays connected without changing the existing rear and side UVs", () => {
+    const original = composeHair(hairMasks(2));
+    const long = femaleHair(true);
+    for (let y=0;y<16;y++) for (let x=0;x<64;x++) {
+        const inFront = x>=8 && x<16 && y>=8 && y<=11;
+        const inOuterCrownFringe = x>=40 && x<48 && y<12;
+        if (!(inFront || inOuterCrownFringe)) {
+            const i=(y*64+x)*4;
+            assert.deepEqual(long.subarray(i,i+4),original.subarray(i,i+4));
+        }
+        if (inOuterCrownFringe) assert.equal(alpha(long,x,y),0);
+    }
+    for (let x=8;x<16;x++) assert.equal(alpha(long,x,8),255);
+    assert.equal(alpha(long,10,9),255);
+    assert.equal(alpha(long,11,9),0);
+    assert.equal(alpha(long,12,9),255);
+    for (const x of [9,10,13,14,41,42,45,46]) assert.equal(alpha(long,x,11),0);
+});

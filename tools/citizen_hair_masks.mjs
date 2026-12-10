@@ -69,8 +69,32 @@ export function composeHair(masks) {
 
 // These auxiliary UV strips map the volume on FemaleCitizenHair's three head boxes
 // and four optional tapered tips. Keep crown/face pixels on the existing shells.
+function femaleLongHead() {
+    const masks = hairMasks(2);
+    // Keep the side and rear volumes, but do not inherit the shared cut's
+    // detached raised front/crown patches. The long fringe rests on the head.
+    for (let y=0; y<12; y++) {
+        const start = (y*SIZE+40)*4;
+        masks.locks.fill(0,start,start+8*4);
+    }
+    for (let y=8; y<=11; y++) {
+        const start = (y*SIZE+8)*4;
+        masks.fringe.fill(0,start,start+8*4);
+    }
+    const front = (...args) => fill(masks.fringe, ...args);
+    front(8,8,8,1,242);
+    front(8,9,3,1,240);
+    front(12,9,4,1,244);
+    front(8,10,2,1,235);
+    front(13,10,3,1,239);
+    front(15,11,1,1,229);
+    // Off-centre one-texel shift in the hairline, not a dark vertical mark.
+    front(11,8,1,1,237);
+    return composeHair(masks);
+}
+
 export function femaleHair(long) {
-    const atlas = composeHair(hairMasks(long ? 2 : 1));
+    const atlas = long ? femaleLongHead() : composeHair(hairMasks(1));
     const cube = (u,v,w,h,d,shade) => {
         fill(atlas,u+d,v,w,d,shade+7);
         fill(atlas,u+d+w,v,w,d,shade-19);
