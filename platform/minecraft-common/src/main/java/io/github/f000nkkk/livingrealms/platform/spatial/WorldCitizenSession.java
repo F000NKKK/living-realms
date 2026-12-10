@@ -394,7 +394,7 @@ public final class WorldCitizenSession implements AutoCloseable {
             if (failure instanceof BirthAdmission) return CitizenBirthQueue.Outcome.CANCELLED;
             return CitizenBirthQueue.Outcome.RETRY;
         });
-        if (report.inspected() > 0) revision = revision.next().ok().toOptional().orElseThrow();
+        if (report.completed() > 0 || report.cancelled() > 0) revision = revision.next().ok().toOptional().orElseThrow();
         return report;
     }
 
