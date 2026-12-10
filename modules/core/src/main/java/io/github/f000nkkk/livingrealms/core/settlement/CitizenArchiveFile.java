@@ -216,7 +216,10 @@ public final class CitizenArchiveFile {
     private static void validateSnapshot(Snapshot snapshot) throws IOException {
         checkCount(snapshot.citizens().size());
         validate(snapshot.citizens());
-        CitizenBirthArchive.validate(snapshot.births(), CitizenPopulation.MAX_ADMISSION_ROWS);
+        CitizenBirthArchive.validate(snapshot.births(), CitizenBirthQueue.MAX_PENDING);
+        if (snapshot.births().size() > CitizenPopulation.MAX_ADMISSION_ROWS - snapshot.citizens().size()) {
+            throw new IOException("Citizen capacity overcommitted by pending births");
+        }
         if (snapshot.day() < 0) throw new IOException("Invalid demographic day");
         var byId = new java.util.HashMap<UUID, CitizenPosition.State>();
         for (var state : snapshot.citizens()) byId.put(state.identity().citizen(), state);
