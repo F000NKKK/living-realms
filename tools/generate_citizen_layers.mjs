@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 function generate(){
-const layers=["skin","eyes","face","hair","shirt","trousers","boots"],result=[];
+const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],hair:[[57,39,28],[122,75,38],[185,146,78]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[78,121,94],[65,101,146],[171,112,54]],trousers:[[78,67,61],[65,75,88],[112,96,72]],boots:[[54,41,33],[78,60,44],[44,46,49]]};
 const head=[0,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 for(const layer of layers) for(let variant=0;variant<3;variant++){
@@ -14,7 +14,10 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  switch(layer){
  case "skin": {const skin=palette.skin[variant];box(head,skin);box(body,[115,105,90]);for(const a of arms){box(a,skin);sides(a,0,7,[115,105,90]);caps(a,[115,105,90],true,false);}for(const l of legs)box(l,[81,75,68]);break;}
  case "eyes": {const c=palette.eyes[variant];rect(9,11,2,1,[239,232,218]);rect(13,11,2,1,[239,232,218]);rect(10,11,1,1,c);rect(13,11,1,1,c);break;}
- case "face": {rect(9,10,2,1,[84,60,43]);rect(13,10,2,1,[84,60,43]);rect(11,12,1,1,[142,100,77]);rect(11,14,2,1,[131,78,67]);if(variant===1){rect(9,13,1,1,[149,91,73]);rect(14,13,1,1,[149,91,73]);}if(variant===2)rect(10,15,4,1,[103,70,53]);break;}
+ case "face": {const cheek=[[166,113,89],[149,91,73],[103,70,53]][variant];rect(8,13,1,1,cheek);rect(15,13,1,1,cheek);if(variant===2){rect(9,15,2,1,cheek);rect(13,15,2,1,cheek);}break;}
+ case "nose": {const c=[[165,113,87],[142,100,77],[96,65,48]][variant];rect(11,12,variant===1?2:1,1,c);if(variant===2)rect(11,13,2,1,c);break;}
+ case "eyebrows": {const c=[[84,60,43],[127,85,54],[174,139,92]][variant];rect(9,10,2,1,c);rect(13,10,2,1,c);if(variant===2){rect(8,9,1,1,c);rect(15,9,1,1,c);}break;}
+ case "lips": {const c=[[131,78,67],[154,89,82],[104,62,54]][variant];rect(11,14,2,1,c);if(variant===1)rect(10,14,1,1,c);if(variant===2)rect(11,15,2,1,c);break;}
  case "hair": {const c=palette.hair[variant];caps(head,c,true,false);rect(0,8,8,variant===2?7:4,c);rect(16,8,8,variant===2?7:4,c);rect(24,8,8,variant===2?8:6,c);rect(8,8,8,variant===1?1:2,c);if(variant===1)rect(8,9,3,1,c);if(variant===2){rect(8,10,1,3,c);rect(15,10,1,3,c);}break;}
  case "shirt": {const c=palette.shirt[variant];box(body,c);for(const a of arms){sides(a,0,7,c);caps(a,c,true,false);sides(a,6,1,[170,155,121]);}rect(22,20,4,1,[190,179,146]);rect(23,21,2,1,[190,179,146]);rect(23,26,2,1,[119,105,82]);rect(20,30,8,2,[82,64,48]);break;}
  case "trousers": {const c=palette.trousers[variant];for(const l of legs){sides(l,0,10,c);caps(l,c,true,false);}break;}

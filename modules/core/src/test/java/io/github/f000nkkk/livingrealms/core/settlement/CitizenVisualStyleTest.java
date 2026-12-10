@@ -42,7 +42,10 @@ final class CitizenVisualStyleTest {
                 case SKIN -> CitizenVisualStyle.Layer.SKIN;
                 case EYES -> CitizenVisualStyle.Layer.EYES;
                 case HAIR -> CitizenVisualStyle.Layer.HAIR;
-                case FACE, NOSE, EYEBROWS, LIPS -> CitizenVisualStyle.Layer.FACE;
+                case FACE -> CitizenVisualStyle.Layer.FACE;
+                case NOSE -> CitizenVisualStyle.Layer.NOSE;
+                case EYEBROWS -> CitizenVisualStyle.Layer.EYEBROWS;
+                case LIPS -> CitizenVisualStyle.Layer.LIPS;
                 case HEIGHT -> null;
             };
             for (var layer : CitizenVisualStyle.Layer.values()) {

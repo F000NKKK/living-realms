@@ -13,7 +13,7 @@ public final class CitizenVisualStyle {
 
     private CitizenVisualStyle() {}
 
-    public enum Layer { SKIN, EYES, FACE, HAIR, SHIRT, TROUSERS, BOOTS }
+    public enum Layer { SKIN, EYES, FACE, NOSE, EYEBROWS, LIPS, HAIR, SHIRT, TROUSERS, BOOTS }
 
     public static int derive(CitizenGenetics.Genome genome, UUID citizen,
             CitizenLifeProfile.Sex sex, CitizenLifeProfile.Stage stage) {
@@ -25,10 +25,10 @@ public final class CitizenVisualStyle {
         int age = stage.ordinal();
         return pack(Layer.SKIN, genetic(genome, CitizenGenetics.Locus.SKIN))
                 | pack(Layer.EYES, genetic(genome, CitizenGenetics.Locus.EYES))
-                | pack(Layer.FACE, (genome.phenotype(CitizenGenetics.Locus.FACE)
-                        + genome.phenotype(CitizenGenetics.Locus.NOSE)
-                        + genome.phenotype(CitizenGenetics.Locus.EYEBROWS)
-                        + genome.phenotype(CitizenGenetics.Locus.LIPS)) % VARIANTS)
+                | pack(Layer.FACE, genetic(genome, CitizenGenetics.Locus.FACE))
+                | pack(Layer.NOSE, genetic(genome, CitizenGenetics.Locus.NOSE))
+                | pack(Layer.EYEBROWS, genetic(genome, CitizenGenetics.Locus.EYEBROWS))
+                | pack(Layer.LIPS, genetic(genome, CitizenGenetics.Locus.LIPS))
                 | pack(Layer.HAIR, (genome.phenotype(CitizenGenetics.Locus.HAIR) + sex.ordinal()) % VARIANTS)
                 | pack(Layer.SHIRT, Math.floorMod(identity + age, VARIANTS))
                 | pack(Layer.TROUSERS, Math.floorMod(Integer.rotateRight(identity, 8) + age, VARIANTS))
