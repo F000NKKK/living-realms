@@ -36,10 +36,16 @@ public final class CitizenPosition {
                     new ComponentField(new NamespacedId("livingrealms", "position_y"), ArenaColumnType.INT),
                     new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT)));
 
-    public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position) {
+    public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
+            Option<CitizenGenetics.Genome> genome) {
+        public State(CitizenPopulation.Identity identity, Option<BlockPoint> position) {
+            this(identity, position, none());
+        }
+
         public State {
             requireNonNull(identity);
             requireNonNull(position);
+            requireNonNull(genome);
         }
     }
 
