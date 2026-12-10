@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
+import java.util.List;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.OverlaySchedule;
@@ -30,10 +32,22 @@ final class RealmOverlayRenderer {
             return;
         }
         var player = players.get(index);
+        if (FoundingBlocks.holdingMarker(player)) {
+            var preview = zones.foundingPreview(player);
+            preview.match(bounds -> sendFounding(player, bounds), () ->
+                    transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()),
+                            new ZoneOverlay(List.of()), ++sequence)));
+            return;
+        }
         if (player.getMainHandItem().getItem() instanceof RealmWandItem
                 || player.getOffhandItem().getItem() instanceof RealmWandItem) {
             render(player, zones);
         }
+    }
+
+    boolean sendFounding(ServerPlayer player, Cuboid bounds) {
+        return transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()),
+                new ZoneOverlay(List.of(new ZoneOverlay.Outline(bounds, ZoneOverlay.PLACEMENT_COLOR))), ++sequence));
     }
 
     private void render(ServerPlayer player, MinecraftRealmZones zones) {

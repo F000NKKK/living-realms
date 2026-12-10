@@ -335,6 +335,33 @@ public final class SettlementRegistry implements AutoCloseable {
         requireNonNull(founder);
         requireNonNull(dimension);
         requireNonNull(anchor);
+        return foundingBounds(dimension, anchor).andThen(bounds ->
+                territories.create(founder, id, new ZoneDefinition(dimension, type, bounds))
+                        .map(zone -> {
+                            anchors.put(zone.id(), anchor);
+                            return settlement(zone);
+                        }));
+    }
+
+    /** Read-only founding preview: same geometry as the authoritative create. */
+    public Result<Cuboid, ZoneMutationError> previewFounding(UUID founder, NamespacedId dimension,
+            BlockPoint anchor, boolean capital) {
+        territories.revision();
+        requireNonNull(founder);
+        requireNonNull(dimension);
+        requireNonNull(anchor);
+        if (capital && capitalOf(founder).isSome()) {
+            return err(ZoneMutationError.FORBIDDEN);
+        }
+        if (!capital && capitalOf(founder).isNone()) {
+            return err(ZoneMutationError.NOT_FOUND);
+        }
+        return foundingBounds(dimension, anchor).andThen(bounds ->
+                territories.intersecting(dimension, bounds).isEmpty()
+                        ? ok(bounds) : err(ZoneMutationError.OVERLAP));
+    }
+
+    private Result<Cuboid, ZoneMutationError> foundingBounds(NamespacedId dimension, BlockPoint anchor) {
         var world = dimensions.get(dimension);
         if (world == null) {
             return err(ZoneMutationError.UNKNOWN_DIMENSION);
@@ -352,11 +379,7 @@ public final class SettlementRegistry implements AutoCloseable {
         }
         var bounds = new Cuboid(new BlockPoint((int) minX, world.min().y(), (int) minZ),
                 new BlockPoint((int) maxX, world.max().y(), (int) maxZ));
-        return territories.create(founder, id, new ZoneDefinition(dimension, type, bounds))
-                .map(zone -> {
-                    anchors.put(zone.id(), anchor);
-                    return settlement(zone);
-                });
+        return ok(bounds);
     }
 
     public Option<Settlement> find(UUID id) {

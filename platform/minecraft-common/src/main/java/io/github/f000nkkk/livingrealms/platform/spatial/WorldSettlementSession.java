@@ -67,6 +67,11 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.foundDependent(id, founder, dimension, anchor);
     }
 
+    public Result<Cuboid, ZoneMutationError> previewFounding(UUID founder, NamespacedId dimension,
+            BlockPoint anchor, boolean capital) {
+        return registry.previewFounding(founder, dimension, anchor, capital);
+    }
+
     public Option<SettlementRegistry.Settlement> markerAt(NamespacedId dimension, BlockPoint point) {
         return registry.markerAt(dimension, point);
     }
@@ -107,6 +112,10 @@ public final class WorldSettlementSession implements AutoCloseable {
 
     SettlementRegistry registry() {
         return registry;
+    }
+
+    public int count() {
+        return registry.count();
     }
 
     public boolean isDirty() {

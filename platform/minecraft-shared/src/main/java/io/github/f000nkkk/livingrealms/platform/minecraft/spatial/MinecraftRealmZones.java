@@ -146,6 +146,11 @@ public final class MinecraftRealmZones {
 
     // Cold bounded adapter metadata; None marks competing placements in the same tick.
     private final Map<FoundingLocation, Option<FoundingPlacement>> foundingPlacements = new LinkedHashMap<>();
+    private static final long FOUNDING_PREVIEW_TICKS = 200;
+    private final Map<UUID, FoundingPreview> foundingPreviews = new LinkedHashMap<>();
+
+    private record FoundingPreview(ServerPlayer player, NamespacedId dimension, BlockPoint anchor,
+            boolean capital, Cuboid territory, long expires) {}
 
     private record ActiveWandSurvey(ServerPlayer player, RealmZoneTargets.Target source) {}
 
@@ -314,6 +319,9 @@ public final class MinecraftRealmZones {
             sampleCapture.nextTick();
             tickSurvey();
             tickFoundingPlacements();
+            foundingPreviews.values().removeIf(preview -> !currentUiPlayer(preview.player())
+                    || !FoundingBlocks.holdingMarker(preview.player()) || uiTick >= preview.expires()
+                    || !dimension(preview.player().level()).equals(preview.dimension()));
             tickCitizenMotion(server);
             tickCitizenRoute(server);
             tickCitizenProjection(server);
@@ -400,6 +408,7 @@ public final class MinecraftRealmZones {
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
+            foundingPreviews.clear();
             citizenProjectionCursor = 0;
             for (var step : activeCitizenSteps.values()) {
                 citizenMotionReservations.release(step.lease());
@@ -760,21 +769,86 @@ public final class MinecraftRealmZones {
         return true;
     }
 
-    /** Server-side preflight for replacing a registered marker through its normal item. */
+    /** First interaction previews; crouch and interact at the exact same anchor to confirm. */
     public boolean allowFoundingBlockPlacement(ServerPlayer player, Level level, BlockPos position, boolean capital) {
         if (!(level instanceof ServerLevel serverLevel) || activeServer == null
-                || serverLevel.getServer() != activeServer || settlements == null) {
-            return true;
-        }
-        if (!activeServer.isSameThread() || !currentUiPlayer(player) || player.level() != serverLevel) {
+                || serverLevel.getServer() != activeServer || settlements == null || citizens == null
+                || !isAvailable() || !activeServer.isSameThread() || !currentUiPlayer(player)
+                || player.level() != serverLevel || player.isSpectator() || !player.mayBuild()) {
+            settlementFeedback(player, "unavailable");
             return false;
         }
         var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
-        if (settlements.markerPlacementAllowed(dimension(serverLevel), anchor, player.getUUID(), capital)) {
+        var world = dimension(serverLevel);
+        if (settlements.markerAt(world, anchor).isSome()) {
+            if (settlements.markerPlacementAllowed(world, anchor, player.getUUID(), capital)) {
+                return true; // Restoring an existing registered marker is not new founding.
+            }
+            settlementFeedback(player, "marker_restore_denied");
+            return false;
+        }
+        if (!serverLevel.mayInteract(player, position) || !serverLevel.getWorldBorder().isWithinBounds(position)
+                || settlements.count() >= MAX_SETTLEMENTS
+                || WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {
+            foundingPreviews.remove(player.getUUID());
+            settlementFeedback(player, "preview_unavailable");
+            return false;
+        }
+        var result = settlements.previewFounding(player.getUUID(), world, anchor, capital);
+        if (result.isErr()) {
+            foundingPreviews.remove(player.getUUID());
+            settlementFeedback(player, "preview_rejected", result.err().toOptional().orElseThrow().toString());
+            return false;
+        }
+        var bounds = result.ok().toOptional().orElseThrow();
+        var min = bounds.min();
+        var max = bounds.max();
+        if (!serverLevel.getWorldBorder().isWithinBounds(new BlockPos(min.x(), anchor.y(), min.z()))
+                || !serverLevel.getWorldBorder().isWithinBounds(new BlockPos(max.x(), anchor.y(), max.z()))) {
+            foundingPreviews.remove(player.getUUID());
+            settlementFeedback(player, "preview_unavailable");
+            return false;
+        }
+        var previous = foundingPreviews.get(player.getUUID());
+        if (player.isShiftKeyDown() && previous != null && previous.player() == player
+                && previous.dimension().equals(world) && previous.anchor().equals(anchor)
+                && previous.capital() == capital && previous.territory().equals(bounds)
+                && uiTick < previous.expires()) {
+            if (foundingPlacements.size() >= MAX_FOUNDING_PLACEMENTS) {
+                settlementFeedback(player, "busy");
+                return false;
+            }
+            foundingPreviews.remove(player.getUUID());
             return true;
         }
-        settlementFeedback(player, "marker_restore_denied");
+        if (previous == null && foundingPreviews.size() >= MAX_FOUNDING_PLACEMENTS) {
+            settlementFeedback(player, "busy");
+            return false;
+        }
+        var preview = new FoundingPreview(player, world, anchor, capital, bounds, uiTick + FOUNDING_PREVIEW_TICKS);
+        var outline = foundingOutline(preview);
+        if (!overlay.sendFounding(player, outline)) {
+            foundingPreviews.remove(player.getUUID());
+            settlementFeedback(player, "preview_unavailable");
+            return false;
+        }
+        foundingPreviews.put(player.getUUID(), preview);
+        settlementFeedback(player, "preview_ready", max.x() - min.x() + 1, max.z() - min.z() + 1);
         return false;
+    }
+
+    Option<Cuboid> foundingPreview(ServerPlayer player) {
+        var preview = foundingPreviews.get(player.getUUID());
+        return preview != null && preview.player() == player && uiTick < preview.expires()
+                && dimension(player.level()).equals(preview.dimension()) && FoundingBlocks.holdingMarker(player)
+                ? some(foundingOutline(preview)) : none();
+    }
+
+    private static Cuboid foundingOutline(FoundingPreview preview) {
+        var min = preview.territory().min();
+        var max = preview.territory().max();
+        int y = preview.anchor().y();
+        return new Cuboid(new BlockPoint(min.x(), y, min.z()), new BlockPoint(max.x(), y, max.z()));
     }
 
     /** Called only by successful vanilla BlockItem placement, never by a generic right-click or packet. */

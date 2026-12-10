@@ -98,6 +98,39 @@ final class PolityFoundingTest {
     }
 
     @Test
+    void foundingPreviewIsReadOnlyAndMatchesCommittedTerritory() {
+        var budget = budget();
+        try (var registry = SettlementRegistry.create(WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
+            assertEquals(ZoneMutationError.NOT_FOUND,
+                    registry.previewFounding(OWNER, WORLD, CENTER, false).err().toOptional().orElseThrow());
+            var preview = registry.previewFounding(OWNER, WORLD, CENTER, true).ok().toOptional().orElseThrow();
+            assertEquals(new BlockPoint(-16, -64, -16), preview.min());
+            assertEquals(new BlockPoint(16, 319, 16), preview.max());
+            assertEquals(0, registry.count());
+            assertEquals(Revision.INITIAL, registry.revision());
+            assertEquals(preview, registry.foundCapital(FIRST, OWNER, WORLD, CENTER).ok().toOptional().orElseThrow().territory());
+            assertEquals(ZoneMutationError.FORBIDDEN,
+                    registry.previewFounding(OWNER, OTHER, CENTER, true).err().toOptional().orElseThrow());
+            assertEquals(ZoneMutationError.OVERLAP,
+                    registry.previewFounding(OWNER, WORLD, new BlockPoint(32, 64, 0), false).err().toOptional().orElseThrow());
+            assertEquals(ZoneMutationError.OVERLAP,
+                    registry.previewFounding(GUEST, WORLD, CENTER, true).err().toOptional().orElseThrow());
+            assertTrue(registry.previewFounding(OWNER, WORLD, NEXT, false).isOk());
+            assertTrue(registry.previewFounding(GUEST, OTHER, CENTER, true).isOk());
+            assertEquals(ZoneMutationError.OUT_OF_BOUNDS,
+                    registry.previewFounding(GUEST, WORLD, new BlockPoint(100, 64, 0), true).err().toOptional().orElseThrow());
+            assertEquals(ZoneMutationError.UNKNOWN_DIMENSION,
+                    registry.previewFounding(GUEST, new NamespacedId("test", "missing"), CENTER, true).err().toOptional().orElseThrow());
+            assertEquals(1, registry.count());
+            assertEquals(new Revision(1), registry.revision());
+            assertThrows(NullPointerException.class, () -> registry.previewFounding(null, WORLD, CENTER, true));
+            assertThrows(NullPointerException.class, () -> registry.previewFounding(OWNER, null, CENTER, true));
+            assertThrows(NullPointerException.class, () -> registry.previewFounding(OWNER, WORLD, null, true));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsDuplicateCapitalAndOrphanDependentBeforeAllocating() {
         var budget = budget();
         var capital = entry(FIRST, OWNER, CAPITAL, CENTER, 1);

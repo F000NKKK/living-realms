@@ -26,6 +26,12 @@ The slice must let a player establish a settlement, teach a road example, reques
 
 Gameplay UX: craft and place a dedicated Capital Block to establish the first city of a polity. Subsequent settlements branch from that polity through a separate crafted Settlement Block (not another capital). Founding a settlement and setting goals should be the normal player actions. Automatically discover eligible storage and production blocks, infer functional areas and derive citizen work from demand. Do not require per-container or per-building manual zoning, or diagnostic commands, as routine gameplay. Realm Wand remains available for deliberate architectural plans, teaching examples and overrides. Automatic discovery never grants inventory access: enforce settlement membership, protection and explicit permission boundaries independently.
 
+## Player-first gameplay acceptance
+
+Every native integration begins with a player story and a visible success, failure and cancellation flow. No typed commands, restart, rejoin, manual archive repair, developer diagnostics or knowledge of ECS/UUIDs in ordinary play. Diagnostic commands are developer tools, not feature completion. Changes must be visible in the current running world, with bounded automatic retries for temporary conditions. Use in-world previews before irreversible actions, explain refusals in plain localized language, preserve resources on refusal, and revalidate on confirmation. Verify each story with a real client on all loaders; green CI alone is not gameplay acceptance.
+
+First founding story: craft the marker, right-click a candidate to preview the initial 33×33 footprint at ground level, move the candidate if it overlaps, then deliberately confirm the same position with sneak + right-click. Switching items cancels. No marker consumption during preview. Restore existing owned markers normally. Remaining acceptance: red invalid footprint and friendly reason, first-time hints, automatic crew recovery, robust same-tick competing placements, real client test. Normal management must move to marker/NPC interaction and automatic jobs rather than typing commands.
+
 ## Expansion
 
 - 0.2–0.4: virtual citizen LOD, general construction, road network and architectural generation from multiple examples.

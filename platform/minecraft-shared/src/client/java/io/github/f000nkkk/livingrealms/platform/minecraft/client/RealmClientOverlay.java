@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client;
 
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientZoneOverlay;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlayFrame;
 import net.minecraft.client.Minecraft;
@@ -23,7 +24,7 @@ public final class RealmClientOverlay {
         if (!synchronizeConnection(client)) {
             return;
         }
-        if (client.level == null || !holdingWand(client)) {
+        if (client.level == null || !holdingOverlayItem(client)) {
             suspend();
             return;
         }
@@ -83,8 +84,9 @@ public final class RealmClientOverlay {
         }
     }
 
-    private static boolean holdingWand(Minecraft client) {
-        return client.player != null && RealmWandItem.holdingWand(client.player);
+    private static boolean holdingOverlayItem(Minecraft client) {
+        return client.player != null && (RealmWandItem.holdingWand(client.player)
+                || FoundingBlocks.holdingMarker(client.player));
     }
 
     public void tick(Minecraft client, WandClientUi ui, RealmClientSurveyChannel channel) {
@@ -94,7 +96,7 @@ public final class RealmClientOverlay {
         if (!synchronizeConnection(client)) {
             return;
         }
-        if (client.level == null || !holdingWand(client)) {
+        if (client.level == null || !holdingOverlayItem(client)) {
             suspend();
             return;
         }
@@ -104,7 +106,11 @@ public final class RealmClientOverlay {
             overlay.tick(id, true);
             var preview = client.gui.screen() instanceof WandScreen screen && client.gui.overlay() == null
                     ? screen.coordinatePreview(id) : WandCoordinatePreview.EMPTY;
-            survey.tick(client, ui, overlay);
+            if (FoundingBlocks.holdingMarker(client.player)) {
+                clearSurvey();
+            } else {
+                survey.tick(client, ui, overlay);
+            }
             renderer.submit(client, overlay.geometry(), preview, survey);
             return true;
         }, error -> {

@@ -200,6 +200,19 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void foundingPreviewDoesNotDirtyExistingWorldSession() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory)) {
+            assertTrue(settlements.count() > 0);
+            var owner = settlements.registry().find(FIRST).toOptional().orElseThrow().founder();
+            assertTrue(settlements.previewFounding(owner, WORLD, new BlockPoint(0, 64, 0), false).isErr());
+            assertTrue(settlements.previewFounding(new UUID(0, 12345), WORLD,
+                    new BlockPoint(0, 64, 0), true).isErr());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void logicalStepChecksExpectedLocationOccupancyAndTerritoryAndPersists() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());

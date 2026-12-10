@@ -39,6 +39,11 @@ public final class FoundingBlocks {
 
     private FoundingBlocks() {}
 
+    public static boolean holdingMarker(Player player) {
+        return player.getMainHandItem().getItem() instanceof FoundingItem
+                || player.getOffhandItem().getItem() instanceof FoundingItem;
+    }
+
     public static boolean isMarkerKind(Block block, boolean capital) {
         return (capital ? CAPITAL : SETTLEMENT).id.equals(BuiltInRegistries.BLOCK.getKey(block));
     }
