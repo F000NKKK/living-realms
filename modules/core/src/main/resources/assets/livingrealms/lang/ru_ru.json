@@ -237,6 +237,7 @@
   "message.livingrealms.realm.settlement_step_interrupted": "Движение жителя прервано; исходная логическая клетка сохранена.",
   "message.livingrealms.realm.settlement_step_projection_deferred": "Логический шаг сохранён в ECS; обновление физической сущности отложено.",
   "message.livingrealms.realm.settlement_step_rejected": "Логический шаг отклонён: %s.",
+  "message.livingrealms.realm.settlement_step_reserved": "Резервирование движения жителя отклонено: %s.",
   "message.livingrealms.realm.settlement_step_started": "Житель %s начал перемещение в %s.",
   "message.livingrealms.realm.settlement_unavailable": "Здесь нет доступного поселения или разрешения на основание.",
   "message.livingrealms.realm.settlement_walk_arrived": "Житель достиг цели маршрута.",

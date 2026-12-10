@@ -237,6 +237,7 @@
   "message.livingrealms.realm.settlement_step_interrupted": "Citizen step interrupted; the logical starting cell remains authoritative.",
   "message.livingrealms.realm.settlement_step_projection_deferred": "Logical step committed; native projection publication deferred.",
   "message.livingrealms.realm.settlement_step_rejected": "Logical step refused: %s.",
+  "message.livingrealms.realm.settlement_step_reserved": "Citizen motion reservation refused: %s.",
   "message.livingrealms.realm.settlement_step_started": "Citizen %s started a step to %s.",
   "message.livingrealms.realm.settlement_unavailable": "No accessible settlement or founding permission here.",
   "message.livingrealms.realm.settlement_walk_arrived": "Citizen reached the route goal.",
