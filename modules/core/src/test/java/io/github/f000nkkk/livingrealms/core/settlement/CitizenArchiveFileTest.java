@@ -37,7 +37,7 @@ final class CitizenArchiveFileTest {
     private static final CitizenPopulation.Identity SECOND = new CitizenPopulation.Identity(new UUID(29, 31), SETTLEMENT);
     private static final int ARENA_BYTES = 65536;
     private static final int HEADER_BYTES = 3 * Integer.BYTES;
-    private static final int RECORD_BYTES = 4 * Long.BYTES + 2 * Byte.BYTES;
+    private static final int RECORD_BYTES = 4 * Long.BYTES + 3 * Byte.BYTES;
 
     @TempDir
     Path directory;
@@ -101,7 +101,7 @@ final class CitizenArchiveFileTest {
         assertTrue(CitizenArchiveFile.load(path).isEmpty());
         CitizenArchiveFile.save(path, states(List.of(FIRST, SECOND)));
         byte[] valid = Files.readAllBytes(path);
-        assertEquals(3, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
+        assertEquals(4, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
         byte[] legacy = valid.clone();
         ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 2);
         Files.write(path, legacy);
@@ -212,14 +212,16 @@ final class CitizenArchiveFileTest {
         assertTrue(builder.register(CitizenPopulation.SCHEMA).isOk());
         assertTrue(builder.register(CitizenPosition.SCHEMA).isOk());
         assertTrue(builder.register(CitizenGenomeStorage.SCHEMA).isOk());
+        assertTrue(builder.register(CitizenLifeStorage.SCHEMA).isOk());
         var catalog = builder.build(Revision.INITIAL);
         var path = directory.resolve("genetics.lrct");
         var zero = new CitizenGenetics.Genome(0);
         var states = List.of(new CitizenPosition.State(FIRST, none(),
-                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(zero)),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(zero),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -9000))),
                 new CitizenPosition.State(SECOND, none()));
         CitizenArchiveFile.save(path, states);
-        assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
+        assertEquals(4, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
         assertEquals(states, CitizenArchiveFile.load(path));
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(ARENA_BYTES);
@@ -231,7 +233,7 @@ final class CitizenArchiveFileTest {
             assertEquals(0, budget.reservedBytes());
         }
         byte[] invalid = Files.readAllBytes(path);
-        invalid[HEADER_BYTES + RECORD_BYTES - 1] = 2;
+        invalid[HEADER_BYTES + RECORD_BYTES - 2] = 2;
         Files.write(path, invalid);
         assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
     }
