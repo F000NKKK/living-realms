@@ -31,7 +31,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int CAPACITY = 16;
     public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
 
-    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected {}
+    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected {}
     public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
@@ -54,10 +54,14 @@ public final class ShelterWorkReservations implements AutoCloseable {
     private boolean busy;
     private PlacementHold placement;
 
+    public record JournalRejected(ShelterPlacementProtocol.Failure cause) implements Failure {}
+
     /** Identity token confined to this domain; never a physical inventory lock. */
     public static final class PlacementHold {
         private final PendingStep expected;
         private boolean attempted;
+        private ShelterPlacementProtocol protocol;
+        private ShelterPlacementProtocol.Ticket ticket;
 
         private PlacementHold(PendingStep expected) {
             this.expected = expected;
@@ -184,12 +188,120 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
+     * Bind a new protocol ticket to the held exact intent. The caller must
+     * establish exclusive journal-path ownership and absence of an unresolved
+     * record before invoking this method. The hold owns the protocol thereafter.
+     */
+    public Result<PlacementHold, Failure> holdJournalPlacement(PendingStep expected,
+            ShelterPlacementIntent intent, NamespacedId dimension, UUID actor,
+            Revision approval, BlockPoint standing) {
+        requireNonNull(intent);
+        if (!intent.matches(expected, dimension)) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        return holdPlacement(expected, actor, approval, standing).inspect(hold -> {
+            hold.protocol = new ShelterPlacementProtocol();
+            hold.ticket = hold.protocol.begin(intent).ok().toOptional().orElseThrow();
+        });
+    }
+
+    /**
+     * Trusted host notifications only. Mutation and applied-checkpoint events
+     * are emitted exclusively by advanceJournalPlacement, not by this entry point.
+     * An unresolved or ambiguous journal retains the entire logical hold.
+     */
+    public Result<ShelterPlacementProtocol.Phase, Failure> acknowledgeJournal(PlacementHold hold,
+            ShelterPlacementProtocol.Event event) {
+        checkOpen();
+        requireNonNull(hold);
+        requireNonNull(event);
+        if (busy) {
+            return err(Admission.BUSY);
+        }
+        if (placement != hold || hold.protocol == null) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        switch (event) {
+            case JOURNAL_SAVED, ABORT_BEFORE_WRITE, JOURNAL_REMOVED, UNCERTAIN -> {
+                return hold.protocol.acknowledge(hold.ticket, event).<Failure>mapErr(JournalRejected::new)
+                        .inspect(phase -> {
+                            if (phase == ShelterPlacementProtocol.Phase.RELEASED) {
+                                placement = null;
+                            }
+                        });
+            }
+            default -> {
+                return err(new JournalRejected(ShelterPlacementProtocol.Failure.INVALID_PHASE));
+            }
+        }
+    }
+
+    /**
+     * A synchronous native committer must still establish durable applied
+     * effects and the resulting logical checkpoint before returning COMMITTED.
+     * This bridge gates execution on journal acknowledgement and translates
+     * the trusted result; it does not schedule I/O or perform native mutation.
+     */
+    public Result<ShelterConstructionOrder.Progress, Failure> advanceJournalPlacement(PlacementHold hold,
+            UUID actor, Revision approval, BlockPoint standing, Committer committer) {
+        checkOpen();
+        requireNonNull(hold);
+        requireNonNull(committer);
+        if (busy) {
+            return err(Admission.BUSY);
+        }
+        if (placement != hold || hold.protocol == null) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        var phase = hold.protocol.phase(hold.ticket).ok().toOptional().orElseThrow();
+        if (phase != ShelterPlacementProtocol.Phase.READY) {
+            return err(new JournalRejected(phase == ShelterPlacementProtocol.Phase.QUARANTINED
+                    ? ShelterPlacementProtocol.Failure.QUARANTINED : ShelterPlacementProtocol.Failure.INVALID_PHASE));
+        }
+        try {
+            var result = advanceHeldInternal(hold, actor, approval, standing, (step, cost) -> {
+                journalEvent(hold, ShelterPlacementProtocol.Event.START_MUTATION);
+                return committer.commit(step, cost);
+            });
+            if (hold.protocol.phase(hold.ticket).ok().toOptional().orElseThrow()
+                    == ShelterPlacementProtocol.Phase.MUTATING) {
+                if (result.isErr()) {
+                    journalEvent(hold, ShelterPlacementProtocol.Event.UNCERTAIN);
+                } else if (result.ok().toOptional().orElseThrow().status() == ShelterConstructionOrder.Status.BLOCKED) {
+                    journalEvent(hold, ShelterPlacementProtocol.Event.NATIVE_NO_EFFECT);
+                } else {
+                    journalEvent(hold, ShelterPlacementProtocol.Event.NATIVE_APPLIED);
+                    journalEvent(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED);
+                }
+            }
+            return result;
+        } catch (RuntimeException | Error failure) {
+            journalEvent(hold, ShelterPlacementProtocol.Event.UNCERTAIN);
+            throw failure;
+        }
+    }
+
+    private static void journalEvent(PlacementHold hold, ShelterPlacementProtocol.Event event) {
+        hold.protocol.acknowledge(hold.ticket, event).ok().toOptional().orElseThrow();
+    }
+
+    /**
      * Host acknowledgement after journal persistence and fresh native admission.
      * At most one attempt is admitted per hold. Even an ordinary blocked
      * result retains the hold until the host removes the journal safely.
      * The existing synchronous committer durability contract still applies.
      */
     public Result<ShelterConstructionOrder.Progress, Failure> advanceHeld(PlacementHold hold,
+            UUID actor, Revision approval, BlockPoint standing, Committer committer) {
+        checkOpen();
+        requireNonNull(hold);
+        if (hold.protocol != null) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        return advanceHeldInternal(hold, actor, approval, standing, committer);
+    }
+
+    private Result<ShelterConstructionOrder.Progress, Failure> advanceHeldInternal(PlacementHold hold,
             UUID actor, Revision approval, BlockPoint standing, Committer committer) {
         checkOpen();
         requireNonNull(hold);
@@ -228,7 +340,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         if (busy) {
             return err(Admission.BUSY);
         }
-        if (placement != hold) {
+        if (placement != hold || hold.protocol != null) {
             return err(Admission.STALE_PREVIEW);
         }
         var progress = progress(hold.expected.step().order());

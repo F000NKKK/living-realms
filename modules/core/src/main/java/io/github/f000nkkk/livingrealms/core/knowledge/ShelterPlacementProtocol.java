@@ -99,6 +99,18 @@ public final class ShelterPlacementProtocol {
         return transition;
     }
 
+    /** Read-only owner-thread admission check for the exact active ticket. */
+    public Result<Phase, Failure> phase(Ticket ticket) {
+        requireNonNull(ticket);
+        if (Thread.currentThread() != owner) {
+            return err(Failure.WRONG_THREAD);
+        }
+        if (active != ticket) {
+            return err(Failure.STALE_TICKET);
+        }
+        return ok(phase);
+    }
+
     private Result<Phase, Failure> from(Phase expected, Phase next) {
         return phase == expected ? ok(next) : err(Failure.INVALID_PHASE);
     }
