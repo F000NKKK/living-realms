@@ -9,8 +9,8 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
-import static io.github.f000nkkk.livingrealms.foundation.prelude.err;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
 /** Pure bounded birth admission; no world mutation or implicit scheduling. */
