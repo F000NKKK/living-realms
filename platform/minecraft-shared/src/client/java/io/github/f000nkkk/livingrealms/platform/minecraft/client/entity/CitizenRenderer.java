@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client.entity;
 import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
@@ -15,6 +17,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenElbowMotion;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenGait;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenKneeMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
@@ -60,7 +63,31 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final boolean MODULAR_APPEARANCE = ExperimentalFeatures.enabled();
 
     private final CitizenEyeLight pupilLight = new CitizenEyeLight();
+    private final Map<CitizenEntity, GaitState> gait = new WeakHashMap<>();
+    private WeakReference<Level> gaitWorld = new WeakReference<>(null);
     private WeakReference<Level> pupilWorld = new WeakReference<>(null);
+
+    private static final class GaitState {
+        private final CitizenGait stride = new CitizenGait();
+        private int floorTick = Integer.MIN_VALUE;
+        private boolean supported;
+
+        boolean grounded(CitizenEntity entity) {
+            if (entity.onGround()) return true;
+            if (!CitizenGait.canSampleFlatProjectionSupport(entity.isNoAi(), entity.isNoGravity(), entity.getY())) {
+                return false;
+            }
+            if (floorTick != entity.tickCount) {
+                floorTick = entity.tickCount;
+                // Authoritative flat routes advance a no-gravity projection without vanilla MoveControl.
+                var floor = BlockPos.containing(entity.getX(), Math.rint(entity.getY()) - 1, entity.getZ());
+                var level = entity.level();
+                supported = level.hasChunkAt(floor)
+                        && level.getBlockState(floor).isCollisionShapeFullBlock(level, floor);
+            }
+            return supported;
+        }
+    }
 
     public static final class State extends HumanoidRenderState {
         private int skinIndex;
@@ -121,23 +148,43 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                     state.dilated = pupilLight.dilated(entity.getUUID(), entity.tickCount, () ->
                             level.getMaxLocalRawBrightness(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())));
                 }
-                if (state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater && !state.isUsingItem) {
-                    if (!state.isVisuallySwimming && !state.isFallFlying) {
-                        state.leftKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
-                        state.rightKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
-                        if (!entity.isSwinging()) {
-                            state.leftElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
-                            state.rightElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
-                        }
-                    }
-                    float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
-                            state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
-                    state.eyes = CitizenIdleGaze.eyes(idleYaw);
-                    state.yRot += idleYaw;
-                    state.xRot += CitizenIdleGaze.pitch(idleYaw, state.xRot, identityHash);
-                }
             }
         }
+        applyWalking(entity, state, partialTicks, identityHash);
+    }
+
+    private void applyWalking(CitizenEntity entity, State state, float partialTicks, int identityHash) {
+        Level world = entity.level();
+        if (gaitWorld.get() != world) {
+            gait.clear();
+            gaitWorld = new WeakReference<>(world);
+        }
+        boolean standing = state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater;
+        boolean walkPose = standing && !state.isVisuallySwimming && !state.isFallFlying && !state.isUsingItem;
+        var clock = gait.computeIfAbsent(entity, ignored -> new GaitState());
+        boolean grounded = walkPose && clock.grounded(entity);
+        var stride = clock.stride.sample(
+                entity.tickCount, entity.getX(), entity.getZ(), grounded, state.shape.legLength(), partialTicks);
+        if (walkPose) {
+            // Hips/shoulders are posed by HumanoidModel; every clothing layer and
+            // both secondary joint bends must use that same distance clock.
+            state.walkAnimationPos = stride.position();
+            state.walkAnimationSpeed = stride.strength();
+        }
+        if (state.visualKey == CitizenVisualStyle.NO_STYLE || !standing || state.isUsingItem) return;
+        if (grounded) {
+            state.leftKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
+            state.rightKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
+            if (!entity.isSwinging()) {
+                state.leftElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
+                state.rightElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
+            }
+        }
+        float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
+                state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
+        state.eyes = CitizenIdleGaze.eyes(idleYaw);
+        state.yRot += idleYaw;
+        state.xRot += CitizenIdleGaze.pitch(idleYaw, state.xRot, identityHash);
     }
 
     @Override
