@@ -1,0 +1,58 @@
+// Original masks use the existing skin head and inflated hat-shell UVs.
+const SIZE = 64, BYTES = SIZE * SIZE * 4;
+
+function fill(mask, x, y, w, h, tone) {
+    for (let py = y; py < y+h; py++) for (let px = x; px < x+w; px++) {
+        if (px < 0 || px >= SIZE || py < 0 || py >= SIZE) throw Error("Hair UV outside atlas");
+        mask.set([tone,tone,tone,255], (py*SIZE+px)*4);
+    }
+}
+
+export function hairMasks(style) {
+    const cap = [2,3,4][style], nape = [4,5,7][style];
+    const silhouette = new Uint8Array(BYTES);
+    const fringe = new Uint8Array(BYTES);
+    const locks = new Uint8Array(BYTES);
+    const s = (...args) => fill(silhouette, ...args);
+    const f = (...args) => fill(fringe, ...args);
+    const l = (...args) => fill(locks, ...args);
+    s(8,0,8,8,235);
+    s(0,8,8,cap,221); s(16,8,8,cap,225); s(24,8,8,nape,218);
+    s(8,8,8,1,234);
+    s(0,8+cap,2,1,224); s(22,8+cap,2,1,223);
+    if (style !== 0) { s(8,9,1,2,227); s(15,9,1,2,227); }
+
+    if (style === 0) {
+        // Flat side part: the narrow dark root splits two combed directions.
+        f(8,9,2,1,238); f(11,9,5,1,243); f(13,10,3,1,236);
+        f(10,8,1,2,212); f(9,1,1,5,225); f(11,1,4,2,248); f(12,4,4,1,241);
+        f(25,10,6,1,226);
+    } else if (style === 1) {
+        // A stepped asymmetric fringe plus one small raised side sweep.
+        f(8,9,6,1,244); f(8,10,4,1,239); f(8,11,1,1,226);
+        f(9,1,4,1,249); f(9,2,6,2,244); f(10,4,4,1,230);
+        f(1,9,5,1,231); f(18,9,4,1,235);
+        l(41,1,4,3,243); l(41,4,3,1,231);
+        l(41,8,4,1,245); l(41,9,2,1,239);
+    } else {
+        // A longer stepped fringe and narrow side/nape locks, not another full cube.
+        f(8,9,3,1,240); f(12,9,4,1,244); f(9,10,1,1,232); f(13,10,3,1,239);
+        f(8,11,1,1,225); f(15,11,1,1,224);
+        f(9,1,3,2,248); f(13,2,2,3,232); f(9,5,3,1,244);
+        f(24,12,8,1,225); f(16,12,2,2,232); f(5,12,3,1,227);
+        l(41,2,4,3,242);
+        l(32,9,5,2,228); l(35,11,2,2,225);
+        l(49,10,5,2,227); l(51,12,2,2,221);
+        l(57,10,6,2,233); l(59,12,4,2,224);
+        l(40,8,2,2,240); l(45,8,2,2,245);
+    }
+    return { silhouette, fringe, locks };
+}
+
+export function composeHair(masks) {
+    const merged = new Uint8Array(BYTES);
+    for (const mask of [masks.silhouette, masks.fringe, masks.locks]) {
+        for (let i=0; i<BYTES; i+=4) if (mask[i+3] !== 0) merged.set(mask.subarray(i,i+4), i);
+    }
+    return merged;
+}

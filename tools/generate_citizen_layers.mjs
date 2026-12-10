@@ -2,10 +2,11 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { deflateSync } from "node:zlib";
+import { composeHair, hairMasks } from "./citizen_hair_masks.mjs";
 function generate(){
 const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
-const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
+const head=[0,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 // Keep the same normalized UV apertures at double resolution. Move the
 // iris and pupil by one integer texel without blending neighboring positions.
 const openEyeSize=256;
@@ -74,36 +75,27 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  for(const a of arms){box(a,skin);sleeve(a,cloth,[156,141,117],7);}
  for(const l of legs)box(l,[81,75,68]);break;}
  case "eyes": {pixels.set(openEyes(variant));break;}
- case "face": {const shadow=[238,238,238];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[247,247,247]);rect(14,13,1,1,[247,247,247]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
- case "nose": {rect(11,12,1,1,[252,252,252]);rect(12,12,1,1,[239,239,239]);if(variant===1)rect(12,13,1,1,[242,242,242]);if(variant===2)rect(11,13,2,1,[247,247,247]);break;}
- case "eyebrows": {const c=[245,245,245];
- rect(9,10,1,1,c);rect(14,10,1,1,c);
- if(variant===1){rect(10,10,1,1,c);rect(13,10,1,1,c);}
- if(variant===2){rect(9,9,1,1,c);rect(14,9,1,1,c);}break;}
- case "lips": {
-   // Half-texel mouth lines avoid the oversized solid mouth on the 8px head.
-   const width=variant===1?6:4, left=24-width/2;
-   rect(left,28,width,1,[247,247,247]);
-   if(variant===2)rect(23,29,2,1,[255,255,255]);
+ case "face": {
+   const warm=[249,249,249];
+   rect(8,14,1,1,warm);rect(15,14,1,1,warm);
+   if(variant===1){rect(9,13,1,1,warm);rect(14,13,1,1,warm);}
+   if(variant===2){rect(9,15,1,1,warm);rect(14,15,1,1,warm);}
    break;}
- case "hair": {
- const c=[246,246,246];caps(head,c,true,false);
- const side=variant===0?3:variant===1?4:7;
- rect(0,8,8,side,c,-15);rect(16,8,8,side,c,-8);rect(24,8,8,variant===2?8:5,c,-12);
- rect(8,8,8,1,c);if(variant!==0){rect(8,9,1,1,c);rect(15,9,1,1,c);}
- if(variant===2){rect(8,10,1,3,c);rect(15,10,1,3,c);}
- // Short hair stays flush. Longer locks wrap below the crown instead
- // of leaving isolated inflated corners that read as horns from the front.
- if(variant===1){
-   rect(32,9,8,2,c,-12);rect(48,9,8,2,c,-8);rect(56,9,8,2,c,-17);
-   rect(40,9,1,2,c);rect(47,9,1,2,c);
- }
- if(variant===2){
-   rect(32,9,8,5,c,-12);rect(48,9,8,5,c,-8);rect(56,9,8,6,c,-17);
-   rect(40,10,1,3,c);rect(47,10,1,3,c);
- }
- for(const x of [10,13])rect(x,2,1,5,c,-22);
- break;}
+ case "nose": {
+   // Short highlight and soft side plane rather than a dark stem.
+   rect(11,12,1,1,[255,255,255]);rect(12,12,1,1,[247,247,247]);
+   if(variant===2)rect(12,13,1,1,[250,250,250]);
+   break;}
+ case "eyebrows": {
+   const c=[250,250,250];rect(9,10,1,1,c);rect(14,10,1,1,c);
+   if(variant===1){rect(10,10,1,1,c);rect(13,10,1,1,c);}
+   if(variant===2){rect(8,10,1,1,c);rect(15,10,1,1,c);}
+   break;}
+ case "lips": {
+   const width=variant===1?4:3, left=24-Math.floor(width/2);
+   rect(left,28,width,1,[253,253,253]);
+   break;}
+ case "hair": {pixels.set(composeHair(hairMasks(variant)));break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];
  workCloth(c);const cuff=[[147,154,127],[144,151,154],[166,133,102]][variant];
  for(const a of arms)sleeve(a,c,cuff,8);
