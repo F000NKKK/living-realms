@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.client.entity;
 import java.util.List;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -11,7 +12,7 @@ import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.resources.Identifier;
 
-/** Human-shaped citizen with local, UUID-stable clothing/skin and vanilla humanoid animation. */
+/** Human-shaped citizen with local, genome-stable clothing/skin and vanilla humanoid animation. */
 public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, CitizenRenderer.State,
         HumanoidModel<CitizenRenderer.State>> {
 
@@ -36,7 +37,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     @Override
     public void extractRenderState(CitizenEntity entity, State state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
-        state.skinIndex = Math.floorMod(entity.getUUID().hashCode(), SKINS.size());
+        state.skinIndex = entity.hasAppearance()
+                ? entity.visualGenome().phenotype(CitizenGenetics.Locus.HAIR) % SKINS.size()
+                : Math.floorMod(entity.getUUID().hashCode(), SKINS.size());
     }
 
     @Override
