@@ -1,0 +1,219 @@
+package io.github.f000nkkk.livingrealms.core.knowledge;
+
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.IntColumn;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScopeState;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
+
+/**
+ * One owner-confined logical claim domain for a disjoint group of authorized
+ * physical stock sources. No inventory is extracted or modified here.
+ * All reservations competing for those sources must share this instance.
+ * The host supplies a fresh complete physical stock read on every admission;
+ * previously committed consumption must already be reflected in that read.
+ */
+public final class ShelterWorkReservations implements AutoCloseable {
+    public static final int CAPACITY = 16;
+    public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
+
+    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected {}
+    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN }
+    public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
+    public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
+    public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
+
+    @FunctionalInterface
+    public interface Committer {
+        /** Same atomic contract as ShelterConstructionOrder.Committer, with frozen exact cost. */
+        ShelterConstructionOrder.Outcome commit(ShelterConstructionOrder.Step step,
+                Option<PlacementMaterialDemand.Cost> cost);
+    }
+
+    private record Claim(UUID order, UUID worker, ShelterMaterialRequirements requirements,
+            ShelterConstructionOrder construction) {}
+
+    private final MemoryScope scope;
+    private final IntColumn remaining;
+    // Fixed bounded reference metadata, not a population or second ECS.
+    private final Claim[] claims = new Claim[CAPACITY];
+    private boolean busy;
+
+    private ShelterWorkReservations(MemoryScope scope, IntColumn remaining) {
+        this.scope = scope;
+        this.remaining = remaining;
+    }
+
+    public static Result<ShelterWorkReservations, MemoryError> open(MemoryBudget budget, MemoryBackend backend) {
+        var scope = new MemoryScope(budget, backend);
+        boolean retained = false;
+        try {
+            var result = scope.allocateIntArray(MEMORY_BYTES / Integer.BYTES)
+                    .map(column -> new ShelterWorkReservations(scope, column));
+            retained = result.isOk();
+            return result;
+        } finally {
+            if (!retained) scope.close();
+        }
+    }
+
+    private void checkOpen() {
+        if (scope.state() != MemoryScopeState.OPEN) throw new IllegalStateException("Reservation domain is closed");
+    }
+
+    private int find(UUID order) {
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            var claim = claims[slot];
+            if (claim != null && claim.order().equals(order)) return slot;
+        }
+        return -1;
+    }
+
+    private static int offset(int slot, int item) {
+        return slot * ShelterMaterialRequirements.MAX_ITEMS + item;
+    }
+
+    /** Total outstanding logical claims, including quarantined orders. */
+    public int reserved(NamespacedId item) {
+        checkOpen();
+        requireNonNull(item);
+        int total = 0;
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            var claim = claims[slot];
+            if (claim == null) continue;
+            var demand = claim.requirements().demand();
+            for (int i = 0; i < demand.size(); i++) {
+                if (demand.get(i).item().equals(item)) total += remaining.get(offset(slot, i));
+            }
+        }
+        return total;
+    }
+
+    public Result<ShelterConstructionOrder.Progress, Failure> reserve(UUID order, UUID settlement,
+            UUID worker, Revision approval, ShelterMaterialRequirements requirements,
+            PlacementMaterialAvailability.Reader stock) {
+        checkOpen();
+        requireNonNull(order);
+        requireNonNull(settlement);
+        requireNonNull(worker);
+        requireNonNull(approval);
+        requireNonNull(requirements);
+        requireNonNull(stock);
+        if (busy) return err(Admission.BUSY);
+        if (find(order) >= 0) return err(Admission.DUPLICATE_ORDER);
+        int free = -1;
+        for (int slot = 0; slot < CAPACITY; slot++) {
+            var claim = claims[slot];
+            if (claim == null) {
+                if (free < 0) free = slot;
+            } else if (claim.worker().equals(worker)) {
+                return err(Admission.WORKER_BUSY);
+            }
+        }
+        if (free < 0) return err(Admission.CAPACITY);
+        busy = true;
+        try {
+            var availability = PlacementMaterialAvailability.compare(requirements.demand(), item ->
+                    requireNonNull(stock.available(item)).map(count -> count < 0 ? count
+                            : Math.max(0, count - reserved(item))));
+            if (availability.isErr()) return err(new StockRejected(availability.err().toOptional().orElseThrow()));
+            for (var line : availability.ok().toOptional().orElseThrow()) {
+                if (line.missing() != 0) return err(new Shortage(line));
+            }
+            var construction = new ShelterConstructionOrder(order, settlement, worker, approval, requirements.plan());
+            var demand = requirements.demand();
+            for (int i = 0; i < demand.size(); i++) remaining.set(offset(free, i), demand.get(i).count());
+            claims[free] = new Claim(order, worker, requirements, construction);
+            return ok(construction.progress());
+        } finally {
+            busy = false;
+        }
+    }
+
+    public Option<ShelterConstructionOrder.Progress> progress(UUID order) {
+        checkOpen();
+        int slot = find(requireNonNull(order));
+        return slot < 0 ? none() : some(claims[slot].construction().progress());
+    }
+
+    public Result<ShelterConstructionOrder.Progress, Failure> advance(UUID order, UUID actor,
+            Revision approval, BlockPoint standing, Committer committer) {
+        checkOpen();
+        requireNonNull(order);
+        requireNonNull(actor);
+        requireNonNull(approval);
+        requireNonNull(standing);
+        requireNonNull(committer);
+        if (busy) return err(Admission.BUSY);
+        int slot = find(order);
+        if (slot < 0) return err(Admission.UNKNOWN_ORDER);
+        var claim = claims[slot];
+        busy = true;
+        try {
+            var result = claim.construction().advance(actor, approval, standing, step ->
+                    commitCell(slot, claim, step, committer)).<Failure>mapErr(StepRejected::new);
+            result.inspect(progress -> {
+                if (progress.status() == ShelterConstructionOrder.Status.COMPLETE) claims[slot] = null;
+            });
+            return result;
+        } finally {
+            busy = false;
+        }
+    }
+
+    private ShelterConstructionOrder.Outcome commitCell(int slot, Claim claim,
+            ShelterConstructionOrder.Step step, Committer committer) {
+        var cost = claim.requirements().costAt(step.index());
+        if (cost.isNone()) return committer.commit(step, cost);
+        var value = cost.toOptional().orElseThrow();
+        var demand = claim.requirements().demand();
+        // The resolver built the demand and per-block costs together; this lookup
+        // is bounded by the maximum twelve distinct shelter palette entries.
+        int item = 0;
+        while (!demand.get(item).item().equals(value.item())) item++;
+        int index = offset(slot, item);
+        int count = remaining.get(index);
+        if (count < value.itemsPerCell()) throw new IllegalStateException("Construction claim underflow");
+        var outcome = requireNonNull(committer.commit(step, cost));
+        if (outcome == ShelterConstructionOrder.Outcome.COMMITTED) {
+            remaining.set(index, count - value.itemsPerCell());
+        }
+        return outcome;
+    }
+
+    public Result<ShelterConstructionOrder.Progress, Failure> cancel(UUID order) {
+        checkOpen();
+        requireNonNull(order);
+        if (busy) return err(Admission.BUSY);
+        int slot = find(order);
+        if (slot < 0) return err(Admission.UNKNOWN_ORDER);
+        var construction = claims[slot].construction();
+        if (!construction.cancel()) return err(Admission.UNCERTAIN);
+        claims[slot] = null;
+        return ok(construction.progress());
+    }
+
+    /** Shutdown only: host must quiesce work and persist/reconcile uncertain
+     * effects before discarding the domain. No inventory refunds are performed. */
+    @Override
+    public void close() {
+        scope.state(); // owner check even after close
+        if (busy) throw new IllegalStateException("Cannot close during a reservation callback");
+        scope.close();
+        java.util.Arrays.fill(claims, null);
+    }
+}

@@ -1,0 +1,176 @@
+package io.github.f000nkkk.livingrealms.core.knowledge;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class ShelterWorkReservationsTest {
+    private static final UUID HOME = new UUID(0, 100);
+    private static final Revision APPROVAL = new Revision(1);
+    private static final BlockPoint ORIGIN = new BlockPoint(3, 64, 5);
+    private static final NamespacedId BLOCK = new NamespacedId("minecraft", "stone");
+    private static final NamespacedId ITEM = new NamespacedId("minecraft", "cobblestone");
+    private static final NamespacedId FAMILY = new NamespacedId("livingrealms", "material/mineral");
+
+    private static UUID id(int value) { return new UUID(0, value); }
+
+    private static MaterializedShelter plan() {
+        var shape = ShelterPlan.create(ORIGIN, 5, 5, 3, new Cuboid(ORIGIN, new BlockPoint(7, 68, 9)))
+                .ok().toOptional().orElseThrow();
+        var pref = new MaterializedShelter.Preference(FAMILY, Set.of());
+        var candidate = new ConstructionPalette.Candidate(BLOCK, FAMILY, Set.of(
+                new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof")), 96, true);
+        return MaterializedShelter.create(shape, pref, pref, pref, List.of(candidate)).ok().toOptional().orElseThrow();
+    }
+
+    private static ShelterMaterialRequirements requirements() {
+        var budget = new MemoryBudget(64);
+        var result = ShelterMaterialRequirements.resolve(plan(), state -> {
+            assertEquals(new SampleBlockState(BLOCK, java.util.Map.of()), state);
+            return some(new PlacementMaterialDemand.Cost(ITEM, 2));
+        }, budget).ok().toOptional().orElseThrow();
+        assertEquals(0, budget.reservedBytes());
+        assertEquals(List.of(new PlacementMaterialDemand.ItemCount(ITEM, 192)), result.demand());
+        return result;
+    }
+
+    @Test
+    void exactCostsResolveBeforeAnyReservation() {
+        var plan = plan();
+        assertTrue(ShelterMaterialRequirements.resolve(plan, state -> none(), new MemoryBudget(64))
+                .isErrAnd(error -> error.equals(new PlacementMaterialDemand.Unsupported(
+                        new SampleBlockState(BLOCK, java.util.Map.of())))));
+        assertTrue(ShelterMaterialRequirements.resolve(plan, state -> some(new PlacementMaterialDemand.Cost(ITEM, 2)),
+                new MemoryBudget(0)).isErrAnd(error -> error instanceof PlacementMaterialDemand.MemoryRejected));
+        var requirements = requirements();
+        int solid = 0;
+        for (int i = 0; i < requirements.plan().cellCount(); i++) {
+            var cost = requirements.costAt(i);
+            if (requirements.plan().cellAt(i).block().isSome()) {
+                assertEquals(new PlacementMaterialDemand.Cost(ITEM, 2), cost.toOptional().orElseThrow());
+                solid++;
+            } else {
+                assertTrue(cost.isNone());
+            }
+        }
+        assertEquals(96, solid);
+    }
+
+    @Test
+    void competingOrdersCannotOverbookAndOnlyConfirmedCellsConsumeClaims() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+            var requirements = requirements();
+            try (var work = ShelterWorkReservations.open(budget, backend).ok().toOptional().orElseThrow()) {
+                var physical = new int[]{384};
+                PlacementMaterialAvailability.Reader stock = item -> some(physical[0]);
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, requirements, stock).isOk());
+                assertEquals(192, work.reserved(ITEM));
+                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, requirements, item -> some(383))
+                        .isErrAnd(error -> error.equals(new ShelterWorkReservations.Shortage(
+                                new PlacementMaterialAvailability.Line(ITEM, 192, 191, 1)))));
+                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, requirements, stock).isOk());
+                assertEquals(384, work.reserved(ITEM));
+                assertEquals(0, work.reserved(BLOCK));
+                assertEquals(ShelterConstructionOrder.Status.BLOCKED, work.advance(id(1), id(11), APPROVAL,
+                        ORIGIN, (step, cost) -> ShelterConstructionOrder.Outcome.BLOCKED)
+                        .ok().toOptional().orElseThrow().status());
+                assertEquals(384, work.reserved(ITEM));
+                for (int i = 0; i < requirements.plan().cellCount(); i++) {
+                    int index = i;
+                    assertEquals(i + 1, work.advance(id(1), id(11), APPROVAL, requirements.plan().cellAt(i).point(),
+                            (step, cost) -> {
+                                assertEquals(index, step.index());
+                                cost.inspect(value -> physical[0] -= value.itemsPerCell());
+                                return ShelterConstructionOrder.Outcome.COMMITTED;
+                            }).ok().toOptional().orElseThrow().verifiedCells());
+                }
+                assertEquals(192, physical[0]);
+                assertEquals(192, work.reserved(ITEM));
+                assertTrue(work.progress(id(1)).isNone());
+                assertTrue(work.cancel(id(2)).isOk());
+                assertEquals(0, work.reserved(ITEM));
+                assertTrue(work.reserve(id(3), HOME, id(11), APPROVAL, requirements, stock).isOk());
+                assertEquals(192, work.reserved(ITEM));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void refusesUnknownStockDuplicateWorkerCapacityAndCallbackReentry() {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var req = requirements();
+        assertTrue(ShelterWorkReservations.open(new MemoryBudget(0), MemoryBackend.HEAP).isErr());
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            PlacementMaterialAvailability.Reader full = item -> some(Integer.MAX_VALUE);
+            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, req, item -> none())
+                    .isErrAnd(error -> error.equals(new ShelterWorkReservations.StockRejected(
+                            new PlacementMaterialAvailability.Unavailable(ITEM)))));
+            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, req, item -> some(-1))
+                    .isErrAnd(error -> error.equals(new ShelterWorkReservations.StockRejected(
+                            new PlacementMaterialAvailability.InvalidStock(ITEM)))));
+            assertTrue(work.reserve(id(1), HOME, id(101), APPROVAL, req, item -> {
+                assertTrue(work.reserve(id(2), HOME, id(102), APPROVAL, req, full)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertTrue(work.advance(id(2), id(102), APPROVAL, ORIGIN, (s,c) -> {throw new AssertionError();})
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertTrue(work.cancel(id(2)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertThrows(IllegalStateException.class, work::close);
+                return some(Integer.MAX_VALUE);
+            }).isOk());
+            assertTrue(work.progress(id(1)).isSome());
+            assertTrue(work.reserve(id(1), HOME, id(102), APPROVAL, req, full)
+                    .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
+            assertTrue(work.reserve(id(2), HOME, id(101), APPROVAL, req, full)
+                    .isErrAnd(ShelterWorkReservations.Admission.WORKER_BUSY::equals));
+            assertTrue(work.advance(id(1), id(102), APPROVAL, ORIGIN, (s,c) -> {throw new AssertionError();})
+                    .isErrAnd(error -> error.equals(new ShelterWorkReservations.StepRejected(
+                            ShelterConstructionOrder.Failure.WRONG_WORKER))));
+            for (int i = 2; i <= ShelterWorkReservations.CAPACITY; i++) {
+                assertTrue(work.reserve(id(i), HOME, id(100+i), APPROVAL, req, full).isOk());
+            }
+            assertTrue(work.reserve(id(99), HOME, id(199), APPROVAL, req, full)
+                    .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+            assertTrue(work.cancel(id(8)).isOk());
+            assertTrue(work.reserve(id(99), HOME, id(199), APPROVAL, req, full).isOk());
+            assertTrue(work.advance(id(8), id(108), APPROVAL, ORIGIN, (s,c) -> {throw new AssertionError();})
+                    .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
+            assertTrue(work.cancel(id(8)).isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void ambiguousCommitRetainsClaimsUntilHostReconciliationAndCloseInvalidatesDomain() {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var req = requirements();
+        var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow();
+        try (work) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertThrows(IllegalStateException.class, () -> work.advance(id(1), id(11), APPROVAL, ORIGIN,
+                    (step,cost) -> {throw new IllegalStateException();}));
+            assertEquals(192, work.reserved(ITEM));
+            assertEquals(ShelterConstructionOrder.Status.UNCERTAIN, work.progress(id(1)).toOptional().orElseThrow().status());
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.UNCERTAIN::equals));
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> some(192))
+                    .isErrAnd(error -> error instanceof ShelterWorkReservations.Shortage));
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertThrows(IllegalStateException.class, () -> work.reserved(ITEM));
+    }
+}
