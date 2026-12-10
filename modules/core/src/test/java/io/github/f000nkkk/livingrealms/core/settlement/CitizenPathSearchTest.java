@@ -135,6 +135,60 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void includesEveryWindowFaceAndClipsNarrowTerritory() {
+        var budget = memory();
+        for (var goal : java.util.List.of(new BlockPoint(4, 64, 0), new BlockPoint(-4, 64, 0),
+                new BlockPoint(0, 64, 4), new BlockPoint(0, 64, -4),
+                new BlockPoint(2, 66, 0), new BlockPoint(-2, 62, 0))) {
+            var route = CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) ->
+                    CitizenPathSearch.Edge.PASSABLE).ok().toOptional().orElseThrow();
+            assertEquals(Math.abs(goal.x()) + Math.abs(goal.z()), route.distance());
+            assertEquals(1, Math.abs(route.next().x()) + Math.abs(route.next().z()));
+        }
+        var narrow = new Cuboid(new BlockPoint(0, 63, 0), new BlockPoint(2, 65, 0));
+        var goal = new BlockPoint(2, 64, 0);
+        assertEquals(new CitizenPathSearch.Route(new BlockPoint(1, 64, 0), 2),
+                CitizenPathSearch.find(narrow, START, goal, budget, (from, to) -> {
+                    assertTrue(narrow.contains(to));
+                    assertEquals(64, to.y());
+                    assertEquals(0, to.z());
+                    return CitizenPathSearch.Edge.PASSABLE;
+                }).ok().toOptional().orElseThrow());
+        for (var outside : java.util.List.of(new BlockPoint(-1, 64, 0), new BlockPoint(3, 64, 0),
+                new BlockPoint(0, 63, 0), new BlockPoint(0, 65, 0),
+                new BlockPoint(0, 64, -1), new BlockPoint(0, 64, 1))) {
+            assertEquals(CitizenPathSearch.Failure.OUTSIDE_WINDOW,
+                    CitizenPathSearch.find(narrow, START, outside, budget, (from, to) -> {
+                        throw new AssertionError("Outside territory must not be probed");
+                    }).err().toOptional().orElseThrow());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void directedBlockedEdgeDoesNotPreventLaterArrivalThroughAnotherParent() {
+        var budget = memory();
+        var east = new BlockPoint(1, 64, 0);
+        var south = new BlockPoint(0, 64, 1);
+        var goal = new BlockPoint(1, 64, 1);
+        var blockedRead = new AtomicInteger();
+        var route = CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) -> {
+            if (from.equals(east) && to.equals(goal)) {
+                blockedRead.incrementAndGet();
+                return CitizenPathSearch.Edge.BLOCKED;
+            }
+            if ((from.equals(START) && (to.equals(east) || to.equals(south)))
+                    || (from.equals(south) && to.equals(goal))) {
+                return CitizenPathSearch.Edge.PASSABLE;
+            }
+            return CitizenPathSearch.Edge.BLOCKED;
+        }).ok().toOptional().orElseThrow();
+        assertEquals(1, blockedRead.get());
+        assertEquals(new CitizenPathSearch.Route(south, 2), route);
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsNullContractsAndNullObservation() {
         var budget = memory();
         var goal = new BlockPoint(1, 64, 0);
