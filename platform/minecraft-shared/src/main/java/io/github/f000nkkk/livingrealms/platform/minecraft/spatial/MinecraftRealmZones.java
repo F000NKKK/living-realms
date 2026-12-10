@@ -129,6 +129,9 @@ public final class MinecraftRealmZones {
     private static final int MAX_SETTLEMENTS = 256;
     private static final int MAX_FOUNDING_PLACEMENTS = 16;
     private static final int CITIZEN_PROJECTION_INTERVAL_TICKS = 20;
+    private static final long DEMOGRAPHY_DAY_TICKS = 24000L;
+    private static final int DEMOGRAPHY_EVENT_BUDGET = 8;
+    private static final int DEMOGRAPHY_PAIR_BUDGET = 32;
     private static final int CHUNK_BLOCKS = 16;
     private static final long SETTLEMENT_REGISTRY_BYTES = SettlementRegistry.memoryBytes(MAX_SETTLEMENTS);
     private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldSettlementSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
@@ -356,6 +359,7 @@ public final class MinecraftRealmZones {
             tickCitizenMotion(server);
             tickCitizenRoute(server);
             tickCitizenProjection(server);
+            tickDemography(server);
             tickStorageSurvey();
             uiPeers.retain((id, connection) -> {
                 var player = server.getPlayerList().getPlayer(id);
@@ -1423,6 +1427,28 @@ public final class MinecraftRealmZones {
             return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
                     state.identity().citizen().equals(citizen) && state.position().isSomeAnd(point::equals));
         });
+    }
+
+    /**
+     * Advance relative to the persisted simulation day, not the mutable vanilla
+     * daylight clock. Resource admission deliberately fails closed until an
+     * authoritative household inventory and housing provider is attached.
+     */
+    private void tickDemography(MinecraftServer server) {
+        if (server != activeServer || citizens == null || settlements == null
+                || uiTick % DEMOGRAPHY_DAY_TICKS != 0) {
+            return;
+        }
+        long seed = server.overworld().getSeed();
+        citizens.advanceDemography(seed, Math.incrementExact(citizens.day()),
+                DEMOGRAPHY_EVENT_BUDGET, this::demographicResourcesAvailable);
+        citizens.planFamilies(seed, DEMOGRAPHY_PAIR_BUDGET,
+                (mother, father) -> false, this::demographicResourcesAvailable);
+    }
+
+    private boolean demographicResourcesAvailable(UUID settlement) {
+        // Never infer food or beds from a storage-zone declaration alone.
+        return false;
     }
 
     /** One global logical row per second, even when many settlements or players exist. */
