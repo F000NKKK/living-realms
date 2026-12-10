@@ -34,9 +34,9 @@ final class ZoneOverlayProtocolTest {
         var extreme = new ZoneOverlay.Outline(new Cuboid(
                 new BlockPoint(Integer.MIN_VALUE, -64, Integer.MIN_VALUE),
                 new BlockPoint(Integer.MAX_VALUE, 319, Integer.MAX_VALUE)), 0xffffff);
-        var max = new ZoneOverlayFrame(largest, new ZoneOverlay(Collections.nCopies(5, extreme)));
-        assertEquals(422, ZoneOverlayCodec.MAX_BYTES);
-        assertEquals(406, ZoneOverlayCodec.encode(max).length);
+        var max = new ZoneOverlayFrame(largest, new ZoneOverlay(Collections.nCopies(ZoneOverlay.MAX_FRAME_OUTLINES, extreme)));
+        assertEquals(1178, ZoneOverlayCodec.MAX_BYTES);
+        assertEquals(1162, ZoneOverlayCodec.encode(max).length);
         var withSurvey = new ZoneOverlayFrame(largest, max.overlay(), 1, some(new UUID(1, 2)));
         assertEquals(ZoneOverlayCodec.MAX_BYTES, ZoneOverlayCodec.encode(withSurvey).length);
         for (var frame : List.of(FRAME, max, withSurvey, new ZoneOverlayFrame(OTHER, EMPTY),
@@ -60,10 +60,11 @@ final class ZoneOverlayProtocolTest {
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(new byte[2]));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(new byte[ZoneOverlayCodec.MAX_BYTES + 1]));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 0, 1)));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 0, 3)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 1, 0)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 1, 255)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, 2, '!')));
-        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, COUNT_OFFSET, 6)));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(change(bytes, COUNT_OFFSET, ZoneOverlay.MAX_FRAME_OUTLINES + 1)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(Arrays.copyOf(bytes, bytes.length - 1)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.decode(Arrays.copyOf(bytes, bytes.length + 1)));
         var badBounds = bytes.clone();
@@ -73,7 +74,7 @@ final class ZoneOverlayProtocolTest {
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.encode(
                 new ZoneOverlayFrame(new NamespacedId("test", "a".repeat(251)), EMPTY)));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.encode(
-                new ZoneOverlayFrame(WORLD, new ZoneOverlay(Collections.nCopies(6, OUTLINE)))));
+                new ZoneOverlayFrame(WORLD, new ZoneOverlay(Collections.nCopies(ZoneOverlay.MAX_FRAME_OUTLINES + 1, OUTLINE)))));
         assertThrows(IllegalArgumentException.class, () -> ZoneOverlayCodec.encode(
                 new ZoneOverlayFrame(WORLD, new ZoneOverlay(List.of(new ZoneOverlay.Outline(BOUNDS, -1))))));
     }

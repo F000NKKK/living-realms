@@ -16,12 +16,12 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Bounded versioned S2C projection, independent of Minecraft and Netty. */
 public final class ZoneOverlayCodec {
 
-    private static final int VERSION = 3;
+    private static final int VERSION = 4;
     private static final int SURVEY_BYTES = 2 * Long.BYTES;
     private static final int MAX_DIMENSION_BYTES = 255;
     private static final int HEADER_BYTES = 3 + Long.BYTES;
     private static final int OUTLINE_BYTES = 7 * Integer.BYTES;
-    private static final int MAX_OUTLINES = ZoneOverlay.MAX_ZONES + 1;
+    private static final int MAX_OUTLINES = ZoneOverlay.MAX_FRAME_OUTLINES;
     private static final int RGB_MASK = 0xffffff;
 
     public static final int MAX_BYTES = HEADER_BYTES + MAX_DIMENSION_BYTES + MAX_OUTLINES * OUTLINE_BYTES + SURVEY_BYTES;

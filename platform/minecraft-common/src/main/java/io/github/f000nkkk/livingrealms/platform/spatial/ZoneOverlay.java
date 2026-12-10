@@ -8,6 +8,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.knowledge.StraightSamplePlan;
+import io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailRouteSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -20,6 +21,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 public record ZoneOverlay(List<Outline> outlines) {
 
     public static final int MAX_ZONES = 4;
+    public static final int MAX_FRAME_OUTLINES = VanillaRailRouteSearch.MAX_ROUTE_CELLS;
+    public static final int RAIL_COLOR = 0xffb52e;
     public static final int SELECTION_COLOR = 0xffd34d;
     public static final int TARGET_COLOR = 0xffffff;
     public static final int PROJECT_COLOR = 0x37e0d1;
@@ -37,6 +40,22 @@ public record ZoneOverlay(List<Outline> outlines) {
 
     public ZoneOverlay {
         outlines = List.copyOf(outlines);
+    }
+
+    /** Exclusive read-only preview; caller reauthorizes the already surveyed route before projection. */
+    public static ZoneOverlay railRoute(List<BlockPoint> cells, Cuboid interest) {
+        requireNonNull(cells);
+        requireNonNull(interest);
+        if (cells.size() < 2 || cells.size() > MAX_FRAME_OUTLINES) {
+            throw new IllegalArgumentException("Invalid trusted rail preview length");
+        }
+        var result = new ArrayList<Outline>(cells.size());
+        for (var point : cells) {
+            if (interest.contains(requireNonNull(point))) {
+                result.add(new Outline(new Cuboid(point, point), RAIL_COLOR));
+            }
+        }
+        return new ZoneOverlay(result);
     }
 
     /** The access scope must be constructed for this request on the server owner. */

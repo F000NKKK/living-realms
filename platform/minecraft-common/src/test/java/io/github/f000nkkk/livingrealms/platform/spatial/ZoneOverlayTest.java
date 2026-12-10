@@ -37,6 +37,37 @@ final class ZoneOverlayTest {
     }
 
     @Test
+    void railPreviewProjectsOnlyVisibleCellsAndKeepsExistingZoneBudget() {
+        var route = new java.util.ArrayList<BlockPoint>();
+        for (int x = 0; x < ZoneOverlay.MAX_FRAME_OUTLINES; x++) {
+            route.add(new BlockPoint(x, 0, 0));
+        }
+        var all = ZoneOverlay.railRoute(route, WORLD_BOUNDS);
+        assertEquals(32, all.outlines().size());
+        var visible = ZoneOverlay.railRoute(route, INTEREST);
+        assertEquals(9, visible.outlines().size());
+        for (int i = 0; i < visible.outlines().size(); i++) {
+            var point = route.get(i);
+            assertEquals(new ZoneOverlay.Outline(new Cuboid(point, point), ZoneOverlay.RAIL_COLOR),
+                    visible.outlines().get(i));
+        }
+        assertTrue(ZoneOverlay.railRoute(route, FAR).outlines().isEmpty());
+        var frame = new ZoneOverlayFrame(WORLD, all, 7);
+        assertEquals(frame, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(frame)));
+        assertEquals(4, ZoneOverlay.MAX_ZONES);
+        route.add(new BlockPoint(32, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlay.railRoute(route, INTEREST));
+        route.clear();
+        assertEquals(32, all.outlines().size());
+        assertThrows(UnsupportedOperationException.class, () -> all.outlines().clear());
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlay.railRoute(route, INTEREST));
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlay.railRoute(List.of(SELECTED.min()), INTEREST));
+        assertThrows(NullPointerException.class, () -> ZoneOverlay.railRoute(null, INTEREST));
+        assertThrows(NullPointerException.class, () -> ZoneOverlay.railRoute(List.of(SELECTED.min(), SELECTED.max()), null));
+        assertThrows(NullPointerException.class, () -> ZoneOverlay.railRoute(java.util.Arrays.asList(SELECTED.min(), null), INTEREST));
+    }
+
+    @Test
     void overlayIsPrivateLimitedAndImmutableWithStableColors() {
         var registry = new SpatialZoneRegistry(Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS),
                 Map.of(ROAD, new ZoneType(ROAD, false), CURB, new ZoneType(CURB, false),

@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
+import io.github.f000nkkk.livingrealms.platform.spatial.ZoneOverlay;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import net.minecraft.core.BlockPos;
@@ -212,6 +213,12 @@ public final class MinecraftRealmZones {
     private int citizenProjectionCursor;
     private long lastCitizenPathTick;
     private long lastRailSurveyTick;
+    private static final int MAX_RAIL_PREVIEWS = 16;
+    private static final long RAIL_PREVIEW_TICKS = 200;
+    private final Map<UUID, RailPreview> railPreviews = new LinkedHashMap<>();
+
+    private record RailPreview(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            boolean capital, Cuboid selection, List<BlockPoint> cells, long expires) {}
     private final Map<UUID, ActiveCitizenStep> activeCitizenSteps = new LinkedHashMap<>();
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
@@ -343,6 +350,7 @@ public final class MinecraftRealmZones {
             foundingPreviews.values().removeIf(preview -> !currentUiPlayer(preview.player())
                     || !FoundingBlocks.holdingMarker(preview.player()) || uiTick >= preview.expires()
                     || !dimension(preview.player().level()).equals(preview.dimension()));
+            railPreviews.values().removeIf(preview -> !railPreviewLive(preview));
             pendingMarkerPickups.values().removeIf(pending -> !currentUiPlayer(pending.player())
                     || uiTick >= pending.expires() || !dimension(pending.player().level()).equals(pending.dimension()));
             tickCitizenMotion(server);
@@ -432,6 +440,7 @@ public final class MinecraftRealmZones {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
             foundingPreviews.clear();
+            railPreviews.clear();
             pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
             for (var step : activeCitizenSteps.values()) {
@@ -1051,8 +1060,9 @@ public final class MinecraftRealmZones {
 
     /** Read-only owner diagnostic using the normalized selection corners as endpoints. */
     private int surveyRail(ServerPlayer player) {
+        railPreviews.remove(player.getUUID());
         return withOwnedFoundingMarker(player, (value, anchor) -> {
-            if (lastRailSurveyTick == uiTick) {
+            if (lastRailSurveyTick == uiTick || railPreviews.size() >= MAX_RAIL_PREVIEWS) {
                 return settlementFeedback(player, "busy");
             }
             if (!RealmWandItem.holdingWand(player)
@@ -1066,12 +1076,37 @@ public final class MinecraftRealmZones {
                     terrain::cost, bounds.max()::equals).match(route -> {
                 var cells = route.segments().stream().map(VanillaRailGeometry.Segment::point).toList();
                 return VanillaRailSitePreparation.prepare(cells, value.territory(), excluded, terrain).match(plan -> {
+                    boolean capital = settlements.ownedPolityMembers(player.getUUID()).getFirst().id().equals(value.id());
+                    railPreviews.put(player.getUUID(), new RailPreview(player, value, anchor, capital, bounds,
+                            cells, uiTick + RAIL_PREVIEW_TICKS));
                     player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "rail_result",
                             plan.railCount(), route.cost()));
                     return 1;
                 }, error -> settlementFeedback(player, "rail_rejected", error.toString()));
             }, error -> settlementFeedback(player, "rail_rejected", error.toString()));
         });
+    }
+
+    private boolean railPreviewLive(RailPreview preview) {
+        var player = preview.player();
+        if (uiTick >= preview.expires() || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
+                || !RealmWandItem.holdingWand(player)
+                || !dimension(player.level()).equals(preview.settlement().dimension())
+                || !selectionBounds(player).isSomeAnd(preview.selection()::equals)) {
+            return false;
+        }
+        var position = player.blockPosition();
+        var point = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        return settlements.at(preview.settlement().dimension(), point).isSomeAnd(preview.settlement()::equals)
+                && foundingMarkerAvailable(player, preview.anchor(), preview.capital());
+    }
+
+    Option<ZoneOverlay> railPreview(ServerPlayer player, Cuboid interest) {
+        var preview = railPreviews.get(player.getUUID());
+        if (preview == null || preview.player() != player || !railPreviewLive(preview)) {
+            return none();
+        }
+        return some(ZoneOverlay.railRoute(preview.cells(), interest));
     }
 
     /** Diagnostic materialization only; logical archives remain the sole save authority. */

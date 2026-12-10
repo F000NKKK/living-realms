@@ -40,7 +40,7 @@ public record ZoneRenderGeometry(List<Box> boxes) {
         return new ZoneRenderGeometry(List.of(boxes));
     }
 
-    /** The wire frame has at most five outlines; a bounded linear lookup needs no temporary map. */
+    /** The wire frame has at most 32 outlines; a bounded linear lookup needs no temporary map. */
     private static Box reuseOrCreate(ZoneOverlay.Outline outline, List<ZoneOverlay.Outline> previous,
             List<Box> previousBoxes) {
         for (int i = 0; i < previous.size(); i++) {

@@ -54,6 +54,12 @@ final class RealmOverlayRenderer {
         var pos = player.blockPosition();
         var interest = new Cuboid(new BlockPoint(pos.getX() - RADIUS, pos.getY() - RADIUS, pos.getZ() - RADIUS),
                 new BlockPoint(pos.getX() + RADIUS, pos.getY() + RADIUS, pos.getZ() + RADIUS));
+        var rail = zones.railPreview(player, interest);
+        if (rail.isSome()) {
+            transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()),
+                    rail.toOptional().orElseThrow(), ++sequence));
+            return;
+        }
         var publication = zones.completedPublication(player).ok();
         var completed = publication.map(SampleCaptureService.CompletedPublication::survey);
         var overlay = ZoneOverlay.capture(zones.access(player), zones.selectionPreview(player), interest,
