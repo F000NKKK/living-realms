@@ -1437,7 +1437,7 @@ public final class MinecraftRealmZones {
             }
             return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
                     state.identity().citizen().equals(citizen) && state.position().isSomeAnd(point::equals));
-        });
+        }, citizens::appearance);
     }
 
     /**
@@ -1539,16 +1539,14 @@ public final class MinecraftRealmZones {
             var existing = server.overworld().getEntityInAnyDimension(candidate.state().identity().citizen());
             if (existing != null) {
                 // A collision with an unrelated or unbound entity is never authorization to delete it.
-                if (existing instanceof CitizenEntity projection && projection.belongsToProjection(value.id())
-                        && projection.isAlive()) {
-                    var position = projection.blockPosition();
-                    if (!candidate.matchesLocation(dimension(projection.level()),
-                            new BlockPoint(position.getX(), position.getY(), position.getZ()))) {
-                        projection.discard();
-                    }
+                if (!(existing instanceof CitizenEntity projection) || !projection.belongsToProjection(value.id())
+                        || !projection.isAlive()) return;
+                var position = projection.blockPosition();
+                if (!candidate.matchesLocation(dimension(projection.level()),
+                        new BlockPoint(position.getX(), position.getY(), position.getZ()))) {
+                    projection.discard();
+                    return; // Retry only after vanilla has retired the old entity.
                 }
-                // Retry only on a later rotation, after vanilla has retired the old entity.
-                return;
             }
             var player = server.getPlayerList().getPlayer(value.founder());
             if (player == null || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
@@ -1567,8 +1565,13 @@ public final class MinecraftRealmZones {
                         placeWaitingCitizens(player, value.id(), member.anchor());
                         return; // Projection waits for the logical placement checkpoint.
                     }
-                    CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0,
-                            citizenProjectionAdapter(player, value, member.anchor()));
+                    var adapter = citizenProjectionAdapter(player, value, member.anchor());
+                    if (existing instanceof CitizenEntity projection) {
+                        adapter.refreshAppearance(projection, value.id(),
+                                candidate.state().position().toOptional().orElseThrow());
+                    } else {
+                        CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter);
+                    }
                     return;
                 }
             }
