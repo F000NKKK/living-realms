@@ -461,6 +461,59 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void directoryBarrierRoutesExactRequestsAndRequiresIndependentCheckpointProof() throws IOException {
+        var pendingDirectory = Files.createDirectory(directory.resolve("journal"));
+        var receiptDirectory = Files.createDirectory(directory.resolve("receipts"));
+        var pending = pendingDirectory.resolve("pending.lrpj");
+        var receipt = receiptDirectory.resolve("applied.lrpc");
+        var plan = archivedPlan();
+        var first = receiptAt(plan, 0);
+        var second = receiptAt(plan, 1);
+        var forced = new java.util.ArrayList<Path>();
+        var inspected = new java.util.ArrayList<ShelterWorkReservations.AppliedCheckpoint>();
+        var durability = new ShelterPlacementDurability(pending, receipt, checkpoint -> {
+            inspected.add(checkpoint);
+            return first.equals(checkpoint);
+        }, forced::add);
+        var save = new ShelterPlacementDispatch.SaveIntent(first.intent());
+        var remove = new ShelterPlacementDispatch.RemoveIntent(first.intent());
+        durability.confirm(save);
+        assertThrows(IOException.class, () -> durability.confirm(new ShelterPlacementDispatch.SaveCheckpoint(second)));
+        assertEquals(java.util.List.of(pendingDirectory), forced);
+        durability.confirm(new ShelterPlacementDispatch.SaveCheckpoint(first));
+        durability.confirm(remove);
+        assertEquals(java.util.List.of(pendingDirectory, receiptDirectory, pendingDirectory), forced);
+        assertEquals(java.util.List.of(second, first), inspected);
+        assertThrows(NullPointerException.class, () -> durability.confirm(null));
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementDurability(directory.getRoot(),
+                receipt, checkpoint -> true, forced::add));
+
+        var failure = new IOException("fixture directory force failure");
+        var failing = new ShelterPlacementDurability(pending, receipt, checkpoint -> true, path -> { throw failure; });
+        var files = new ShelterPlacementFiles(pending, receipt, plan, first.intent(), none(), failing);
+        assertEquals(ShelterPlacementDispatch.Persistence.UNCERTAIN, files.write(save));
+        assertEquals(first.intent(), ShelterPlacementJournal.load(pending));
+        assertEquals(ShelterPlacementDispatch.Persistence.UNCERTAIN, files.write(remove));
+        assertEquals(first.intent(), ShelterPlacementJournal.load(pending));
+    }
+
+    @Test
+    void realDirectoryBarrierNeverAcknowledgesMissingDirectory() throws IOException {
+        var pending = directory.resolve("pending.lrpj");
+        var missing = directory.resolve("missing/applied.lrpc");
+        var first = receiptAt(archivedPlan(), 0);
+        var durability = new ShelterPlacementDurability(pending, missing, checkpoint -> true);
+        assertThrows(IOException.class, () -> durability.confirm(new ShelterPlacementDispatch.SaveCheckpoint(first)));
+        // Directory channels are not portable (notably on Windows). The real
+        // barrier may refuse this provider, but never substitutes file forcing.
+        try {
+            durability.confirm(new ShelterPlacementDispatch.SaveIntent(first.intent()));
+        } catch (IOException unsupported) {
+            assertFalse(unsupported.getMessage().isEmpty());
+        }
+    }
+
+    @Test
     void filePortRejectsForeignPredecessorAndPermitsVerifiedClearanceGap() throws IOException {
         var plan = archivedPlan();
         var pending = directory.resolve("pending.lrpj");
