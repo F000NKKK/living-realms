@@ -84,6 +84,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageRequestGate;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageDelivery;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
+import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
@@ -132,6 +133,7 @@ public final class MinecraftRealmZones {
     private static final long DEMOGRAPHY_DAY_TICKS = 24000L;
     private static final int DEMOGRAPHY_EVENT_BUDGET = 8;
     private static final int DEMOGRAPHY_PAIR_BUDGET = 32;
+    private static final int MAX_DEMOGRAPHY_REGIONS = 8;
     private static final int CHUNK_BLOCKS = 16;
     private static final long SETTLEMENT_REGISTRY_BYTES = SettlementRegistry.memoryBytes(MAX_SETTLEMENTS);
     private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldSettlementSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
@@ -212,6 +214,8 @@ public final class MinecraftRealmZones {
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
+    private record SupplyRegion(UUID founder, NamespacedId dimension, Cuboid bounds, BlockPoint anchor, boolean capital) {}
+    private final Map<UUID, SupplyRegion> supplyRegions = new LinkedHashMap<>();
     private long uiTick;
     private int citizenProjectionCursor;
     private long lastCitizenPathTick;
@@ -444,6 +448,7 @@ public final class MinecraftRealmZones {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
             foundingPreviews.clear();
+            supplyRegions.clear();
             railPreviews.clear();
             pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
@@ -533,6 +538,12 @@ public final class MinecraftRealmZones {
                                 SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
                 .then(Commands.literal("settlement_place")
                         .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("settlement_supply_register")
+                        .executes(context -> registerSupply(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("settlement_supply_clear")
+                        .executes(context -> clearSupply(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("settlement_supply_status")
+                        .executes(context -> supplyStatus(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("rail_survey")
                         .executes(context -> surveyRail(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("settlement_project")
@@ -1431,8 +1442,8 @@ public final class MinecraftRealmZones {
 
     /**
      * Advance relative to the persisted simulation day, not the mutable vanilla
-     * daylight clock. Resource admission deliberately fails closed until an
-     * authoritative household inventory and housing provider is attached.
+     * daylight clock. Only explicitly opted-in, currently authorized and fully
+     * loaded supply regions can authorize conception or delivery.
      */
     private void tickDemography(MinecraftServer server) {
         if (server != activeServer || citizens == null || settlements == null
@@ -1442,12 +1453,73 @@ public final class MinecraftRealmZones {
         long seed = server.overworld().getSeed();
         citizens.simulateDay(seed, Math.incrementExact(citizens.day()),
                 DEMOGRAPHY_EVENT_BUDGET, DEMOGRAPHY_PAIR_BUDGET,
-                this::demographicResources, (mother, father) -> false);
+                this::demographicResources, (mother, father) -> true); // Family exclusivity is enforced by the session.
+    }
+
+    /** Explicit operator and founder opt-in to a bounded, dedicated supply area.
+     * The grant is runtime-only; a restart requires fresh authorization.
+     */
+    private int registerSupply(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!activeServer.getPlayerList().isOp(player.nameAndId())
+                    || !RealmWandItem.holdingWand(player)
+                    || !(selectionBounds(player) instanceof Some<Cuboid>(var region))
+                    || !DemographicSupplySurvey.eligible(region, value.territory())
+                    || (!supplyRegions.containsKey(value.id()) && supplyRegions.size() >= MAX_DEMOGRAPHY_REGIONS)) {
+                player.sendSystemMessage(Component.literal("Supply registration denied: operator, owned marker, wand selection and at most "
+                        + DemographicSupplySurvey.MAX_CELLS + " blocks required."));
+                return 0;
+            }
+            boolean capital = settlements.ownedPolityMembers(player.getUUID()).getFirst().id().equals(value.id());
+            var observation = DemographicSupplySurvey.observe(region, value.territory(),
+                    new MinecraftDemographicSupplyReader(player, region));
+            if (!observation.verified()) {
+                player.sendSystemMessage(Component.literal("Supply registration denied: unavailable, protected or unresolved loot cells."));
+                return 0;
+            }
+            supplyRegions.put(value.id(), new SupplyRegion(player.getUUID(), value.dimension(), region, anchor, capital));
+            player.sendSystemMessage(Component.literal("Dedicated supply region registered for this server session; "
+                    + observation.beds() + " beds, " + observation.foodUnits() + " food items."));
+            return 1;
+        });
+    }
+
+    private int clearSupply(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            boolean removed = supplyRegions.remove(value.id()) != null;
+            player.sendSystemMessage(Component.literal(removed ? "Supply registration cleared." : "No registered supply region."));
+            return removed ? 1 : 0;
+        });
+    }
+
+    private int supplyStatus(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            var observation = demographicResources(value.id());
+            long pending = citizens.pendingBirths().stream().filter(event -> value.id().equals(event.settlement())).count();
+            player.sendSystemMessage(Component.literal("Day " + citizens.day() + "; residents "
+                    + citizens.countFor(value.id()) + "; pending births " + pending + "; verified "
+                    + observation.verified() + "; beds " + observation.beds() + "; food items " + observation.foodUnits()));
+            return 1;
+        });
     }
 
     private WorldCitizenSession.ResourceObservation demographicResources(UUID settlement) {
-        // Never infer food or beds from a storage-zone declaration alone.
-        return new WorldCitizenSession.ResourceObservation(false, 0, 0);
+        var region = supplyRegions.get(settlement);
+        if (region == null || activeServer == null) return DemographicSupplySurvey.UNKNOWN;
+        var owner = activeServer.getPlayerList().getPlayer(region.founder());
+        if (owner == null || !currentUiPlayer(owner) || owner.isSpectator() || !owner.mayBuild()
+                || !activeServer.getPlayerList().isOp(owner.nameAndId())
+                || !dimension(owner.level()).equals(region.dimension())
+                || !foundingMarkerAvailable(owner, region.anchor(), region.capital())) {
+            return DemographicSupplySurvey.UNKNOWN;
+        }
+        var current = settlements.markerAt(region.dimension(), region.anchor());
+        if (!(current instanceof Some<SettlementRegistry.Settlement>(var value))
+                || !value.id().equals(settlement) || !value.founder().equals(region.founder())) {
+            return DemographicSupplySurvey.UNKNOWN;
+        }
+        return DemographicSupplySurvey.observe(region.bounds(), value.territory(),
+                new MinecraftDemographicSupplyReader(owner, region.bounds()));
     }
 
     /** One global logical row per second, even when many settlements or players exist. */
