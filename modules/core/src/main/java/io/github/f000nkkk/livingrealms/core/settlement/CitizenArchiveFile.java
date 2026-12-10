@@ -35,17 +35,20 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 2;
+    private static final int LEGACY_VERSION = 2;
+    private static final int GENOME_VERSION = 3;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
-    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected {}
+    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected {}
 
     public record MemoryRejected(MemoryError cause) implements RestoreFailure {}
 
     public record CitizenRejected(CitizenPopulation.Failure cause) implements RestoreFailure {}
 
     public record PositionRejected(CitizenPosition.Failure cause) implements RestoreFailure {}
+
+    public record GenomeRejected(CitizenGenomeStorage.Failure cause) implements RestoreFailure {}
 
     private CitizenArchiveFile() {}
 
@@ -57,7 +60,8 @@ public final class CitizenArchiveFile {
             if (data.readInt() != MAGIC) {
                 throw new IOException("Unknown citizen archive magic");
             }
-            if (data.readInt() != VERSION) {
+            int version = data.readInt();
+            if (version != LEGACY_VERSION && version != GENOME_VERSION) {
                 throw new IOException("Unsupported citizen archive version");
             }
             int count = data.readInt();
@@ -65,7 +69,9 @@ public final class CitizenArchiveFile {
             var values = new ArrayList<CitizenPosition.State>(count);
             for (int index = 0; index < count; index++) {
                 var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
-                values.add(new CitizenPosition.State(identity, readPosition(data)));
+                var position = readPosition(data);
+                Option<CitizenGenetics.Genome> genome = version == GENOME_VERSION ? readGenome(data) : none();
+                values.add(new CitizenPosition.State(identity, position, genome));
             }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
                 throw new IOException("Citizen archive checksum mismatch");
@@ -84,16 +90,20 @@ public final class CitizenArchiveFile {
         checkCount(requireNonNull(states).size());
         var values = List.copyOf(states);
         validate(values);
+        boolean withGenomes = values.stream().anyMatch(state -> !state.genome().isNone());
         AtomicFile.replace(path, output -> {
             var checksum = new CRC32C();
             var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
             data.writeInt(MAGIC);
-            data.writeInt(VERSION);
+            data.writeInt(withGenomes ? GENOME_VERSION : LEGACY_VERSION);
             data.writeInt(values.size());
             for (var state : values) {
                 writeUuid(data, state.identity().citizen());
                 writeUuid(data, state.identity().settlement());
                 writePosition(data, state.position());
+                if (withGenomes) {
+                    writeGenome(data, state.genome());
+                }
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
@@ -130,6 +140,13 @@ public final class CitizenArchiveFile {
                                         home.dimension(), point);
                                 if (placed instanceof Err(var failure)) {
                                     return err(new PositionRejected(failure));
+                                }
+                            }
+                            if (state.genome() instanceof Some<CitizenGenetics.Genome>(var genome)) {
+                                var initialized = new CitizenGenomeStorage(store, catalog)
+                                        .initialize(admission.ok().toOptional().orElseThrow(), genome);
+                                if (initialized instanceof Err(var failure)) {
+                                    return err(new GenomeRejected(failure));
                                 }
                             }
                         }
@@ -177,6 +194,23 @@ public final class CitizenArchiveFile {
             data.writeInt(point.z());
         } else {
             data.writeByte(UNPLACED);
+        }
+    }
+
+    private static Option<CitizenGenetics.Genome> readGenome(DataInputStream data) throws IOException {
+        return switch (data.readUnsignedByte()) {
+            case 0 -> none();
+            case 1 -> some(new CitizenGenetics.Genome(data.readLong()));
+            default -> throw new IOException("Invalid citizen genome flag");
+        };
+    }
+
+    private static void writeGenome(DataOutputStream data, Option<CitizenGenetics.Genome> genome) throws IOException {
+        if (genome instanceof Some<CitizenGenetics.Genome>(var value)) {
+            data.writeByte(1);
+            data.writeLong(value.packed());
+        } else {
+            data.writeByte(0);
         }
     }
 
