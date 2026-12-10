@@ -348,6 +348,43 @@ public final class WorldCitizenSession implements AutoCloseable {
         return new PairingReport(inspected, scheduled);
     }
 
+    /** Verified supply is provided by an external settlement inventory adapter. */
+    public record ResourceObservation(boolean verified, long foodUnits, int beds) {
+        public ResourceObservation {
+            if (foodUnits < 0 || beds < 0) throw new IllegalArgumentException("Negative supply");
+        }
+    }
+
+    public record DemographyReport(CitizenBirthQueue.Report births, PairingReport pairs) {}
+
+    public DemographyReport simulateDay(long seed, long targetDay, int eventBudget, int pairBudget,
+            java.util.function.Function<UUID, ResourceObservation> observations,
+            java.util.function.BiPredicate<UUID, UUID> householdEligible) {
+        requireNonNull(observations);
+        requireNonNull(householdEligible);
+        if (pairBudget < 0 || eventBudget < 0 || targetDay < day) {
+            throw new IllegalArgumentException("Invalid demographic cycle");
+        }
+        var observed = new HashMap<UUID, ResourceObservation>();
+        java.util.function.Function<UUID, io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.Supply> supply =
+                settlement -> {
+                    var resource = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
+                    int pending = 0;
+                    for (var event : births.snapshot()) {
+                        if (event.settlement().equals(settlement)) pending++;
+                    }
+                    return new io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.Supply(
+                            resource.verified(), resource.foodUnits(), resource.beds(), countFor(settlement), pending);
+                };
+        var deliveries = advanceDemography(seed, targetDay, eventBudget, settlement ->
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.delivery(supply.apply(settlement))
+                        == io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.Decision.AVAILABLE);
+        var pairs = planFamilies(seed, pairBudget, householdEligible, settlement ->
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.conception(supply.apply(settlement))
+                        == io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.Decision.AVAILABLE);
+        return new DemographyReport(deliveries, pairs);
+    }
+
     public long day() { storage.size(); return day; }
 
     public List<CitizenBirthEvent> pendingBirths() { return births.snapshot(); }
