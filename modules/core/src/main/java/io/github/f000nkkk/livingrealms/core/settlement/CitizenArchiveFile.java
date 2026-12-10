@@ -216,7 +216,7 @@ public final class CitizenArchiveFile {
     private static void validateSnapshot(Snapshot snapshot) throws IOException {
         checkCount(snapshot.citizens().size());
         validate(snapshot.citizens());
-        CitizenBirthArchive.validate(snapshot.births(), CitizenBirthQueue.MAX_PENDING);
+        validateBirths(snapshot.births());
         if (snapshot.births().size() > CitizenPopulation.MAX_ADMISSION_ROWS - snapshot.citizens().size()) {
             throw new IOException("Citizen capacity overcommitted by pending births");
         }
@@ -232,6 +232,19 @@ public final class CitizenArchiveFile {
                     || event.conceivedDay() > snapshot.day()) {
                 throw new IOException("Inconsistent pending birth");
             }
+        }
+    }
+
+    private static void validateBirths(List<CitizenBirthEvent> events) throws IOException {
+        if (events.size() > CitizenBirthQueue.MAX_PENDING) throw new IOException("Invalid birth event count");
+        var ids = new HashSet<UUID>();
+        var mothers = new HashSet<UUID>();
+        for (var event : events) {
+            if (!ids.add(event.id()) || !mothers.add(event.mother())) {
+                throw new IOException("Duplicate birth event or mother");
+            }
+            if (!CitizenBirthEvent.schedule(event.settlement(), event.mother(), event.father(),
+                    event.conceivedDay()).equals(event)) throw new IOException("Noncanonical birth identity");
         }
     }
 

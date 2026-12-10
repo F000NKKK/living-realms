@@ -28,6 +28,7 @@ public final class CitizenBirthQueue {
     private final int capacity;
     private int size;
     private int cursor;
+    private boolean processing;
 
     private CitizenBirthQueue(LongColumn rows, int capacity) {
         this.rows = rows;
@@ -35,11 +36,12 @@ public final class CitizenBirthQueue {
     }
 
     public static int memoryBytes(int capacity) {
+        if (capacity <= 0) throw new IllegalArgumentException("Birth capacity must be positive");
         return Math.multiplyExact(Math.multiplyExact(capacity, WIDTH), Long.BYTES);
     }
 
     public static Result<CitizenBirthQueue, ScratchError> allocate(ArenaStorage arena, int capacity) {
-        return requireNonNull(arena).allocateLongColumn(Math.multiplyExact(capacity, WIDTH))
+        return requireNonNull(arena).allocateLongColumn(memoryBytes(capacity) / Long.BYTES)
                 .map(column -> new CitizenBirthQueue(column, capacity));
     }
 
@@ -68,6 +70,7 @@ public final class CitizenBirthQueue {
 
     public Result<CitizenBirthEvent, Rejection> schedule(CitizenBirthEvent event) {
         requireNonNull(event);
+        if (processing) throw new IllegalStateException("Reentrant birth queue mutation");
         for (int i = 0; i < size(); i++) {
             int base = i * WIDTH;
             if (matches(base, ID, event.id())) return err(Rejection.DUPLICATE_EVENT);
@@ -82,11 +85,21 @@ public final class CitizenBirthQueue {
     public Report process(long day, int budget, Function<CitizenBirthEvent, Outcome> handler) {
         requireNonNull(handler);
         if (day < 0 || budget < 0) throw new IllegalArgumentException("Invalid simulation budget or day");
+        if (processing) throw new IllegalStateException("Reentrant birth queue processing");
+        processing = true;
+        try {
+            return processOwned(day, budget, handler);
+        } finally {
+            processing = false;
+        }
+    }
+
+    private Report processOwned(long day, int budget, Function<CitizenBirthEvent, Outcome> handler) {
         int inspected = 0;
         int completed = 0;
         int cancelled = 0;
         int limit = Math.min(size(), budget);
-        while (inspected < limit && size > 0) {
+        while (inspected < limit) {
             var event = read(cursor);
             inspected++;
             var outcome = event.isDue(day) ? requireNonNull(handler.apply(event)) : Outcome.RETRY;
