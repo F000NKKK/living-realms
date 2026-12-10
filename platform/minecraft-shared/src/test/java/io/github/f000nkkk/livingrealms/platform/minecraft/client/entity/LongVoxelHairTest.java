@@ -35,7 +35,7 @@ class LongVoxelHairTest {
     }
 
     @Test
-    void coversBothTemplesAndKeepsRaisedSideAndBackLocks() {
+    void coversBothTemplesWithoutSideBulgesAndSeparatesTheTwoTips() {
         var cells = LongVoxelHair.shape();
         for (int x : new int[]{-5, 4}) {
             for (int y = -8; y <= -6; y++) {
@@ -46,10 +46,17 @@ class LongVoxelHairTest {
                 assertTrue(cells.contains(new LongVoxelHair.Cell(x, y, -2)));
             }
         }
-        assertTrue(cells.contains(new LongVoxelHair.Cell(5, -5, -1)));
-        assertTrue(cells.contains(new LongVoxelHair.Cell(-6, -4, 0)));
-        assertTrue(cells.contains(new LongVoxelHair.Cell(2, 4, 6)));
-        assertFalse(cells.contains(new LongVoxelHair.Cell(1, 4, 6)));
+        assertTrue(cells.stream().allMatch(c -> c.x() >= -5 && c.x() <= 4));
+        assertEquals(8, cells.stream().filter(c -> c.z() == 6).count());
+        for (int side : new int[]{-1, 1}) {
+            var lock = cells.stream().filter(c -> LongVoxelHair.section(c) == side).toList();
+            assertTrue(lock.size() >= 20);
+            var anchors = lock.stream().filter(c -> c.y() == 1).toList();
+            assertFalse(anchors.isEmpty());
+            assertTrue(anchors.stream().allMatch(c -> cells.contains(c.adjacent(Direction.DOWN))
+                    && LongVoxelHair.section(c.adjacent(Direction.DOWN)) == 0));
+            assertFalse(LongVoxelHair.bakeSection(side, side * 2, 1, 5).getCubes().isEmpty());
+        }
     }
 
     private record Face(LongVoxelHair.Cell cell, Direction normal) {}

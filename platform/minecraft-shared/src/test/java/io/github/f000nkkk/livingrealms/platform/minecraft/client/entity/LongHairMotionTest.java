@@ -1,0 +1,45 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.client.entity;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.Test;
+
+class LongHairMotionTest {
+    @Test
+    void respondsToMotionAndSettlesWithoutIdleSway() {
+        var clock = new LongHairMotion();
+        assertEquals(LongHairMotion.Pose.REST, clock.sample(0, 0, 0, 0, 0, 1));
+        var moving = clock.sample(1, .2, .15, .3, 0, 1);
+        assertTrue(moving.pitch() > 0);
+        assertTrue(moving.roll() < 0);
+        assertEquals(moving, clock.sample(1, .3, .2, .4, 0, 1));
+        assertEquals(moving.pitch() / 2, clock.sample(1, .2, .15, .3, 0, .5F).pitch());
+        for (int i = 2; i < 50; i++) clock.sample(i, .2, .15, .3, 0, 1);
+        assertEquals(LongHairMotion.Pose.REST, clock.sample(50, .2, .15, .3, 0, 1));
+    }
+
+    @Test
+    void nearbyMotionSurvivesAndRemoteMotionFadesWithoutAnEdgeJump() {
+        var pose = new LongHairMotion.Pose(.12F, -.07F);
+        assertSame(pose, pose.atDistanceSq(18 * 18));
+        assertEquals(.06F, pose.atDistanceSq(450).pitch(), 1e-6F);
+        assertEquals(-.035F, pose.atDistanceSq(450).roll(), 1e-6F);
+        assertEquals(LongHairMotion.Pose.REST, pose.atDistanceSq(24 * 24));
+        assertEquals(LongHairMotion.Pose.REST, pose.atDistanceSq(800));
+        assertEquals(LongHairMotion.Pose.REST, pose.atDistanceSq(Double.NaN));
+        assertEquals(0, pose.atDistanceSq(575.9).pitch(), 1e-6F);
+        assertSame(LongHairMotion.Pose.REST, LongHairMotion.Pose.REST.atDistanceSq(450));
+    }
+
+    @Test
+    void headingIsLocalAndAbruptPositionJumpsDoNotFlingTheLocks() {
+        var clock = new LongHairMotion();
+        clock.sample(0, 0, 0, 0, 90, 1);
+        var moving = clock.sample(1, -.4, 0, 0, 90, 1);
+        assertTrue(moving.pitch() > 0);
+        assertEquals(0, moving.roll(), 1e-6F);
+        assertEquals(LongHairMotion.Pose.REST, clock.sample(2, 40, 0, 0, 90, 1));
+        clock.sample(3, 39.5, 0, 0, 90, 1);
+        assertEquals(LongHairMotion.Pose.REST, clock.sample(8, 39.49, 0, 0, 90, 1));
+    }
+}

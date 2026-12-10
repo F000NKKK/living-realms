@@ -79,13 +79,6 @@ final class LongVoxelHair {
                 cells.add(new Cell(x, y, -2));
             }
         }
-        // Cut the side silhouette into raised locks instead of a single wall.
-        for (int y = -7; y <= -4; y++) {
-            for (int z = -2; z <= 0; z++) cells.add(new Cell(5, y, z));
-        }
-        for (int y = -5; y <= -2; y++) {
-            for (int z = 0; z <= 1; z++) cells.add(new Cell(-6, y, z));
-        }
         // The rear is two voxels deep at the join and separates into tapered locks.
         for (int x = -4; x <= 3; x++) for (int y = -6; y <= 6; y++) {
             if (y <= 1 || (x <= -2 && y <= 4) || (x >= 1 && y <= 6)) {
@@ -93,12 +86,9 @@ final class LongVoxelHair {
                 if (y >= 0 && (x <= -2 || x >= 1)) cells.add(new Cell(x, y, 4));
             }
         }
-        // Offset narrow locks at the back so the depth reads from both rear angles.
-        for (int y = -5; y <= 2; y++) cells.add(new Cell(-3, y, 6));
-        for (int y = -4; y <= 4; y++) {
-            cells.add(new Cell(2, y, 6));
-            if (y <= 1) cells.add(new Cell(3, y, 6));
-        }
+        // Keep only shallow ridges close to the back, without wide side projections.
+        for (int y = -4; y <= -1; y++) cells.add(new Cell(-3, y, 6));
+        for (int y = -3; y <= 0; y++) cells.add(new Cell(2, y, 6));
         return Set.copyOf(cells);
     }
 
@@ -154,11 +144,26 @@ final class LongVoxelHair {
         return true;
     }
 
+    static int section(Cell c) {
+        if (c.y < 1 || c.z < 4 || (c.x >= -1 && c.x <= 0)) return 0;
+        return c.x < 0 ? -1 : 1;
+    }
+
     static CubeListBuilder bake() {
+        return bakeShape(shape(), 0, 0, 0);
+    }
+
+    static CubeListBuilder bakeSection(int section, int pivotX, int pivotY, int pivotZ) {
+        Set<Cell> cells = new HashSet<>();
+        for (Cell c : shape()) if (section(c) == section) cells.add(c);
+        return bakeShape(cells, pivotX, pivotY, pivotZ);
+    }
+
+    private static CubeListBuilder bakeShape(Set<Cell> cells, int pivotX, int pivotY, int pivotZ) {
         CubeListBuilder builder = CubeListBuilder.create();
-        for (Patch p : patches(shape())) {
+        for (Patch p : patches(cells)) {
             builder.texOffs((p.tone % 2) * 32, 16 + (p.tone / 2) * 24)
-                    .addBox(p.x, p.y, p.z, p.w, p.h, p.d, Set.of(p.face));
+                    .addBox(p.x - pivotX, p.y - pivotY, p.z - pivotZ, p.w, p.h, p.d, Set.of(p.face));
         }
         return builder;
     }

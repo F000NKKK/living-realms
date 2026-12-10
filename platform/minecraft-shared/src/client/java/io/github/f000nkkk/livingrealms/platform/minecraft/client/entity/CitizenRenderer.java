@@ -73,6 +73,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
 
     private static final class GaitState {
         private final CitizenGait stride = new CitizenGait();
+        private final LongHairMotion hairMotion = new LongHairMotion();
         private int floorTick = Integer.MIN_VALUE;
         private boolean supported;
 
@@ -103,6 +104,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private boolean dilated;
         private CitizenClothedBuild clothedBuild = CitizenClothedBuild.ORIGINAL;
         private CitizenHairSilhouette hair = CitizenHairSilhouette.ORIGINAL;
+        private LongHairMotion.Pose hairMotion = LongHairMotion.Pose.REST;
         private float leftKnee;
         private float rightKnee;
         private float leftElbow;
@@ -135,6 +137,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.dilated = false;
         state.clothedBuild = CitizenClothedBuild.ORIGINAL;
         state.hair = CitizenHairSilhouette.ORIGINAL;
+        state.hairMotion = LongHairMotion.Pose.REST;
         state.leftKnee = state.rightKnee = 0;
         state.leftElbow = state.rightElbow = 0;
         int identityHash = entity.getUUID().hashCode();
@@ -181,6 +184,12 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             // both secondary joint bends must use that same distance clock.
             state.walkAnimationPos = stride.position();
             state.walkAnimationSpeed = stride.strength();
+        }
+        if (state.hair == CitizenHairSilhouette.LONG && standing
+                && state.distanceToCameraSq < LongHairMotion.SAMPLE_LIMIT_SQ) {
+            state.hairMotion = clock.hairMotion.sample(entity.tickCount,
+                    entity.getX(), entity.getY(), entity.getZ(), entity.getYHeadRot(), partialTicks)
+                    .atDistanceSq(state.distanceToCameraSq);
         }
         if (state.visualKey == CitizenVisualStyle.NO_STYLE || !standing || state.isUsingItem) return;
         if (grounded) {
@@ -333,7 +342,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             head.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.HEAD);
             if (surfaceLayer == CitizenVisualStyle.Layer.HAIR) {
                 head.getChild(FemaleCitizenHair.BOB).visible = state.hair == CitizenHairSilhouette.BOB;
-                head.getChild(FemaleCitizenHair.LONG).visible = state.hair == CitizenHairSilhouette.LONG;
+                var longHair = head.getChild(FemaleCitizenHair.LONG);
+                longHair.visible = state.hair == CitizenHairSilhouette.LONG;
+                FemaleCitizenHair.poseLocks(longHair, state.hairMotion);
             }
             body.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.TORSO);
             rightArm.visible = leftArm.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.ARMS);
