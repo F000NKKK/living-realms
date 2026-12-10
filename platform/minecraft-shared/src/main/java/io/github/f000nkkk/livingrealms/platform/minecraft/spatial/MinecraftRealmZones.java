@@ -83,6 +83,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -191,6 +192,7 @@ public final class MinecraftRealmZones {
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private long uiTick;
     private int citizenProjectionCursor;
+    private long lastCitizenPathTick;
     private long uiDeliverySequence;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -232,7 +234,7 @@ public final class MinecraftRealmZones {
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                 + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
-                + WorldCitizenSession.checkpointMemoryBytes());
+                + WorldCitizenSession.checkpointMemoryBytes() + CitizenPathSearch.SCRATCH_BYTES);
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
@@ -265,6 +267,7 @@ public final class MinecraftRealmZones {
             uiFeedback = new UiPendingFeedback<>(MAX_SELECTIONS);
             uiTick = 0;
             citizenProjectionCursor = 0;
+            lastCitizenPathTick = -1;
             uiDeliverySequence = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -466,6 +469,10 @@ public final class MinecraftRealmZones {
                         .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(), 0))
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
+                .then(Commands.literal("settlement_route")
+                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
                 .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                 .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
@@ -915,6 +922,31 @@ public final class MinecraftRealmZones {
                         report.blocked(), report.rejected(), report.nextIndex(), snapshot.size()));
                 return 1;
             }, error -> settlementFeedback(player, "projection_cursor"));
+        });
+    }
+
+    /** Read-only local terrain route to the founder's current block; no movement or ECS changes. */
+    private int inspectCitizenRoute(ServerPlayer player, int index) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (lastCitizenPathTick == uiTick) {
+                return settlementFeedback(player, "busy");
+            }
+            var snapshot = citizens.positionedCitizens(value.id());
+            if (index >= snapshot.size()) {
+                return settlementFeedback(player, "route_index", snapshot.size());
+            }
+            lastCitizenPathTick = uiTick;
+            var state = snapshot.get(index);
+            var position = player.blockPosition();
+            var goal = new BlockPoint(position.getX(), position.getY(), position.getZ());
+            var start = state.position().toOptional().orElseThrow();
+            var level = player.level();
+            return CitizenPathSearch.find(value.territory(), start, goal,
+                    activeWorldBudget, new MinecraftCitizenPathProbe(level, player)).match(route -> {
+                player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "route_result",
+                        state.identity().citizen().toString(), route.next().toString(), route.distance()));
+                return 1;
+            }, error -> settlementFeedback(player, "route_rejected", error.toString()));
         });
     }
 

@@ -119,6 +119,22 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void searchesEveryCardinalDirectionAndHandlesIsolatedStart() {
+        var budget = memory();
+        for (var goal : java.util.List.of(new BlockPoint(1, 64, 0), new BlockPoint(-1, 64, 0),
+                new BlockPoint(0, 64, 1), new BlockPoint(0, 64, -1), new BlockPoint(0, 63, -1))) {
+            assertEquals(new CitizenPathSearch.Route(goal, 1),
+                    CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) ->
+                            to.equals(goal) ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
+                            .ok().toOptional().orElseThrow());
+        }
+        assertEquals(CitizenPathSearch.Failure.NO_PATH,
+                CitizenPathSearch.find(TERRITORY, START, new BlockPoint(1, 64, 0), budget,
+                        (from, to) -> CitizenPathSearch.Edge.BLOCKED).err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsNullContractsAndNullObservation() {
         var budget = memory();
         var goal = new BlockPoint(1, 64, 0);

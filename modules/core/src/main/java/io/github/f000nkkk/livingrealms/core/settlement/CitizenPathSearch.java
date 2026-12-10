@@ -22,6 +22,8 @@ public final class CitizenPathSearch {
     public static final long SCRATCH_BYTES = (long) MAX_CELLS * 2 * Integer.BYTES;
 
     private static final int UNVISITED = -1;
+    private static final int[] DX = {1, -1, 0, 0};
+    private static final int[] DZ = {0, 0, 1, -1};
 
     public enum Failure { OUTSIDE_WINDOW, NO_PATH, INCOMPLETE, MEMORY_REFUSED }
     public enum Edge { PASSABLE, BLOCKED, UNAVAILABLE }
@@ -79,9 +81,9 @@ public final class CitizenPathSearch {
                 while (head < layerEnd) {
                     int current = queue[head++];
                     var from = window.point(current);
-                    for (int direction = 0; direction < 4; direction++) {
-                        long x = (long) from.x() + (direction == 0 ? 1 : direction == 1 ? -1 : 0);
-                        long z = (long) from.z() + (direction == 2 ? 1 : direction == 3 ? -1 : 0);
+                    for (int direction = 0; direction < DX.length; direction++) {
+                        long x = (long) from.x() + DX[direction];
+                        long z = (long) from.z() + DZ[direction];
                         for (int elevation = -1; elevation <= 1; elevation++) {
                             long y = (long) from.y() + elevation;
                             if (!window.contains(x, y, z)) {
