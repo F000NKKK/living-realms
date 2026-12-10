@@ -849,7 +849,7 @@ public final class MinecraftRealmZones {
         }
         if (!serverLevel.mayInteract(player, position) || !serverLevel.getWorldBorder().isWithinBounds(position)
                 || settlements.count() >= MAX_SETTLEMENTS
-                || WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {
+                || citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
             foundingPreviews.remove(player.getUUID());
             settlementFeedback(player, "preview_unavailable");
             return false;
@@ -963,7 +963,7 @@ public final class MinecraftRealmZones {
                     placement.capital()) ? "marker_restored" : "marker_restore_denied");
             return;
         }
-        if (WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {
+        if (citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
             settlementFeedback(player, "crew_capacity");
             return;
         }
@@ -988,7 +988,7 @@ public final class MinecraftRealmZones {
         if (!uiIngress.admit(player.getUUID())) {
             return settlementFeedback(player, "busy");
         }
-        if (WorldCitizenSession.CAPACITY - citizens.count() < WorldCitizenSession.INITIAL_CREW) {
+        if (citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
             return settlementFeedback(player, "crew_capacity");
         }
         var position = player.blockPosition();
