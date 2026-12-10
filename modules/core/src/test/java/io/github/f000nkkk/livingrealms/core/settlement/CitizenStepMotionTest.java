@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 import java.util.List;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -27,6 +29,25 @@ final class CitizenStepMotionTest {
             assertTrue(motion.sample(-1).isErrAnd(CitizenStepMotion.Failure.INVALID_TICK::equals));
             assertTrue(motion.sample(CitizenStepMotion.TICKS + 1).isErrAnd(CitizenStepMotion.Failure.INVALID_TICK::equals));
         }
+    }
+
+    @Test
+    void rejectsAnElevatedPathEvenWhenTheTerrainReaderAdmitsIt() {
+        var low = new BlockPoint(0, 64, 0);
+        var high = new BlockPoint(1, 65, 0);
+        var territory = new Cuboid(new BlockPoint(-1, 62, -1), new BlockPoint(2, 67, 1));
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        for (var start : List.of(low, high)) {
+            var goal = start.equals(low) ? high : low;
+            var route = CitizenPathSearch.find(territory, start, goal, budget, (from, to) ->
+                    from.equals(start) && to.equals(goal)
+                            ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
+                    .ok().toOptional().orElseThrow();
+            assertEquals(new CitizenPathSearch.Route(goal, 1), route);
+            assertTrue(CitizenStepMotion.between(start, route.next())
+                    .isErrAnd(CitizenStepMotion.Failure.INVALID_STEP::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 
     @Test

@@ -311,3 +311,9 @@ Launch ordinary Client, create a disposable world on flat grass/stone with space
 ### Citizen knee and elbow gait smoke
 
 In a disposable flat settlement, found a capital and observe the four native citizens. Use a short diagnostic route with the owner clear of both endpoints. Observe one full walk from the side and a neutral stance before and after it: knees fold only on the swing leg (up to 12°), elbows fold on the forward swing (up to 9°), and the cuffs, hands, trouser hems and soles remain aligned. Compare standing citizens of different ages and verify the elbow walk overlay is inactive while swinging or using an item. Collision, routes, stairs and pickup are not changed by this renderer pass. Run these checks independently on each target loader.
+
+### Citizen stair support is not enabled
+
+The bounded path search can represent one-cell rises and drops, but the Minecraft terrain reader admits only level edges on whitelisted full blocks. The motion sampler and its swept collision check are level-only. On a disposable settlement route, compare supported flat ground with a bottom slab or stair approached from each side. Unsupported elevation must refuse cleanly or use a legal flat detour, never snap, float, or commit a new citizen position. Check blocked headroom and an interrupted/reopened route as separate cases.
+
+Next: keep the authoritative integer navigation cell, derive a separate physical feet height from explicitly allowed, loaded, non-waterlogged vanilla supports, and check a continuous body sweep for ascent, descent and rollback under the same owner/world/territory rules. Verify idle and persisted placement on the same support before enabling a visual step-up pose. Vanilla autonomous navigation is not a substitute: citizen projections disable AI and must stay at the exact authorized motion sample.

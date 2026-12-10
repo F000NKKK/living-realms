@@ -1359,7 +1359,12 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "step_arrived");
         }
         var citizen = state.identity().citizen();
-        var motion = CitizenStepMotion.between(start, route.next()).ok().toOptional().orElseThrow();
+        // Search is elevation-capable, but native samples and collision checks are still level-only.
+        var plannedMotion = CitizenStepMotion.between(start, route.next());
+        if (plannedMotion.isErr()) {
+            return settlementFeedback(player, "step_blocked");
+        }
+        var motion = plannedMotion.ok().toOptional().orElseThrow();
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
         var projection = adapter.movable(citizen, settlement.id(), motion, 0);
         if (projection == null) {
