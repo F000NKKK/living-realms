@@ -1,0 +1,134 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.concurrent.atomic.AtomicInteger;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenPathSearchTest {
+
+    private static final BlockPoint START = new BlockPoint(0, 64, 0);
+    private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-20, 0, -20), new BlockPoint(20, 100, 20));
+
+    private static MemoryBudget memory() {
+        return new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+    }
+
+    @Test
+    void deterministicShortestDetourAndElevation() {
+        var budget = memory();
+        var goal = new BlockPoint(2, 64, 0);
+        var blocked = new BlockPoint(1, 64, 0);
+        var route = CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) ->
+                to.y() == 64 && !to.equals(blocked) ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED);
+        assertEquals(new CitizenPathSearch.Route(new BlockPoint(0, 64, 1), 4),
+                route.ok().toOptional().orElseThrow());
+        var elevated = new BlockPoint(1, 65, 0);
+        assertEquals(new CitizenPathSearch.Route(elevated, 1),
+                CitizenPathSearch.find(TERRITORY, START, elevated, budget, (from, to) ->
+                        to.equals(elevated) ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
+                        .ok().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void incompleteIsNotAPathAndKnownDetourCanStillSucceed() {
+        var budget = memory();
+        var goal = new BlockPoint(2, 64, 0);
+        var unknown = new BlockPoint(1, 64, 0);
+        assertEquals(CitizenPathSearch.Failure.INCOMPLETE,
+                CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) ->
+                        to.equals(unknown) ? CitizenPathSearch.Edge.UNAVAILABLE : CitizenPathSearch.Edge.BLOCKED)
+                        .err().toOptional().orElseThrow());
+        var route = CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) -> {
+            if (to.equals(unknown)) {
+                return CitizenPathSearch.Edge.UNAVAILABLE;
+            }
+            return to.y() == 64 ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        });
+        assertEquals(4, route.ok().toOptional().orElseThrow().distance());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void exhaustsBoundedWindowAndReleasesScratchEvenOnCallbackFailure() {
+        var budget = memory();
+        var goal = new BlockPoint(4, 66, 4);
+        var probes = new AtomicInteger();
+        var outcome = CitizenPathSearch.find(TERRITORY, START, goal, budget, (from, to) -> {
+            probes.incrementAndGet();
+            assertTrue(Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) == 1);
+            assertTrue(Math.abs((long) to.y() - from.y()) <= 1);
+            assertEquals(CitizenPathSearch.SCRATCH_BYTES, budget.reservedBytes());
+            return to.equals(goal) ? CitizenPathSearch.Edge.BLOCKED : CitizenPathSearch.Edge.PASSABLE;
+        });
+        assertEquals(CitizenPathSearch.Failure.NO_PATH, outcome.err().toOptional().orElseThrow());
+        assertTrue(probes.get() >= CitizenPathSearch.MAX_CELLS - 1);
+        assertTrue(probes.get() <= CitizenPathSearch.MAX_PROBES);
+        assertEquals(0, budget.reservedBytes());
+        assertThrows(IllegalStateException.class, () -> CitizenPathSearch.find(TERRITORY, START, goal,
+                budget, (from, to) -> { throw new IllegalStateException("probe failed"); }));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectsOutsideWindowAndMemoryWithoutReadingTerrain() {
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES - 1);
+        CitizenPathSearch.Reader unused = (from, to) -> { throw new AssertionError("Unexpected read"); };
+        var goal = new BlockPoint(1, 64, 0);
+        assertEquals(CitizenPathSearch.Failure.MEMORY_REFUSED,
+                CitizenPathSearch.find(TERRITORY, START, goal, budget, unused).err().toOptional().orElseThrow());
+        assertEquals(new CitizenPathSearch.Route(START, 0),
+                CitizenPathSearch.find(TERRITORY, START, START, budget, unused).ok().toOptional().orElseThrow());
+        for (var outside : java.util.List.of(new BlockPoint(5, 64, 0), new BlockPoint(-5, 64, 0),
+                new BlockPoint(0, 67, 0), new BlockPoint(0, 61, 0),
+                new BlockPoint(0, 64, 5), new BlockPoint(0, 64, -5))) {
+            assertEquals(CitizenPathSearch.Failure.OUTSIDE_WINDOW,
+                    CitizenPathSearch.find(TERRITORY, START, outside, budget, unused).err().toOptional().orElseThrow());
+        }
+        assertEquals(CitizenPathSearch.Failure.OUTSIDE_WINDOW,
+                CitizenPathSearch.find(TERRITORY, new BlockPoint(0, 0, 0), goal, budget, unused)
+                        .err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void clippedIntegerExtremesDoNotWrap() {
+        var min = new BlockPoint(Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE);
+        var max = new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        var territory = new Cuboid(min, max);
+        var budget = memory();
+        var high = new BlockPoint(max.x(), max.y() - 1, max.z());
+        var low = new BlockPoint(min.x(), min.y() + 1, min.z());
+        for (var start : java.util.List.of(high, low)) {
+            int dx = start.equals(high) ? -1 : 1;
+            var target = new BlockPoint(start.x() + dx, start.y(), start.z());
+            var route = CitizenPathSearch.find(territory, start, target, budget, (from, to) -> {
+                assertTrue(Math.abs((long) to.x() - start.x()) <= 4);
+                assertTrue(Math.abs((long) to.z() - start.z()) <= 4);
+                assertTrue(Math.abs((long) to.y() - start.y()) <= 2);
+                return CitizenPathSearch.Edge.PASSABLE;
+            });
+            assertEquals(new CitizenPathSearch.Route(target, 1), route.ok().toOptional().orElseThrow());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectsNullContractsAndNullObservation() {
+        var budget = memory();
+        var goal = new BlockPoint(1, 64, 0);
+        CitizenPathSearch.Reader reader = (from, to) -> null;
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(null, START, goal, budget, reader));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(TERRITORY, null, goal, budget, reader));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(TERRITORY, START, null, budget, reader));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(TERRITORY, START, goal, null, reader));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(TERRITORY, START, goal, budget, null));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(TERRITORY, START, goal, budget, reader));
+        assertEquals(0, budget.reservedBytes());
+    }
+}
