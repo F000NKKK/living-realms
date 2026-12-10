@@ -1189,9 +1189,12 @@ public final class MinecraftRealmZones {
             }
             var source = state.position().toOptional().orElseThrow();
             var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
-            boolean clear = citizenProjectionAdapter(player, value, anchor)
-                    .rehearsesFootStep(citizen, value.id(), value.territory(), source, target);
-            if (!clear) return settlementFeedback(player, "step_probe_blocked");
+            var result = citizenProjectionAdapter(player, value, anchor)
+                    .rehearsesFootStep(citizen, value.id(), value.territory(), source, target).toOptional();
+            if (result.isEmpty()) return settlementFeedback(player, "step_probe_blocked");
+            var observed = result.orElseThrow();
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_surface", observed.targetY()));
+            if (!observed.clear()) return settlementFeedback(player, "step_probe_blocked");
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_clear"));
             return 1;
         });

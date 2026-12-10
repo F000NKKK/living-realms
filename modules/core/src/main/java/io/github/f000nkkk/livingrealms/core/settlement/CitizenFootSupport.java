@@ -11,9 +11,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
 /** Loaded terrain can supply an exact feet height without changing the saved navigation cell. */
-public record CitizenFootSupport(BlockPoint cell, Surface surface) {
+public record CitizenFootSupport(BlockPoint cell, BlockPoint support, double offset) {
 
-    public enum Surface { FULL_BLOCK_BELOW, LOWER_SLAB_IN_CELL }
     public enum Failure { NOT_CARDINAL_NEIGHBORS, HEIGHT_CHANGE_TOO_LARGE }
 
     public record Feet(double x, double y, double z) {}
@@ -23,15 +22,16 @@ public record CitizenFootSupport(BlockPoint cell, Surface surface) {
 
     public CitizenFootSupport {
         requireNonNull(cell);
-        requireNonNull(surface);
-    }
-
-    private long heightInHalfBlocks() {
-        return 2L * cell.y() + (surface == Surface.LOWER_SLAB_IN_CELL ? 1 : 0);
+        requireNonNull(support);
+        long dy = (long) cell.y() - support.y();
+        if (support.x() != cell.x() || support.z() != cell.z() || dy < 0 || dy > 1
+                || !Double.isFinite(offset) || offset < 0 || offset >= 1) {
+            throw new IllegalArgumentException("Invalid measured foot support");
+        }
     }
 
     public Feet feet() {
-        return new Feet(cell.x() + 0.5, heightInHalfBlocks() * 0.5, cell.z() + 0.5);
+        return new Feet(cell.x() + 0.5, cell.y() + offset, cell.z() + 0.5);
     }
 
     /**
@@ -44,8 +44,8 @@ public record CitizenFootSupport(BlockPoint cell, Surface surface) {
         if (Math.abs((long) target.cell.x() - cell.x()) + Math.abs((long) target.cell.z() - cell.z()) != 1) {
             return err(Failure.NOT_CARDINAL_NEIGHBORS);
         }
-        long rise = target.heightInHalfBlocks() - heightInHalfBlocks();
-        if (Math.abs(rise) > 1) {
+        double rise = ((long) target.cell.y() - cell.y()) + target.offset - offset;
+        if (Math.abs(rise) > 0.5) {
             return err(Failure.HEIGHT_CHANGE_TOO_LARGE);
         }
         var from = feet();

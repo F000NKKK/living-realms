@@ -23,6 +23,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /** Owner-thread, loaded-only native adapter for an explicit stationary projection. */
@@ -111,34 +113,37 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         return true;
     }
 
+    record FootStepRehearsal(double targetY, boolean clear) {}
+
     /** Read-only rehearsal. It deliberately neither moves nor reserves a projection. */
-    boolean rehearsesFootStep(UUID citizen, UUID settlement, Cuboid territory, BlockPoint from, BlockPoint to) {
+    Option<FootStepRehearsal> rehearsesFootStep(UUID citizen, UUID settlement, Cuboid territory, BlockPoint from, BlockPoint to) {
         if (!current() || !territory.contains(from) || !territory.contains(to)
                 || Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) != 1
                 || !authorized.test(citizen, from) || !loadedNeighborhood(from) || !loadedNeighborhood(to)) {
-            return false;
+            return none();
         }
-        var source = probe.sampleFootSupport(from).toOptional().orElse(null);
-        var target = probe.sampleFootSupport(to).toOptional().orElse(null);
+        var source = MinecraftCitizenFootProbe.sample(level, from).toOptional().orElse(null);
+        var target = MinecraftCitizenFootProbe.sample(level, to).toOptional().orElse(null);
         if (source == null || target == null || !permittedSupport(territory, source)
                 || !permittedSupport(territory, target)) {
-            return false;
+            return none();
         }
         var start = source.feet();
         if (!(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
                 || projection.level() != level || !projection.isAlive() || !projection.belongsToProjection(settlement)
                 || projection.getX() != start.x() || projection.getY() != start.y() || projection.getZ() != start.z()) {
-            return false;
+            return none();
         }
         var box = projection.getBoundingBox();
-        if (box.getXsize() > 1 || box.getYsize() > 2 || box.getZsize() > 1) return false;
-        return CitizenFootSupport.canRehearse(source, target, sweep -> {
+        if (box.getXsize() > 1 || box.getYsize() > 2 || box.getZsize() > 1) return none();
+        boolean clear = CitizenFootSupport.canRehearse(source, target, sweep -> {
             var a = relative(box, start, sweep.from());
             var b = relative(box, start, sweep.to());
             var extent = a.minmax(b);
             return permittedExtent(territory, extent) && level.noCollision(projection, extent)
                     && level.getEntities(projection, extent, candidate -> true).isEmpty();
         });
+        return some(new FootStepRehearsal(target.feet().y(), clear));
     }
 
     private static AABB relative(AABB box, CitizenFootSupport.Feet start, CitizenFootSupport.Feet at) {
@@ -146,9 +151,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     private boolean permittedSupport(Cuboid territory, CitizenFootSupport support) {
-        var cell = support.cell();
-        return permittedCell(territory, cell) && (support.surface() != CitizenFootSupport.Surface.FULL_BLOCK_BELOW
-                || permittedCell(territory, new BlockPoint(cell.x(), cell.y() - 1, cell.z())));
+        return permittedCell(territory, support.cell()) && permittedCell(territory, support.support());
     }
 
     private boolean permittedCell(Cuboid territory, BlockPoint cell) {
@@ -164,7 +167,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         for (long x = minX; x <= maxX; x++) {
             for (long y = minY; y <= maxY; y++) {
                 for (long z = minZ; z <= maxZ; z++) {
-                    if (!permittedCell(territory, new BlockPoint((int) x, (int) y, (int) z))) return false;
+                    var cell = new BlockPoint((int) x, (int) y, (int) z);
+                    if (!permittedCell(territory, cell) || !level.getFluidState(block(cell)).isEmpty()) return false;
                 }
             }
         }
