@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -25,6 +26,7 @@ import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Pose;
 
 /** Shared renderer. Experimental layers use a fixed resource catalog, never per-citizen textures. */
 public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, CitizenRenderer.State,
@@ -86,6 +88,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
                 state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
                 state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
+                if (state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater && !state.isUsingItem) {
+                    state.yRot += CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
+                            state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
+                }
             }
         }
     }
