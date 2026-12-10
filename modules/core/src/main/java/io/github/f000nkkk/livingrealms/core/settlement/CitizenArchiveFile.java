@@ -35,7 +35,7 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 5;
+    private static final int VERSION = 6;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
@@ -55,8 +55,19 @@ public final class CitizenArchiveFile {
 
     private CitizenArchiveFile() {}
 
+    public record Snapshot(List<CitizenPosition.State> citizens, List<CitizenBirthEvent> births, long day) {
+        public Snapshot {
+            citizens = List.copyOf(citizens);
+            births = List.copyOf(births);
+        }
+    }
+
     /** A missing or corrupt file is an explicit I/O failure, never an empty population. */
     public static List<CitizenPosition.State> load(Path path) throws IOException {
+        return loadSnapshot(path).citizens();
+    }
+
+    public static Snapshot loadSnapshot(Path path) throws IOException {
         try (var input = Files.newInputStream(requireNonNull(path))) {
             var checksum = new CRC32C();
             var data = new DataInputStream(new CheckedInputStream(input, checksum));
@@ -75,6 +86,18 @@ public final class CitizenArchiveFile {
                 var genome = readGenome(data);
                 values.add(new CitizenPosition.State(identity, position, genome, readLife(data), readLineage(data)));
             }
+            long day = data.readLong();
+            int birthCount = data.readInt();
+            checkCount(birthCount);
+            var births = new ArrayList<CitizenBirthEvent>(birthCount);
+            for (int i = 0; i < birthCount; i++) {
+                try {
+                    births.add(new CitizenBirthEvent(readUuid(data), readUuid(data), readUuid(data),
+                            readUuid(data), data.readLong(), data.readLong()));
+                } catch (IllegalArgumentException | ArithmeticException invalid) {
+                    throw new IOException("Invalid birth event", invalid);
+                }
+            }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
                 throw new IOException("Citizen archive checksum mismatch");
             }
@@ -82,16 +105,21 @@ public final class CitizenArchiveFile {
                 throw new IOException("Trailing citizen archive data");
             }
             validate(values);
-            return List.copyOf(values);
+            var snapshot = new Snapshot(values, births, day);
+            validateSnapshot(snapshot);
+            return snapshot;
         }
     }
 
     /** Validate detached metadata before creating a temporary file. */
     public static void save(Path path, List<CitizenPosition.State> states) throws IOException {
+        saveSnapshot(path, new Snapshot(states, List.of(), 0));
+    }
+
+    public static void saveSnapshot(Path path, Snapshot snapshot) throws IOException {
         requireNonNull(path);
-        checkCount(requireNonNull(states).size());
-        var values = List.copyOf(states);
-        validate(values);
+        validateSnapshot(snapshot);
+        var values = snapshot.citizens();
         AtomicFile.replace(path, output -> {
             var checksum = new CRC32C();
             var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
@@ -105,6 +133,16 @@ public final class CitizenArchiveFile {
                 writeGenome(data, state.genome());
                 writeLife(data, state.life());
                 writeLineage(data, state.lineage());
+            }
+            data.writeLong(snapshot.day());
+            data.writeInt(snapshot.births().size());
+            for (var event : snapshot.births()) {
+                writeUuid(data, event.id());
+                writeUuid(data, event.settlement());
+                writeUuid(data, event.mother());
+                writeUuid(data, event.father());
+                data.writeLong(event.conceivedDay());
+                data.writeLong(event.dueDay());
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
@@ -173,6 +211,25 @@ public final class CitizenArchiveFile {
                         }
                     }
                 });
+    }
+
+    private static void validateSnapshot(Snapshot snapshot) throws IOException {
+        checkCount(snapshot.citizens().size());
+        validate(snapshot.citizens());
+        CitizenBirthArchive.validate(snapshot.births(), CitizenPopulation.MAX_ADMISSION_ROWS);
+        if (snapshot.day() < 0) throw new IOException("Invalid demographic day");
+        var byId = new java.util.HashMap<UUID, CitizenPosition.State>();
+        for (var state : snapshot.citizens()) byId.put(state.identity().citizen(), state);
+        for (var event : snapshot.births()) {
+            var mother = byId.get(event.mother());
+            var father = byId.get(event.father());
+            if (mother == null || father == null || byId.containsKey(event.id())
+                    || !event.settlement().equals(mother.identity().settlement())
+                    || !event.settlement().equals(father.identity().settlement())
+                    || event.conceivedDay() > snapshot.day()) {
+                throw new IOException("Inconsistent pending birth");
+            }
+        }
     }
 
     private static void validate(List<CitizenPosition.State> values) throws IOException {
