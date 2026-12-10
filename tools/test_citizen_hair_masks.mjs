@@ -20,7 +20,7 @@ test("three original haircuts stay out of both eye apertures, even before compos
                 }
             }
         }
-        assert.equal(opaque(masks.locks)>0, style!==0);
+        assert.ok(opaque(masks.locks)>0);
     }
 });
 
@@ -32,7 +32,7 @@ test("removing a mask changes its own silhouette without replacing the other mas
         const noFringe=composeHair({...masks, fringe:zero});
         assert.ok(opaque(withAll)>opaque(noFringe), "fringe adds real coverage");
         const noLocks=composeHair({...masks, locks:zero});
-        assert.equal(opaque(withAll)>opaque(noLocks), style!==0);
+        assert.ok(opaque(withAll)>opaque(noLocks));
         for (let y=0;y<16;y++) for (let x=0;x<32;x++) {
             assert.equal(alpha(noLocks,x,y),alpha(withAll,x,y));
         }
@@ -40,4 +40,15 @@ test("removing a mask changes its own silhouette without replacing the other mas
     const parted=composeHair(hairMasks(0)), swept=composeHair(hairMasks(1));
     assert.notEqual(alpha(parted,8,11),alpha(swept,8,11));
     assert.notEqual(alpha(parted,41,1),alpha(swept,41,1));
+});
+
+test("the reworked short part stays distinct from the fuller approved sweep", () => {
+    const short=hairMasks(0), swept=hairMasks(1), joined=composeHair(short);
+    assert.ok(opaque(short.locks)*2 < opaque(swept.locks));
+    assert.equal(alpha(joined,10,9),0);
+    assert.equal(alpha(joined,11,9),0);
+    assert.equal(alpha(joined,9,9),255);
+    assert.equal(alpha(joined,12,9),255);
+    for (let x=40;x<48;x++) assert.equal(alpha(short.locks,x,9),0);
+    assert.equal(alpha(joined,8,11),0);
 });

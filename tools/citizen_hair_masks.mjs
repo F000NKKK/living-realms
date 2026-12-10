@@ -23,10 +23,20 @@ export function hairMasks(style) {
     if (style !== 0) { s(8,9,1,2,227); s(15,9,1,2,227); }
 
     if (style === 0) {
-        // Flat side part: the narrow dark root splits two combed directions.
-        f(8,9,2,1,238); f(11,9,5,1,243); f(13,10,3,1,236);
-        f(10,8,1,2,212); f(9,1,1,5,225); f(11,1,4,2,248); f(12,4,4,1,241);
-        f(25,10,6,1,226);
+        // A low side part with a staggered opening at the forehead and
+        // stepped comb marks across the base crown. Keep both temples short.
+        f(8,8,2,1,244); f(8,9,1,1,232); f(9,8,1,2,239);
+        f(10,8,1,1,225); f(11,8,1,1,216);
+        f(12,8,3,1,247); f(12,9,2,1,244);
+        f(14,9,2,1,238); f(15,10,1,1,230);
+        f(9,0,1,3,246); f(10,2,1,2,240); f(11,3,1,3,224);
+        f(12,1,3,1,249); f(13,2,3,2,246); f(14,4,2,1,241);
+        f(13,5,2,1,229); f(24,9,8,1,226);
+        f(5,9,2,1,228); f(17,9,2,1,233);
+        // A very small outer crown ridge, terminating high on the front.
+        // Never carry this short cut into the same low swept fringe as style 1.
+        l(44,0,2,2,242); l(43,2,2,1,239);
+        l(43,8,3,1,242);
     } else if (style === 1) {
         // A stepped asymmetric fringe plus one small raised side sweep.
         f(8,9,6,1,244); f(8,10,4,1,239); f(8,11,1,1,226);
