@@ -1,0 +1,39 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "#minecraft:stone_bricks",
+      "required": false
+    },
+    "minecraft:stone",
+    "minecraft:cobblestone",
+    "minecraft:mossy_cobblestone",
+    "minecraft:smooth_stone",
+    "minecraft:granite",
+    "minecraft:polished_granite",
+    "minecraft:diorite",
+    "minecraft:polished_diorite",
+    "minecraft:andesite",
+    "minecraft:polished_andesite",
+    "minecraft:deepslate",
+    "minecraft:cobbled_deepslate",
+    "minecraft:polished_deepslate",
+    "minecraft:deepslate_bricks",
+    "minecraft:deepslate_tiles",
+    "minecraft:tuff",
+    "minecraft:calcite",
+    "minecraft:dripstone_block",
+    "minecraft:blackstone",
+    "minecraft:polished_blackstone",
+    "minecraft:polished_blackstone_bricks",
+    "minecraft:sandstone",
+    "minecraft:red_sandstone",
+    "minecraft:bricks",
+    "minecraft:mud_bricks",
+    "minecraft:netherrack",
+    "minecraft:end_stone",
+    "minecraft:end_stone_bricks",
+    "minecraft:obsidian",
+    "minecraft:crying_obsidian"
+  ]
+}

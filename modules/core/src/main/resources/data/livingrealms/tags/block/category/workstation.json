@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:crafting_table",
+    "minecraft:furnace",
+    "minecraft:blast_furnace",
+    "minecraft:smoker",
+    "minecraft:stonecutter",
+    "minecraft:smithing_table",
+    "minecraft:cartography_table",
+    "minecraft:fletching_table",
+    "minecraft:loom",
+    "minecraft:grindstone",
+    "minecraft:brewing_stand",
+    "minecraft:enchanting_table",
+    "minecraft:anvil",
+    "minecraft:chipped_anvil",
+    "minecraft:damaged_anvil",
+    "minecraft:composter"
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "replace": false,
+  "values": [
+    "#livingrealms:category/air",
+    "#livingrealms:category/plant",
+    "#livingrealms:category/wood",
+    "#livingrealms:category/stone",
+    "#livingrealms:category/soil",
+    "#livingrealms:category/fluid",
+    "#livingrealms:category/glass",
+    "#livingrealms:category/textile",
+    "#livingrealms:category/ceramic",
+    "#livingrealms:category/workstation",
+    "#livingrealms:category/storage",
+    "#livingrealms:category/mechanism",
+    "#livingrealms:category/architectural"
+  ]
+}
