@@ -1562,7 +1562,7 @@ final class ShelterWorkReservationsTest {
                     return some(380);
                 }).ok().toOptional().orElseThrow()) {
             assertEquals(380, work.reserved(ITEM));
-            assertEquals(2, queries.get());
+            assertEquals(1, queries.get());
             assertEquals(List.of(firstCell, secondCell), seen);
         }
         assertEquals(0, budget.reservedBytes());
@@ -1572,6 +1572,52 @@ final class ShelterWorkReservationsTest {
                     return ShelterPlacementJournal.PrefixObservation.MATCH;
                 }, item -> fail("unexpected stock query")));
         assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void startupDomainUsesOneQuantityPerItemAndNeverOvercommitsSharedStock() {
+        var first = recovery(1, 11, requirements());
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var second = recovery(2, 12, adjacent);
+        var orders = List.of(first, second);
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader matches =
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        var shortage = new ShelterWorkReservations.RecoveryRejected(id(2), new ShelterWorkReservations.Shortage(
+                new PlacementMaterialAvailability.Line(ITEM, 190, 189, 1)));
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, orders, matches,
+                item -> some(count.incrementAndGet() == 1 ? 379 : Integer.MAX_VALUE)).isErrAnd(shortage::equals));
+        assertEquals(1, count.get());
+        assertEquals(0, budget.reservedBytes());
+
+        var otherItem = new NamespacedId("minecraft", "stone");
+        var other = ShelterMaterialRequirements.resolve(adjacent.plan(), state ->
+                some(new PlacementMaterialDemand.Cost(otherItem, 2)), new MemoryBudget(64))
+                .ok().toOptional().orElseThrow();
+        var distinct = List.of(first, recovery(2, 12, other));
+        var seen = new java.util.ArrayList<NamespacedId>();
+        try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, distinct, matches,
+                item -> {
+                    seen.add(item);
+                    return some(190);
+                }).ok().toOptional().orElseThrow()) {
+            assertEquals(190, work.reserved(ITEM));
+            assertEquals(190, work.reserved(otherItem));
+            assertEquals(List.of(ITEM, otherItem), seen);
+        }
+        assertEquals(0, budget.reservedBytes());
+        for (var unknown : List.of(
+                new PlacementMaterialAvailability.Unavailable(otherItem),
+                new PlacementMaterialAvailability.InvalidStock(otherItem))) {
+            var rejected = new ShelterWorkReservations.RecoveryRejected(id(2),
+                    new ShelterWorkReservations.StockRejected(unknown));
+            assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, distinct, matches,
+                    item -> item.equals(ITEM) ? some(190)
+                            : unknown instanceof PlacementMaterialAvailability.Unavailable ? none() : some(-1))
+                    .isErrAnd(rejected::equals));
+            assertEquals(0, budget.reservedBytes());
+        }
     }
 
     @Test
@@ -1625,10 +1671,17 @@ final class ShelterWorkReservationsTest {
             assertEquals(380, separate.reserved(ITEM));
         }
         assertEquals(0, budget.reservedBytes());
+        // A second distinct item may fail after the first provisional claim.
+        var otherItem = new NamespacedId("minecraft", "stone");
+        var otherRequirements = ShelterMaterialRequirements.resolve(adjacent.plan(), state ->
+                some(new PlacementMaterialDemand.Cost(otherItem, 2)), new MemoryBudget(64))
+                .ok().toOptional().orElseThrow();
+        var distinct = List.of(first, recovery(2, 12, otherRequirements));
         var count = new java.util.concurrent.atomic.AtomicInteger();
         assertThrows(IllegalStateException.class, () -> ShelterWorkReservations.recoverDomain(budget,
-                MemoryBackend.HEAP, orders, matches, item -> {
-                    if (count.incrementAndGet() == 2) throw new IllegalStateException("stock read failed");
+                MemoryBackend.HEAP, distinct, matches, item -> {
+                    count.incrementAndGet();
+                    if (item.equals(otherItem)) throw new IllegalStateException("stock read failed");
                     return some(380);
                 }));
         assertEquals(2, count.get());

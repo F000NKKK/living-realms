@@ -168,13 +168,20 @@ public final class ShelterWorkReservations implements AutoCloseable {
                     }
                 }
                 // Geometry, exact receipts and physical prefixes have all passed.
+                // Read each distinct suffix item once for this cold batch; all
+                // claims subtract from the same authorized quantity. This detached
+                // temporary map is bounded by CAPACITY * MAX_ITEMS and discarded
+                // on return. It is not a live stock ledger or a physical lock.
+                var quantities = new TreeMap<NamespacedId, Option<Integer>>();
+                PlacementMaterialAvailability.Reader snapshot = item ->
+                        quantities.computeIfAbsent(item, key -> requireNonNull(stock.available(key)));
                 // The local domain cannot escape until every reservation succeeds.
                 for (var order : input) {
                     var plan = order.plan();
                     var receipt = order.evidence().receipt().toOptional().orElseThrow();
                     var restored = domain.availableSlot(plan.order(), plan.worker(), plan.dimension(), plan.requirements())
                             .andThen(slot -> domain.reserveInSlot(slot, plan.order(), plan.settlement(), plan.worker(),
-                                    plan.approval(), plan.dimension(), plan.requirements(), stock,
+                                    plan.approval(), plan.dimension(), plan.requirements(), snapshot,
                                     receipt.progress().verifiedCells()));
                     if (restored.isErr()) {
                         return err(new RecoveryRejected(plan.order(), restored.err().toOptional().orElseThrow()));

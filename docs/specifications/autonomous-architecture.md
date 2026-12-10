@@ -308,3 +308,6 @@ The shared saved-world NBT adapter now exposes a read-only approved recovery ins
 ### Cold batch recovery: world verification before stock admission
 
 For independently authenticated, reconciled incomplete orders, the cold batch checks all record identities and non-overlapping geometry, allocates a private bounded claim domain, then verifies every acknowledged physical prefix once under host-owned exclusion. Only after every prefix matches does it query authorized stock and construct provisional suffix claims. A later conflicting or unavailable prefix prevents all stock queries. Any failure or exception releases the unpublished domain and its memory reservation. This ordering is not native save or reconciliation authority, and does not permit automatic replay.
+
+
+Cold batch stock admission reuses the first authorized quantity for each distinct suffix item and subtracts already admitted provisional claims from it. The temporary map is bounded by the maximum order count times the maximum unique items per order, is never published, and is discarded on exit. Unknown or invalid quantities fail the batch; the map does not replace the required stable host snapshot or physical exclusion.
