@@ -213,6 +213,35 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
+     * Cold terminal verification, separate from incomplete-order admission.
+     * A cleared journal and exact terminal receipt are prerequisites; verify
+     * every cell including entrance and clearance. No stock reservation,
+     * native write, claim creation or receipt retirement takes place.
+     * The host still authenticates the approval, excludes competing changes,
+     * and establishes logical/native durability before publishing completion.
+     */
+    public static Result<ShelterConstructionOrder.Progress, Failure> verifyCompleted(
+            ShelterPlacementJournal.ApprovedRecovery recovery, ShelterPlacementJournal.PrefixReader prefix) {
+        requireNonNull(recovery);
+        requireNonNull(prefix);
+        var evidence = recovery.evidence();
+        if (evidence.pending().isSome()) return err(Admission.UNRESOLVED_JOURNAL);
+        if (evidence.receipt().isNone()) return err(Admission.MISSING_CHECKPOINT);
+        var receipt = evidence.receipt().toOptional().orElseThrow();
+        var plan = recovery.plan();
+        var total = plan.requirements().plan().cellCount();
+        var progress = receipt.progress();
+        if (progress.status() != ShelterConstructionOrder.Status.COMPLETE
+                || progress.totalCells() != total || progress.verifiedCells() != total
+                || receipt.intent().cellIndex() != total - 1 || !plan.matches(receipt.intent())) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        var checked = ShelterPlacementJournal.verifyPrefix(plan, total, prefix);
+        return checked.observation() == ShelterPlacementJournal.PrefixObservation.MATCH
+                ? ok(progress) : err(new PrefixRejected(checked));
+    }
+
+    /**
      * Cold host entry point for an independently reconciled, incomplete order.
      * The host must authenticate the archive and confirm that the journal
      * removal, logical progress, world and inventory are durable, with no

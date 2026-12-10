@@ -320,6 +320,64 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void terminalVerificationRequiresClearedExactReceiptAndChecksEveryCell() throws IOException {
+        var plan = archivedPlan();
+        var archive = directory.resolve("approved.lrps");
+        var pending = directory.resolve("pending.lrpj");
+        var receipt = directory.resolve("applied.lrpc");
+        ShelterPlacementJournal.savePlan(archive, plan);
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected prefix read");
+        var missing = ShelterPlacementJournal.readApprovedRecovery(archive, pending, receipt);
+        assertTrue(ShelterWorkReservations.verifyCompleted(missing, neverRead)
+                .isErrAnd(ShelterWorkReservations.Admission.MISSING_CHECKPOINT::equals));
+        var first = receiptAt(plan, 0);
+        ShelterPlacementJournal.saveCheckpoint(receipt, first);
+        var incomplete = ShelterPlacementJournal.readApprovedRecovery(archive, pending, receipt);
+        assertTrue(ShelterWorkReservations.verifyCompleted(incomplete, neverRead)
+                .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+        Files.delete(receipt);
+        int total = plan.requirements().plan().cellCount();
+        var terminal = receiptAt(plan, total - 1);
+        ShelterPlacementJournal.saveCheckpoint(receipt, terminal);
+        ShelterPlacementJournal.save(pending, terminal.intent());
+        var unresolved = ShelterPlacementJournal.readApprovedRecovery(archive, pending, receipt);
+        assertTrue(ShelterWorkReservations.verifyCompleted(unresolved, neverRead)
+                .isErrAnd(ShelterWorkReservations.Admission.UNRESOLVED_JOURNAL::equals));
+        ShelterPlacementJournal.remove(pending, terminal.intent());
+        var cleared = ShelterPlacementJournal.readApprovedRecovery(archive, pending, receipt);
+        var beforeArchive = Files.readAllBytes(archive);
+        var beforeReceipt = Files.readAllBytes(receipt);
+        var visited = new java.util.ArrayList<MaterializedShelter.Cell>();
+        var completed = ShelterWorkReservations.verifyCompleted(cleared, (dimension, cell) -> {
+            assertEquals(plan.dimension(), dimension);
+            assertEquals(plan.requirements().plan().cellAt(visited.size()), cell);
+            visited.add(cell);
+            return ShelterPlacementJournal.PrefixObservation.MATCH;
+        });
+        assertEquals(terminal.progress(), completed.ok().toOptional().orElseThrow());
+        assertEquals(total, visited.size());
+        assertTrue(visited.stream().anyMatch(cell -> cell.block().isNone()));
+        for (var failure : java.util.List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+            var count = new java.util.concurrent.atomic.AtomicInteger();
+            var rejected = new ShelterWorkReservations.PrefixRejected(
+                    new ShelterPlacementJournal.PrefixCheck(total - 1, failure));
+            assertTrue(ShelterWorkReservations.verifyCompleted(cleared, (dimension, cell) ->
+                    count.incrementAndGet() == total ? failure : ShelterPlacementJournal.PrefixObservation.MATCH)
+                    .isErrAnd(rejected::equals));
+            assertEquals(total, count.get());
+        }
+        var forged = new ShelterPlacementJournal.ApprovedRecovery(plan,
+                new ShelterPlacementJournal.RecoveryEvidence(none(), some(
+                        new ShelterWorkReservations.AppliedCheckpoint(first.intent(), terminal.progress()))));
+        assertTrue(ShelterWorkReservations.verifyCompleted(forged, neverRead)
+                .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+        assertArrayEquals(beforeArchive, Files.readAllBytes(archive));
+        assertArrayEquals(beforeReceipt, Files.readAllBytes(receipt));
+        assertFalse(Files.exists(pending));
+    }
+
+    @Test
     void dimensionBoundInspectionRejectsForeignArchivesBeforeAnyWorldRead() throws IOException {
         var plan = archivedPlan();
         var archive = directory.resolve("approved.lrps");

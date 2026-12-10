@@ -6,9 +6,12 @@ import java.io.IOException;
 import java.nio.file.Path;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilChunkPayload;
@@ -59,6 +62,18 @@ final class MinecraftSavedShelterObservation {
                         return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
                     }
                 });
+    }
+
+    /** Read-only terminal verification for an authenticated quiescent dimension. */
+    static Result<ShelterConstructionOrder.Progress, ShelterWorkReservations.Failure> verifyCompleted(
+            Path regionDirectory, int dataVersion, NamespacedId dimension,
+            Path planPath, Path pendingPath, Path receiptPath) throws IOException {
+        var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+        var recovered = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+        if (!recovered.plan().dimension().equals(dimension)) {
+            throw new IOException("Archived shelter is outside the authenticated dimension");
+        }
+        return ShelterWorkReservations.verifyCompleted(recovered, reader::prefix);
     }
 
     /** Single-entry cache: bounded independently of shelter volume or number of regions. */
