@@ -7,7 +7,7 @@ import unittest
 from zipfile import ZipFile
 
 from preview_citizen_faces import composite_face, renderer_palette, contact_sheet, ORDER
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_eye_dilation, verify_eye_translation, verify_layer_png
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, decode_layer_png, png_header, texture_size, verify, verify_eye_dilation, verify_eye_translation, verify_layer_png
 
 
 def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False, dilated=False):
@@ -90,6 +90,57 @@ def fixture():
 
 
 class ResourceTest(unittest.TestCase):
+    def test_authored_cuffs_and_ears_keep_the_original_atlas_regions(self):
+        root = Path(__file__).resolve().parents[1] / "modules/core/src/main/resources" / ASSETS
+        atlas = root / "textures/entity/citizen/layers"
+
+        def rectangle(x, y, w, h):
+            return {(px, py) for py in range(y, y + h) for px in range(x, x + w)}
+
+        def faces(part, visible_height=None, bottom=True):
+            u, v, w, h, d = part
+            result = rectangle(u, v + d, 2 * w + 2 * d, h if visible_height is None else visible_height)
+            result |= rectangle(u + d, v, w, d)
+            if bottom:
+                result |= rectangle(u + d + w, v, w, d)
+            return result
+
+        head, torso = (0, 0, 8, 8, 8), (16, 16, 8, 12, 4)
+        arms = ((40, 16, 4, 12, 4), (32, 48, 4, 12, 4))
+        legs = ((0, 16, 4, 12, 4), (16, 48, 4, 12, 4))
+        for index in range(3):
+            for layer in ("skin", "shirt"):
+                with self.subTest(variant=index, layer=layer):
+                    message = f"layers/{layer}/{index}"
+                    data = (atlas / layer / f"{index}.png").read_bytes()
+                    verify_layer_png(data, message)
+                    size, rgba = decode_layer_png(data, message)
+                    expected = faces(torso)
+                    if layer == "skin":
+                        expected |= faces(head)
+                        for part in (*arms, *legs):
+                            expected |= faces(part)
+                    else:
+                        for part in arms:
+                            expected |= faces(part, visible_height=8, bottom=False)
+                    actual = {(i % size, i // size) for i, alpha in enumerate(rgba[3::4]) if alpha}
+                    self.assertEqual(expected, actual)
+
+                    def light(x, y):
+                        return sum(rgba[(y * size + x) * 4:(y * size + x) * 4 + 3]) / 3
+
+                    hem = 7 if layer == "skin" else 8
+                    for u, v, width, _, depth in arms:
+                        y = v + depth + hem - 1
+                        # Cuffs wrap continuously from face to face, above a darker stitch.
+                        self.assertLess(max(light(x, y) for x in range(u, u + 2 * width + 2 * depth))
+                                        - min(light(x, y) for x in range(u, u + 2 * width + 2 * depth)), 20)
+                        for x in range(u, u + 2 * width + 2 * depth):
+                            self.assertGreater(light(x, y) - light(x, y - 1), 18)
+                    if layer == "skin":
+                        self.assertGreater(light(3, 12) - light(3, 13), 28)
+                        self.assertGreater(light(20, 12) - light(20, 13), 28)
+
     def test_blink_frames_keep_the_same_eye_apertures_and_are_required(self):
         for frame in ("half", "closed"):
             verify_layer_png(layer_png(size=128, lid=frame), f"layers/eyes/{frame}")

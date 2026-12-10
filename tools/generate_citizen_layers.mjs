@@ -30,11 +30,49 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  const size=layer==="eyes" ? openEyeSize : layer==="lips" ? 128 : 64;
  const pixels=new Uint8Array(size*size*4);
  const rect=(x,y,w,h,color,shade=0)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){if(i<0||i>=size||j<0||j>=size)throw Error("UV out of range");const k=(j*size+i)*4,noise=((i*7+j*11+variant*3)%5)-2;for(let z=0;z<3;z++)pixels[k+z]=Math.max(0,Math.min(255,color[z]+shade+noise));pixels[k+3]=255;}};
- const sides=(part,start,len,color)=>{const [u,v,w,h,d]=part;rect(u,v+d+start,d,len,color,-9);rect(u+d,v+d+start,w,len,color,2);rect(u+d+w,v+d+start,d,len,color,-5);rect(u+2*d+w,v+d+start,w,len,color,-12);};
+ const sides=(part,start,len,color,shade=0)=>{const [u,v,w,h,d]=part;rect(u,v+d+start,d,len,color,shade-9);rect(u+d,v+d+start,w,len,color,shade+2);rect(u+d+w,v+d+start,d,len,color,shade-5);rect(u+2*d+w,v+d+start,w,len,color,shade-12);};
  const caps=(part,color,top,bottom)=>{const [u,v,w,h,d]=part;if(top)rect(u+d,v,w,d,color,5);if(bottom)rect(u+d+w,v,w,d,color,-12);};
  const box=(part,color)=>{sides(part,0,part[3],color);caps(part,color,true,true);};
+ // Garment values are separate from lighting: define the shoulder, outer
+ // sleeve, underarm and wraparound cuffs in the same baked player UVs.
+ const sleeve=(part,cloth,cuff,hem)=>{
+   const [u,v,w,h,d]=part, y=v+d;
+   sides(part,0,hem,cloth,-10);caps(part,cloth,true,false);
+   sides(part,0,1,cloth,2);
+   for(const x of [u,u+d+w]){
+     rect(x+1,y+1,2,2,cloth,0);
+     rect(x+1,y+3,1,hem-5,cloth,-17);
+     rect(x+2,y+3,1,hem-5,cloth,-6);
+   }
+   sides(part,hem-2,1,cloth,-25);
+   sides(part,hem-1,1,cuff,-5);
+ };
+ const workCloth=(cloth)=>{
+   box(body,cloth);
+   // Yoke across the back and a shallow seam at each side, without adding UV coverage.
+   rect(32,20,8,2,cloth,0);
+   rect(32,22,8,1,cloth,-22);
+   rect(33,24,1,5,cloth,-15);
+   rect(38,24,1,5,cloth,-15);
+   for(const x of [16,28]){
+     rect(x,22,4,1,cloth,-17);
+     rect(x+1,24,1,6,cloth,-23);
+     rect(x+2,24,1,6,cloth,-13);
+   }
+ };
+ const earProfile=(skin)=>{
+   // The two lateral head rectangles are mirrored around the face. Keep
+   // every ear texel inside them, leaving both front eye apertures untouched.
+   rect(3,12,2,3,skin,-20);rect(19,12,2,3,skin,-16);
+   rect(3,12,2,1,skin,3);rect(19,12,2,1,skin,6);
+   rect(3,13,1,1,skin,-35);rect(20,13,1,1,skin,-31);
+   rect(4,14,1,1,skin,-3);rect(19,14,1,1,skin,1);
+ };
  switch(layer){
- case "skin": {const skin=palette.skin[variant];box(head,skin);box(body,[115,105,90]);for(const a of arms){box(a,skin);sides(a,0,7,[115,105,90]);caps(a,[115,105,90],true,false);}for(const l of legs)box(l,[81,75,68]);break;}
+ case "skin": {
+ const skin=palette.skin[variant], cloth=[115,105,90];box(head,skin);earProfile(skin);workCloth(cloth);
+ for(const a of arms){box(a,skin);sleeve(a,cloth,[156,141,117],7);}
+ for(const l of legs)box(l,[81,75,68]);break;}
  case "eyes": {pixels.set(openEyes(variant));break;}
  case "face": {const shadow=[238,238,238];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[247,247,247]);rect(14,13,1,1,[247,247,247]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
  case "nose": {rect(11,12,1,1,[252,252,252]);rect(12,12,1,1,[239,239,239]);if(variant===1)rect(12,13,1,1,[242,242,242]);if(variant===2)rect(11,13,2,1,[247,247,247]);break;}
@@ -67,18 +105,19 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  for(const x of [10,13])rect(x,2,1,5,c,-22);
  break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];
- box(body,c);for(const a of arms){sides(a,0,8,c);caps(a,c,true,false);sides(a,6,1,c,-21);sides(a,7,1,linen,-9);}
+ workCloth(c);const cuff=[[147,154,127],[144,151,154],[166,133,102]][variant];
+ for(const a of arms)sleeve(a,c,cuff,8);
  sides(body,10,2,belt);rect(23,30,2,2,[170,139,83]);rect(23,30,1,1,[203,176,112]);
  rect(22,20,4,1,linen);rect(23,21,2,1,linen);rect(23,22,1,7,c,-24);
  rect(24,23,1,1,[166,145,100]);rect(24,26,1,1,[166,145,100]);
  rect(26,24,2,2,c,-18);rect(26,24,2,1,c,12);
- rect(20,21,1,8,c,-12);rect(27,21,1,8,c,-12);rect(32,20,1,9,c,-15);break;}
+ rect(20,21,1,8,c,-12);rect(27,21,1,8,c,-12);break;}
  case "trousers": {const c=palette.trousers[variant];for(const l of legs){sides(l,0,10,c);caps(l,c,true,false);const [u,v,w,h,d]=l;rect(u+d,v+d+2,1,7,c,-17);rect(u+d+3,v+d+2,1,7,c,8);rect(u+d+1,v+d+7,2,1,c,-10);}break;}
  case "age_marks": {if(variant!==0){const c=[194,194,194];rect(9,12,1,1,c);rect(14,12,1,1,c);rect(10,9,4,1,[225,225,225]);if(variant===2){rect(8,14,1,1,c);rect(15,14,1,1,c);}}break;}
  case "beard": {if(variant!==0){const c=[222,222,222];rect(9,15,6,1,c);if(variant===2){rect(8,13,1,3,c);rect(15,13,1,3,c);rect(9,14,2,1,c);rect(13,14,2,1,c);rect(8,16-1,8,1,c);rect(16,0,8,8,c,-12);} }break;}
  case "coat": {if(variant!==0){const c=variant===1?[100,82,62]:[58,79,103];box(body,c);for(const a of arms){sides(a,0,10,c);caps(a,c,true,false);sides(a,9,1,[178,161,130]);}rect(22,20,4,2,[190,179,146]);rect(23,22,2,9,[70,53,40]);}break;}
  case "apron": {if(variant!==0){const c=variant===1?[119,96,60]:[87,57,38];rect(22,20,4,2,c);rect(21,22,6,9,c);rect(20,25,8,2,[66,51,40]);rect(22,27,4,3,[139,113,80]);}break;}
- case "boots": {const c=palette.boots[variant];for(const l of legs){sides(l,8,4,c);caps(l,c,false,true);sides(l,8,1,c,18);sides(l,11,1,[43,39,34]);const [u,v,w,h,d]=l;rect(u+d+1,v+d+9,2,1,[137,111,77]);}break;}
+ case "boots": {const c=palette.boots[variant];for(const l of legs){sides(l,8,4,c);caps(l,c,false,true);sides(l,8,1,c);sides(l,11,1,[43,39,34]);const [u,v,w,h,d]=l;rect(u+d+1,v+d+9,2,1,[137,111,77]);}break;}
  }
  result.push({name:`${layer}/${variant}.png`,pixels,size});
 }
