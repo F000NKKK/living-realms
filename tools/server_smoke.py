@@ -178,6 +178,9 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
                     raise RuntimeError("Expected world level.dat was not saved in isolated run directory")
                 print(f"{loader}: cycle {cycle} passed", flush=True)
         finally:
+            taxonomy = run / "smoke-world" / "livingrealms-block-taxonomy"
+            if taxonomy.is_dir():
+                shutil.copytree(taxonomy, report / taxonomy.name)
             for name in ("logs", "crash-reports"):
                 source = run / name
                 if source.is_dir():

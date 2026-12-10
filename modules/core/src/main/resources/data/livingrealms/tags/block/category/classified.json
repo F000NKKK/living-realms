@@ -13,6 +13,14 @@
     "#livingrealms:category/workstation",
     "#livingrealms:category/storage",
     "#livingrealms:category/mechanism",
-    "#livingrealms:category/architectural"
+    "#livingrealms:category/architectural",
+    "#livingrealms:category/technical",
+    "#livingrealms:category/metal",
+    "#livingrealms:category/ice",
+    "#livingrealms:category/light",
+    "#livingrealms:category/organic",
+    "#livingrealms:category/mineral",
+    "#livingrealms:category/rail",
+    "#livingrealms:category/marker"
   ]
 }

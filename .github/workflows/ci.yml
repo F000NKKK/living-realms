@@ -22,6 +22,8 @@ jobs:
         run: python3 -m unittest discover -s tools -p 'test_server_smoke.py'
       - name: Validate client crash evidence collector
         run: python3 -m unittest discover -s tools -p 'test_client_crash.py'
+      - name: Validate semantic block taxonomy audit
+        run: python3 -m unittest discover -s tools -p 'test_audit_block_taxonomy.py'
       - name: Validate Minecraft resource artifact verifier
         run: python3 -m unittest discover -s tools -p 'test_minecraft_resources.py'
       - name: Validate backdrop lifecycle evidence analyzer

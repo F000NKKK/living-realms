@@ -1,0 +1,21 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:bone_block",
+    "minecraft:hay_block",
+    "minecraft:dried_kelp_block",
+    "minecraft:honey_block",
+    "minecraft:honeycomb_block",
+    "minecraft:slime_block",
+    "minecraft:sponge",
+    "minecraft:wet_sponge",
+    "minecraft:moss_block",
+    "minecraft:moss_carpet",
+    "minecraft:pale_moss_block",
+    "minecraft:pale_moss_carpet",
+    "minecraft:melon",
+    "minecraft:pumpkin",
+    "minecraft:carved_pumpkin",
+    "minecraft:jack_o_lantern"
+  ]
+}

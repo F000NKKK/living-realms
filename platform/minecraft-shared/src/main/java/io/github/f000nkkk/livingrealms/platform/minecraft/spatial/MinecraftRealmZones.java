@@ -308,6 +308,14 @@ public final class MinecraftRealmZones {
             activeWorldBudget = worldBudget;
             activeServer = server;
             started = true;
+            if ("true".equalsIgnoreCase(System.getenv(MinecraftBlockTaxonomyAudit.ENABLE_ENV))) {
+                try {
+                    MinecraftBlockTaxonomyAudit.export(server.getWorldPath(LevelResource.ROOT));
+                    LOGGER.info("Living Realms block taxonomy audit exported");
+                } catch (IOException failure) {
+                    LOGGER.warn("Cannot export Living Realms block taxonomy audit", failure);
+                }
+            }
             LOGGER.info("Living Realms world session started: zones={}, revision={}",
                     session.zoneCount(), session.revision().value());
         } catch (IOException failure) {
