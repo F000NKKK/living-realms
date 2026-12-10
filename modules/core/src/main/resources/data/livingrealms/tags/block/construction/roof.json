@@ -33,6 +33,17 @@
     {
       "id": "#minecraft:planks",
       "required": false
-    }
+    },
+    "minecraft:andesite",
+    "minecraft:diorite",
+    "minecraft:granite",
+    "minecraft:mossy_cobblestone",
+    "minecraft:deepslate",
+    "minecraft:polished_deepslate",
+    "minecraft:tuff",
+    "minecraft:blackstone",
+    "minecraft:polished_blackstone",
+    "minecraft:deepslate_tiles",
+    "minecraft:end_stone_bricks"
   ]
 }

@@ -23,6 +23,20 @@ class BlockTaxonomyTest(unittest.TestCase):
         self.assertEqual({"livingrealms:construction/wall": ["minecraft:cactus"]},
                          result["dangerous_construction_members"])
 
+    def test_structural_material_families_must_be_unambiguous(self):
+        blocks = dict.fromkeys(("minecraft:stone", "minecraft:andesite", "minecraft:oak_planks",
+                                "minecraft:glass", "minecraft:unknown", "example:hybrid"))
+        tags = {"livingrealms:category/classified": list(blocks),
+                "livingrealms:construction/wall": list(blocks),
+                "livingrealms:material/mineral": ["minecraft:stone", "minecraft:andesite", "example:hybrid"],
+                "livingrealms:material/wood": ["minecraft:oak_planks", "example:hybrid"],
+                "livingrealms:material/glass": ["minecraft:glass"]}
+        self.assertEqual({"example:hybrid": ["livingrealms:material/mineral", "livingrealms:material/wood"],
+                          "minecraft:unknown": []},
+                         audit(blocks, tags)["structural_material_issues"])
+        tags["livingrealms:construction/wall"] = list(blocks)[:4]
+        self.assertEqual({}, audit(blocks, tags)["structural_material_issues"])
+
 
 if __name__ == "__main__":
     unittest.main()
