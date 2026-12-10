@@ -402,6 +402,26 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
+     * Read the authoritative phase of an exact active journal hold on its
+     * owner thread. A server coordinator uses this to distinguish retryable
+     * admission refusal, pending persistence and terminal uncertainty without
+     * repeating a native callback. Released, foreign and ordinary holds are
+     * stale; the release acknowledgement itself is the evidence of RELEASED.
+     * Reentrant inspection during a native or stock callback is refused.
+     */
+    public Result<ShelterPlacementProtocol.Phase, Failure> journalPhase(PlacementHold hold) {
+        checkOpen();
+        requireNonNull(hold);
+        if (busy) {
+            return err(Admission.BUSY);
+        }
+        if (placement != hold || hold.protocol == null) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        return hold.protocol.phase(hold.ticket).<Failure>mapErr(JournalRejected::new);
+    }
+
+    /**
      * Capture the immutable applied-step checkpoint while the domain is held.
      * The owner may pass this detached value to a persistence worker. Neither
      * an unapplied intent nor a quarantined placement can produce a checkpoint.

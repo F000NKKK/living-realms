@@ -191,3 +191,7 @@ New and restored claims both retain their approved dimension. Admission rejects 
 ### A4x Single-order recovery admission before native reads
 
 After validating the saved receipt against the approved plan, individual recovery uses the same bounded active-claim admission as a fresh order. Duplicate orders, occupied workers, intersecting same-dimension bounds and exhausted capacity fail before either the native prefix reader or stock reader is called. The owner-confined admitted slot is preserved across guarded prefix verification; no claim is published until the verified suffix passes stock admission. No new native writes, cross-domain protection or automatic recovery are introduced.
+
+### A4y Owner-side journal phase observation
+
+An exact active journal hold exposes its authoritative phase to an owner-thread coordinator without invoking native callbacks, inspecting mutable world state or acknowledging persistence. A rejected logical step can remain READY; applied work requires CHECKPOINT_PENDING, proven no-effect or durable checkpoint requires CLEAR_PENDING, and uncertainty remains explicitly QUARANTINED. Reentrant reads are refused and ordinary, foreign or released holds are stale; the successful removal acknowledgement is the RELEASED evidence. This does not schedule I/O or activate construction. No timeout or phase observation grants native authority or durability.

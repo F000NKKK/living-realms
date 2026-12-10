@@ -422,6 +422,58 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void journalPhaseDistinguishesPersistenceRefusalAndQuarantineWithoutMutation() {
+        var req = requirements();
+        var budget = new MemoryBudget(2L * ShelterWorkReservations.MEMORY_BYTES);
+        var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow();
+                var foreign = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+            var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(pending);
+            var ordinary = work.holdPlacement(pending, id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            assertTrue(work.journalPhase(ordinary).isErrAnd(stale::equals));
+            assertTrue(work.releasePlacement(ordinary).isOk());
+            var hold = work.holdJournalPlacement(pending, intent, intent.dimension(), id(11), APPROVAL, standing)
+                    .ok().toOptional().orElseThrow();
+            assertTrue(foreign.journalPhase(hold).isErrAnd(stale::equals));
+            assertThrows(NullPointerException.class, () -> work.journalPhase(null));
+            assertEquals(ShelterPlacementProtocol.Phase.JOURNAL_PENDING,
+                    work.journalPhase(hold).ok().toOptional().orElseThrow());
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_SAVED).isOk());
+            assertTrue(work.advanceJournalPlacement(hold, id(12), APPROVAL, standing,
+                    (s, c) -> { throw new AssertionError(); }).isErr());
+            assertEquals(ShelterPlacementProtocol.Phase.READY,
+                    work.journalPhase(hold).ok().toOptional().orElseThrow());
+            assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing, (s, c) -> {
+                assertTrue(work.journalPhase(hold).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                return ShelterWorkReservations.NativeOutcome.APPLIED;
+            }).isOk());
+            assertEquals(ShelterPlacementProtocol.Phase.CHECKPOINT_PENDING,
+                    work.journalPhase(hold).ok().toOptional().orElseThrow());
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.CHECKPOINT_SAVED).isOk());
+            assertEquals(ShelterPlacementProtocol.Phase.CLEAR_PENDING,
+                    work.journalPhase(hold).ok().toOptional().orElseThrow());
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_REMOVED).isOk());
+            assertTrue(work.journalPhase(hold).isErrAnd(stale::equals));
+
+            var nextStanding = req.plan().cellAt(1).point();
+            var next = work.preview(id(1), id(11), APPROVAL, nextStanding).ok().toOptional().orElseThrow();
+            var nextIntent = journalIntent(next);
+            var second = work.holdJournalPlacement(next, nextIntent, nextIntent.dimension(), id(11), APPROVAL,
+                    nextStanding).ok().toOptional().orElseThrow();
+            assertTrue(work.journalPhase(hold).isErrAnd(stale::equals));
+            assertTrue(work.acknowledgeJournal(second, ShelterPlacementProtocol.Event.UNCERTAIN).isOk());
+            assertEquals(ShelterPlacementProtocol.Phase.QUARANTINED,
+                    work.journalPhase(second).ok().toOptional().orElseThrow());
+            assertEquals(190, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void journalBoundNoEffectAndUncertainOutcomesKeepDistinctReleaseRules() {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
