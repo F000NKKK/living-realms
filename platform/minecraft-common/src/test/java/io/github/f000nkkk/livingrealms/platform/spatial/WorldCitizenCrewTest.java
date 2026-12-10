@@ -265,7 +265,7 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
-    void rejectsInvalidSchedulingAndRetriesWhenPopulationPartitionIsFull() throws IOException {
+    void reservesPendingBirthCapacityAgainstExternalRecruitment() throws IOException {
         var memory = memory();
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(directory.resolve("capacity-birth.lrct"), settlements, memory, MemoryBackend.HEAP)) {
@@ -287,17 +287,23 @@ final class WorldCitizenCrewTest {
             assertTrue(citizens.birth(42, 0, child, mother, incomplete, true)
                     .isErrAnd(WorldCitizenSession.BirthAdmission.INCOMPLETE_PARENT::equals));
             var event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
-            for (int index = citizens.count(); index < WorldCitizenSession.CAPACITY; index++) {
+            for (int index = citizens.count(); index < WorldCitizenSession.CAPACITY - 1; index++) {
                 assertTrue(citizens.admit(new UUID(0, index + 1000), FIRST).isOk());
             }
+            assertEquals(0, citizens.availableAdmissionSlots());
+            assertTrue(citizens.admit(new UUID(0, 9999), FIRST)
+                    .isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
+            assertTrue(citizens.ensureInitialCrew(SECOND).isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
+            assertTrue(citizens.scheduleBirth(42, WorldCitizenSession.initialIdentity(FIRST, 1),
+                    WorldCitizenSession.initialIdentity(FIRST, 3), true).isErr());
             assertTrue(citizens.birth(42, 0, child, mother, father, true)
                     .isErrAnd(error -> error.equals(new WorldCitizenSession.BirthPopulation(CitizenPopulation.Admission.CAPACITY))));
             assertEquals(new WorldCitizenSession.PairingReport(0, 0),
                     citizens.planFamilies(42, 32, (m, f) -> true, id -> true));
             var report = citizens.advanceDemography(42, event.dueDay(), 8, id -> true);
-            assertEquals(0, report.completed());
+            assertEquals(1, report.completed());
             assertEquals(0, report.cancelled());
-            assertEquals(1, report.remaining());
+            assertEquals(0, report.remaining());
             assertEquals(WorldCitizenSession.CAPACITY, citizens.count());
             assertThrows(IllegalArgumentException.class, () -> citizens.advanceDemography(42, 0, 8, id -> true));
             assertThrows(IllegalArgumentException.class, () -> citizens.advanceDemography(42, citizens.day(), -1, id -> true));
