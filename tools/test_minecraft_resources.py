@@ -7,7 +7,7 @@ import unittest
 from zipfile import ZipFile
 
 from preview_citizen_faces import composite_face, renderer_palette, contact_sheet, ORDER
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_layer_png
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_eye_translation, verify_layer_png
 
 
 def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False):
@@ -16,15 +16,23 @@ def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=
     row_bytes = size * 4 + 1
     rows = bytearray(size * row_bytes)
     if eyes or lid:
-        for x in (18, 26):
-            for y in ((23,) if lid == "closed" else (22, 23)):
-                for dx in range(4):
-                    pattern = {"center": (220, 70, 70, 220), "left": (145, 70, 145, 220),
-                               "right": (220, 145, 70, 145)}
-                    selected = "right" if mismatched and x == 26 else gaze
-                    value = pattern[selected][dx]
-                    offset = y * row_bytes + 1 + (x + dx) * 4
-                    rows[offset:offset + 4] = bytes((value, value, value, 255))
+        if lid:
+            for x in (18, 26):
+                for y in ((23,) if lid == "closed" else (22, 23)):
+                    for dx in range(4):
+                        value = 220 if dx in (0, 3) else 70
+                        offset = y * row_bytes + 1 + (x + dx) * 4
+                        rows[offset:offset + 4] = bytes((value, value, value, 255))
+        else:
+            for x in (36, 52):
+                shift = {"center": 0, "left": -1, "right": 1}[
+                    "right" if mismatched and x == 52 else gaze]
+                for y in range(44, 48):
+                    for dx in range(8):
+                        iris_x = dx - 2 - shift
+                        value = (35 if iris_x in (1, 2) and y in (45, 46) else 70) if 0 <= iris_x < 4 else 220
+                        offset = y * row_bytes + 1 + (x + dx) * 4
+                        rows[offset:offset + 4] = bytes((value, value, value, 255))
     elif opaque:
         x, y = pixel
         start = y * row_bytes + 1 + x * 4
@@ -82,7 +90,7 @@ class ResourceTest(unittest.TestCase):
         for frame in ("half", "closed"):
             verify_layer_png(layer_png(size=128, lid=frame), f"layers/eyes/{frame}")
         with self.assertRaisesRegex(ValueError, "inside both eye apertures"):
-            verify_layer_png(layer_png(size=128, eyes=True), "layers/eyes/closed")
+            verify_layer_png(layer_png(size=128, lid="half"), "layers/eyes/closed")
         files = fixture()
         name = ASSETS + "textures/entity/citizen/layers/eyes/closed.png"
         del files[name]
@@ -90,11 +98,19 @@ class ResourceTest(unittest.TestCase):
 
     def test_open_glances_keep_both_sockets_and_cannot_cross_the_eyes(self):
         for direction in ("left", "right"):
-            verify_layer_png(layer_png(size=128, eyes=True, gaze=direction), f"layers/eyes/{direction}-0")
+            verify_layer_png(layer_png(size=256, eyes=True, gaze=direction), f"layers/eyes/{direction}-0")
         with self.assertRaisesRegex(ValueError, "same local gaze"):
-            verify_layer_png(layer_png(size=128, eyes=True, gaze="left", mismatched=True), "layers/eyes/left-0")
-        with self.assertRaisesRegex(ValueError, "bounded half-texel gaze"):
-            verify_layer_png(layer_png(size=128, eyes=True), "layers/eyes/right-0")
+            verify_layer_png(layer_png(size=256, eyes=True, gaze="left", mismatched=True), "layers/eyes/left-0")
+        with self.assertRaisesRegex(ValueError, "hard-edged integer texel offset"):
+            verify_layer_png(layer_png(size=256, eyes=True), "layers/eyes/right-0")
+
+    def test_glance_frames_are_exact_translations_not_blended_positions(self):
+        center = layer_png(size=256, eyes=True)
+        for direction in ("left", "right"):
+            frame = f"layers/eyes/{direction}-0"
+            verify_eye_translation(center, layer_png(size=256, eyes=True, gaze=direction), frame)
+            with self.assertRaisesRegex(ValueError, "without blending"):
+                verify_eye_translation(center, center, frame)
 
     def test_double_resolution_mouth_uses_the_same_eye_clearance(self):
         verify_layer_png(layer_png(size=128, pixel=(23, 28)), "layers/lips/0")
@@ -200,11 +216,11 @@ class ResourceTest(unittest.TestCase):
         verify_layer_png(layer_png(pixel=(40, 11)), "layers/hair/2")
 
     def test_eyes_have_symmetric_apertures_and_centered_iris(self):
-        verify_layer_png(layer_png(size=128, eyes=True), "layers/eyes/0")
-        with self.assertRaisesRegex(ValueError, "128x128"):
+        verify_layer_png(layer_png(size=256, eyes=True), "layers/eyes/0")
+        with self.assertRaisesRegex(ValueError, "256x256"):
             verify_layer_png(layer_png(), "layers/eyes/0")
         with self.assertRaisesRegex(ValueError, "symmetric centered apertures"):
-            verify_layer_png(layer_png(size=128, pixel=(18, 22)), "layers/eyes/0")
+            verify_layer_png(layer_png(size=256, pixel=(36, 44)), "layers/eyes/0")
 
     def test_all_face_layers_must_leave_eye_apertures_clear(self):
         for layer in ("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"):
@@ -232,14 +248,14 @@ class ResourceTest(unittest.TestCase):
                 if layer == "skin":
                     pixels[:] = bytes((230, 181, 140, 255)) * (size * size)
                 if layer == "eyes":
-                    pixels[(22 * size + 19) * 4:(22 * size + 19) * 4 + 4] = bytes((20, 40, 60, 255))
+                    pixels[(44 * size + 38) * 4:(44 * size + 38) * 4 + 4] = bytes((20, 40, 60, 255))
                 if layer == "hair":
                     pixels[(8 * size + 40) * 4:(8 * size + 40) * 4 + 4] = bytes((255, 255, 255, 255))
                 assets[layer, index] = size, pixels
         indices = dict.fromkeys(ORDER, 0)
         face = composite_face(assets, palette, indices, 1)
         self.assertEqual(bytes((146, 92, 55, 255)), face[:4])
-        self.assertEqual(bytes((20, 40, 60, 255)), face[(6 * 16 + 3) * 4:(6 * 16 + 4) * 4])
+        self.assertEqual(bytes((20, 40, 60, 255)), face[(12 * 32 + 6) * 4:(12 * 32 + 7) * 4])
         self.assertEqual(bytes((230, 181, 140, 255)), composite_face(assets, palette, indices, 1, outer=False)[:4])
         self.assertEqual(bytes((170, 166, 156, 255)), composite_face(assets, palette, indices, 1, elder=True)[:4])
         self.assertTrue(contact_sheet(assets, palette, 1).startswith(b"\x89PNG\r\n\x1a\n"))

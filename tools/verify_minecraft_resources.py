@@ -25,12 +25,19 @@ def png_header(size):
 
 
 SKIN_HEADER = png_header(64)
-EYE_SIZE = 128
+OPEN_EYE_SIZE = 256
+BLINK_SIZE = 128
 EYE_PIXELS = frozenset((x, y) for x in (*range(18, 22), *range(26, 30)) for y in (22, 23))
 
 
+BLINK_FRAMES = ("layers/eyes/half", "layers/eyes/closed")
+OPEN_EYE_PIXELS = frozenset((x, y) for x in (*range(36, 44), *range(52, 60)) for y in range(44, 48))
+
+
 def texture_size(variant):
-    return EYE_SIZE if variant.startswith(("layers/eyes/", "layers/lips/")) else 64
+    if variant in BLINK_FRAMES or variant.startswith("layers/lips/"):
+        return BLINK_SIZE
+    return OPEN_EYE_SIZE if variant.startswith("layers/eyes/") else 64
 
 
 # Generated bundled layers use noninterlaced RGBA and filter 0. Resource-pack
@@ -88,11 +95,34 @@ def decode_layer_png(data, variant):
     return size, bytes(pixels)
 
 
+def eye_shift(variant):
+    frame = variant.rsplit("/", 1)[-1]
+    return -1 if frame.startswith("left-") else 1 if frame.startswith("right-") else 0
+
+
+def eye_row(pixels, x, y):
+    offset = (y * OPEN_EYE_SIZE + x) * 4
+    return tuple(pixels[offset + dx * 4:offset + dx * 4 + 3] for dx in range(8))
+
+
+def verify_eye_translation(center_data, shifted_data, shifted_path):
+    _, center = decode_layer_png(center_data, "layers/eyes/0")
+    _, shifted = decode_layer_png(shifted_data, shifted_path)
+    shift = eye_shift(shifted_path)
+    for x in (36, 52):
+        for y in range(44, 48):
+            original = eye_row(center, x, y)
+            expected = [original[0]] * 8
+            expected[2 + shift:6 + shift] = original[2:6]
+            if eye_row(shifted, x, y) != tuple(expected):
+                raise ValueError("gaze must translate iris and pupil without blending or altering the sclera")
+
+
 def verify_layer_png(data, variant):
     size, pixels = decode_layer_png(data, variant)
     alpha = pixels[3::4]
     layer = variant.split("/")[1]
-    is_lid = variant in ("layers/eyes/half", "layers/eyes/closed")
+    is_lid = variant in BLINK_FRAMES
     if is_lid:
         expected = EYE_PIXELS if variant.endswith("/half") else {point for point in EYE_PIXELS if point[1] == 23}
         actual = {(i % size, i // size) for i, opacity in enumerate(alpha) if opacity}
@@ -105,26 +135,17 @@ def verify_layer_png(data, variant):
                 raise ValueError("blink frame must be a neutral grayscale tint mask")
     if layer == "eyes" and not is_lid:
         actual = frozenset((i % size, i // size) for i, opacity in enumerate(alpha) if opacity)
-        if actual != EYE_PIXELS:
+        if actual != OPEN_EYE_PIXELS:
             raise ValueError("eyes must use two symmetric centered apertures")
-        direction = variant.rsplit("/", 1)[-1].split("-", 1)[0]
-        for y in (22, 23):
-            def row(start):
-                offset = (y * size + start) * 4
-                return tuple(pixels[offset + dx * 4:offset + dx * 4 + 3] for dx in range(4))
-
-            colors = row(18)
-            if colors != row(26):
+        shift = eye_shift(variant)
+        for y in range(44, 48):
+            colors = eye_row(pixels, 36, y)
+            if colors != eye_row(pixels, 52, y):
                 raise ValueError("both eyes must use the same local gaze, not a mirrored offset")
-            a, b, c, d = map(sum, colors)
-            if direction == "left":
-                valid = a == c and b < a < d
-            elif direction == "right":
-                valid = b == d and c < b < a
-            else:
-                valid = a == d and b == c and b < a
-            if not valid:
-                raise ValueError("iris must preserve centered or bounded half-texel gaze")
+            brightest = max(map(sum, colors))
+            dark = tuple(index for index, rgb in enumerate(colors) if sum(rgb) < brightest)
+            if dark != tuple(range(2 + shift, 6 + shift)):
+                raise ValueError("iris must use a hard-edged integer texel offset")
     if layer in TINTED_LAYERS:
         for y in range(size):
             start = y * size * 4
@@ -257,6 +278,12 @@ def verify(path):
                 verify_layer_png(jar.read(name), variant)
             except ValueError as error:
                 raise ValueError(f"{path}: {name}: {error}") from error
+        eye_path = ASSETS + "textures/entity/citizen/layers/eyes/"
+        for variant in range(3):
+            center = jar.read(eye_path + f"{variant}.png")
+            for direction in ("left", "right"):
+                frame = f"{direction}-{variant}"
+                verify_eye_translation(center, jar.read(eye_path + f"{frame}.png"), f"layers/eyes/{frame}")
         for language in ("en_us", "ru_ru"):
             translations = document(ASSETS + "lang/" + language + ".json")
             for item in ITEMS:

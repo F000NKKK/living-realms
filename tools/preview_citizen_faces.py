@@ -12,7 +12,7 @@ from verify_minecraft_resources import decode_layer_png, verify_layer_png
 ROOT = Path(__file__).resolve().parents[1]
 ASSET_DIR = ROOT / "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen"
 RENDERER = ROOT / "platform/minecraft-shared/src/client/java/io/github/f000nkkk/livingrealms/platform/minecraft/client/entity/CitizenRenderer.java"
-FACE_SIZE = 16
+FACE_SIZE = 32
 ORDER = ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard")
 VARIANTS = range(3)
 
@@ -52,8 +52,8 @@ def composite_face(assets, palette, indices, pigment, elder=False, outer=True):
     def paint(layer, u, v, tint):
         size, pixels = assets[layer, indices[layer]]
         for y, x in product(range(FACE_SIZE), repeat=2):
-            sx = (u * 2 + x) * size // 128
-            sy = (v * 2 + y) * size // 128
+            sx = (u * 4 + x) * size // 256
+            sy = (v * 4 + y) * size // 256
             start = (sy * size + sx) * 4
             red, green, blue, alpha = pixels[start:start + 4]
             if alpha:

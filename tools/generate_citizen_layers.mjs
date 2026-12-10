@@ -6,25 +6,26 @@ function generate(){
 const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
 const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
-// Face UV increases across both eyes in the same direction. Offset half a
-// 128px texel using coverage weights rather than deleting the eye's sclera.
-const eyeSize=128;
+// Keep the same normalized UV apertures at double resolution. Move the
+// iris and pupil by one integer texel without blending neighboring positions.
+const openEyeSize=256;
 function openEyes(variant, shift=0){
- const pixels=new Uint8Array(eyeSize*eyeSize*4), iris=palette.eyes[variant];
- const coverage=shift===0?[0,1,1,0]:shift<0?[0.5,1,0.5,0]:[0,0.5,1,0.5];
- for(const x of [18,26]) for(let dy=0;dy<2;dy++) for(let dx=0;dx<4;dx++){
-   const sclera=dy===0?[158,149,137]:[186,174,156];
-   const shade=dy===0?-19:-5;
-   const mix=coverage[dx];
-   const offset=((22+dy)*eyeSize+x+dx)*4;
+ const pixels=new Uint8Array(openEyeSize*openEyeSize*4), iris=palette.eyes[variant];
+ for(const x of [36,52]) for(let dy=0;dy<4;dy++) for(let dx=0;dx<8;dx++){
+   const sclera=dy<2?[158,149,137]:[186,174,156];
+   const shade=dy<2?-19:-5;
+   const irisX=dx-2-shift;
+   const onIris=irisX>=0 && irisX<4;
+   const onPupil=onIris && (irisX===1 || irisX===2) && (dy===1 || dy===2);
+   const offset=((44+dy)*openEyeSize+x+dx)*4;
    for(let channel=0;channel<3;channel++)
-     pixels[offset+channel]=Math.round(sclera[channel]*(1-mix)+(iris[channel]+shade)*mix);
+     pixels[offset+channel]=onPupil?Math.max(14,iris[channel]-45):onIris?iris[channel]+shade:sclera[channel];
    pixels[offset+3]=255;
  }
  return pixels;
 }
 for(const layer of layers) for(let variant=0;variant<3;variant++){
- const size=layer==="eyes" || layer==="lips" ? 128 : 64;
+ const size=layer==="eyes" ? openEyeSize : layer==="lips" ? 128 : 64;
  const pixels=new Uint8Array(size*size*4);
  const rect=(x,y,w,h,color,shade=0)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){if(i<0||i>=size||j<0||j>=size)throw Error("UV out of range");const k=(j*size+i)*4,noise=((i*7+j*11+variant*3)%5)-2;for(let z=0;z<3;z++)pixels[k+z]=Math.max(0,Math.min(255,color[z]+shade+noise));pixels[k+3]=255;}};
  const sides=(part,start,len,color)=>{const [u,v,w,h,d]=part;rect(u,v+d+start,d,len,color,-9);rect(u+d,v+d+start,w,len,color,2);rect(u+d+w,v+d+start,d,len,color,-5);rect(u+2*d+w,v+d+start,w,len,color,-12);};
@@ -81,7 +82,7 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
 }
 for (const [direction, offset] of [["left",-1],["right",1]]) {
  for(let variant=0;variant<3;variant++) {
-   result.push({name:`eyes/${direction}-${variant}.png`,pixels:openEyes(variant, offset),size:eyeSize});
+   result.push({name:`eyes/${direction}-${variant}.png`,pixels:openEyes(variant, offset),size:openEyeSize});
  }
 }
 // Both blink frames replace the existing eye decal rather than adding a draw call.
