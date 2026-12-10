@@ -224,6 +224,47 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void householdLinksAreExclusiveAndSurviveReload() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("households.lrct");
+        var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
+        var otherMother = WorldCitizenSession.initialIdentity(FIRST, 1);
+        var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+        var otherFather = WorldCitizenSession.initialIdentity(FIRST, 3);
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+                assertTrue(citizens.householdAllows(mother, father));
+                assertFalse(citizens.householdAllows(mother, mother));
+                assertEquals(2, citizens.planFamilies(42, 32, (m, f) -> true, id -> true).scheduled());
+                for (var event : citizens.pendingBirths()) {
+                    assertTrue(citizens.householdAllows(event.mother(), event.father()));
+                    var alternative = event.father().equals(father) ? otherFather : father;
+                    assertFalse(citizens.householdAllows(event.mother(), alternative));
+                }
+                assertEquals(2, citizens.pendingBirths().stream().map(event -> event.father()).distinct().count());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+            }
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                var events = citizens.pendingBirths();
+                assertEquals(2, events.size());
+                assertEquals(2, citizens.advanceDemography(42, events.getFirst().dueDay(), 8, id -> true).completed());
+                assertTrue(citizens.pendingBirths().isEmpty());
+                for (var event : events) {
+                    assertTrue(citizens.householdAllows(event.mother(), event.father()));
+                    assertFalse(citizens.householdAllows(event.mother().equals(mother) ? otherMother : mother, event.father()));
+                }
+                assertEquals(6, citizens.count());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void pairingBudgetAndMaternalCooldownAreEnforced() throws IOException {
         var memory = memory();
         try (var settlements = settlements(memory);
