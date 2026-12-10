@@ -19,6 +19,8 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
@@ -44,7 +46,7 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     public static final int CAPACITY = CitizenPopulation.MAX_ADMISSION_ROWS;
     public static final int ARENA_BYTES = 65536;
-    public static final int INITIAL_CREW = 4;
+    public static final int INITIAL_CREW = CitizenLifeProfile.FOUNDER_COUNT;
     private static final String INITIAL_ID_PREFIX = "livingrealms:initial_citizen:v1:";
 
     private final Path path;
@@ -53,6 +55,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     private final CitizenPopulation population;
     private final CitizenPosition positions;
     private final CitizenGenomeStorage genomes;
+    private final CitizenLifeStorage lives;
     private Revision revision = Revision.INITIAL;
     private Revision savedRevision = Revision.INITIAL;
 
@@ -64,6 +67,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         population = new CitizenPopulation(storage, catalog);
         positions = new CitizenPosition(storage, catalog);
         genomes = new CitizenGenomeStorage(storage, catalog);
+        lives = new CitizenLifeStorage(storage, catalog);
     }
 
     /** Only absent files initialize empty; corrupt or orphaned records fail startup. */
@@ -87,6 +91,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         builder.register(CitizenPopulation.SCHEMA);
         builder.register(CitizenPosition.SCHEMA);
         builder.register(CitizenGenomeStorage.SCHEMA);
+        builder.register(CitizenLifeStorage.SCHEMA);
         var catalog = builder.build(Revision.INITIAL);
         var restored = CitizenArchiveFile.restore(states, settlements.registry(), budget, backend,
                 arenaBytes, CAPACITY, catalog);
@@ -157,6 +162,19 @@ public final class WorldCitizenSession implements AutoCloseable {
                 if (initialized instanceof Err(var failure)) {
                     return err(new CitizenPopulation.AllocationRejected(
                             ((CitizenGenomeStorage.AllocationRejected) failure).cause()));
+                }
+                revision = next;
+            }
+        }
+        for (int index = 0; index < INITIAL_CREW; index++) {
+            var id = initialIdentity(settlement, index);
+            var reference = population.referenceFor(id).toOptional().orElseThrow();
+            if (lives.profile(reference).isNone()) {
+                var next = revision.next().ok().toOptional().orElseThrow();
+                var initialized = lives.initialize(reference, CitizenLifeProfile.founder(id, index, 0));
+                if (initialized instanceof Err(var failure)) {
+                    return err(new CitizenPopulation.AllocationRejected(
+                            ((CitizenLifeStorage.AllocationRejected) failure).cause()));
                 }
                 revision = next;
             }
