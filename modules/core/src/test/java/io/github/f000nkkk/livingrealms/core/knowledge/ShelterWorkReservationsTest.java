@@ -259,6 +259,72 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void heldPlacementExcludesCompetingWorkAcrossJournalAcknowledgements() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var busy = ShelterWorkReservations.Admission.BUSY;
+        var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+        ShelterWorkReservations.Committer never = (step, cost) -> { throw new AssertionError(); };
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(384)).isOk());
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> some(384)).isOk());
+            var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var wrongCost = new ShelterWorkReservations.PendingStep(pending.step(),
+                    some(new PlacementMaterialDemand.Cost(ITEM, 1)));
+            assertTrue(work.holdPlacement(wrongCost, id(11), APPROVAL, standing).isErrAnd(stale::equals));
+            assertTrue(work.holdPlacement(pending, id(12), APPROVAL, standing).isErr());
+            var hold = work.holdPlacement(pending, id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            assertTrue(work.holdPlacement(pending, id(11), APPROVAL, standing).isErrAnd(busy::equals));
+            assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, req, item -> { throw new AssertionError(); })
+                    .isErrAnd(busy::equals));
+            assertTrue(work.cancel(id(2)).isErrAnd(busy::equals));
+            assertTrue(work.preview(id(2), id(12), APPROVAL, standing).isErrAnd(busy::equals));
+            assertTrue(work.advance(id(2), id(12), APPROVAL, standing, never).isErrAnd(busy::equals));
+            assertTrue(work.advancePrepared(pending, id(11), APPROVAL, standing, never).isErrAnd(busy::equals));
+            assertTrue(work.advanceHeld(hold, id(12), APPROVAL, standing, never).isErr());
+            assertEquals(384, work.reserved(ITEM));
+            assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing, (step, cost) -> {
+                assertTrue(work.releasePlacement(hold).isErrAnd(busy::equals));
+                assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing, never).isErrAnd(busy::equals));
+                assertTrue(work.cancel(id(2)).isErrAnd(busy::equals));
+                return ShelterConstructionOrder.Outcome.COMMITTED;
+            }).isOk());
+            assertEquals(382, work.reserved(ITEM));
+            assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing, never).isErrAnd(stale::equals));
+            assertTrue(work.cancel(id(2)).isErrAnd(busy::equals));
+            assertTrue(work.releasePlacement(hold).isOkAnd(Boolean.TRUE::equals));
+            assertTrue(work.releasePlacement(hold).isErrAnd(stale::equals));
+            assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing, never).isErrAnd(stale::equals));
+            assertTrue(work.cancel(id(2)).isOk());
+            var next = req.plan().cellAt(1).point();
+            var second = work.preview(id(1), id(11), APPROVAL, next).ok().toOptional().orElseThrow();
+            var replacement = work.holdPlacement(second, id(11), APPROVAL, next).ok().toOptional().orElseThrow();
+            assertTrue(work.releasePlacement(hold).isErrAnd(stale::equals));
+            assertTrue(work.releasePlacement(replacement).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void uncertainHeldPlacementQuarantinesEntireStockDomain() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var hold = work.holdPlacement(pending, id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            assertTrue(work.advanceHeld(hold, id(11), APPROVAL, standing,
+                    (step, cost) -> ShelterConstructionOrder.Outcome.UNCERTAIN).isErr());
+            assertTrue(work.releasePlacement(hold).isErrAnd(ShelterWorkReservations.Admission.UNCERTAIN::equals));
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+            assertEquals(192, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void explicitUncertaintyRetainsUnconsumedClaimsAndPreventsPreparedReplay() {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         var req = requirements();

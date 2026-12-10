@@ -52,6 +52,17 @@ public final class ShelterWorkReservations implements AutoCloseable {
     // Fixed bounded reference metadata, not a population or second ECS.
     private final Claim[] claims = new Claim[CAPACITY];
     private boolean busy;
+    private PlacementHold placement;
+
+    /** Identity token confined to this domain; never a physical inventory lock. */
+    public static final class PlacementHold {
+        private final PendingStep expected;
+        private boolean attempted;
+
+        private PlacementHold(PendingStep expected) {
+            this.expected = expected;
+        }
+    }
 
     private ShelterWorkReservations(MemoryScope scope, IntColumn remaining) {
         this.scope = scope;
@@ -113,7 +124,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         requireNonNull(approval);
         requireNonNull(requirements);
         requireNonNull(stock);
-        if (busy) return err(Admission.BUSY);
+        if (busy || placement != null) return err(Admission.BUSY);
         if (find(order) >= 0) return err(Admission.DUPLICATE_ORDER);
         int free = -1;
         for (int slot = 0; slot < CAPACITY; slot++) {
@@ -152,6 +163,82 @@ public final class ShelterWorkReservations implements AutoCloseable {
 
     public record PendingStep(ShelterConstructionOrder.Step step, Option<PlacementMaterialDemand.Cost> cost) {}
 
+    /**
+     * Hold the entire logical stock domain across asynchronous journal I/O.
+     * The owner must acquire before scheduling persistence and retain the hold
+     * until a proven no-effect or durable applied outcome and journal removal.
+     * The token is not transferable and never grants native write authority.
+     */
+    public Result<PlacementHold, Failure> holdPlacement(PendingStep expected, UUID actor,
+            Revision approval, BlockPoint standing) {
+        requireNonNull(expected);
+        var current = preview(expected.step().order(), actor, approval, standing);
+        if (current.isErr()) {
+            return err(current.err().toOptional().orElseThrow());
+        }
+        if (!expected.equals(current.ok().toOptional().orElseThrow())) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        placement = new PlacementHold(expected);
+        return ok(placement);
+    }
+
+    /**
+     * Host acknowledgement after journal persistence and fresh native admission.
+     * At most one attempt is admitted per hold. Even an ordinary blocked
+     * result retains the hold until the host removes the journal safely.
+     * The existing synchronous committer durability contract still applies.
+     */
+    public Result<ShelterConstructionOrder.Progress, Failure> advanceHeld(PlacementHold hold,
+            UUID actor, Revision approval, BlockPoint standing, Committer committer) {
+        checkOpen();
+        requireNonNull(hold);
+        requireNonNull(committer);
+        if (busy) {
+            return err(Admission.BUSY);
+        }
+        if (placement != hold || hold.attempted) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        // No callback can run in the gap between owner-confined admission and advance.
+        placement = null;
+        try {
+            var current = preview(hold.expected.step().order(), actor, approval, standing);
+            if (current.isErr()) {
+                return err(current.err().toOptional().orElseThrow());
+            }
+            if (!hold.expected.equals(current.ok().toOptional().orElseThrow())) {
+                return err(Admission.STALE_PREVIEW);
+            }
+            hold.attempted = true;
+            return advance(hold.expected.step().order(), actor, approval, standing, committer);
+        } finally {
+            placement = hold;
+        }
+    }
+
+    /**
+     * Release only after trusted host reconciliation and journal removal.
+     * In particular, an uncertain outcome cannot release this hold.
+     * There is intentionally no automatic unlock on timeout or exception.
+     */
+    public Result<Boolean, Failure> releasePlacement(PlacementHold hold) {
+        checkOpen();
+        requireNonNull(hold);
+        if (busy) {
+            return err(Admission.BUSY);
+        }
+        if (placement != hold) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        var progress = progress(hold.expected.step().order());
+        if (progress.isSomeAnd(value -> value.status() == ShelterConstructionOrder.Status.UNCERTAIN)) {
+            return err(Admission.UNCERTAIN);
+        }
+        placement = null;
+        return ok(true);
+    }
+
     /** Read-only proposal; no mutation, claim debit, or physical inventory lock. */
     public Result<PendingStep, Failure> preview(UUID order, UUID actor, Revision approval, BlockPoint standing) {
         checkOpen();
@@ -159,7 +246,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         requireNonNull(actor);
         requireNonNull(approval);
         requireNonNull(standing);
-        if (busy) return err(Admission.BUSY);
+        if (busy || placement != null) return err(Admission.BUSY);
         int slot = find(order);
         if (slot < 0) return err(Admission.UNKNOWN_ORDER);
         var claim = claims[slot];
@@ -193,7 +280,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         requireNonNull(approval);
         requireNonNull(standing);
         requireNonNull(committer);
-        if (busy) return err(Admission.BUSY);
+        if (busy || placement != null) return err(Admission.BUSY);
         int slot = find(order);
         if (slot < 0) return err(Admission.UNKNOWN_ORDER);
         var claim = claims[slot];
@@ -238,7 +325,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public Result<ShelterConstructionOrder.Progress, Failure> cancel(UUID order) {
         checkOpen();
         requireNonNull(order);
-        if (busy) return err(Admission.BUSY);
+        if (busy || placement != null) return err(Admission.BUSY);
         int slot = find(order);
         if (slot < 0) return err(Admission.UNKNOWN_ORDER);
         var construction = claims[slot].construction();
@@ -254,6 +341,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         scope.state(); // owner check even after close
         if (busy) throw new IllegalStateException("Cannot close during a reservation callback");
         scope.close();
+        placement = null;
         java.util.Arrays.fill(claims, null);
     }
 }
