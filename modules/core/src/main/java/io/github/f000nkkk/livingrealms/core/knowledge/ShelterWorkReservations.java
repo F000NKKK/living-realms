@@ -119,13 +119,31 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static Result<ShelterWorkReservations, Failure> recoverDomain(MemoryBudget budget,
             MemoryBackend backend, List<ShelterPlacementJournal.ApprovedRecovery> orders,
             ShelterPlacementJournal.PrefixReader prefix, PlacementMaterialAvailability.Reader stock) {
+        return recoverDomain(budget, backend, orders, List.of(), prefix, stock);
+    }
+
+    /**
+     * Mixed cold recovery: verify up to CAPACITY explicitly supplied completed
+     * buildings alongside up to CAPACITY incomplete orders. Completed buildings
+     * participate in identity and geometry checks, not worker exclusivity or
+     * stock claims. The host supplies the relevant complete set, authenticates
+     * all records, and maintains exclusion. This bounded startup check does not
+     * install a permanent building registry: later live admission must still
+     * enforce completed-building and external-domain protection.
+     */
+    public static Result<ShelterWorkReservations, Failure> recoverDomain(MemoryBudget budget,
+            MemoryBackend backend, List<ShelterPlacementJournal.ApprovedRecovery> orders,
+            List<ShelterPlacementJournal.ApprovedRecovery> completed,
+            ShelterPlacementJournal.PrefixReader prefix, PlacementMaterialAvailability.Reader stock) {
         requireNonNull(orders);
+        requireNonNull(completed);
         requireNonNull(prefix);
         requireNonNull(stock);
-        if (orders.size() > CAPACITY) {
+        if (orders.size() > CAPACITY || completed.size() > CAPACITY) {
             return err(Admission.CAPACITY);
         }
         var input = List.copyOf(orders);
+        var terminal = List.copyOf(completed);
         // Reject inconsistent geometry before memory allocation or foreign reads.
         for (int i = 0; i < input.size(); i++) {
             var current = input.get(i).plan();
@@ -144,6 +162,24 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 }
             }
         }
+        // Completed orders may share former workers, but not identities or
+        // occupied geometry with any incomplete or other completed order.
+        var preceding = new ArrayList<ShelterPlacementJournal.ApprovedRecovery>(input);
+        for (var building : terminal) {
+            var current = building.plan();
+            for (var other : preceding) {
+                var previous = other.plan();
+                if (current.order().equals(previous.order())) {
+                    return err(new RecoveryRejected(current.order(), Admission.DUPLICATE_ORDER));
+                }
+                if (current.dimension().equals(previous.dimension())
+                        && current.requirements().plan().geometry().bounds()
+                                .intersects(previous.requirements().plan().geometry().bounds())) {
+                    return err(new RecoveryRejected(current.order(), Admission.OVERLAPPING_PLAN));
+                }
+            }
+            preceding.add(building);
+        }
         // Preflight every detached record before any claim allocation, world
         // read or stock query. A later unresolved order cannot cause reads
         // for an earlier valid order in a batch that must be rejected.
@@ -151,6 +187,12 @@ public final class ShelterWorkReservations implements AutoCloseable {
             var rejected = incompleteRecoveryFailure(order);
             if (rejected.isSome()) {
                 return err(new RecoveryRejected(order.plan().order(), rejected.toOptional().orElseThrow()));
+            }
+        }
+        for (var building : terminal) {
+            var rejected = completedRecoveryFailure(building);
+            if (rejected.isSome()) {
+                return err(new RecoveryRejected(building.plan().order(), rejected.toOptional().orElseThrow()));
             }
         }
         return open(budget, backend).<Failure>mapErr(MemoryRejected::new).andThen(domain -> {
@@ -165,6 +207,12 @@ public final class ShelterWorkReservations implements AutoCloseable {
                             receipt.progress().verifiedCells(), prefix);
                     if (checked.observation() != ShelterPlacementJournal.PrefixObservation.MATCH) {
                         return err(new RecoveryRejected(order.plan().order(), new PrefixRejected(checked)));
+                    }
+                }
+                for (var building : terminal) {
+                    var checked = verifyCompleted(building, prefix);
+                    if (checked.isErr()) {
+                        return err(new RecoveryRejected(building.plan().order(), checked.err().toOptional().orElseThrow()));
                     }
                 }
                 // Geometry, exact receipts and physical prefixes have all passed.
@@ -257,9 +305,18 @@ public final class ShelterWorkReservations implements AutoCloseable {
             ShelterPlacementJournal.ApprovedRecovery recovery, ShelterPlacementJournal.PrefixReader prefix) {
         requireNonNull(recovery);
         requireNonNull(prefix);
+        var failure = completedRecoveryFailure(recovery);
+        if (failure.isSome()) return err(failure.toOptional().orElseThrow());
+        var progress = recovery.evidence().receipt().toOptional().orElseThrow().progress();
+        var checked = ShelterPlacementJournal.verifyPrefix(recovery.plan(), progress.totalCells(), prefix);
+        return checked.observation() == ShelterPlacementJournal.PrefixObservation.MATCH
+                ? ok(progress) : err(new PrefixRejected(checked));
+    }
+
+    private static Option<Admission> completedRecoveryFailure(ShelterPlacementJournal.ApprovedRecovery recovery) {
         var evidence = recovery.evidence();
-        if (evidence.pending().isSome()) return err(Admission.UNRESOLVED_JOURNAL);
-        if (evidence.receipt().isNone()) return err(Admission.MISSING_CHECKPOINT);
+        if (evidence.pending().isSome()) return some(Admission.UNRESOLVED_JOURNAL);
+        if (evidence.receipt().isNone()) return some(Admission.MISSING_CHECKPOINT);
         var receipt = evidence.receipt().toOptional().orElseThrow();
         var plan = recovery.plan();
         var total = plan.requirements().plan().cellCount();
@@ -267,11 +324,9 @@ public final class ShelterWorkReservations implements AutoCloseable {
         if (progress.status() != ShelterConstructionOrder.Status.COMPLETE
                 || progress.totalCells() != total || progress.verifiedCells() != total
                 || receipt.intent().cellIndex() != total - 1 || !plan.matches(receipt.intent())) {
-            return err(Admission.STALE_PREVIEW);
+            return some(Admission.STALE_PREVIEW);
         }
-        var checked = ShelterPlacementJournal.verifyPrefix(plan, total, prefix);
-        return checked.observation() == ShelterPlacementJournal.PrefixObservation.MATCH
-                ? ok(progress) : err(new PrefixRejected(checked));
+        return none();
     }
 
     private static boolean validIncompleteCheckpoint(AppliedCheckpoint checkpoint,

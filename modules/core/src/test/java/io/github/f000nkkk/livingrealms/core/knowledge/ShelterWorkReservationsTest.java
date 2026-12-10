@@ -1620,6 +1620,82 @@ final class ShelterWorkReservationsTest {
         }
     }
 
+    private static ShelterPlacementJournal.ApprovedRecovery completedRecovery(int order, int worker,
+            ShelterMaterialRequirements requirements) {
+        var first = recovery(order, worker, requirements);
+        int total = requirements.plan().cellCount();
+        var step = new ShelterWorkReservations.PendingStep(new ShelterConstructionOrder.Step(
+                id(order), HOME, id(worker), APPROVAL, total - 1, requirements.plan().cellAt(total - 1)),
+                requirements.costAt(total - 1));
+        var base = journalIntent(step);
+        var intent = new ShelterPlacementIntent(base.order(), base.settlement(), base.worker(), base.approval(),
+                base.cellIndex(), first.plan().dimension(), base.target(), base.beforeBlock(), base.desiredBlock(),
+                base.source(), base.slot(), base.item(), base.beforeCount(), base.cost());
+        return new ShelterPlacementJournal.ApprovedRecovery(first.plan(),
+                new ShelterPlacementJournal.RecoveryEvidence(none(), some(
+                        new ShelterWorkReservations.AppliedCheckpoint(intent, new ShelterConstructionOrder.Progress(
+                                total, total, ShelterConstructionOrder.Status.COMPLETE)))));
+    }
+
+    @Test
+    void mixedStartupChecksCompletedGeometryAndEveryCellWithoutRecreatingClaims() {
+        var active = recovery(1, 11, requirements());
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var finished = completedRecovery(2, 11, adjacent);
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected world read");
+        PlacementMaterialAvailability.Reader neverStock = item -> fail("unexpected stock read");
+        var overlap = completedRecovery(2, 11, requirements());
+        var duplicate = completedRecovery(1, 11, adjacent);
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, List.of(active),
+                List.of(overlap), neverRead, neverStock).isErrAnd(new ShelterWorkReservations.RecoveryRejected(
+                        id(2), ShelterWorkReservations.Admission.OVERLAPPING_PLAN)::equals));
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, List.of(active),
+                List.of(duplicate), neverRead, neverStock).isErrAnd(new ShelterWorkReservations.RecoveryRejected(
+                        id(1), ShelterWorkReservations.Admission.DUPLICATE_ORDER)::equals));
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, List.of(active),
+                List.of(recovery(2, 11, adjacent)), neverRead, neverStock)
+                .isErrAnd(new ShelterWorkReservations.RecoveryRejected(
+                        id(2), ShelterWorkReservations.Admission.STALE_PREVIEW)::equals));
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, List.of(),
+                java.util.Collections.nCopies(ShelterWorkReservations.CAPACITY + 1, finished), neverRead, neverStock)
+                .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+        assertEquals(0, budget.reservedBytes());
+
+        int total = adjacent.plan().cellCount();
+        var finalCell = adjacent.plan().cellAt(total - 1);
+        for (var failure : List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+            var rejected = new ShelterWorkReservations.RecoveryRejected(id(2),
+                    new ShelterWorkReservations.PrefixRejected(new ShelterPlacementJournal.PrefixCheck(total - 1, failure)));
+            assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, List.of(active),
+                    List.of(finished), (dimension, cell) -> cell.equals(finalCell)
+                            ? failure : ShelterPlacementJournal.PrefixObservation.MATCH, neverStock).isErrAnd(rejected::equals));
+            assertEquals(0, budget.reservedBytes());
+        }
+        var visited = new java.util.concurrent.atomic.AtomicInteger();
+        try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(active), List.of(finished), (dimension, cell) -> {
+                    visited.incrementAndGet();
+                    return ShelterPlacementJournal.PrefixObservation.MATCH;
+                }, item -> {
+                    assertEquals(total + 1, visited.get());
+                    return some(190);
+                }).ok().toOptional().orElseThrow()) {
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.progress(id(1)).isSome());
+            assertTrue(work.progress(id(2)).isNone());
+        }
+        assertEquals(0, budget.reservedBytes());
+        try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(), List.of(finished), (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH,
+                neverStock).ok().toOptional().orElseThrow()) {
+            assertEquals(0, work.reserved(ITEM));
+            assertTrue(work.progress(id(2)).isNone());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
     @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();

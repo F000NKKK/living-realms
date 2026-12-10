@@ -311,3 +311,6 @@ For independently authenticated, reconciled incomplete orders, the cold batch ch
 
 
 Cold batch stock admission reuses the first authorized quantity for each distinct suffix item and subtracts already admitted provisional claims from it. The temporary map is bounded by the maximum order count times the maximum unique items per order, is never published, and is discarded on exit. Unknown or invalid quantities fail the batch; the map does not replace the required stable host snapshot or physical exclusion.
+
+
+Mixed cold recovery accepts separate bounded lists of incomplete and completed orders (at most the claim capacity each). Completed orders participate in identity and geometry preflight, but do not occupy workers or stock claims. Exact cleared terminal receipts and all completed cells must be verified before any stock admission. No permanent completed-building registry is installed by this check; the host must supply the relevant complete set and protect completed geometry on later live admission. This remains a cold, independently reconciled startup operation, not a native save or replay authority.
