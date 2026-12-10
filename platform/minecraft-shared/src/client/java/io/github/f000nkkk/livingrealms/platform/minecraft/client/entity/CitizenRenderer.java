@@ -15,13 +15,11 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenKneeMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.model.geom.builders.CubeDeformation;
-import net.minecraft.client.model.geom.builders.LayerDefinition;
-import net.minecraft.client.model.player.PlayerModel;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
@@ -38,7 +36,6 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final String SKIN_DIRECTORY = "textures/entity/citizen/";
     private static final List<Identifier> SKINS = List.of(skin("green"), skin("blue"), skin("ochre"));
     private static final float SHADOW_RADIUS = 0.4F;
-    private static final int TEXTURE_SIZE = 64;
     // Face decals stay close to the skin; the hair and clothing have outer shells.
     private static final float[] INFLATION = {0, 0.008F, 0.016F, 0.024F, 0.032F, 0.040F,
             0.16F, 0.07F, 0.08F, 0.13F, 0.23F, 0.28F, 0.048F, 0.11F};
@@ -72,10 +69,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenBlink blink = CitizenBlink.OPEN;
         private CitizenIdleGaze.Eyes eyes = CitizenIdleGaze.Eyes.CENTER;
         private boolean dilated;
+        private float leftKnee;
+        private float rightKnee;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
-        super(context, new CitizenModel(context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
+        super(context, new CitizenModel(MODULAR_APPEARANCE
+                ? JointedCitizenLegs.bake(0, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
         if (MODULAR_APPEARANCE) {
             for (var layer : LAYERS) {
                 if (layer != CitizenVisualStyle.Layer.SKIN) addLayer(new TextureLayer(this, layer));
@@ -97,6 +97,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.blink = CitizenBlink.OPEN;
         state.eyes = CitizenIdleGaze.Eyes.CENTER;
         state.dilated = false;
+        state.leftKnee = state.rightKnee = 0;
         int identityHash = entity.getUUID().hashCode();
         state.skinIndex = Math.floorMod(identityHash, SKINS.size());
         if (entity.hasAppearance()) {
@@ -117,6 +118,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                             level.getMaxLocalRawBrightness(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())));
                 }
                 if (state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater && !state.isUsingItem) {
+                    if (!state.isVisuallySwimming && !state.isFallFlying) {
+                        state.leftKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
+                        state.rightKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
+                    }
                     float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
                             state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
                     state.eyes = CitizenIdleGaze.eyes(idleYaw);
@@ -192,6 +197,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
      * vanilla animation; no per-entity model, skeleton or collision change. */
     private static final class CitizenModel extends HumanoidModel<State> {
         private final CitizenVisualStyle.Layer surfaceLayer;
+        private final ModelPart leftShin;
+        private final ModelPart rightShin;
+        private final ModelPart leftKneeInset;
+        private final ModelPart rightKneeInset;
 
         private CitizenModel(ModelPart root) {
             this(root, CitizenVisualStyle.Layer.SKIN);
@@ -200,6 +209,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenModel(ModelPart root, CitizenVisualStyle.Layer surfaceLayer) {
             super(root);
             this.surfaceLayer = surfaceLayer;
+            leftShin = leftLeg.hasChild(JointedCitizenLegs.SHIN) ? leftLeg.getChild(JointedCitizenLegs.SHIN) : null;
+            rightShin = rightLeg.hasChild(JointedCitizenLegs.SHIN) ? rightLeg.getChild(JointedCitizenLegs.SHIN) : null;
+            leftKneeInset = leftShin == null ? null : leftLeg.getChild(JointedCitizenLegs.KNEE_INSET);
+            rightKneeInset = rightShin == null ? null : rightLeg.getChild(JointedCitizenLegs.KNEE_INSET);
         }
 
         @Override
@@ -217,6 +230,12 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             proportionArm(leftArm, shape, upper);
             proportionLeg(rightLeg, shape, lower);
             proportionLeg(leftLeg, shape, lower);
+            if (leftShin != null && rightShin != null) {
+                leftShin.xRot = state.leftKnee;
+                rightShin.xRot = state.rightKnee;
+                leftKneeInset.visible = state.leftKnee > 0;
+                rightKneeInset.visible = state.rightKnee > 0;
+            }
             // Reapply after vanilla animation so a reused model never inherits another layer's visibility.
             head.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.HEAD);
             body.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.TORSO);
@@ -246,8 +265,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private TextureLayer(CitizenRenderer parent, CitizenVisualStyle.Layer layer) {
             super(parent);
             this.layer = layer;
-            var mesh = PlayerModel.createMesh(new CubeDeformation(INFLATION[layer.ordinal()]), false);
-            model = new CitizenModel(LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot(), layer);
+            model = new CitizenModel(JointedCitizenLegs.bake(INFLATION[layer.ordinal()],
+                    CitizenVisualSurface.visible(layer, CitizenVisualSurface.LEGS)), layer);
         }
 
         @Override
