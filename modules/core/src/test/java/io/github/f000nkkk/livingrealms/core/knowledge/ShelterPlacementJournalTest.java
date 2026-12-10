@@ -117,6 +117,51 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void removalRequiresMatchingIntactRecordAndNeverReplacesUnresolvedIntent() throws IOException {
+        var path = directory.resolve("pending.lrpj");
+        var expected = valid();
+        var different = intent(1, 3, 5, 2, WORLD, STONE, SOURCE);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.remove(path, expected));
+        ShelterPlacementJournal.save(path, expected);
+        byte[] intact = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.remove(path, different));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.save(path, different));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        byte[] corrupt = intact.clone();
+        corrupt[0] ^= 1;
+        Files.write(path, corrupt);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.remove(path, expected));
+        assertArrayEquals(corrupt, Files.readAllBytes(path));
+        Files.write(path, intact);
+        ShelterPlacementJournal.remove(path, expected);
+        assertFalse(Files.exists(path));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.remove(path, expected));
+        ShelterPlacementJournal.save(path, different);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.remove(path, expected));
+        assertEquals(different, ShelterPlacementJournal.load(path));
+        ShelterPlacementJournal.remove(path, different);
+        assertFalse(Files.exists(path));
+    }
+
+    @Test
+    void existingDirectoryCannotBeUsedAsAnEmptyJournal() throws IOException {
+        var path = Files.createDirectory(directory.resolve("occupied"));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.save(path, valid()));
+        assertTrue(Files.isDirectory(path));
+    }
+
+    @Test
+    void exactExhaustionRecognizesNormalizedEmptySlot() {
+        var value = intent(0, 3, 2, 2, WORLD, STONE, SOURCE);
+        assertEquals(0, value.afterCount());
+        assertEquals(APPLIED, value.classify(some(new ShelterPlacementIntent.Observation(STONE, STONE, 0))));
+        assertEquals(ITEM_ONLY, value.classify(some(new ShelterPlacementIntent.Observation(AIR, STONE, 0))));
+        assertEquals(BLOCK_ONLY, value.classify(some(new ShelterPlacementIntent.Observation(STONE, STONE, 2))));
+        assertEquals(CONFLICT, value.classify(some(new ShelterPlacementIntent.Observation(STONE, WOOD, 0))));
+    }
+
+    @Test
     void atomicRoundTripAndCorruptRecordsRefused() throws IOException {
         var path = directory.resolve("pending.lrpj");
         ShelterPlacementJournal.save(path, valid());

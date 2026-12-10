@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.zip.CRC32C;
@@ -30,7 +31,10 @@ public final class ShelterPlacementJournal {
     public static void save(Path path, ShelterPlacementIntent intent) throws IOException {
         requireNonNull(path);
         requireNonNull(intent);
-        if (Files.exists(path)) throw new IOException("Unresolved placement journal");
+        // Unknown existence and dangling symbolic links are not an empty journal.
+        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Unresolved or inaccessible placement journal");
+        }
         var buffer = new ByteArrayOutputStream();
         try (var data = new DataOutputStream(buffer)) {
             data.writeInt(MAGIC);
@@ -82,6 +86,23 @@ public final class ShelterPlacementJournal {
         } catch (IllegalArgumentException invalid) {
             throw new IOException("Invalid placement journal intent", invalid);
         }
+    }
+
+    /**
+     * Remove only the expected, intact record after the host has established
+     * that no effects occurred or that their checkpoint is durable.
+     * Requires exclusive path ownership across read and deletion. This does
+     * not synchronize the parent directory or prove crash-durable removal.
+     * A missing, corrupt or different record is an error, never a successful
+     * acknowledgement. Do not retry a failed deletion without reconciliation.
+     */
+    public static void remove(Path path, ShelterPlacementIntent expected) throws IOException {
+        requireNonNull(path);
+        requireNonNull(expected);
+        if (!load(path).equals(expected)) {
+            throw new IOException("Placement journal differs from acknowledged intent");
+        }
+        Files.delete(path);
     }
 
     private static int checksum(byte[] bytes, int length) {
