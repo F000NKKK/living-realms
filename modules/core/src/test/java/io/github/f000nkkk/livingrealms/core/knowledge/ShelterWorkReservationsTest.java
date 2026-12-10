@@ -1743,6 +1743,72 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void newlyCompletedFootprintsAreRegisteredOnlyAfterClearedVerifiedEvidence() {
+        var req = requirements();
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var finished = completedRecovery(1, 11, req);
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader matches =
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected world read");
+        PlacementMaterialAvailability.Reader neverStock = item -> fail("unexpected stock read");
+        var world = finished.plan().dimension();
+        var nether = new NamespacedId("minecraft", "the_nether");
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.registerCompleted(recovery(1, 11, req), neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+            var receipt = finished.evidence().receipt().toOptional().orElseThrow();
+            var unresolved = new ShelterPlacementJournal.ApprovedRecovery(finished.plan(),
+                    new ShelterPlacementJournal.RecoveryEvidence(some(receipt.intent()), some(receipt)));
+            assertTrue(work.registerCompleted(unresolved, neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNRESOLVED_JOURNAL::equals));
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, world, req, item -> some(192)).isOk());
+            assertTrue(work.registerCompleted(finished, neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
+            assertTrue(work.registerCompleted(completedRecovery(2, 12, req), neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertTrue(work.cancel(id(1)).isOk());
+            for (var failure : List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                    ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+                assertTrue(work.registerCompleted(finished, (dimension, cell) -> failure)
+                        .isErrAnd(new ShelterWorkReservations.PrefixRejected(
+                                new ShelterPlacementJournal.PrefixCheck(0, failure))::equals));
+            }
+            assertThrows(IllegalStateException.class, () -> work.registerCompleted(finished,
+                    (dimension, cell) -> { throw new IllegalStateException("read failed"); }));
+            assertTrue(work.reserve(id(3), HOME, id(13), APPROVAL, nether, req, item -> some(192)).isOk());
+            var visited = new java.util.concurrent.atomic.AtomicInteger();
+            assertTrue(work.registerCompleted(finished, (dimension, cell) -> {
+                visited.incrementAndGet();
+                assertTrue(work.registerCompleted(finished, neverRead)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertTrue(work.reserve(id(4), HOME, id(14), APPROVAL, world, adjacent, neverStock)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertThrows(IllegalStateException.class, work::close);
+                return ShelterPlacementJournal.PrefixObservation.MATCH;
+            }).isOk());
+            assertEquals(req.plan().cellCount(), visited.get());
+            assertEquals(192, work.reserved(ITEM));
+            assertTrue(work.registerCompleted(finished, neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
+            assertTrue(work.registerCompleted(completedRecovery(2, 12, req), neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertTrue(work.reserve(id(4), HOME, id(11), APPROVAL, world, adjacent, item -> some(384)).isOk());
+            assertTrue(work.cancel(id(4)).isOk());
+            for (int i = 1; i < ShelterWorkReservations.CAPACITY; i++) {
+                var next = requirements(planAt(new BlockPoint(3 + 5 * i, 64, 5)));
+                assertTrue(work.registerCompleted(completedRecovery(100 + i, 11, next), matches).isOk());
+            }
+            var extra = requirements(planAt(new BlockPoint(3 + 5 * ShelterWorkReservations.CAPACITY, 64, 5)));
+            assertTrue(work.registerCompleted(completedRecovery(999, 11, extra), neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+            assertTrue(work.reserve(id(4), HOME, id(11), APPROVAL, world, adjacent, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);

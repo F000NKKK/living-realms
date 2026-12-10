@@ -317,3 +317,6 @@ Mixed cold recovery accepts separate bounded lists of incomplete and completed o
 
 
 Recovered completed footprints now remain in the returned owner-confined claim domain (at most CAPACITY records). Only order identity, dimension and inclusive bounds are retained; later reserve/resume rejects reused order IDs and intersecting same-dimension footprints before querying stock or world. Former workers remain free, other dimensions remain independent, and close discards the metadata. This is a bounded transient index, not a persistent registry or live completion registration path; host protection for newly completed buildings and external domains is still mandatory. Reference metadata must be explicitly accounted before scale claims.
+
+
+Explicit completed-footprint registration is available to the owner after independently authenticating and reconciling the exact terminal archive/receipt and durably clearing its intent. Preflight rejects live or completed identity/geometry conflicts and capacity exhaustion; a guarded full-prefix verification precedes publication. Failed or throwing readers leave the existing index unchanged. Registration consumes neither stock nor worker slots and never writes world or archive data. The host retains protection until registration succeeds; automatic publication and persistent storage remain separate gates.

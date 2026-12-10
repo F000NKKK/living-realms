@@ -325,6 +325,52 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 ? ok(progress) : err(new PrefixRejected(checked));
     }
 
+    /**
+     * Register a newly completed, independently authenticated and reconciled
+     * building after its pending intent has been durably cleared. The host
+     * keeps physical exclusion and establishes logical/native durability.
+     * This method never creates a claim, touches stock, deletes records or
+     * grants world-write authority. On failure the host must retain external
+     * protection; in particular a full index cannot silently forget buildings.
+     */
+    public Result<ShelterConstructionOrder.Progress, Failure> registerCompleted(
+            ShelterPlacementJournal.ApprovedRecovery recovery, ShelterPlacementJournal.PrefixReader prefix) {
+        checkOpen();
+        requireNonNull(recovery);
+        requireNonNull(prefix);
+        if (busy || placement != null) return err(Admission.BUSY);
+        var failure = completedRecoveryFailure(recovery);
+        if (failure.isSome()) return err(failure.toOptional().orElseThrow());
+        var plan = recovery.plan();
+        var bounds = plan.requirements().plan().geometry().bounds();
+        if (find(plan.order()) >= 0) return err(Admission.DUPLICATE_ORDER);
+        for (var building : completedFootprints) {
+            if (building.order().equals(plan.order())) return err(Admission.DUPLICATE_ORDER);
+            if (building.dimension().equals(plan.dimension()) && building.bounds().intersects(bounds)) {
+                return err(Admission.OVERLAPPING_PLAN);
+            }
+        }
+        for (var claim : claims) {
+            if (claim != null && claim.dimension().equals(plan.dimension())
+                    && claim.requirements().plan().geometry().bounds().intersects(bounds)) {
+                return err(Admission.OVERLAPPING_PLAN);
+            }
+        }
+        if (completedFootprints.size() >= CAPACITY) return err(Admission.CAPACITY);
+        busy = true;
+        try {
+            var checked = verifyCompleted(recovery, prefix);
+            if (checked.isOk()) {
+                var next = new ArrayList<>(completedFootprints);
+                next.add(new CompletedFootprint(plan.order(), plan.dimension(), bounds));
+                completedFootprints = List.copyOf(next);
+            }
+            return checked;
+        } finally {
+            busy = false;
+        }
+    }
+
     private static Option<Admission> completedRecoveryFailure(ShelterPlacementJournal.ApprovedRecovery recovery) {
         var evidence = recovery.evidence();
         if (evidence.pending().isSome()) return some(Admission.UNRESOLVED_JOURNAL);
