@@ -70,7 +70,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         if (existing != null) {
             return existing instanceof CitizenEntity projection && projection.belongsToProjection(settlement)
                     && existing.level() == level
-                    && existing.isAlive() && existing.blockPosition().equals(block(point))
+                    && existing.isAlive() && atFlatRest(projection, point)
                     ? CitizenProjectionBatch.Identity.MATCHING : CitizenProjectionBatch.Identity.CONFLICT;
         }
         // This entity type is explicitly noSave: no independent dormant saved projection.
@@ -133,7 +133,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var start = source.feet();
         if (!(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
                 || projection.level() != level || !projection.isAlive() || !projection.belongsToProjection(settlement)
-                || projection.getX() != start.x() || projection.getY() != start.y() || projection.getZ() != start.z()) {
+                || !atFeet(projection, start)) {
             return none();
         }
         var box = projection.getBoundingBox();
@@ -159,6 +159,14 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private boolean clearExtent(Cuboid territory, CitizenEntity projection, AABB extent) {
         return permittedExtent(territory, extent) && level.noCollision(projection, extent)
                 && level.getEntities(projection, extent, candidate -> true).isEmpty();
+    }
+
+    static boolean atFlatRest(CitizenEntity projection, BlockPoint point) {
+        return atFeet(projection, CitizenFootSupport.flatRest(point));
+    }
+
+    private static boolean atFeet(CitizenEntity projection, CitizenFootSupport.Feet feet) {
+        return feet.matches(projection.getX(), projection.getY(), projection.getZ());
     }
 
     private static AABB relative(AABB box, CitizenFootSupport.Feet start, CitizenFootSupport.Feet at) {
@@ -277,14 +285,15 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
         entity.setNoGravity(true);
         float yaw = arrivals.yawAt(citizen, settlement, point);
-        entity.snapTo(point.x() + 0.5, point.y(), point.z() + 0.5, yaw, 0.0F);
+        var rest = CitizenFootSupport.flatRest(point);
+        entity.snapTo(rest.x(), rest.y(), rest.z(), yaw, 0.0F);
         entity.setYBodyRot(yaw);
         entity.setYHeadRot(yaw);
         if (!level.noCollision(entity)
                 || !level.getEntities(entity, entity.getBoundingBox(), candidate -> true).isEmpty()) {
             return false;
         }
-        return current() && authorized.test(citizen, point)
+        return current() && atFeet(entity, rest) && authorized.test(citizen, point)
                 && identity(citizen, settlement, point) == CitizenProjectionBatch.Identity.ABSENT
                 && site(settlement, point) == CitizenProjectionBatch.Site.READY
                 && level.addFreshEntity(entity);

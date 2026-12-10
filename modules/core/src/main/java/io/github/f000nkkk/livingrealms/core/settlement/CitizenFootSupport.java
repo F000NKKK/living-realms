@@ -15,7 +15,18 @@ public record CitizenFootSupport(BlockPoint cell, BlockPoint support, double off
 
     public enum Failure { NOT_CARDINAL_NEIGHBORS, HEIGHT_CHANGE_TOO_LARGE }
 
-    public record Feet(double x, double y, double z) {}
+    public record Feet(double x, double y, double z) {
+        /** Published motion and rest samples are absolute; a matching block alone is not enough. */
+        public boolean matches(double px, double py, double pz) {
+            return x == px && y == py && z == pz;
+        }
+    }
+
+    /** Coordinates of the ordinary flat rest pose written by the current archive. */
+    public static Feet flatRest(BlockPoint cell) {
+        requireNonNull(cell);
+        return new Feet(cell.x() + 0.5, cell.y(), cell.z() + 0.5);
+    }
 
     /** An axis-aligned sweep of a translated body; endpoints alone do not prove clearance. */
     public record Sweep(Feet from, Feet to) {}

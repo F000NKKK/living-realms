@@ -1487,8 +1487,7 @@ public final class MinecraftRealmZones {
                 requestSave();
                 // Reconcile even if native publication failed after logical commit.
                 if (!active.projection().isAlive()
-                        || !active.projection().blockPosition().equals(new BlockPos(active.motion().end().x(),
-                                active.motion().end().y(), active.motion().end().z()))) {
+                        || !MinecraftCitizenProjection.atFlatRest(active.projection(), active.motion().end())) {
                     retireInterruptedCitizen(server, active);
                 }
             } else if (!renewed) {
@@ -1651,9 +1650,9 @@ public final class MinecraftRealmZones {
                 // A collision with an unrelated or unbound entity is never authorization to delete it.
                 if (!(existing instanceof CitizenEntity projection) || !projection.belongsToProjection(value.id())
                         || !projection.isAlive()) return;
-                var position = projection.blockPosition();
-                if (!candidate.matchesLocation(dimension(projection.level()),
-                        new BlockPoint(position.getX(), position.getY(), position.getZ()))) {
+                var rest = candidate.state().position().toOptional();
+                if (rest.isEmpty() || !value.dimension().equals(dimension(projection.level()))
+                        || !MinecraftCitizenProjection.atFlatRest(projection, rest.orElseThrow())) {
                     projection.discard();
                     return; // Retry only after vanilla has retired the old entity.
                 }

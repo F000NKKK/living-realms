@@ -14,6 +14,21 @@ import static org.junit.jupiter.api.Assertions.*;
 final class CitizenFootSupportTest {
 
     @Test
+    void restoredFeetCannotBeMistakenForOffCenterOrDifferentHeightInSameCell() {
+        var cell = new BlockPoint(-7, -60, 9);
+        var flat = CitizenFootSupport.flatRest(cell);
+        var raised = new CitizenFootSupport(cell, cell, 3.0 / 16).feet();
+        assertTrue(flat.matches(-6.5, -60, 9.5));
+        assertTrue(raised.matches(-6.5, -59.8125, 9.5));
+        assertFalse(flat.matches(-6.25, -60, 9.5));
+        assertFalse(flat.matches(-6.5, -60, 9.75));
+        assertFalse(flat.matches(raised.x(), raised.y(), raised.z()));
+        assertFalse(raised.matches(flat.x(), flat.y(), flat.z()));
+        assertFalse(flat.matches(-6.5, Math.nextUp(-60.0), 9.5));
+        assertFalse(flat.matches(Double.NaN, -60, 9.5));
+    }
+
+    @Test
     void exactFeetHeightDoesNotReplaceTheSavedCell() {
         var cell = new BlockPoint(-2, -60, 4);
         var flat = flat(cell);
