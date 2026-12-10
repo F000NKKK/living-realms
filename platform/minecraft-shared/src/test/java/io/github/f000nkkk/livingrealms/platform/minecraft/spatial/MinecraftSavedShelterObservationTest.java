@@ -9,7 +9,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
@@ -21,6 +24,7 @@ import net.minecraft.nbt.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -146,6 +150,51 @@ final class MinecraftSavedShelterObservationTest {
                 : new ShelterPlacementIntent.Observation(STONE, STONE, 30);
         assertEquals(expectedObservation, observed);
         assertEquals(expected, intent.classify(some(observed)));
+    }
+
+    @Test
+    void persistedPrefixChecksExactSolidsClearanceAndBlockEntities() throws IOException {
+        var point = new BlockPoint(-16, 64, 0);
+        var next = new BlockPoint(-15, 64, 0);
+        var stone = new MaterializedShelter.Cell(point, ShelterPlan.Role.FLOOR, some(STONE));
+        var clear = new MaterializedShelter.Cell(next, ShelterPlan.Role.CLEARANCE, none());
+        var wrong = new MaterializedShelter.Cell(point, ShelterPlan.Role.FLOOR,
+                some(new NamespacedId("minecraft", "dirt")));
+        var reader = new MinecraftSavedShelterObservation.ColdReader(directory, VERSION, WORLD);
+        var match = ShelterPlacementJournal.PrefixObservation.MATCH;
+        var conflict = ShelterPlacementJournal.PrefixObservation.CONFLICT;
+        var unavailable = ShelterPlacementJournal.PrefixObservation.UNAVAILABLE;
+        assertEquals(unavailable, reader.prefix(WORLD, stone));
+        assertEquals(unavailable, reader.prefix(new NamespacedId("minecraft", "the_nether"), stone));
+        for (String air : new String[]{"air", "minecraft:cave_air", "void_air", "water"}) {
+            write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), StringTag.valueOf(air), list()));
+            reader = new MinecraftSavedShelterObservation.ColdReader(directory, VERSION, WORLD);
+            assertEquals(match, reader.prefix(WORLD, stone));
+            assertEquals(conflict, reader.prefix(WORLD, wrong));
+            assertEquals(air.equals("air") || air.equals("minecraft:cave_air") ? match : conflict,
+                    reader.prefix(WORLD, clear));
+        }
+        write(-1, 0, chunk(-1, 0, barrelState(), null, list()));
+        assertEquals(conflict, new MinecraftSavedShelterObservation.ColdReader(directory, VERSION, WORLD)
+                .prefix(WORLD, stone));
+        write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list(barrel(point, list()))));
+        assertEquals(conflict, new MinecraftSavedShelterObservation.ColdReader(directory, VERSION, WORLD)
+                .prefix(WORLD, stone));
+    }
+
+    @Test
+    void boundColdReaderRejectsForeignPendingAndCanReadAfterFailedChunkLookup() throws IOException {
+        var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
+        var reader = new MinecraftSavedShelterObservation.ColdReader(directory, VERSION, WORLD);
+        assertThrows(IOException.class, () -> reader.pending(intent));
+        var path = write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), barrelState(),
+                list(barrel(intent.source(), list(stack(3, 30))))));
+        var bytes = Files.readAllBytes(path);
+        assertEquals(some(new ShelterPlacementIntent.Observation(STONE, STONE, 30)), reader.pending(intent));
+        var wrongDimension = new MinecraftSavedShelterObservation.ColdReader(directory, VERSION,
+                new NamespacedId("minecraft", "the_nether"));
+        assertThrows(IOException.class, () -> wrongDimension.pending(intent));
+        assertArrayEquals(bytes, Files.readAllBytes(path));
     }
 
     @Test

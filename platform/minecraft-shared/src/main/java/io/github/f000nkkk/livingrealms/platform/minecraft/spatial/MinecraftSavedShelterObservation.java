@@ -5,7 +5,10 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilChunkPayload;
@@ -19,6 +22,7 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -35,15 +39,91 @@ final class MinecraftSavedShelterObservation {
 
     private MinecraftSavedShelterObservation() {}
 
+    /**
+     * Bind both recovery readers to one authenticated, quiescent dimension.
+     * The host must authenticate archive ownership and stateless material
+     * admission before interpreting evidence. No live server access or write.
+     * One inspection owns one bounded chunk cache, discarded on return.
+     */
+    static ShelterPlacementJournal.RecoveryInspection inspect(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, Path planPath, Path pendingPath, Path receiptPath) throws IOException {
+        var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+        // Reject even empty or receipt-only foreign archives before observation.
+        // Exclusive path ownership is required across both archive reads.
+        if (!ShelterPlacementJournal.loadPlan(planPath).dimension().equals(dimension)) {
+            throw new IOException("Archived shelter is outside the authenticated dimension");
+        }
+        return ShelterPlacementJournal.inspectRecovery(planPath, pendingPath, receiptPath,
+                reader::prefix, reader::pending);
+    }
+
+    /** Single-entry cache: bounded independently of shelter volume or number of regions. */
+    static final class ColdReader {
+        private final Path directory;
+        private final int dataVersion;
+        private final NamespacedId dimension;
+        private BlockPoint cachedPoint;
+        private CompoundTag cachedChunk;
+
+        ColdReader(Path directory, int dataVersion, NamespacedId dimension) {
+            this.directory = requireNonNull(directory);
+            this.dataVersion = dataVersion;
+            this.dimension = requireNonNull(dimension);
+        }
+
+        private CompoundTag chunk(BlockPoint point) throws IOException {
+            if (cachedPoint == null || !sameChunk(cachedPoint, point)) {
+                var next = readChunk(directory, dataVersion, point);
+                cachedPoint = point;
+                cachedChunk = next;
+            }
+            return cachedChunk;
+        }
+
+        ShelterPlacementJournal.PrefixObservation prefix(NamespacedId current, MaterializedShelter.Cell expected) {
+            requireNonNull(current);
+            requireNonNull(expected);
+            if (!dimension.equals(current)) {
+                return ShelterPlacementJournal.PrefixObservation.UNAVAILABLE;
+            }
+            try {
+                var root = chunk(expected.point());
+                var selected = paletteEntry(root, expected.point());
+                if (!(selected instanceof StringTag string) || blockEntity(root, expected.point()) != null) {
+                    return ShelterPlacementJournal.PrefixObservation.CONFLICT;
+                }
+                boolean matches = expected.block().isNone()
+                        ? matchesId(string.value(), "minecraft:air") || matchesId(string.value(), "minecraft:cave_air")
+                        : matchesId(string.value(), expected.block().toOptional().orElseThrow().toString());
+                return matches ? ShelterPlacementJournal.PrefixObservation.MATCH
+                        : ShelterPlacementJournal.PrefixObservation.CONFLICT;
+            } catch (IOException failure) {
+                return ShelterPlacementJournal.PrefixObservation.UNAVAILABLE;
+            }
+        }
+
+        Option<ShelterPlacementIntent.Observation> pending(ShelterPlacementIntent intent) throws IOException {
+            requireNonNull(intent);
+            if (!dimension.equals(intent.dimension())) {
+                throw new IOException("Pending placement is outside the authenticated dimension");
+            }
+            return some(read(this, intent));
+        }
+    }
+
     static ShelterPlacementIntent.Observation read(Path regionDirectory, int dataVersion,
             ShelterPlacementIntent intent) throws IOException {
         requireNonNull(intent);
+        return read(new ColdReader(regionDirectory, dataVersion, intent.dimension()), intent);
+    }
+
+    private static ShelterPlacementIntent.Observation read(ColdReader reader,
+            ShelterPlacementIntent intent) throws IOException {
         if (intent.slot() >= BARREL_SLOTS) {
             throw new IOException("Not an ordinary barrel slot");
         }
-        var target = readChunk(regionDirectory, dataVersion, intent.target());
-        var source = sameChunk(intent.target(), intent.source())
-                ? target : readChunk(regionDirectory, dataVersion, intent.source());
+        var target = reader.chunk(intent.target());
+        var source = reader.chunk(intent.source());
         var selected = paletteEntry(target, intent.target());
         // Placement intents only cover stateless blocks. A compact identifier
         // encodes the default state; trusted plan admission separately excludes
