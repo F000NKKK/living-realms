@@ -28,7 +28,7 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  rect(32,8,8,variant===2?6:2,c,-12);rect(48,8,8,variant===2?6:2,c,-8);
  rect(56,8,8,variant===2?7:3,c,-17);rect(40,8,8,1,c);
  if(variant===1){rect(40,9,3,1,c);rect(45,9,3,1,c);}
- if(variant===2){rect(40,9,2,4,c);rect(46,9,2,4,c);}
+ if(variant===2){rect(40,9,1,4,c);rect(47,9,1,4,c);}
  for(const x of [10,13,42,45])rect(x,2,1,5,c,-22);
  break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];

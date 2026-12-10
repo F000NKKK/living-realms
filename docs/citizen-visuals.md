@@ -11,3 +11,5 @@ The native layer geometry uses small ordered inflation to avoid coincident surfa
 The bundled asset audit checks all 42 modular PNGs for exact RGBA dimensions, chunk ordering and CRC, bounded zlib decoding, binary alpha and transparent absent coat/apron variants. This is an offline package check, not a visual test or a restriction on resource packs.
 
 The base model and overlays share an age/sex body-shape policy: infants and children have proportionally larger heads, shorter limbs and torsos; adolescents transition toward adult proportions, adult female shoulders are modestly narrower, and elders have slightly shorter torsos. Pivot offsets preserve the feet in the neutral standing pose. This is render-only; existing scale-based collision and pathing remain unchanged. Walking, riding, crouching and layer alignment still need actual client acceptance.
+
+The package audit additionally checks neutral grayscale on all tinted masks and requires the center of each pupil to remain unobscured in both head UV shells. It does not certify the artistic result or actual render lighting.

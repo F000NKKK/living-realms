@@ -27,6 +27,9 @@ LAYER_ROW_BYTES = 64 * 4 + 1
 LAYER_RAW_BYTES = 64 * LAYER_ROW_BYTES
 MAX_LAYER_PNG_BYTES = 64 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+TINTED_LAYERS = frozenset(("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"))
+# Base head and outer-head UVs corresponding to the two centered pupils.
+HAIR_PUPIL_UV = ((9, 11), (14, 11), (41, 11), (46, 11))
 
 
 def verify_layer_png(data, variant):
@@ -69,6 +72,16 @@ def verify_layer_png(data, variant):
         if raw[start] != 0:
             raise ValueError("unexpected generated layer row filter")
         alpha.extend(raw[start + 4:start + LAYER_ROW_BYTES:4])
+    layer = variant.split("/")[1]
+    if layer in TINTED_LAYERS:
+        for y in range(64):
+            start = y * LAYER_ROW_BYTES + 1
+            for x in range(64):
+                red, green, blue, opacity = raw[start + 4*x:start + 4*x + 4]
+                if opacity and not red == green == blue:
+                    raise ValueError("tinted citizen layer must use neutral grayscale")
+    if layer == "hair" and any(alpha[y * 64 + x] for x, y in HAIR_PUPIL_UV):
+        raise ValueError("hair layer obscures a pupil")
     if any(value not in (0, 255) for value in alpha):
         raise ValueError("generated layer must use binary alpha")
     empty = variant in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0")

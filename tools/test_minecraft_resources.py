@@ -9,12 +9,14 @@ from zipfile import ZipFile
 from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, verify, verify_layer_png
 
 
-def layer_png(opaque=True):
+def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255)):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
     rows = bytearray(64 * (64 * 4 + 1))
     if opaque:
-        rows[1:5] = bytes((12, 34, 56, 255))
+        x, y = pixel
+        start = y * (64 * 4 + 1) + 1 + x * 4
+        rows[start:start + 4] = bytes(color)
     return (SKIN_HEADER + struct.pack(">I", zlib.crc32(SKIN_HEADER[12:]))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
@@ -141,6 +143,19 @@ class ResourceTest(unittest.TestCase):
         files = fixture()
         files[ASSETS + "textures/entity/citizen/layers/eyes/0.png"] = bytes(corrupt)
         self.check(files, "invalid layer chunk CRC")
+
+    def test_face_tints_and_hair_pupil_clearance(self):
+        for layer in ("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"):
+            with self.subTest(layer=layer):
+                with self.assertRaisesRegex(ValueError, "neutral grayscale"):
+                    verify_layer_png(layer_png(color=(100, 80, 60, 255)), f"layers/{layer}/1")
+        # Eye pigments are intentionally colored, unlike the tinted masks.
+        verify_layer_png(layer_png(color=(100, 80, 60, 255)), "layers/eyes/1")
+        for pixel in ((9, 11), (14, 11), (41, 11), (46, 11)):
+            with self.subTest(pixel=pixel):
+                with self.assertRaisesRegex(ValueError, "obscures a pupil"):
+                    verify_layer_png(layer_png(pixel=pixel), "layers/hair/2")
+        verify_layer_png(layer_png(pixel=(40, 11)), "layers/hair/2")
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()
