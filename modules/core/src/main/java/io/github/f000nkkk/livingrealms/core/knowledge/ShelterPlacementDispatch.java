@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -31,22 +32,34 @@ public final class ShelterPlacementDispatch {
     private final ShelterWorkReservations work;
     private final ShelterWorkReservations.PlacementHold hold;
     private final ShelterPlacementIntent intent;
+    private final Predicate<ShelterWorkReservations.AppliedCheckpoint> checkpointAdmission;
     private Request pending;
     private boolean stopping;
 
     private ShelterPlacementDispatch(ShelterWorkReservations work,
-            ShelterWorkReservations.PlacementHold hold, ShelterPlacementIntent intent) {
+            ShelterWorkReservations.PlacementHold hold, ShelterPlacementIntent intent,
+            Predicate<ShelterWorkReservations.AppliedCheckpoint> checkpointAdmission) {
         this.work = work;
         this.hold = hold;
         this.intent = intent;
+        this.checkpointAdmission = checkpointAdmission;
     }
 
     /** The host must already own the exclusive journal path and physical domain. */
     public static Result<ShelterPlacementDispatch, ShelterWorkReservations.Failure> begin(
             ShelterWorkReservations work, ShelterWorkReservations.PendingStep expected,
             ShelterPlacementIntent intent, NamespacedId dimension, UUID actor, Revision approval, BlockPoint standing) {
+        return begin(work, expected, intent, dimension, actor, approval, standing, checkpoint -> true);
+    }
+
+    /** Internal gate must be a nonblocking, side-effect-free detached proof read. */
+    static Result<ShelterPlacementDispatch, ShelterWorkReservations.Failure> begin(
+            ShelterWorkReservations work, ShelterWorkReservations.PendingStep expected,
+            ShelterPlacementIntent intent, NamespacedId dimension, UUID actor, Revision approval, BlockPoint standing,
+            Predicate<ShelterWorkReservations.AppliedCheckpoint> checkpointAdmission) {
+        requireNonNull(checkpointAdmission);
         return requireNonNull(work).holdJournalPlacement(expected, intent, dimension, actor, approval, standing)
-                .map(hold -> new ShelterPlacementDispatch(work, hold, intent));
+                .map(hold -> new ShelterPlacementDispatch(work, hold, intent, checkpointAdmission));
     }
 
     /**
@@ -62,7 +75,8 @@ public final class ShelterPlacementDispatch {
             return switch (phase) {
                 case JOURNAL_PENDING -> issue(new SaveIntent(intent));
                 case CHECKPOINT_PENDING -> work.journalCheckpoint(hold)
-                        .andThen(checkpoint -> issue(new SaveCheckpoint(checkpoint)));
+                        .andThen(checkpoint -> checkpointAdmission.test(checkpoint)
+                                ? issue(new SaveCheckpoint(checkpoint)) : ok(none()));
                 case CLEAR_PENDING -> issue(new RemoveIntent(intent));
                 default -> ok(none());
             };

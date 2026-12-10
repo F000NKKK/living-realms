@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.nio.file.Path;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -11,6 +12,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -20,7 +22,21 @@ import static java.util.Objects.requireNonNull;
  * native authority. A quarantined transaction is deliberately retained.
  */
 public final class ShelterPlacementSession {
-    private record Active(ShelterPlacementDispatch dispatch, ShelterPlacementIo io) {}
+    private record Active(ShelterPlacementDispatch dispatch, ShelterPlacementIo io, Option<SaveProof> proof) {}
+
+    /** One transaction only; reference identity prevents stale or reconstructed acknowledgements. */
+    private static final class SaveProof implements ShelterPlacementDurability.CheckpointProof {
+        private volatile ShelterWorkReservations.AppliedCheckpoint saved;
+
+        @Override
+        public boolean confirmed(ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+            return saved == checkpoint;
+        }
+
+        void publish(ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+            saved = checkpoint;
+        }
+    }
 
     private final Thread owner = Thread.currentThread();
     private final ShelterWorkReservations work;
@@ -43,9 +59,76 @@ public final class ShelterPlacementSession {
         }
         return ShelterPlacementDispatch.begin(work, expected, intent, dimension, actor, approval, standing)
                 .map(dispatch -> {
-                    active = new Active(dispatch, new ShelterPlacementIo(dispatch, writer));
+                    active = new Active(dispatch, new ShelterPlacementIo(dispatch, writer), none());
                     return true;
                 });
+    }
+
+    /**
+     * File-backed admission with a fresh, private save proof per transaction.
+     * The owner must authenticate the plan, predecessor, paths and physical
+     * exclusion. No checkpoint I/O is submitted until confirmSaved succeeds.
+     */
+    public Result<Boolean, ShelterWorkReservations.Failure> beginFileBacked(
+            ShelterWorkReservations.PendingStep expected, ShelterPlacementIntent intent,
+            NamespacedId dimension, UUID actor, Revision approval, BlockPoint standing,
+            Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
+            Option<ShelterWorkReservations.AppliedCheckpoint> previous) {
+        checkOwner();
+        return beginFileBacked(expected, intent, dimension, actor, approval, standing,
+                pendingPath, receiptPath, approved, previous, ShelterPlacementSession::directoryDurability);
+    }
+
+    @FunctionalInterface
+    interface DurabilityFactory {
+        ShelterPlacementFiles.Durability create(Path pending, Path receipt,
+                ShelterPlacementDurability.CheckpointProof proof);
+    }
+
+    private static ShelterPlacementFiles.Durability directoryDurability(Path pending, Path receipt,
+            ShelterPlacementDurability.CheckpointProof proof) {
+        return new ShelterPlacementDurability(pending, receipt, proof);
+    }
+
+    Result<Boolean, ShelterWorkReservations.Failure> beginFileBacked(
+            ShelterWorkReservations.PendingStep expected, ShelterPlacementIntent intent,
+            NamespacedId dimension, UUID actor, Revision approval, BlockPoint standing,
+            Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
+            Option<ShelterWorkReservations.AppliedCheckpoint> previous, DurabilityFactory factory) {
+        checkOwner();
+        if (stopping || active != null) {
+            return err(ShelterWorkReservations.Admission.BUSY);
+        }
+        var proof = new SaveProof();
+        var writer = new ShelterPlacementFiles(pendingPath, receiptPath, approved, intent, previous,
+                factory.create(pendingPath, receiptPath, proof));
+        return ShelterPlacementDispatch.begin(work, expected, intent, dimension, actor, approval, standing,
+                proof::confirmed).map(dispatch -> {
+                    active = new Active(dispatch, new ShelterPlacementIo(dispatch, writer), some(proof));
+                    return true;
+                });
+    }
+
+    /**
+     * Trusted owner notification after actual physical and logical durability
+     * is independently established. Only the exact live checkpoint snapshot
+     * can be published; this is not itself a native save or verification.
+     * May be called during orderly stop to finish an already applied step.
+     */
+    public Result<Boolean, ShelterWorkReservations.Failure> confirmSaved(
+            ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+        checkOwner();
+        requireNonNull(checkpoint);
+        if (active == null || active.proof().isNone()) {
+            return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+        }
+        return active.dispatch().checkpoint().andThen(current -> {
+            if (current != checkpoint) {
+                return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+            }
+            active.proof().toOptional().orElseThrow().publish(current);
+            return ok(true);
+        });
     }
 
     /** One nonblocking persistence action. Native execution is separately admitted. */
