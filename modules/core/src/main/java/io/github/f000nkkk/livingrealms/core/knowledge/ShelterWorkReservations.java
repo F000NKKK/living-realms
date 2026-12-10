@@ -34,7 +34,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
 
     public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected {}
-    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW }
+    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
     public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
@@ -142,6 +142,31 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
+     * Cold host entry point for an independently reconciled, incomplete order.
+     * The host must authenticate the archive and confirm that the journal
+     * removal, logical progress, world and inventory are durable, with no
+     * competing physical changes between the disk and owner-thread reads.
+     * A pending intent always blocks admission, even with a matching receipt.
+     * Absence of a receipt is not evidence that an approved order is new.
+     */
+    public Result<ShelterConstructionOrder.Progress, Failure> resumeCleared(
+            ShelterPlacementJournal.ApprovedRecovery recovery, ShelterPlacementJournal.PrefixReader prefix,
+            PlacementMaterialAvailability.Reader stock) {
+        checkOpen();
+        requireNonNull(recovery);
+        requireNonNull(prefix);
+        requireNonNull(stock);
+        var evidence = recovery.evidence();
+        if (evidence.pending().isSome()) {
+            return err(Admission.UNRESOLVED_JOURNAL);
+        }
+        if (evidence.receipt().isNone()) {
+            return err(Admission.MISSING_CHECKPOINT);
+        }
+        return restore(evidence.receipt().toOptional().orElseThrow(), recovery.plan(), prefix, stock);
+    }
+
+    /**
      * Cold restoration only, after independently reconciled durable state.
      * The host must supply the original approved materialized plan and frozen
      * costs, not a newly selected palette. Verify the complete acknowledged
@@ -150,7 +175,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
      * The host must exclude competing physical changes throughout both reads.
      * Completed orders are not re-admitted. No native writes or replay occur.
      */
-    public Result<ShelterConstructionOrder.Progress, Failure> restore(AppliedCheckpoint checkpoint,
+    Result<ShelterConstructionOrder.Progress, Failure> restore(AppliedCheckpoint checkpoint,
             ShelterPlacementJournal.SavedPlan approvedPlan, ShelterPlacementJournal.PrefixReader prefix,
             PlacementMaterialAvailability.Reader stock) {
         checkOpen();

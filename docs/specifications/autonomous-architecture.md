@@ -171,3 +171,7 @@ A cold reconciliation reader can compare every previously acknowledged cell of t
 ### A4s Prefix-gated reservation restoration
 
 Restoring a receipt against an approved archive now requires the trusted loaded-only prefix reader. The entire acknowledged prefix must match before any stock admission. A conflict or unavailable observation yields a typed PrefixRejected failure with the matched cursor; no claim is allocated. The domain excludes reentrant reservation changes while the reader executes, including exceptional exits. The caller must still hold physical exclusion, authenticate approval, reconcile inventory and resolve any pending journal; observations alone do not prove durable effects. No server tick integration or automatic replay is introduced.
+
+### A4t Cleared-journal startup admission
+
+The public cold resume entry point consumes an independently authenticated ApprovedRecovery bundle and admits only an incomplete applied receipt with no pending intent. A matching receipt cannot bypass an outstanding journal, and a missing receipt is not treated as an unstarted order. The existing archive-bound and prefix-gated stock admission remains an internal operation. A disk-backed regression exercises absent, unresolved, matching-but-unresolved, conflicting-prefix and cleared recovery inputs. Host confirmation of durable logical/world/inventory state and journal removal, exclusive physical access, fresh stock reads, and actual lifecycle scheduling remain prerequisites; the entry point neither deletes records nor performs native writes.

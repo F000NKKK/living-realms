@@ -486,6 +486,67 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void startupAdmissionRequiresClearedJournalAndVerifiedPrefixBeforeReclaimingStock() throws IOException {
+        var planPath = directory.resolve("approved.lrps");
+        var pendingPath = directory.resolve("pending.lrpj");
+        var receiptPath = directory.resolve("applied.lrpc");
+        var saved = archivedPlan();
+        ShelterPlacementJournal.savePlan(planPath, saved);
+        var req = saved.requirements();
+        var cell = req.plan().cellAt(0);
+        var cost = req.costAt(0).toOptional().orElseThrow();
+        var intent = new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(), saved.approval(),
+                0, saved.dimension(), cell.point(), AIR, cell.block().toOptional().orElseThrow(),
+                SOURCE, 3, cost.item(), 5, cost.itemsPerCell());
+        var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(intent,
+                new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.READY));
+        var budget = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget(
+                ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, expected) -> { throw new AssertionError(); };
+        PlacementMaterialAvailability.Reader neverStock = item -> { throw new AssertionError(); };
+        try (var work = ShelterWorkReservations.open(budget,
+                io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var empty = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+            assertTrue(work.resumeCleared(empty, neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.MISSING_CHECKPOINT::equals));
+            ShelterPlacementJournal.save(pendingPath, intent);
+            var pending = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+            assertTrue(work.resumeCleared(pending, neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNRESOLVED_JOURNAL::equals));
+            ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
+            var matching = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+            assertTrue(work.resumeCleared(matching, neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNRESOLVED_JOURNAL::equals));
+            assertEquals(0, work.reserved(cost.item()));
+            assertTrue(work.progress(saved.order()).isNone());
+            // Test host simulates independent reconciliation and removal; the
+            // resume entry point itself never deletes any file.
+            ShelterPlacementJournal.remove(pendingPath, intent);
+            var cleared = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+            var conflict = ShelterPlacementJournal.PrefixObservation.CONFLICT;
+            assertTrue(work.resumeCleared(cleared, (dimension, expected) -> conflict, neverStock)
+                    .isErrAnd(failure -> failure.equals(new ShelterWorkReservations.PrefixRejected(
+                            new ShelterPlacementJournal.PrefixCheck(0, conflict)))));
+            assertEquals(0, work.reserved(cost.item()));
+            int remaining = req.demand().getFirst().count() - cost.itemsPerCell();
+            assertEquals(checkpoint.progress(), work.resumeCleared(cleared, (dimension, expected) -> {
+                assertEquals(saved.dimension(), dimension);
+                assertEquals(cell, expected);
+                return ShelterPlacementJournal.PrefixObservation.MATCH;
+            }, item -> {
+                assertEquals(cost.item(), item);
+                return some(remaining);
+            }).ok().toOptional().orElseThrow());
+            assertEquals(remaining, work.reserved(cost.item()));
+            assertEquals(1, work.preview(saved.order(), saved.worker(), saved.approval(), req.plan().cellAt(1).point())
+                    .ok().toOptional().orElseThrow().step().index());
+            assertEquals(checkpoint, ShelterPlacementJournal.loadCheckpoint(receiptPath));
+            assertFalse(Files.exists(pendingPath));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void approvedPlanArchiveRejectsInvalidGeometryAllocationAndCosts() throws IOException {
         var saved = archivedPlan();
         var path = directory.resolve("approved.lrps");
