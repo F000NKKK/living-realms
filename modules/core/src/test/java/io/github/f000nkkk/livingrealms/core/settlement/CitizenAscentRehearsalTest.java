@@ -1,0 +1,97 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal.Mode.CLIMB;
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal.Mode.STEP;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenAscentRehearsalTest {
+
+    private static final CitizenFootSupport BASE = surface(0, 64, 0, 0);
+
+    private static CitizenFootSupport surface(int x, int y, int z, double offset) {
+        return new CitizenFootSupport(new BlockPoint(x, y, z), new BlockPoint(x, offset == 0 ? y - 1 : y, z), offset);
+    }
+
+    @Test
+    void shortestAdultCanReachAFullBlockAndTallestChildCannot() {
+        var tallGenome = new CitizenGenetics.Genome(-1L);
+        var shortGenome = new CitizenGenetics.Genome(0L);
+        int year = CitizenLifeProfile.DAYS_PER_YEAR;
+        var life = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0);
+        double adult = 1.8 * CitizenAppearance.derive(shortGenome, life, 20L * year).scale();
+        double child = 1.8 * CitizenAppearance.derive(tallGenome, life, 12L * year - 1).scale();
+        var upper = surface(1, 65, 0, 0);
+        assertEquals(CLIMB, CitizenAscentRehearsal.plan(BASE, upper, adult, 0.51, 0.51).toOptional().orElseThrow().mode());
+        assertTrue(CitizenAscentRehearsal.plan(BASE, upper, child, 0.43, 0.43).isNone());
+        assertEquals(STEP, CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, 3.0 / 16),
+                child, 0.43, 0.43).toOptional().orElseThrow().mode());
+    }
+
+    @Test
+    void supportsFractionalHeightIndependentOfBlockTypeAndRejectsUnsafeDirectionAndBody() {
+        assertEquals(STEP, CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, 0.5),
+                1.8, 0.6, 0.6).toOptional().orElseThrow().mode());
+        assertEquals(CLIMB, CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, 0.5),
+                1.3, 0.43, 0.43).toOptional().orElseThrow().mode());
+        for (var target : List.of(surface(0, 64, 0, 0), surface(1, 64, 1, 0),
+                surface(1, 65, 0, 1.0 / 16), surface(1, 63, 0, 0))) {
+            assertTrue(CitizenAscentRehearsal.plan(BASE, target, 1.8, 0.6, 0.6).isNone());
+        }
+        for (double invalid : new double[]{0, -0.5, Double.NaN, Double.POSITIVE_INFINITY, 2.01}) {
+            assertTrue(CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, 0), invalid, 0.6, 0.6).isNone());
+        }
+        assertTrue(CitizenAscentRehearsal.plan(BASE, surface(1, 65, 0, 0), 1.8, 1, 0.6).isNone());
+    }
+
+    @Test
+    void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
+        for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
+                surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {
+            var plan = CitizenAscentRehearsal.plan(BASE, target, 1.8, 0.6, 0.6).toOptional().orElseThrow();
+            var phases = plan.sweeps();
+            assertEquals(3, phases.size());
+            assertEquals(BASE.feet(), phases.getFirst().from());
+            assertEquals(target.feet(), phases.getLast().to());
+            assertEquals(phases.get(0).to(), phases.get(1).from());
+            assertEquals(phases.get(1).to(), phases.get(2).from());
+            assertEquals(64, phases.get(0).to().y());
+            assertEquals(65, phases.get(1).to().y());
+            assertEquals(phases.get(1).from().x(), phases.get(1).to().x());
+            assertEquals(phases.get(1).from().z(), phases.get(1).to().z());
+            var grasp = plan.grasp().toOptional().orElseThrow();
+            assertNotEquals(grasp.left(), grasp.right());
+            for (var hand : List.of(grasp.left(), grasp.right())) {
+                assertEquals(65, hand.y());
+                assertEquals(target.cell().x(), (int) Math.floor(hand.x()));
+                assertEquals(target.cell().z(), (int) Math.floor(hand.z()));
+            }
+        }
+    }
+
+    @Test
+    void failedGripsAndAnyForwardOrReverseSweepBlockWithoutGrantingMovement() {
+        var plan = CitizenAscentRehearsal.plan(BASE, surface(1, 65, 0, 0), 1.8, 0.6, 0.6)
+                .toOptional().orElseThrow();
+        assertFalse(plan.clears(s -> fail("body checked without a viable ledge"), g -> false));
+        var seen = new ArrayList<CitizenFootSupport.Sweep>();
+        assertTrue(plan.clears(seen::add, g -> true));
+        assertEquals(6, seen.size());
+        for (int i = 0; i < 3; i++) {
+            assertEquals(seen.get(i).from(), seen.get(5 - i).to());
+            assertEquals(seen.get(i).to(), seen.get(5 - i).from());
+        }
+        for (int collision = 1; collision <= 6; collision++) {
+            var calls = new AtomicInteger();
+            int blocked = collision;
+            assertFalse(plan.clears(s -> calls.incrementAndGet() != blocked, g -> true));
+            assertEquals(blocked, calls.get());
+        }
+    }
+}

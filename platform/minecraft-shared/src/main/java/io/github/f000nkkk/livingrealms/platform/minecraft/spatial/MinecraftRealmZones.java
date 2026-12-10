@@ -1172,7 +1172,7 @@ public final class MinecraftRealmZones {
         });
     }
 
-    /** Read-only half-step diagnostic, separate from gameplay movement. */
+    /** Read-only step/climb diagnostic, separate from gameplay movement. */
     private int rehearseCitizenStep(ServerPlayer player, int index, BlockPos destination) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (settlements.isDirty() || citizens.isDirty()) {
@@ -1193,9 +1193,14 @@ public final class MinecraftRealmZones {
                     .rehearsesFootStep(citizen, value.id(), value.territory(), source, target).toOptional();
             if (result.isEmpty()) return settlementFeedback(player, "step_probe_blocked");
             var observed = result.orElseThrow();
-            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_surface", observed.targetY()));
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_surface", observed.targetY(),
+                String.format(java.util.Locale.ROOT, "%.3f", observed.bodyHeight())));
             if (!observed.clear()) return settlementFeedback(player, "step_probe_blocked");
-            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_clear"));
+            var mode = observed.mode().toOptional().orElseThrow();
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + switch (mode) {
+                case STEP -> "step_probe_clear";
+                case CLIMB -> "step_probe_climb_clear";
+            }));
             return 1;
         });
     }

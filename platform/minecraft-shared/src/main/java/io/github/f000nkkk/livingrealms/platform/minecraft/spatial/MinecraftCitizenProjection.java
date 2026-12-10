@@ -5,6 +5,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -113,7 +114,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         return true;
     }
 
-    record FootStepRehearsal(double targetY, boolean clear) {}
+    record FootStepRehearsal(double targetY, double bodyHeight, Option<CitizenAscentRehearsal.Mode> mode,
+            boolean clear) {}
 
     /** Read-only rehearsal. It deliberately neither moves nor reserves a projection. */
     Option<FootStepRehearsal> rehearsesFootStep(UUID citizen, UUID settlement, Cuboid territory, BlockPoint from, BlockPoint to) {
@@ -135,15 +137,28 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
             return none();
         }
         var box = projection.getBoundingBox();
-        if (box.getXsize() > 1 || box.getYsize() > 2 || box.getZsize() > 1) return none();
-        boolean clear = CitizenFootSupport.canRehearse(source, target, sweep -> {
+        var plan = CitizenAscentRehearsal.plan(source, target, box.getYsize(), box.getXsize(), box.getZsize());
+        boolean clear = plan.isSomeAnd(value -> value.clears(sweep -> {
             var a = relative(box, start, sweep.from());
             var b = relative(box, start, sweep.to());
-            var extent = a.minmax(b);
-            return permittedExtent(territory, extent) && level.noCollision(projection, extent)
-                    && level.getEntities(projection, extent, candidate -> true).isEmpty();
-        });
-        return some(new FootStepRehearsal(target.feet().y(), clear));
+            return clearExtent(territory, projection, a.minmax(b));
+        }, grasp -> MinecraftCitizenFootProbe.supportsGrasp(level, target, grasp)
+                && clearHand(territory, projection, grasp.left(), grasp.halfWidth())
+                && clearHand(territory, projection, grasp.right(), grasp.halfWidth())));
+        return some(new FootStepRehearsal(target.feet().y(), box.getYsize(),
+                plan.map(CitizenAscentRehearsal.Plan::mode), clear));
+    }
+
+    private boolean clearHand(Cuboid territory, CitizenEntity projection, CitizenFootSupport.Feet contact,
+            double halfWidth) {
+        return clearExtent(territory, projection, new AABB(contact.x() - halfWidth, contact.y(),
+                contact.z() - halfWidth, contact.x() + halfWidth, contact.y() + 2 * halfWidth,
+                contact.z() + halfWidth));
+    }
+
+    private boolean clearExtent(Cuboid territory, CitizenEntity projection, AABB extent) {
+        return permittedExtent(territory, extent) && level.noCollision(projection, extent)
+                && level.getEntities(projection, extent, candidate -> true).isEmpty();
     }
 
     private static AABB relative(AABB box, CitizenFootSupport.Feet start, CitizenFootSupport.Feet at) {

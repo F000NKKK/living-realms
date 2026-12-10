@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.util.HashMap;
 import java.util.Map;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -58,6 +59,26 @@ final class MinecraftCitizenFootProbe {
             }
         }
         return best == null ? none() : some(best);
+    }
+
+    static boolean supportsGrasp(ServerLevel level, CitizenFootSupport target, CitizenAscentRehearsal.Grasp grasp) {
+        if (!level.getServer().isSameThread()) return false;
+        var block = target.support();
+        var pos = new BlockPos(block.x(), block.y(), block.z());
+        var view = new LoadedShapeView(level, pos);
+        var state = view.getBlockState(pos);
+        if (!state.getFluidState().isEmpty()) return false;
+        var shape = state.getCollisionShape(view, pos);
+        return view.available && boundedShape(shape) && coversHand(shape, block, grasp.left(), grasp.halfWidth())
+                && coversHand(shape, block, grasp.right(), grasp.halfWidth());
+    }
+
+    private static boolean coversHand(VoxelShape shape, BlockPoint support, CitizenFootSupport.Feet hand,
+            double halfWidth) {
+        double x = hand.x() - support.x(), y = hand.y() - support.y(), z = hand.z() - support.z();
+        var contact = Shapes.box(x - halfWidth, y - CONTACT_DEPTH, z - halfWidth,
+                x + halfWidth, y, z + halfWidth);
+        return !Shapes.joinIsNotEmpty(contact, shape, BooleanOp.ONLY_FIRST);
     }
 
     private static boolean boundedShape(VoxelShape shape) {
