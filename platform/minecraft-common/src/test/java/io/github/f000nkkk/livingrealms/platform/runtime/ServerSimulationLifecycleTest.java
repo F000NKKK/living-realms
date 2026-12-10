@@ -203,6 +203,90 @@ final class ServerSimulationLifecycleTest {
     }
 
     @Test
+    void shelterTimeoutKeepsWorldOpenUntilExplicitDrainAndRetry() throws Exception {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var simulationBudget = new MemoryBudget(1024);
+        var simulation = SimulationSession.open(simulationBudget, MemoryBackend.HEAP, 128, 2, 1, 1, 1);
+        var lifecycle = new ServerSimulationLifecycle(() -> simulation, 0);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var placement = activeShelter(work, request -> {
+                if (request instanceof ShelterPlacementDispatch.SaveIntent) {
+                    entered.countDown();
+                    try {
+                        assertTrue(release.await(10, TimeUnit.SECONDS));
+                    } catch (InterruptedException failure) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(failure);
+                    }
+                }
+                return ShelterPlacementDispatch.Persistence.DURABLE;
+            });
+            lifecycle.start();
+            lifecycle.attachShelter(placement);
+            lifecycle.tick();
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var failure = assertThrows(IllegalStateException.class,
+                        () -> lifecycle.stop(() -> { throw new AssertionError(); }));
+                assertTrue(failure.getMessage().contains("Shelter persistence still live"));
+                assertEquals(128, simulationBudget.reservedBytes());
+                assertThrows(IllegalStateException.class, lifecycle::start);
+                assertThrows(IllegalStateException.class, () -> lifecycle.attachShelter(placement));
+            } finally {
+                release.countDown();
+            }
+            var phase = io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol.Phase.READY;
+            assertEquals(some(phase), placement.awaitPending().ok().toOptional().orElseThrow());
+            lifecycle.tick(); // abort durable intent
+            lifecycle.tick(); // issue removal
+            assertEquals(some(io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol.Phase.RELEASED),
+                    placement.awaitPending().ok().toOptional().orElseThrow());
+            assertTrue(placement.stopped());
+            // The simulation's zero timeout also requires workers to have exited.
+            simulation.beginStop();
+            assertTrue(simulation.awaitWorkers(10, TimeUnit.SECONDS));
+            lifecycle.stop(() -> assertTrue(placement.stopped()));
+            assertEquals(0, simulationBudget.reservedBytes());
+            assertTrue(work.cancel(new UUID(0, 1)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void reentrantNativeCallbackCannotTickOrCloseTheWorld() throws Exception {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var placement = activeShelter(work, request -> ShelterPlacementDispatch.Persistence.DURABLE);
+            var lifecycle = new ServerSimulationLifecycle();
+            lifecycle.start();
+            lifecycle.attachShelter(placement);
+            lifecycle.tick();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            // Observe the exact READY acknowledgement without making another native attempt.
+            var result = placement.tick().ok().toOptional().orElseThrow();
+            while (result.isNone() && System.nanoTime() < deadline) {
+                Thread.yield();
+                result = placement.tick().ok().toOptional().orElseThrow();
+            }
+            assertEquals(some(io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol.Phase.READY), result);
+            var standing = new BlockPoint(3, 64, 5);
+            assertTrue(placement.advance(new UUID(0, 3), new Revision(1), standing, (intent, step) -> {
+                var tickFailure = assertThrows(IllegalStateException.class, lifecycle::tick);
+                assertTrue(tickFailure.getMessage().contains("BUSY"));
+                var stopFailure = assertThrows(IllegalStateException.class,
+                        () -> lifecycle.stop(() -> { throw new AssertionError(); }));
+                assertTrue(stopFailure.getMessage().contains("BUSY"));
+                return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+            }).isOk());
+            lifecycle.stop(() -> assertTrue(placement.stopped()));
+            assertTrue(work.cancel(new UUID(0, 1)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void stoppingTimeoutRetainsSessionAndAllowsExplicitRetry() throws Exception {
         var budget = new MemoryBudget(1024);
         var session = SimulationSession.open(budget, MemoryBackend.HEAP, 128, 2, 1, 1, 1);

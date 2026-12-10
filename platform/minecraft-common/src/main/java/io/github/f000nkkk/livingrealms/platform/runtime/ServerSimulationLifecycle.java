@@ -8,6 +8,8 @@ import static java.util.Objects.requireNonNull;
 import io.github.f000nkkk.livingrealms.core.ecs.SimulationSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSession;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 
@@ -66,9 +68,7 @@ public final class ServerSimulationLifecycle {
         if (session != null) {
             session.runtime().tick(PARTITION_BUDGET, RESULT_BUDGET);
             if (shelter != null) {
-                shelter.tick().unwrapOrElse(failure -> {
-                    throw new IllegalStateException("Shelter persistence tick failed: " + failure);
-                });
+                requirePlacement(shelter.tick());
             }
         }
     }
@@ -82,15 +82,11 @@ public final class ServerSimulationLifecycle {
         if (shelter == null) {
             return;
         }
-        shelter.beginStop().unwrapOrElse(failure -> {
-            throw new IllegalStateException("Cannot stop shelter placement: " + failure);
-        });
+        requirePlacement(shelter.beginStop());
         long start = System.nanoTime();
         long timeout = TimeUnit.SECONDS.toNanos(stopTimeoutSeconds);
         while (!shelter.stopped()) {
-            var phase = shelter.tick().unwrapOrElse(failure -> {
-                throw new IllegalStateException("Shelter shutdown tick failed: " + failure);
-            });
+            var phase = requirePlacement(shelter.tick());
             if (phase.isSomeAnd(value -> value == ShelterPlacementProtocol.Phase.QUARANTINED)) {
                 throw new IllegalStateException("Shelter transaction requires reconciliation at server stop");
             }
@@ -103,6 +99,12 @@ public final class ServerSimulationLifecycle {
             }
         }
         shelter = null;
+    }
+
+    private static <T> T requirePlacement(Result<T, ShelterWorkReservations.Failure> result) {
+        return result.unwrapOrElse(failure -> {
+            throw new IllegalStateException("Shelter lifecycle operation rejected: " + failure);
+        });
     }
 
     /** Called at server stopping, never on a normal tick. Retain session on failure. */
