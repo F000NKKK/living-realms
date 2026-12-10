@@ -155,7 +155,15 @@ final class CitizenDemographicStorageTest {
             assertThrows(IllegalArgumentException.class, () -> new CitizenLifeStorage(store, invalidLife));
             assertThrows(IllegalArgumentException.class, () -> new CitizenLineageStorage(store, invalidLineage));
             for (var invalid : List.of(invalidLife, invalidLineage, invalidGenome)) {
-                assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, invalid));
+                // Use the same catalog as the store. A foreign catalog is rejected by
+                // the prepared query before the optional schema validator is reached.
+                var invalidBudget = new MemoryBudget(ARENA_BYTES);
+                try (var invalidStore = EcsStorage.open(invalidBudget, MemoryBackend.HEAP, ARENA_BYTES, 1, invalid)
+                        .ok().toOptional().orElseThrow()) {
+                    var failure = assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(invalidStore, invalid));
+                    assertTrue(failure.getMessage().startsWith("Incompatible optional citizen schema:"));
+                }
+                assertEquals(0, invalidBudget.reservedBytes());
             }
             assertThrows(NullPointerException.class, () -> new CitizenLifeStorage(null, full));
             assertThrows(NullPointerException.class, () -> new CitizenLifeStorage(store, null));
