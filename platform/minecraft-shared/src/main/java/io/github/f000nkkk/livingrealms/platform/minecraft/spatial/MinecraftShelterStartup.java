@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterRecoveryDirectory;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
@@ -38,5 +40,18 @@ public final class MinecraftShelterStartup {
         return requireNonNull(lifecycle).attachRecoveredShelter(() ->
                 MinecraftSavedShelterObservation.recoverCatalog(regionDirectory, dataVersion,
                         dimension, catalogPath, budget, backend, incomplete, completed, stock));
+    }
+    /** Cold startup from a dedicated record directory and independently known IDs.
+     * Host ownership, completeness and durability requirements are unchanged. */
+    public static Result<ServerSimulationLifecycle.RecoveredShelter, ShelterWorkReservations.Failure>
+            attachDirectory(ServerSimulationLifecycle lifecycle,
+            Path regionDirectory, int dataVersion, NamespacedId dimension, Path catalogPath,
+            Path recordDirectory, List<UUID> expectedOrders, MemoryBudget budget, MemoryBackend backend,
+            PlacementMaterialAvailability.Reader stock) throws IOException {
+        return requireNonNull(lifecycle).attachRecoveredShelter(() -> {
+            var records = ShelterRecoveryDirectory.read(recordDirectory, dimension, expectedOrders);
+            return MinecraftSavedShelterObservation.recoverCatalog(regionDirectory, dataVersion,
+                    dimension, catalogPath, budget, backend, records.incomplete(), records.completed(), stock);
+        });
     }
 }

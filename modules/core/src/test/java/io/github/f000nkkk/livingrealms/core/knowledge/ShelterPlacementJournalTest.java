@@ -374,6 +374,61 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void recoveryDirectoryRequiresIndependentExactClearedRecordSet() throws IOException {
+        var plan = archivedPlan();
+        var id = plan.order();
+        var archive = directory.resolve(id + ".lrps");
+        var receipt = directory.resolve(id + ".lrpc");
+        var pending = directory.resolve(id + ".lrpj");
+        var ids = java.util.List.of(id);
+        assertTrue(ShelterRecoveryDirectory.read(directory, WORLD, java.util.List.of()).incomplete().isEmpty());
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, java.util.List.of(id, id)));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD,
+                java.util.Collections.nCopies(2 * ShelterWorkReservations.CAPACITY + 1, id)));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory.resolve("missing"), WORLD, ids));
+        ShelterPlacementJournal.savePlan(archive, plan);
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        var first = receiptAt(plan, 0);
+        ShelterPlacementJournal.saveCheckpoint(receipt, first);
+        var recovered = ShelterRecoveryDirectory.read(directory, WORLD, ids);
+        assertEquals(1, recovered.incomplete().size());
+        assertEquals(first, recovered.incomplete().getFirst().evidence().receipt().toOptional().orElseThrow());
+        assertTrue(recovered.completed().isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> recovered.incomplete().clear());
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, java.util.List.of()));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory,
+                new NamespacedId("minecraft", "the_nether"), ids));
+        ShelterPlacementJournal.save(pending, first.intent());
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        ShelterPlacementJournal.remove(pending, first.intent());
+        var extra = directory.resolve("unexpected");
+        Files.createDirectory(extra);
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        Files.delete(extra);
+        var intact = Files.readAllBytes(receipt);
+        Files.delete(receipt);
+        Files.createDirectory(receipt);
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        Files.delete(receipt);
+        Files.write(receipt, intact);
+        var other = new UUID(88, 99);
+        var foreignArchive = directory.resolve(other + ".lrps");
+        var foreignReceipt = directory.resolve(other + ".lrpc");
+        Files.move(archive, foreignArchive);
+        Files.move(receipt, foreignReceipt);
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, java.util.List.of(other)));
+        Files.move(foreignArchive, archive);
+        Files.move(foreignReceipt, receipt);
+        Files.delete(receipt);
+        var finalReceipt = receiptAt(plan, plan.requirements().plan().cellCount() - 1);
+        ShelterPlacementJournal.saveCheckpoint(receipt, finalReceipt);
+        var terminal = ShelterRecoveryDirectory.read(directory, WORLD, ids);
+        assertTrue(terminal.incomplete().isEmpty());
+        assertEquals(finalReceipt, terminal.completed().getFirst().evidence().receipt().toOptional().orElseThrow());
+    }
+
+    @Test
     void completedCatalogMustMatchIndependentTerminalRecordsBeforeWorldVerification() throws IOException {
         var plan = archivedPlan();
         int last = plan.requirements().plan().cellCount() - 1;
