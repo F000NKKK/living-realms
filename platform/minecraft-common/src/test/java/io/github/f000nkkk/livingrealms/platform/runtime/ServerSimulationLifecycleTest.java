@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementDispatch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
@@ -126,16 +127,18 @@ final class ServerSimulationLifecycleTest {
                     new io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.Progress(1, 100,
                             io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.Status.READY));
             var observation = some(new ShelterPlacementIntent.Observation(intent.desiredBlock(), intent.item(), intent.afterCount()));
+            var coverage = new ShelterPlacementSaveCoverage(checkpoint,
+                    Set.of(ShelterPlacementSaveCoverage.chunkAt(intent.dimension(), intent.target())), true);
             var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
-            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation, coverage).isErrAnd(stale::equals));
             assertTrue(lifecycle.failShelterSaved(checkpoint).isErrAnd(stale::equals));
             lifecycle.start();
             lifecycle.attachShelter(placement);
-            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
-            assertTrue(lifecycle.confirmShelterSaved(checkpoint, none()).isErrAnd(stale::equals));
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation, coverage).isErrAnd(stale::equals));
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, none(), coverage).isErrAnd(stale::equals));
             assertTrue(lifecycle.failShelterSaved(checkpoint).isErrAnd(stale::equals));
             lifecycle.stop();
-            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation, coverage).isErrAnd(stale::equals));
         }
         assertEquals(0, budget.reservedBytes());
     }

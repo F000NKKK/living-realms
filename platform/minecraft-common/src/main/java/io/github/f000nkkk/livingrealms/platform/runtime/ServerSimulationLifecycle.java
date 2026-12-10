@@ -8,6 +8,7 @@ import static java.util.Objects.requireNonNull;
 import io.github.f000nkkk.livingrealms.core.ecs.SimulationSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -76,13 +77,15 @@ public final class ServerSimulationLifecycle {
      */
     public Result<Boolean, ShelterWorkReservations.Failure> confirmShelterSaved(
             ShelterWorkReservations.AppliedCheckpoint checkpoint,
-            Option<ShelterPlacementIntent.Observation> observation) {
+            Option<ShelterPlacementIntent.Observation> observation,
+            ShelterPlacementSaveCoverage coverage) {
         requireNonNull(checkpoint);
         requireNonNull(observation);
+        requireNonNull(coverage);
         if (shelter == null) {
             return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
         }
-        return shelter.confirmSaved(checkpoint, observation);
+        return shelter.confirmSaved(checkpoint, observation, coverage);
     }
 
     /** Definitive native save failure for the exact unconfirmed placement. */
