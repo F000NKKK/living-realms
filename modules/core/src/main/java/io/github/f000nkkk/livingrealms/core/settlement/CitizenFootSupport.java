@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.List;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -58,5 +59,17 @@ public record CitizenFootSupport(BlockPoint cell, Surface surface) {
             return ok(List.of(new Sweep(from, raised), new Sweep(raised, to)));
         }
         return ok(List.of(new Sweep(from, to)));
+    }
+
+    /**
+     * Check both directions before reporting a read-only rehearsal as clear.
+     * Physical rollback is not authorized by this snapshot; it must revalidate.
+     */
+    public static boolean canRehearse(CitizenFootSupport source, CitizenFootSupport target,
+            Predicate<Sweep> clearance) {
+        requireNonNull(target);
+        requireNonNull(clearance);
+        return source.clearanceTo(target).isOkAnd(sweeps -> sweeps.stream().allMatch(clearance))
+                && target.clearanceTo(source).isOkAnd(sweeps -> sweeps.stream().allMatch(clearance));
     }
 }

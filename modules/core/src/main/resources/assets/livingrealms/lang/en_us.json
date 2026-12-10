@@ -257,6 +257,8 @@
   "message.livingrealms.realm.settlement_step_blocked": "No centered live citizen or the swept step is obstructed or unavailable.",
   "message.livingrealms.realm.settlement_step_done": "Citizen %s moved one cell to %s.",
   "message.livingrealms.realm.settlement_step_interrupted": "Citizen step interrupted; the logical starting cell remains authoritative.",
+  "message.livingrealms.realm.settlement_step_probe_blocked": "Step rehearsal blocked or unavailable. The citizen did not move.",
+  "message.livingrealms.realm.settlement_step_probe_clear": "Step rehearsal: the path and its reverse are clear. The citizen did not move.",
   "message.livingrealms.realm.settlement_step_projection_deferred": "Logical step committed; native projection publication deferred.",
   "message.livingrealms.realm.settlement_step_rejected": "Logical step refused: %s.",
   "message.livingrealms.realm.settlement_step_reserved": "Citizen motion reservation refused: %s.",

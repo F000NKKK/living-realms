@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport.Feet;
@@ -59,5 +61,23 @@ final class CitizenFootSupportTest {
             assertTrue(start.clearanceTo(other)
                     .isErrAnd(CitizenFootSupport.Failure.HEIGHT_CHANGE_TOO_LARGE::equals));
         }
+    }
+
+    @Test
+    void rehearsalNeedsEveryForwardAndReverseSweepAndStopsOnFailure() {
+        var low = new CitizenFootSupport(new BlockPoint(0, 64, 0), FULL_BLOCK_BELOW);
+        var high = new CitizenFootSupport(new BlockPoint(1, 64, 0), LOWER_SLAB_IN_CELL);
+        var seen = new ArrayList<Sweep>();
+        assertTrue(CitizenFootSupport.canRehearse(low, high, seen::add));
+        var forward = low.clearanceTo(high).ok().toOptional().orElseThrow();
+        var backwards = high.clearanceTo(low).ok().toOptional().orElseThrow();
+        assertEquals(List.of(forward.get(0), forward.get(1), backwards.get(0), backwards.get(1)), seen);
+        for (int rejected = 1; rejected <= seen.size(); rejected++) {
+            int stop = rejected;
+            var checked = new AtomicInteger();
+            assertFalse(CitizenFootSupport.canRehearse(low, high, sweep -> checked.incrementAndGet() != stop));
+            assertEquals(stop, checked.get());
+        }
+        assertFalse(CitizenFootSupport.canRehearse(low, low, sweep -> fail("invalid edge performed a sweep")));
     }
 }

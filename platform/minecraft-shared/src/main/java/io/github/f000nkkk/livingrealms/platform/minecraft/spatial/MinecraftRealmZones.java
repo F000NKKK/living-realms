@@ -106,6 +106,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -561,6 +562,13 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), false))))
+                .then(Commands.literal("settlement_probe_step")
+                        .requires(source -> ExperimentalFeatures.enabled())
+                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                                        .executes(context -> rehearseCitizenStep(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                                BlockPosArgument.getBlockPos(context, "destination"))))))
                 .then(Commands.literal("settlement_step")
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
@@ -1161,6 +1169,31 @@ public final class MinecraftRealmZones {
                         report.blocked(), report.rejected(), report.nextIndex(), snapshot.size()));
                 return 1;
             }, error -> settlementFeedback(player, "projection_cursor"));
+        });
+    }
+
+    /** Read-only half-step diagnostic, separate from gameplay movement. */
+    private int rehearseCitizenStep(ServerPlayer player, int index, BlockPos destination) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (settlements.isDirty() || citizens.isDirty()) {
+                return settlementFeedback(player, "projection_pending_save");
+            }
+            var snapshot = citizens.positionedCitizens(value.id());
+            if (index >= snapshot.size()) {
+                return settlementFeedback(player, "route_index", snapshot.size());
+            }
+            var state = snapshot.get(index);
+            var citizen = state.identity().citizen();
+            if (activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen)) {
+                return settlementFeedback(player, "busy");
+            }
+            var source = state.position().toOptional().orElseThrow();
+            var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
+            boolean clear = citizenProjectionAdapter(player, value, anchor)
+                    .rehearsesFootStep(citizen, value.id(), value.territory(), source, target);
+            if (!clear) return settlementFeedback(player, "step_probe_blocked");
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_clear"));
+            return 1;
         });
     }
 

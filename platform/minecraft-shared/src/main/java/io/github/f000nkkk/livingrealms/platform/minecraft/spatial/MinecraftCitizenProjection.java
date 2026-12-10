@@ -5,12 +5,14 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
@@ -77,18 +79,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         if (!current()) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
         }
-        int chunkX = Math.floorDiv(point.x(), CHUNK_BLOCKS);
-        int chunkZ = Math.floorDiv(point.z(), CHUNK_BLOCKS);
-        if (!level.areEntitiesActuallyLoadedAndTicking(new ChunkPos(chunkX, chunkZ))) {
+        if (!loadedNeighborhood(point)) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
-        }
-        // Conservative loaded neighborhood for vanilla collision and entity queries.
-        for (int dx = -COLLISION_CHUNK_MARGIN; dx <= COLLISION_CHUNK_MARGIN; dx++) {
-            for (int dz = -COLLISION_CHUNK_MARGIN; dz <= COLLISION_CHUNK_MARGIN; dz++) {
-                if (level.getChunkSource().getChunkNow(chunkX + dx, chunkZ + dz) == null) {
-                    return CitizenProjectionBatch.Site.UNAVAILABLE;
-                }
-            }
         }
         var observation = probe.read(point);
         if (observation == CitizenSpawnSearch.Observation.UNAVAILABLE) {
@@ -100,6 +92,83 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 && level.mayInteract(player, position) && level.mayInteract(player, position.above())
                 && level.mayInteract(player, position.below())
                 ? CitizenProjectionBatch.Site.READY : CitizenProjectionBatch.Site.BLOCKED;
+    }
+
+    private boolean loadedNeighborhood(BlockPoint point) {
+        int chunkX = Math.floorDiv(point.x(), CHUNK_BLOCKS);
+        int chunkZ = Math.floorDiv(point.z(), CHUNK_BLOCKS);
+        if (!level.areEntitiesActuallyLoadedAndTicking(new ChunkPos(chunkX, chunkZ))) {
+            return false;
+        }
+        // Conservative loaded neighborhood for vanilla collision and entity queries.
+        for (int dx = -COLLISION_CHUNK_MARGIN; dx <= COLLISION_CHUNK_MARGIN; dx++) {
+            for (int dz = -COLLISION_CHUNK_MARGIN; dz <= COLLISION_CHUNK_MARGIN; dz++) {
+                if (level.getChunkSource().getChunkNow(chunkX + dx, chunkZ + dz) == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** Read-only rehearsal. It deliberately neither moves nor reserves a projection. */
+    boolean rehearsesFootStep(UUID citizen, UUID settlement, Cuboid territory, BlockPoint from, BlockPoint to) {
+        if (!current() || !territory.contains(from) || !territory.contains(to)
+                || Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) != 1
+                || !authorized.test(citizen, from) || !loadedNeighborhood(from) || !loadedNeighborhood(to)) {
+            return false;
+        }
+        var source = probe.sampleFootSupport(from).toOptional().orElse(null);
+        var target = probe.sampleFootSupport(to).toOptional().orElse(null);
+        if (source == null || target == null || !permittedSupport(territory, source)
+                || !permittedSupport(territory, target)) {
+            return false;
+        }
+        var start = source.feet();
+        if (!(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
+                || projection.level() != level || !projection.isAlive() || !projection.belongsToProjection(settlement)
+                || projection.getX() != start.x() || projection.getY() != start.y() || projection.getZ() != start.z()) {
+            return false;
+        }
+        var box = projection.getBoundingBox();
+        if (box.getXsize() > 1 || box.getYsize() > 2 || box.getZsize() > 1) return false;
+        return CitizenFootSupport.canRehearse(source, target, sweep -> {
+            var a = relative(box, start, sweep.from());
+            var b = relative(box, start, sweep.to());
+            var extent = a.minmax(b);
+            return permittedExtent(territory, extent) && level.noCollision(projection, extent)
+                    && level.getEntities(projection, extent, candidate -> true).isEmpty();
+        });
+    }
+
+    private static AABB relative(AABB box, CitizenFootSupport.Feet start, CitizenFootSupport.Feet at) {
+        return box.move(at.x() - start.x(), at.y() - start.y(), at.z() - start.z());
+    }
+
+    private boolean permittedSupport(Cuboid territory, CitizenFootSupport support) {
+        var cell = support.cell();
+        return permittedCell(territory, cell) && (support.surface() != CitizenFootSupport.Surface.FULL_BLOCK_BELOW
+                || permittedCell(territory, new BlockPoint(cell.x(), cell.y() - 1, cell.z())));
+    }
+
+    private boolean permittedCell(Cuboid territory, BlockPoint cell) {
+        var position = block(cell);
+        return territory.contains(cell) && level.getWorldBorder().isWithinBounds(position)
+                && level.mayInteract(player, position);
+    }
+
+    private boolean permittedExtent(Cuboid territory, AABB extent) {
+        int minX = (int) Math.floor(extent.minX), maxX = (int) Math.floor(Math.nextDown(extent.maxX));
+        int minY = (int) Math.floor(extent.minY), maxY = (int) Math.floor(Math.nextDown(extent.maxY));
+        int minZ = (int) Math.floor(extent.minZ), maxZ = (int) Math.floor(Math.nextDown(extent.maxZ));
+        for (long x = minX; x <= maxX; x++) {
+            for (long y = minY; y <= maxY; y++) {
+                for (long z = minZ; z <= maxZ; z++) {
+                    if (!permittedCell(territory, new BlockPoint((int) x, (int) y, (int) z))) return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
