@@ -173,6 +173,76 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void economicCycleReservesHousingAndRetriesDeliveryAcrossReload() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("economic-demography.lrct");
+        try (var settlements = settlements(memory)) {
+            long due;
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+                assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
+                var unknown = citizens.simulateDay(42, 0, 8, 32,
+                        id -> new WorldCitizenSession.ResourceObservation(false, 1000, 10), (m, f) -> true);
+                assertEquals(0, unknown.pairs().scheduled());
+                var denied = citizens.simulateDay(42, 0, 8, 32,
+                        id -> new WorldCitizenSession.ResourceObservation(true, 1000, 10), (m, f) -> false);
+                assertEquals(0, denied.pairs().scheduled());
+                var report = citizens.simulateDay(42, 1, 8, 32,
+                        id -> new WorldCitizenSession.ResourceObservation(true, 105, id.equals(FIRST) ? 5 : 4),
+                        (m, f) -> true);
+                assertEquals(1, report.pairs().scheduled());
+                assertEquals(1, citizens.pendingBirths().size());
+                assertEquals(FIRST, citizens.pendingBirths().getFirst().settlement());
+                due = citizens.pendingBirths().getFirst().dueDay();
+                assertEquals(0, citizens.simulateDay(42, 2, 8, 32,
+                        id -> new WorldCitizenSession.ResourceObservation(true, 105, id.equals(FIRST) ? 5 : 4),
+                        (m, f) -> true).pairs().scheduled());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+            }
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertEquals(1, citizens.pendingBirths().size());
+                assertEquals(0, citizens.simulateDay(42, due, 8, 0,
+                        id -> new WorldCitizenSession.ResourceObservation(true, 104, 5),
+                        (m, f) -> true).births().completed());
+                assertEquals(1, citizens.simulateDay(42, due, 8, 0,
+                        id -> new WorldCitizenSession.ResourceObservation(true, 105, 5),
+                        (m, f) -> true).births().completed());
+                assertEquals(5, citizens.countFor(FIRST));
+                assertEquals(4, citizens.countFor(SECOND));
+                assertTrue(citizens.pendingBirths().isEmpty());
+                assertEquals(5, citizens.placeUnassigned(FIRST, new BlockPoint(0, 64, 0),
+                        point -> CitizenSpawnSearch.Observation.CANDIDATE).placed()
+                        + citizens.placeUnassigned(FIRST, new BlockPoint(0, 64, 0),
+                        point -> CitizenSpawnSearch.Observation.CANDIDATE).placed());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
+    void pairingBudgetAndMaternalCooldownAreEnforced() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("pairing.lrct"), settlements, memory, MemoryBackend.HEAP)) {
+            assertEquals(new WorldCitizenSession.PairingReport(0, 0), citizens.planFamilies(42, 32, (m, f) -> true, id -> true));
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+            var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
+            var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+            assertTrue(citizens.birth(42, 0, new UUID(101, 105), mother, father, true).isOk());
+            assertEquals(new WorldCitizenSession.PairingReport(0, 0), citizens.planFamilies(42, 0, (m, f) -> true, id -> true));
+            assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> m.equals(mother), id -> true).scheduled());
+            citizens.advanceDemography(42, WorldCitizenSession.BIRTH_COOLDOWN_DAYS, 0, id -> true);
+            assertEquals(1, citizens.planFamilies(42, 32, (m, f) -> m.equals(mother), id -> true).scheduled());
+            assertThrows(IllegalArgumentException.class, () -> citizens.planFamilies(42, -1, (m, f) -> true, id -> true));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void placementIsBoundedDistinctRetryableAndPersistent() throws IOException {
         var memory = memory();
         var path = directory.resolve("placed.lrct");
