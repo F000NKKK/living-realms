@@ -6,30 +6,42 @@ const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trou
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
 const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 for(const layer of layers) for(let variant=0;variant<3;variant++){
- const pixels=new Uint8Array(64*64*4);
- const rect=(x,y,w,h,color,shade=0)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){if(i<0||i>=64||j<0||j>=64)throw Error("UV out of range");const k=(j*64+i)*4,noise=((i*7+j*11+variant*3)%5)-2;for(let z=0;z<3;z++)pixels[k+z]=Math.max(0,Math.min(255,color[z]+shade+noise));pixels[k+3]=255;}};
+ const size=layer==='eyes'?128:64;
+ const pixels=new Uint8Array(size*size*4);
+ const rect=(x,y,w,h,color,shade=0)=>{for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++){if(i<0||i>=size||j<0||j>=size)throw Error("UV out of range");const k=(j*size+i)*4,noise=((i*7+j*11+variant*3)%5)-2;for(let z=0;z<3;z++)pixels[k+z]=Math.max(0,Math.min(255,color[z]+shade+noise));pixels[k+3]=255;}};
  const sides=(part,start,len,color)=>{const [u,v,w,h,d]=part;rect(u,v+d+start,d,len,color,-9);rect(u+d,v+d+start,w,len,color,2);rect(u+d+w,v+d+start,d,len,color,-5);rect(u+2*d+w,v+d+start,w,len,color,-12);};
  const caps=(part,color,top,bottom)=>{const [u,v,w,h,d]=part;if(top)rect(u+d,v,w,d,color,5);if(bottom)rect(u+d+w,v,w,d,color,-12);};
  const box=(part,color)=>{sides(part,0,part[3],color);caps(part,color,true,true);};
  switch(layer){
  case "skin": {const skin=palette.skin[variant];box(head,skin);box(body,[115,105,90]);for(const a of arms){box(a,skin);sides(a,0,7,[115,105,90]);caps(a,[115,105,90],true,false);}for(const l of legs)box(l,[81,75,68]);break;}
- case "eyes": {const c=palette.eyes[variant];for(const x of [8,13]){rect(x,11,3,1,[218,214,199]);rect(x+1,11,1,1,c,-22);}break;}
- case "face": {const shadow=[211,211,211];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[229,229,229]);rect(14,13,1,1,[229,229,229]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
- case "nose": {rect(11,12,1,1,[245,245,245]);rect(12,12,1,1,[217,217,217]);if(variant===1)rect(11,13,2,1,[226,226,226]);if(variant===2)rect(12,13,1,1,[207,207,207]);break;}
- case "eyebrows": {const c=[222,222,222];rect(9,10,2,1,c);rect(13,10,2,1,c);if(variant===1){rect(8,10,1,1,c);rect(15,10,1,1,c);}if(variant===2){rect(8,9,1,1,c);rect(15,9,1,1,c);}break;}
- case "lips": {rect(11,14,2,1,[235,235,235]);if(variant===1)rect(11,15,2,1,[255,255,255]);if(variant===2)rect(12,14,1,1,[195,195,195]);break;}
+ case "eyes": {const c=palette.eyes[variant];
+ // Double-resolution eye decal: equal whites and a centered iris, not inward-facing pupils.
+ for(const x of [18,26]){
+   rect(x,22,4,2,[212,204,190]);
+   rect(x+1,22,2,2,c,-12);
+   rect(x+1,22,2,1,c,-32);
+ }
+ break;}
+ case "face": {const shadow=[238,238,238];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[247,247,247]);rect(14,13,1,1,[247,247,247]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
+ case "nose": {rect(11,12,1,1,[252,252,252]);rect(12,12,1,1,[239,239,239]);if(variant===1)rect(12,13,1,1,[242,242,242]);if(variant===2)rect(11,13,2,1,[247,247,247]);break;}
+ case "eyebrows": {const c=[245,245,245];
+ rect(9,10,1,1,c);rect(14,10,1,1,c);
+ if(variant===1){rect(10,10,1,1,c);rect(13,10,1,1,c);}
+ if(variant===2){rect(9,9,1,1,c);rect(14,9,1,1,c);}break;}
+ case "lips": {rect(11,14,2,1,[252,252,252]);if(variant===1)rect(10,14,1,1,[252,252,252]);if(variant===2)rect(13,14,1,1,[252,252,252]);break;}
  case "hair": {
  const c=[246,246,246];caps(head,c,true,false);
  const side=variant===0?3:variant===1?4:7;
  rect(0,8,8,side,c,-15);rect(16,8,8,side,c,-8);rect(24,8,8,variant===2?8:5,c,-12);
- rect(8,8,8,1,c);if(variant!==0){rect(8,9,3,1,c);rect(14,9,2,1,c);}
+ rect(8,8,8,1,c);if(variant!==0){rect(8,9,1,1,c);rect(15,9,1,1,c);}
  if(variant===2){rect(8,10,1,3,c);rect(15,10,1,3,c);}
- caps(outerHead,c,true,false);
- rect(32,8,8,variant===2?6:2,c,-12);rect(48,8,8,variant===2?6:2,c,-8);
- rect(56,8,8,variant===2?7:3,c,-17);rect(40,8,8,1,c);
- if(variant===1){rect(40,9,3,1,c);rect(45,9,3,1,c);}
+ // Leave the crown on the primary head; use the outer shell for selective locks.
+ if(variant===2)rect(42,1,4,6,c,-8);
+ rect(32,8,8,variant===2?5:1,c,-12);rect(48,8,8,variant===2?5:1,c,-8);
+ rect(56,8,8,variant===2?6:1,c,-17);
+ if(variant===1){rect(40,8,2,1,c);rect(46,8,2,1,c);}
  if(variant===2){rect(40,9,1,4,c);rect(47,9,1,4,c);}
- for(const x of [10,13,42,45])rect(x,2,1,5,c,-22);
+ for(const x of [10,13])rect(x,2,1,5,c,-22);
  break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];
  box(body,c);for(const a of arms){sides(a,0,8,c);caps(a,c,true,false);sides(a,6,1,c,-21);sides(a,7,1,linen,-9);}
@@ -45,18 +57,21 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  case "apron": {if(variant!==0){const c=variant===1?[119,96,60]:[87,57,38];rect(22,20,4,2,c);rect(21,22,6,9,c);rect(20,25,8,2,[66,51,40]);rect(22,27,4,3,[139,113,80]);}break;}
  case "boots": {const c=palette.boots[variant];for(const l of legs){sides(l,8,4,c);caps(l,c,false,true);sides(l,8,1,c,18);sides(l,11,1,[43,39,34]);const [u,v,w,h,d]=l;rect(u+d+1,v+d+9,2,1,[137,111,77]);}break;}
  }
- result.push({name:`${layer}/${variant}.png`,pixels});
+ result.push({name:`${layer}/${variant}.png`,pixels,size});
 }
 return result;
 }
 function png(pixels){
+const size=Math.sqrt(pixels.length/4);
 const bytes=(n)=>[(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255];
 function crc(data){let c=0xffffffff;for(const b of data){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
 function chunk(name,data){const d=[...Array.from(name,x=>x.charCodeAt(0)),...data];return [...bytes(data.length),...d,...bytes(crc(d))];}
-const raw=[];for(let y=0;y<64;y++){raw.push(0);for(let x=0;x<256;x++)raw.push(pixels[y*256+x]);}
+const raw=[];for(let y=0;y<size;y++){raw.push(0);for(let x=0;x<size*4;x++)raw.push(pixels[y*size*4+x]);}
 let aa=1,bb=0;for(const b of raw){aa=(aa+b)%65521;bb=(bb+aa)%65521;}
-const n=raw.length,z=[0x78,0x01,1,n&255,n>>>8,(~n)&255,((~n)>>>8)&255,...raw,...bytes((bb<<16)|aa)];
-return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...bytes(64),...bytes(64),8,6,0,0,0]),...chunk("IDAT",z),...chunk("IEND",[])]);
+const z=[0x78,0x01];
+for(let offset=0;offset<raw.length;offset+=65535){const n=Math.min(65535,raw.length-offset);z.push(offset+n===raw.length?1:0,n&255,n>>>8,(~n)&255,((~n)>>>8)&255,...raw.slice(offset,offset+n));}
+z.push(...bytes((bb<<16)|aa));
+return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...bytes(size),...bytes(size),8,6,0,0,0]),...chunk("IDAT",z),...chunk("IEND",[])]);
 }
 // CLI
 for (const asset of generate()) {

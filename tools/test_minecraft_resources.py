@@ -6,18 +6,27 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, verify, verify_layer_png
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_layer_png
 
 
-def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255)):
+def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
-    rows = bytearray(64 * (64 * 4 + 1))
-    if opaque:
+    row_bytes = size * 4 + 1
+    rows = bytearray(size * row_bytes)
+    if eyes:
+        for x in (18, 26):
+            for y in (22, 23):
+                for dx in range(4):
+                    value = 220 if dx in (0, 3) else 70
+                    offset = y * row_bytes + 1 + (x + dx) * 4
+                    rows[offset:offset + 4] = bytes((value, value, value, 255))
+    elif opaque:
         x, y = pixel
-        start = y * (64 * 4 + 1) + 1 + x * 4
+        start = y * row_bytes + 1 + x * 4
         rows[start:start + 4] = bytes(color)
-    return (SKIN_HEADER + struct.pack(">I", zlib.crc32(SKIN_HEADER[12:]))
+    header = png_header(size)
+    return (header + struct.pack(">I", zlib.crc32(header[12:]))
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
@@ -55,7 +64,8 @@ def fixture():
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = SKIN_HEADER
     for variant in CITIZEN_LAYERS:
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = layer_png(
-            variant not in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0"))
+            variant not in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0"),
+            size=texture_size(variant), eyes=variant.startswith("layers/eyes/"))
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
@@ -121,14 +131,15 @@ class ResourceTest(unittest.TestCase):
             files = fixture()
             del files[name]
             self.check(files, "missing or duplicate")
-            for bad in (b"", b"not a PNG", SKIN_HEADER[:19] + b"\x20" + SKIN_HEADER[20:]):
+            header = png_header(texture_size(variant))
+            for bad in (b"", b"not a PNG", header[:19] + b"\x20" + header[20:]):
                 files = fixture()
                 files[name] = bad
-                self.check(files, "invalid 64x64 RGBA citizen skin header")
+                self.check(files, f"invalid {texture_size(variant)}x{texture_size(variant)} RGBA citizen skin header")
 
     def test_generated_layer_payload_and_absent_overlay(self):
         valid = layer_png()
-        verify_layer_png(valid, "layers/eyes/0")
+        verify_layer_png(valid, "layers/shirt/0")
         verify_layer_png(layer_png(False), "layers/coat/0")
         corrupt = bytearray(valid)
         corrupt[40] ^= 1
@@ -137,11 +148,11 @@ class ResourceTest(unittest.TestCase):
                             (layer_png(False), "opaque and transparent")):
             with self.subTest(error=error):
                 with self.assertRaisesRegex(ValueError, error):
-                    verify_layer_png(data, "layers/eyes/0")
+                    verify_layer_png(data, "layers/shirt/0")
         with self.assertRaisesRegex(ValueError, "must be transparent"):
             verify_layer_png(valid, "layers/apron/0")
         files = fixture()
-        files[ASSETS + "textures/entity/citizen/layers/eyes/0.png"] = bytes(corrupt)
+        files[ASSETS + "textures/entity/citizen/layers/shirt/0.png"] = bytes(corrupt)
         self.check(files, "invalid layer chunk CRC")
 
     def test_face_tints_and_hair_pupil_clearance(self):
@@ -150,12 +161,19 @@ class ResourceTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "neutral grayscale"):
                     verify_layer_png(layer_png(color=(100, 80, 60, 255)), f"layers/{layer}/1")
         # Eye pigments are intentionally colored, unlike the tinted masks.
-        verify_layer_png(layer_png(color=(100, 80, 60, 255)), "layers/eyes/1")
-        for pixel in ((9, 11), (14, 11), (41, 11), (46, 11)):
+        verify_layer_png(layer_png(color=(100, 80, 60, 255)), "layers/shirt/1")
+        for pixel in ((9, 11), (10, 11), (13, 11), (14, 11), (41, 11), (42, 11), (45, 11), (46, 11)):
             with self.subTest(pixel=pixel):
                 with self.assertRaisesRegex(ValueError, "obscures a pupil"):
                     verify_layer_png(layer_png(pixel=pixel), "layers/hair/2")
         verify_layer_png(layer_png(pixel=(40, 11)), "layers/hair/2")
+
+    def test_eyes_have_symmetric_apertures_and_centered_iris(self):
+        verify_layer_png(layer_png(size=128, eyes=True), "layers/eyes/0")
+        with self.assertRaisesRegex(ValueError, "128x128"):
+            verify_layer_png(layer_png(), "layers/eyes/0")
+        with self.assertRaisesRegex(ValueError, "symmetric centered apertures"):
+            verify_layer_png(layer_png(size=128, pixel=(18, 22)), "layers/eyes/0")
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()

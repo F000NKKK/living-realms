@@ -18,23 +18,34 @@ CITIZEN_SKINS = ("green", "blue", "ochre")
 CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
                        for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
                        for variant in range(3))
-SKIN_HEADER = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 64, 64, 8, 6, 0, 0, 0)
+def png_header(size):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", size, size, 8, 6, 0, 0, 0)
+
+
+SKIN_HEADER = png_header(64)
+EYE_SIZE = 128
+EYE_PIXELS = frozenset((x, y) for x in (*range(18, 22), *range(26, 30)) for y in (22, 23))
+
+
+def texture_size(variant):
+    return EYE_SIZE if variant.startswith("layers/eyes/") else 64
 
 
 # Generated bundled layers use noninterlaced RGBA and filter 0. Resource-pack
 # overrides are handled by Minecraft and are not restricted by this build audit.
-LAYER_ROW_BYTES = 64 * 4 + 1
-LAYER_RAW_BYTES = 64 * LAYER_ROW_BYTES
-MAX_LAYER_PNG_BYTES = 64 * 1024
+MAX_LAYER_PNG_BYTES = 128 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 TINTED_LAYERS = frozenset(("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"))
-# Base head and outer-head UVs corresponding to the two centered pupils.
-HAIR_PUPIL_UV = ((9, 11), (14, 11), (41, 11), (46, 11))
+# Complete eye aperture in both primary and outer head UVs.
+HAIR_PUPIL_UV = tuple((x, 11) for x in (9, 10, 13, 14, 41, 42, 45, 46))
 
 
 def verify_layer_png(data, variant):
-    if not data.startswith(SKIN_HEADER) or len(data) > MAX_LAYER_PNG_BYTES:
-        raise ValueError("invalid 64x64 RGBA citizen layer header or size")
+    size = texture_size(variant)
+    row_bytes = size * 4 + 1
+    raw_bytes = size * row_bytes
+    if not data.startswith(png_header(size)) or len(data) > MAX_LAYER_PNG_BYTES:
+        raise ValueError(f"invalid {size}x{size} RGBA citizen layer header or size")
     cursor = len(PNG_SIGNATURE)
     chunks = []
     kinds = []
@@ -60,27 +71,38 @@ def verify_layer_png(data, variant):
         raise ValueError("unexpected generated layer chunk ordering")
     try:
         decoder = zlib.decompressobj()
-        raw = decoder.decompress(b"".join(chunks), LAYER_RAW_BYTES + 1)
+        raw = decoder.decompress(b"".join(chunks), raw_bytes + 1)
     except zlib.error as error:
         raise ValueError("invalid layer compressed pixels") from error
-    if (len(raw) != LAYER_RAW_BYTES or not decoder.eof or decoder.unused_data
+    if (len(raw) != raw_bytes or not decoder.eof or decoder.unused_data
             or decoder.unconsumed_tail):
         raise ValueError("invalid layer decoded size")
     alpha = []
-    for row in range(64):
-        start = row * LAYER_ROW_BYTES
+    for row in range(size):
+        start = row * row_bytes
         if raw[start] != 0:
             raise ValueError("unexpected generated layer row filter")
-        alpha.extend(raw[start + 4:start + LAYER_ROW_BYTES:4])
+        alpha.extend(raw[start + 4:start + row_bytes:4])
     layer = variant.split("/")[1]
+    if layer == "eyes":
+        actual = frozenset((i % size, i // size) for i, opacity in enumerate(alpha) if opacity)
+        if actual != EYE_PIXELS:
+            raise ValueError("eyes must use two symmetric centered apertures")
+        for x in (18, 26):
+            for y in (22, 23):
+                def brightness(px):
+                    offset = y * row_bytes + 1 + px * 4
+                    return sum(raw[offset:offset + 3])
+                if min(brightness(x), brightness(x + 3)) <= max(brightness(x + 1), brightness(x + 2)):
+                    raise ValueError("iris must be centered between brighter sclera pixels")
     if layer in TINTED_LAYERS:
-        for y in range(64):
-            start = y * LAYER_ROW_BYTES + 1
-            for x in range(64):
+        for y in range(size):
+            start = y * row_bytes + 1
+            for x in range(size):
                 red, green, blue, opacity = raw[start + 4*x:start + 4*x + 4]
                 if opacity and not red == green == blue:
                     raise ValueError("tinted citizen layer must use neutral grayscale")
-    if layer == "hair" and any(alpha[y * 64 + x] for x, y in HAIR_PUPIL_UV):
+    if layer == "hair" and any(alpha[y * size + x] for x, y in HAIR_PUPIL_UV):
         raise ValueError("hair layer obscures a pupil")
     if any(value not in (0, 255) for value in alpha):
         raise ValueError("generated layer must use binary alpha")
@@ -190,8 +212,10 @@ def verify(path):
             name = ASSETS + f"textures/entity/citizen/{variant}.png"
             require(name)
             with jar.open(name) as stream:
-                if stream.read(len(SKIN_HEADER)) != SKIN_HEADER:
-                    raise ValueError(f"{path}: invalid 64x64 RGBA citizen skin header: {name}")
+                size = texture_size(variant)
+                header = png_header(size)
+                if stream.read(len(header)) != header:
+                    raise ValueError(f"{path}: invalid {size}x{size} RGBA citizen skin header: {name}")
         for variant in CITIZEN_LAYERS:
             name = ASSETS + f"textures/entity/citizen/{variant}.png"
             if jar.getinfo(name).file_size > MAX_LAYER_PNG_BYTES:
