@@ -21,7 +21,7 @@ public final class ShelterSiteSearch {
     public static final int MAX_READS_PER_SITE = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 3) + 3;
 
-    public enum Observation { CLEAR, SUPPORT, BLOCKED, UNAVAILABLE }
+    public enum Observation { CLEAR, SUPPORT, CLEARABLE, BLOCKED, UNAVAILABLE }
     public enum Failure { INVALID_CANDIDATES, INVALID_SIZE, NO_SITE, INCOMPLETE }
     private enum Site { READY, BLOCKED, UNAVAILABLE }
 
