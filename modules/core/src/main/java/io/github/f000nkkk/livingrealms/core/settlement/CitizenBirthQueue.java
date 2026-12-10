@@ -52,12 +52,26 @@ public final class CitizenBirthQueue {
         return size;
     }
 
+    /** Reserved identity lookup without allocating detached event records. */
+    public boolean containsId(UUID id) {
+        requireNonNull(id);
+        for (int i = 0; i < size(); i++) {
+            if (matches(i * WIDTH, ID, id)) return true;
+        }
+        return false;
+    }
+
+    private boolean matches(int base, int offset, UUID id) {
+        return rows.get(base + offset) == id.getMostSignificantBits()
+                && rows.get(base + offset + 1) == id.getLeastSignificantBits();
+    }
+
     public Result<CitizenBirthEvent, Rejection> schedule(CitizenBirthEvent event) {
         requireNonNull(event);
         for (int i = 0; i < size(); i++) {
-            var existing = read(i);
-            if (existing.id().equals(event.id())) return err(Rejection.DUPLICATE_EVENT);
-            if (existing.mother().equals(event.mother())) return err(Rejection.MOTHER_BUSY);
+            int base = i * WIDTH;
+            if (matches(base, ID, event.id())) return err(Rejection.DUPLICATE_EVENT);
+            if (matches(base, MOTHER, event.mother())) return err(Rejection.MOTHER_BUSY);
         }
         if (size == capacity) return err(Rejection.CAPACITY);
         write(size++, event);
