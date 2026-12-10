@@ -124,4 +124,71 @@ final class EcsStorageTest {
         assertThrows(IllegalStateException.class, store::size);
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void zeroCapacityAndForeignQueryAreRejectedBeforeReuseOrEnumeration() {
+        var budget = new MemoryBudget(BYTES);
+        var catalog = catalog();
+        var layout = layout(catalog);
+        try (var store = EcsStorage.open(budget, MemoryBackend.HEAP, BYTES, 2, catalog)
+                .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            var foreign = ArchetypeSignature.of(catalog(), List.of());
+            assertThrows(IllegalArgumentException.class,
+                    () -> store.matchingChunkIds(new QuerySpecification(foreign, foreign, foreign)));
+            assertTrue(store.addChunk(layout, 2).isOk());
+            assertThrows(IllegalArgumentException.class, () -> store.tryCreateLocal(layout, 0));
+            assertEquals(0, store.size());
+            assertEquals(1, store.chunkCount());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void systemPhaseRejectsEvenAnExhaustedSpawnAndProtectsMigrationTarget() {
+        var budget = new MemoryBudget(2 * BYTES);
+        var catalog = catalog();
+        var layout = layout(catalog);
+        try (var source = EcsStorage.open(budget, MemoryBackend.HEAP, BYTES, 1, catalog)
+                     .unwrapOrElse(error -> { throw new AssertionError(error); });
+             var target = EcsStorage.open(budget, MemoryBackend.HEAP, BYTES, 1, catalog)
+                     .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            long entity = source.tryCreateLocal(layout, 1).unwrapOrElse(error -> { throw new AssertionError(error); });
+            source.setInt(entity, 0, 2, 42);
+            source.beginSystemExecution();
+            try {
+                assertThrows(IllegalStateException.class, () -> source.tryCreateLocal(layout, 1));
+                assertThrows(IllegalStateException.class, source::pollDrain);
+                assertThrows(IllegalStateException.class, () -> source.migrateTo(entity, target, 1,
+                        () -> { throw new AssertionError("migration reached commit during system phase"); }));
+                assertEquals(0, target.size());
+                assertEquals(0, target.chunkCount());
+            } finally {
+                source.endSystemExecution();
+            }
+            assertEquals(42, source.getInt(entity, 0, 2));
+            assertEquals(1, source.size());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void drainedStoreCannotReuseItsFreeChunkOrAttachNewBackgroundWork() {
+        var budget = new MemoryBudget(BYTES);
+        var catalog = catalog();
+        var layout = layout(catalog);
+        var pool = new SystemWorkerPool(1, 1);
+        try (var store = EcsStorage.open(budget, MemoryBackend.HEAP, BYTES, 2, catalog)
+                .unwrapOrElse(error -> { throw new AssertionError(error); })) {
+            assertTrue(store.addChunk(layout, 2).isOk());
+            store.beginDrain();
+            assertTrue(store.pollDrain());
+            assertThrows(IllegalStateException.class, () -> store.tryCreateLocal(layout, 2));
+            assertThrows(IllegalStateException.class,
+                    () -> store.openBackground(budget, MemoryBackend.HEAP, 1, pool, 1, new ParallelJobBudget(1)));
+            assertEquals(0, store.size());
+        } finally {
+            pool.shutdown();
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
 }

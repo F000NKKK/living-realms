@@ -524,6 +524,52 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void closedDomainRejectsLookupsAndNewWorkWithoutCallingHost() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var order = id(1);
+        var worker = id(11);
+        var standing = req.plan().cellAt(0).point();
+        var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow();
+        work.close();
+
+        assertThrows(IllegalStateException.class, () -> work.progress(order));
+        assertThrows(IllegalStateException.class, () -> work.preview(order, worker, APPROVAL, standing));
+        assertThrows(IllegalStateException.class, () -> work.cancel(order));
+        assertThrows(IllegalStateException.class, () -> work.reserve(order, HOME, worker, APPROVAL, req,
+                item -> { throw new AssertionError("closed domain read host stock"); }));
+        assertThrows(IllegalStateException.class, () -> work.advance(order, worker, APPROVAL, standing,
+                (step, cost) -> { throw new AssertionError("closed domain called native placement"); }));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void closingJournalDomainInvalidatesPreviouslyIssuedHoldForEveryOperation() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var order = id(1);
+        var worker = id(11);
+        var standing = req.plan().cellAt(0).point();
+        var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow();
+        ShelterWorkReservations.PlacementHold hold;
+        try (work) {
+            assertTrue(work.reserve(order, HOME, worker, APPROVAL, req, item -> some(192)).isOk());
+            var expected = work.preview(order, worker, APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(expected);
+            hold = work.holdJournalPlacement(expected, intent, intent.dimension(), worker, APPROVAL, standing)
+                    .ok().toOptional().orElseThrow();
+        }
+        assertThrows(IllegalStateException.class,
+                () -> work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_SAVED));
+        assertThrows(IllegalStateException.class, () -> work.releasePlacement(hold));
+        assertThrows(IllegalStateException.class, () -> work.advanceHeld(hold, worker, APPROVAL, standing,
+                (step, cost) -> { throw new AssertionError("closed domain called legacy placement"); }));
+        assertThrows(IllegalStateException.class, () -> work.advanceJournalPlacement(hold, worker, APPROVAL, standing,
+                (intent, step) -> { throw new AssertionError("closed domain called journaled placement"); }));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void ambiguousCommitRetainsClaimsUntilHostReconciliationAndCloseInvalidatesDomain() {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         var req = requirements();
