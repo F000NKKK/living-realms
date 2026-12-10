@@ -3,6 +3,9 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.io.IOException;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
+import io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailGeometry;
+import io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailRouteSearch;
+import io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCheckpoint;
@@ -208,6 +211,7 @@ public final class MinecraftRealmZones {
     private long uiTick;
     private int citizenProjectionCursor;
     private long lastCitizenPathTick;
+    private long lastRailSurveyTick;
     private final Map<UUID, ActiveCitizenStep> activeCitizenSteps = new LinkedHashMap<>();
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
@@ -261,7 +265,8 @@ public final class MinecraftRealmZones {
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                 + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
-                + WorldCitizenSession.checkpointMemoryBytes() + CitizenPathSearch.SCRATCH_BYTES);
+                + WorldCitizenSession.checkpointMemoryBytes() + CitizenPathSearch.SCRATCH_BYTES
+                + VanillaRailRouteSearch.SCRATCH_BYTES);
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
@@ -295,6 +300,7 @@ public final class MinecraftRealmZones {
             uiTick = 0;
             citizenProjectionCursor = 0;
             lastCitizenPathTick = -1;
+            lastRailSurveyTick = -1;
             uiDeliverySequence = 0;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
@@ -514,6 +520,8 @@ public final class MinecraftRealmZones {
                                 SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
                 .then(Commands.literal("settlement_place")
                         .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
+                .then(Commands.literal("rail_survey")
+                        .executes(context -> surveyRail(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("settlement_project")
                         .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(), 0))
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
@@ -1039,6 +1047,31 @@ public final class MinecraftRealmZones {
     /** Explicit retry after terrain changes; no new citizen identity or forced chunk load. */
     private int placeSettlementCrew(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> reportCrewPlacement(player, value.id(), anchor));
+    }
+
+    /** Read-only owner diagnostic using the normalized selection corners as endpoints. */
+    private int surveyRail(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (lastRailSurveyTick == uiTick) {
+                return settlementFeedback(player, "busy");
+            }
+            if (!RealmWandItem.holdingWand(player)
+                    || !(selectionBounds(player) instanceof Some<Cuboid>(var bounds))) {
+                return settlementFeedback(player, "rail_selection");
+            }
+            lastRailSurveyTick = uiTick;
+            var terrain = new MinecraftRailTerrainProbe(player.level(), player, value.territory());
+            var excluded = new Cuboid(anchor, anchor);
+            return VanillaRailRouteSearch.find(value.territory(), excluded, bounds.min(), activeWorldBudget,
+                    terrain::cost, bounds.max()::equals).match(route -> {
+                var cells = route.segments().stream().map(VanillaRailGeometry.Segment::point).toList();
+                return VanillaRailSitePreparation.prepare(cells, value.territory(), excluded, terrain).match(plan -> {
+                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "rail_result",
+                            plan.railCount(), route.cost()));
+                    return 1;
+                }, error -> settlementFeedback(player, "rail_rejected", error.toString()));
+            }, error -> settlementFeedback(player, "rail_rejected", error.toString()));
+        });
     }
 
     /** Diagnostic materialization only; logical archives remain the sole save authority. */

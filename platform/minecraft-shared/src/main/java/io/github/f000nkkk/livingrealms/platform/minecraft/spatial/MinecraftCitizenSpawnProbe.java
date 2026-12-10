@@ -46,12 +46,12 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
 
     // Exact vanilla blocks only: no shape callback, neighboring chunk read,
     // waterlogged support, partial block, or arbitrary modded behavior.
-    private static boolean isSupport(Block block) {
+    static boolean isSupport(Block block) {
         return block == Blocks.STONE || block == Blocks.COBBLESTONE || block == Blocks.DIRT
                 || block == Blocks.GRASS_BLOCK || block == Blocks.OAK_PLANKS;
     }
 
-    private static boolean isClear(Block block) {
+    static boolean isClear(Block block) {
         return block == Blocks.AIR || block == Blocks.CAVE_AIR;
     }
 }

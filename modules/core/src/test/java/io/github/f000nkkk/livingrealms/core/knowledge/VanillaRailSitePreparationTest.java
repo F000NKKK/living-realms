@@ -9,7 +9,11 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch.Observation.*;
-import static io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation.Failure.*;
+import static io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation.Failure.INCOMPLETE;
+import static io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation.Failure.INVALID_GEOMETRY;
+import static io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation.Failure.OUTSIDE_CORRIDOR;
+import static io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation.Failure.OVERLAPPING_CORRIDOR;
+import static io.github.f000nkkk.livingrealms.core.knowledge.VanillaRailSitePreparation.Failure.SUPPORT_MISSING;
 import static org.junit.jupiter.api.Assertions.*;
 
 final class VanillaRailSitePreparationTest {
@@ -104,7 +108,7 @@ final class VanillaRailSitePreparationTest {
                 for (var observation : List.of(BLOCKED, SUPPORT, UNAVAILABLE)) {
                     var result = VanillaRailSitePreparation.prepare(FLAT, PLOT, EXCLUDED,
                             cell -> cell.equals(target) ? observation : supports.contains(cell) ? SUPPORT : CLEARABLE);
-                    assertEquals(observation == UNAVAILABLE ? INCOMPLETE : BLOCKED,
+                    assertEquals(observation == UNAVAILABLE ? INCOMPLETE : VanillaRailSitePreparation.Failure.BLOCKED,
                             result.err().toOptional().orElseThrow());
                 }
             }
