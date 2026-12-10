@@ -94,6 +94,43 @@ final class VanillaRailRouteSearchTest {
     }
 
     @Test
+    void cachesDirectedObservationsAcrossDistinctPrefixesAndResetsBetweenSearches() {
+        var east = p(1, 64, 0);
+        var south = p(0, 64, 1);
+        var junction = p(1, 64, 1);
+        var exit = p(2, 64, 1);
+        var shared = new Edge(junction, exit);
+        var costs = new HashMap<>(Map.of(
+                new Edge(START, START), 1,
+                new Edge(START, east), 1,
+                new Edge(START, south), 1,
+                new Edge(east, junction), 1,
+                new Edge(south, junction), 1));
+        var budget = memory();
+        assertEquals(512 * 128L + 405L * 12 * Integer.BYTES, SCRATCH_BYTES);
+        for (int observed : new int[]{BLOCKED, UNAVAILABLE, 3}) {
+            costs.put(shared, observed);
+            var reads = new HashMap<Edge, Integer>();
+            var result = find(PLOT, EXCLUDED, START, budget, (from, to) -> {
+                var edge = new Edge(from, to);
+                assertEquals(1, reads.merge(edge, 1, Integer::sum), "Repeated observation: " + edge);
+                return costs.getOrDefault(edge, BLOCKED);
+            }, point -> false);
+            assertEquals(observed == UNAVAILABLE ? Failure.INCOMPLETE : Failure.NO_ROUTE,
+                    result.err().toOptional().orElseThrow());
+            assertEquals(1, reads.get(shared));
+            assertEquals(0, budget.reservedBytes());
+            assertEquals(SCRATCH_BYTES, budget.peakBytes());
+        }
+        // A later search is a new terrain snapshot, not an old cached refusal.
+        var route = find(PLOT, EXCLUDED, START, budget, reader(costs), exit::equals)
+                .ok().toOptional().orElseThrow();
+        assertEquals(6, route.cost());
+        assertEquals(exit, route.segments().getLast().point());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void limitIsExplicitAndMemoryIsReleased() {
         var b=memory();
         assertEquals(Failure.SEARCH_LIMIT,find(PLOT,EXCLUDED,START,b,(f,t)->1,point->false)

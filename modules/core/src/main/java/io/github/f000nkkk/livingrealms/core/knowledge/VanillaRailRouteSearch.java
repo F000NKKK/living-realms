@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.PriorityQueue;
@@ -24,8 +25,14 @@ public final class VanillaRailRouteSearch {
     public static final int MAX_ROUTE_CELLS = EngineeringRouteSearch.MAX_ROUTE_CELLS;
     public static final int HORIZONTAL_RADIUS = EngineeringRouteSearch.HORIZONTAL_RADIUS;
     public static final int VERTICAL_RADIUS = EngineeringRouteSearch.VERTICAL_RADIUS;
-    // Logical admission allowance, not a measured JVM object footprint.
-    public static final long SCRATCH_BYTES = MAX_PREFIXES * 128L;
+    private static final int SIDE = 2 * HORIZONTAL_RADIUS + 1;
+    private static final int PLANE = SIDE * SIDE;
+    private static final int ELEVATION_CHOICES = 3;
+    private static final int EDGES_PER_CELL = 4 * ELEVATION_CHOICES;
+    private static final int OBSERVATION_COUNT = EngineeringRouteSearch.MAX_CELLS * EDGES_PER_CELL;
+    private static final int UNREAD = -2;
+    // Logical prefix allowance plus exact primitive observation payload; not measured JVM heap.
+    public static final long SCRATCH_BYTES = MAX_PREFIXES * 128L + (long) OBSERVATION_COUNT * Integer.BYTES;
     private static final int[] DX = {1, -1, 0, 0};
     private static final int[] DZ = {0, 0, 1, -1};
 
@@ -51,6 +58,8 @@ public final class VanillaRailRouteSearch {
     /**
      * Search complete simple path prefixes instead of merging arrivals by
      * coordinate. Incoming heading, slope and visited cells are significant.
+     * Each directed terrain observation is sampled at most once per search;
+     * predecessor-dependent geometry is still checked for every prefix.
      * Positive costs allow a popped goal to be cheapest among known paths.
      * If prefix admission is exhausted first, report SEARCH_LIMIT rather
      * than falsely claiming optimality or impossibility. No one-cell railway.
@@ -72,6 +81,8 @@ public final class VanillaRailRouteSearch {
         if (admission.isErr()) return err(Failure.MEMORY_REFUSED);
         var reservation = admission.ok().toOptional().orElseThrow();
         try {
+            int[] observations = new int[OBSERVATION_COUNT];
+            Arrays.fill(observations, UNREAD);
             var queue = new PriorityQueue<Prefix>(Comparator.comparingInt(Prefix::cost)
                     .thenComparingInt(Prefix::length).thenComparingInt(Prefix::order));
             queue.add(new Prefix(start, null, 1, initial, 0));
@@ -94,7 +105,12 @@ public final class VanillaRailRouteSearch {
                         if (excluded.contains(next) || current.contains(next)) continue;
                         if (current.parent() != null && VanillaRailGeometry.turnShape(
                                 current.parent().point(), current.point(), next) == null) continue;
-                        int cost = checkedCost(reader, current.point(), next);
+                        int edge = observationIndex(start, current.point(), d, dy);
+                        int cost = observations[edge];
+                        if (cost == UNREAD) {
+                            cost = checkedCost(reader, current.point(), next);
+                            observations[edge] = cost;
+                        }
                         if (cost == EngineeringRouteSearch.UNAVAILABLE) incomplete = true;
                         if (cost <= 0) continue;
                         if (admitted == MAX_PREFIXES) return err(Failure.SEARCH_LIMIT);
@@ -116,6 +132,15 @@ public final class VanillaRailRouteSearch {
                 && Math.abs(x - start.x()) <= HORIZONTAL_RADIUS
                 && Math.abs(y - start.y()) <= VERTICAL_RADIUS
                 && Math.abs(z - start.z()) <= HORIZONTAL_RADIUS;
+    }
+
+    /** Both endpoints have passed the local window checks. A directed edge has exactly one slot. */
+    private static int observationIndex(BlockPoint start, BlockPoint from, int direction, int dy) {
+        int x = from.x() - start.x() + HORIZONTAL_RADIUS;
+        int y = from.y() - start.y() + VERTICAL_RADIUS;
+        int z = from.z() - start.z() + HORIZONTAL_RADIUS;
+        int cell = y * PLANE + z * SIDE + x;
+        return cell * EDGES_PER_CELL + direction * ELEVATION_CHOICES + dy + 1;
     }
 
     private static int checkedCost(EngineeringRouteSearch.Reader reader, BlockPoint from, BlockPoint to) {
