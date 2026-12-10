@@ -1,13 +1,30 @@
 package io.github.f000nkkk.livingrealms.platform.runtime;
 
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import io.github.f000nkkk.livingrealms.core.ecs.SimulationSession;
+import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionPalette;
+import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementDispatch;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSession;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +44,94 @@ final class ServerSimulationLifecycleTest {
         lifecycle.start();
         lifecycle.tick();
         lifecycle.stop();
+    }
+
+    private static ShelterPlacementSession activeShelter(ShelterWorkReservations work,
+            io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIo.Writer writer) {
+        var order = new UUID(0, 1);
+        var settlement = new UUID(0, 2);
+        var worker = new UUID(0, 3);
+        var approval = new Revision(1);
+        var dimension = new NamespacedId("minecraft", "overworld");
+        var origin = new BlockPoint(3, 64, 5);
+        var stone = new NamespacedId("minecraft", "stone");
+        var item = new NamespacedId("minecraft", "cobblestone");
+        var family = new NamespacedId("livingrealms", "material/mineral");
+        var geometry = ShelterPlan.create(origin, 5, 5, 3, new Cuboid(origin, new BlockPoint(7, 68, 9)))
+                .ok().toOptional().orElseThrow();
+        var pref = new MaterializedShelter.Preference(family, Set.of());
+        var candidate = new ConstructionPalette.Candidate(stone, family, Set.of(
+                new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof")), 96, true);
+        var plan = MaterializedShelter.create(geometry, pref, pref, pref, List.of(candidate)).ok().toOptional().orElseThrow();
+        var req = ShelterMaterialRequirements.resolve(plan, state -> some(new PlacementMaterialDemand.Cost(item, 2)),
+                new MemoryBudget(64)).ok().toOptional().orElseThrow();
+        assertTrue(work.reserve(order, settlement, worker, approval, dimension, req, ignored -> some(192)).isOk());
+        var standing = plan.cellAt(0).point();
+        var step = work.preview(order, worker, approval, standing).ok().toOptional().orElseThrow();
+        var intent = new ShelterPlacementIntent(order, settlement, worker, approval, 0, dimension, standing,
+                new NamespacedId("minecraft", "air"), stone, new BlockPoint(0, 64, 0), 0, item, 32, 2);
+        var session = new ShelterPlacementSession(work);
+        assertTrue(session.begin(step, intent, dimension, worker, approval, standing, writer).isOk());
+        return session;
+    }
+
+    @Test
+    void optInShelterIsTickedAndDrainedBeforeSimulationCloses() {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var requests = new java.util.concurrent.ConcurrentLinkedQueue<ShelterPlacementDispatch.Request>();
+            var placement = activeShelter(work, request -> {
+                requests.add(request);
+                return ShelterPlacementDispatch.Persistence.DURABLE;
+            });
+            var lifecycle = new ServerSimulationLifecycle();
+            assertThrows(IllegalStateException.class, () -> lifecycle.attachShelter(placement));
+            lifecycle.start();
+            lifecycle.attachShelter(placement);
+            assertThrows(IllegalStateException.class, () -> lifecycle.attachShelter(placement));
+            lifecycle.tick();
+            lifecycle.stop();
+            assertTrue(placement.stopped());
+            assertEquals(2, requests.size());
+            assertTrue(requests.remove() instanceof ShelterPlacementDispatch.SaveIntent);
+            assertTrue(requests.remove() instanceof ShelterPlacementDispatch.RemoveIntent);
+            assertTrue(work.cancel(new UUID(0, 1)).isOk());
+            lifecycle.start();
+            lifecycle.stop();
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void unresolvedShelterStopRetainsSimulationAndRejectsRestart() {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var simulationBudget = new MemoryBudget(1024);
+        var simulation = SimulationSession.open(simulationBudget, MemoryBackend.HEAP, 128, 2, 1, 1, 1);
+        var lifecycle = new ServerSimulationLifecycle(() -> simulation, 10);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var placement = activeShelter(work, request -> ShelterPlacementDispatch.Persistence.UNCERTAIN);
+            lifecycle.start();
+            lifecycle.attachShelter(placement);
+            assertThrows(IllegalStateException.class, lifecycle::stop);
+            assertThrows(IllegalStateException.class, lifecycle::start);
+            assertEquals(128, simulationBudget.reservedBytes());
+            assertTrue(work.cancel(new UUID(0, 1)).isErr());
+            assertThrows(IllegalStateException.class, lifecycle::stop);
+        } finally {
+            // Fixture cleanup after independently abandoning the simulated world.
+            simulation.beginStop();
+            try {
+                assertTrue(simulation.awaitWorkers(10, TimeUnit.SECONDS));
+                assertTrue(simulation.pollStop());
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(failure);
+            }
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertEquals(0, simulationBudget.reservedBytes());
     }
 
     @Test

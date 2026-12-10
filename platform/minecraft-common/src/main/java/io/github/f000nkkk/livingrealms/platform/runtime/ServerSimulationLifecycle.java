@@ -6,6 +6,8 @@ import java.util.function.Supplier;
 import static java.util.Objects.requireNonNull;
 
 import io.github.f000nkkk.livingrealms.core.ecs.SimulationSession;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSession;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 
@@ -26,6 +28,7 @@ public final class ServerSimulationLifecycle {
     private final Supplier<SimulationSession> factory;
     private final int stopTimeoutSeconds;
     private SimulationSession session;
+    private ShelterPlacementSession shelter;
 
     public ServerSimulationLifecycle() {
         this(() -> SimulationSession.open(new MemoryBudget(MEMORY_BYTES), MemoryBackend.HEAP,
@@ -44,10 +47,60 @@ public final class ServerSimulationLifecycle {
         session = requireNonNull(factory.get());
     }
 
+    /**
+     * Explicit opt-in only. The host must keep its authenticated reservation
+     * domain, physical exclusion and durability port alive until stop succeeds.
+     * No loader currently admits this attachment for live construction.
+     */
+    public void attachShelter(ShelterPlacementSession placement) {
+        requireNonNull(placement);
+        if (session == null || shelter != null) {
+            throw new IllegalStateException("Shelter attachment requires an unoccupied running server");
+        }
+        shelter = placement;
+    }
+
     public void tick() {
         if (session != null) {
             session.runtime().tick(PARTITION_BUDGET, RESULT_BUDGET);
+            if (shelter != null) {
+                shelter.tick().unwrapOrElse(failure -> {
+                    throw new IllegalStateException("Shelter persistence tick failed: " + failure);
+                });
+            }
         }
+    }
+
+    /**
+     * Shutdown-only bounded polling. Never wait indefinitely for a lost I/O
+     * completion or declare an unresolved transaction clean. Keep the attached
+     * session on failure so a host can explicitly retry or reconcile it.
+     */
+    private void stopShelter() throws InterruptedException {
+        if (shelter == null) {
+            return;
+        }
+        shelter.beginStop().unwrapOrElse(failure -> {
+            throw new IllegalStateException("Cannot stop shelter placement: " + failure);
+        });
+        long start = System.nanoTime();
+        long timeout = TimeUnit.SECONDS.toNanos(stopTimeoutSeconds);
+        while (!shelter.stopped()) {
+            var phase = shelter.tick().unwrapOrElse(failure -> {
+                throw new IllegalStateException("Shelter shutdown tick failed: " + failure);
+            });
+            if (phase.isSomeAnd(value -> value == ShelterPlacementProtocol.Phase.QUARANTINED)) {
+                throw new IllegalStateException("Shelter transaction requires reconciliation at server stop");
+            }
+            if (!shelter.stopped()) {
+                long remaining = timeout - (System.nanoTime() - start);
+                if (remaining <= 0) {
+                    throw new IllegalStateException("Shelter persistence still live at server stop");
+                }
+                TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(1)));
+            }
+        }
+        shelter = null;
     }
 
     /** Called at server stopping, never on a normal tick. Retain session on failure. */
@@ -55,8 +108,9 @@ public final class ServerSimulationLifecycle {
         if (session == null) {
             return;
         }
-        session.beginStop();
         try {
+            stopShelter();
+            session.beginStop();
             if (!session.awaitWorkers(stopTimeoutSeconds, TimeUnit.SECONDS) || !session.pollStop()) {
                 throw new IllegalStateException("Simulation resources still live at server stop");
             }
