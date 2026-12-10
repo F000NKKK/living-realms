@@ -84,3 +84,15 @@ test("long female fringe stays connected without changing the existing rear and 
     assert.equal(alpha(long,12,9),255);
     for (const x of [9,10,13,14,41,42,45,46]) assert.equal(alpha(long,x,11),0);
 });
+
+
+test("the long front sweep has its own UV islands without painting the bob", () => {
+    const bob = femaleHair(false), long = femaleHair(true);
+    for (const [x,y] of [[1,40],[1,41],[4,42],[15,40],[15,41],[20,41]]) {
+        assert.equal(alpha(long,x,y),255);
+        assert.equal(alpha(bob,x,y),0);
+    }
+    for (const [x,y] of [[10,41],[22,40],[15,42],[42,8]]) {
+        assert.equal(alpha(long,x,y),0);
+    }
+});

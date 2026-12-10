@@ -112,6 +112,8 @@ export function femaleHair(long) {
     cube(24,24,2,6,long?5:6,232);
     cube(44,24,2,6,long?5:6,229);
     if (long) {
+        // A sweep attached to the front planes, not the inflated full hat.
+        cube(0,40,4,2,1,237); cube(14,40,3,1,1,231);
         cube(0,48,3,5,2,226); cube(16,48,3,4,2,224);
         cube(32,48,2,4,2,227); cube(44,48,2,3,2,229);
     }
