@@ -1,12 +1,15 @@
 import json
 import struct
 import zlib
+from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
 from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, verify, verify_layer_png
+
+from verify_minecraft_resources import LAYER_ROW_BYTES, PNG_SIGNATURE
 
 
 def layer_png(opaque=True):
@@ -149,6 +152,45 @@ class ResourceTest(unittest.TestCase):
         files = fixture()
         files["data/minecraft/tags/block/mineable/pickaxe.json"] = '{"replace":true,"values":[]}'
         self.check(files, "incorrect mining tag")
+
+
+ART_LAYERS = Path(__file__).resolve().parents[1] / (
+    "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen/layers")
+ART_VARIANTS = range(3)
+
+
+def alpha_mask(layer, variant):
+    data = (ART_LAYERS / layer / f"{variant}.png").read_bytes()
+    verify_layer_png(data, f"layers/{layer}/{variant}")
+    cursor = len(PNG_SIGNATURE)
+    compressed = []
+    while cursor < len(data):
+        size, kind = struct.unpack_from(">I4s", data, cursor)
+        if kind == b"IDAT":
+            compressed.append(data[cursor + 8:cursor + 8 + size])
+        cursor += size + 12
+    raw = zlib.decompress(b"".join(compressed))
+    return {(x, y) for y in range(64) for x in range(64)
+            if raw[y * LAYER_ROW_BYTES + x * 4 + 4]}
+
+
+class CitizenLayerArtTest(unittest.TestCase):
+    def test_face_details_stay_on_the_front_face(self):
+        front = set(product(range(8, 16), range(8, 16)))
+        for layer, variant in product(("eyes", "face", "nose", "eyebrows", "lips"), ART_VARIANTS):
+            with self.subTest(layer=layer, variant=variant):
+                self.assertLessEqual(alpha_mask(layer, variant), front)
+
+    def test_no_hair_or_face_feature_covers_an_eye(self):
+        for eye in ART_VARIANTS:
+            eyes = alpha_mask("eyes", eye)
+            for layer, variant in product(("hair", "face", "nose", "eyebrows", "lips", "age_marks", "beard"), ART_VARIANTS):
+                with self.subTest(eye=eye, layer=layer, variant=variant):
+                    mask = alpha_mask(layer, variant)
+                    # The raised front shell occupies x=40..47 instead of 8..15.
+                    if layer == "hair":
+                        mask |= {(x - 32, y) for x, y in mask if 40 <= x < 48 and 8 <= y < 16}
+                    self.assertFalse(eyes & mask, f"overlap at {sorted(eyes & mask)}")
 
 
 if __name__ == "__main__":

@@ -13,7 +13,12 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  const box=(part,color)=>{sides(part,0,part[3],color);caps(part,color,true,true);};
  switch(layer){
  case "skin": {const skin=palette.skin[variant];box(head,skin);box(body,[115,105,90]);for(const a of arms){box(a,skin);sides(a,0,7,[115,105,90]);caps(a,[115,105,90],true,false);}for(const l of legs)box(l,[81,75,68]);break;}
- case "eyes": {const c=palette.eyes[variant];for(const x of [8,13]){rect(x,11,3,1,[218,214,199]);rect(x+1,11,1,1,c,-22);}break;}
+ case "eyes": {
+ const c=palette.eyes[variant], linen=[195,185,158];
+ // Inward pupils, small eye whites and a clear column on each temple.
+ rect(9,11,1,1,linen);rect(14,11,1,1,linen);
+ rect(10,11,1,1,c,-17);rect(13,11,1,1,c,-17);
+ break;}
  case "face": {const shadow=[211,211,211];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[229,229,229]);rect(14,13,1,1,[229,229,229]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
  case "nose": {rect(11,12,1,1,[245,245,245]);rect(12,12,1,1,[217,217,217]);if(variant===1)rect(11,13,2,1,[226,226,226]);if(variant===2)rect(12,13,1,1,[207,207,207]);break;}
  case "eyebrows": {const c=[222,222,222];rect(9,10,2,1,c);rect(13,10,2,1,c);if(variant===1){rect(8,10,1,1,c);rect(15,10,1,1,c);}if(variant===2){rect(8,9,1,1,c);rect(15,9,1,1,c);}break;}
@@ -28,7 +33,11 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  rect(32,8,8,variant===2?6:2,c,-12);rect(48,8,8,variant===2?6:2,c,-8);
  rect(56,8,8,variant===2?7:3,c,-17);rect(40,8,8,1,c);
  if(variant===1){rect(40,9,3,1,c);rect(45,9,3,1,c);}
- if(variant===2){rect(40,9,2,4,c);rect(46,9,2,4,c);}
+ if(variant===2){
+     // The outer-head front face maps back by 32px to the base face.
+     // Taper the side locks before the eyes instead of painting through them.
+     rect(40,9,2,2,c);rect(46,9,2,2,c);rect(40,11,1,2,c);rect(47,11,1,2,c);
+ }
  for(const x of [10,13,42,45])rect(x,2,1,5,c,-22);
  break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];
