@@ -443,6 +443,48 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void prefixVerificationChecksExactOrderedCellsAndStopsAtFirstConflictOrUnavailable() throws IOException {
+        var path = directory.resolve("approved.lrps");
+        ShelterPlacementJournal.savePlan(path, archivedPlan());
+        var saved = ShelterPlacementJournal.loadPlan(path);
+        var plan = saved.requirements().plan();
+        var match = ShelterPlacementJournal.PrefixObservation.MATCH;
+        int count = plan.cellCount();
+        ShelterPlacementJournal.PrefixReader never = (dimension, cell) -> { throw new AssertionError(); };
+        assertEquals(new ShelterPlacementJournal.PrefixCheck(0, match),
+                ShelterPlacementJournal.verifyPrefix(saved, 0, never));
+        assertThrows(IllegalArgumentException.class, () -> ShelterPlacementJournal.verifyPrefix(saved, -1, never));
+        assertThrows(IllegalArgumentException.class, () -> ShelterPlacementJournal.verifyPrefix(saved, count + 1, never));
+
+        for (int limit : new int[]{1, count - 1, count}) {
+            var cursor = new java.util.concurrent.atomic.AtomicInteger();
+            assertEquals(new ShelterPlacementJournal.PrefixCheck(limit, match),
+                    ShelterPlacementJournal.verifyPrefix(saved, limit, (dimension, cell) -> {
+                        assertEquals(saved.dimension(), dimension);
+                        assertEquals(plan.cellAt(cursor.getAndIncrement()), cell);
+                        return match;
+                    }));
+            assertEquals(limit, cursor.get());
+        }
+        // Cover both structural and clearance cells, including the final one.
+        int clearance = java.util.stream.IntStream.range(0, count)
+                .filter(i -> plan.cellAt(i).block().isNone()).findFirst().orElseThrow();
+        for (var failure : java.util.List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+            for (int stop : new int[]{0, clearance, count - 1}) {
+                var cursor = new java.util.concurrent.atomic.AtomicInteger();
+                assertEquals(new ShelterPlacementJournal.PrefixCheck(stop, failure),
+                        ShelterPlacementJournal.verifyPrefix(saved, count, (dimension, cell) -> {
+                            int i = cursor.getAndIncrement();
+                            assertEquals(plan.cellAt(i), cell);
+                            return i == stop ? failure : match;
+                        }));
+                assertEquals(stop + 1, cursor.get());
+            }
+        }
+    }
+
+    @Test
     void approvedPlanArchiveRejectsInvalidGeometryAllocationAndCosts() throws IOException {
         var saved = archivedPlan();
         var path = directory.resolve("approved.lrps");

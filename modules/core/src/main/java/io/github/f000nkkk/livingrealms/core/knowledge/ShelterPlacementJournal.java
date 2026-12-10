@@ -71,6 +71,40 @@ public final class ShelterPlacementJournal {
         }
     }
 
+    public enum PrefixObservation { MATCH, CONFLICT, UNAVAILABLE }
+
+    @FunctionalInterface
+    public interface PrefixReader {
+        /** Compare the exact solid state or required clearance, without loading chunks or writing. */
+        PrefixObservation read(NamespacedId dimension, MaterializedShelter.Cell expected);
+    }
+
+    /** Number of consecutive matching cells, followed by the first nonmatch (if any). */
+    public record PrefixCheck(int matchedCells, PrefixObservation observation) {}
+
+    /**
+     * Cold, bounded verification of a previously acknowledged prefix. The owner
+     * must supply a trusted stable reader, maintain exclusion and authenticate the
+     * approved plan. MATCH means the requested prefix currently agrees with the
+     * plan, not that those effects were caused by this order or durably saved.
+     * The remaining suffix is never read, and no cells are modified.
+     */
+    public static PrefixCheck verifyPrefix(SavedPlan approved, int verified, PrefixReader reader) {
+        requireNonNull(approved);
+        requireNonNull(reader);
+        var plan = approved.requirements().plan();
+        if (verified < 0 || verified > plan.cellCount()) {
+            throw new IllegalArgumentException("Invalid verified shelter prefix");
+        }
+        for (int i = 0; i < verified; i++) {
+            var observation = requireNonNull(reader.read(approved.dimension(), plan.cellAt(i)));
+            if (observation != PrefixObservation.MATCH) {
+                return new PrefixCheck(i, observation);
+            }
+        }
+        return new PrefixCheck(verified, PrefixObservation.MATCH);
+    }
+
     /** Cold immutable archive; the host owns an exclusive path per order/revision. */
     public static void savePlan(Path path, SavedPlan saved) throws IOException {
         requireNonNull(saved);

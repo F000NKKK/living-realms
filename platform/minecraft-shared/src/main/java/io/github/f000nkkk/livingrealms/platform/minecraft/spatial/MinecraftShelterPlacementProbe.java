@@ -3,9 +3,11 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.util.Map;
 import java.util.function.Predicate;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -205,6 +207,34 @@ final class MinecraftShelterPlacementProbe {
         }
         return some(new ShelterPlacementIntent.Observation(block,
                 new NamespacedId(item.getNamespace(), item.getPath()), stack.getCount()));
+    }
+
+    /**
+     * Loaded-only verification of the archived prefix. No original worker
+     * or stock source is needed for this read, and no clearance is created.
+     */
+    ShelterPlacementJournal.PrefixObservation inspectPrefixCell(NamespacedId dimension,
+            MaterializedShelter.Cell expected) {
+        requireNonNull(dimension);
+        requireNonNull(expected);
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator()
+                || !player.mayBuild() || !dimension.equals(MinecraftRealmZones.dimension(level))
+                || !permitted(expected.point())) {
+            return ShelterPlacementJournal.PrefixObservation.UNAVAILABLE;
+        }
+        var chunk = loaded(expected.point());
+        if (chunk == null) {
+            return ShelterPlacementJournal.PrefixObservation.UNAVAILABLE;
+        }
+        var state = chunk.getBlockState(position(expected.point()));
+        if (!state.getProperties().isEmpty() || state.hasBlockEntity()) {
+            return ShelterPlacementJournal.PrefixObservation.CONFLICT;
+        }
+        boolean matches = expected.block().isNone()
+                ? MinecraftCitizenSpawnProbe.isClear(state.getBlock())
+                : blockIdentity(state).isSomeAnd(expected.block().toOptional().orElseThrow()::equals);
+        return matches ? ShelterPlacementJournal.PrefixObservation.MATCH
+                : ShelterPlacementJournal.PrefixObservation.CONFLICT;
     }
 
     private static Option<NamespacedId> blockIdentity(BlockState state) {
