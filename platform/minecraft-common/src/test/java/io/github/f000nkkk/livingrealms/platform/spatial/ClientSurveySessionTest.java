@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
@@ -41,6 +42,38 @@ final class ClientSurveySessionTest {
     private static SurveyPageDelivery page(ClientSurveySession.Context context, int start, Observation value) {
         return new SurveyPageDelivery(context.scope(), new SurveyPageCodec.Page(context.surveyId(),
                 (int) context.scope().bounds().volume(), start, List.of(value)));
+    }
+
+    @Test
+    void rejectsOffThreadMapAndRenderOperationsWithoutChangingOwnedEvidence() {
+        var current = context(new Object(), new Object());
+        var first = page(current, 0, Observation.PLACEMENT);
+        var visible = current.scope().bounds();
+        var budget = new MemoryBudget(4096);
+        try (var session = new ClientSurveySession(budget)) {
+            assertTrue(session.begin(current).isOk());
+            assertTrue(session.accept(current.connection(), current.world(), first).isOk());
+            assertTrue(session.advanceCache(visible).isOk());
+            var generation = session.renderGeneration();
+            assertTrue(generation.isSome());
+            CompletableFuture.runAsync(() -> {
+                assertThrows(IllegalStateException.class, () -> session.begin(current));
+                assertThrows(IllegalStateException.class, () -> session.validate(some(current)));
+                assertThrows(IllegalStateException.class, () ->
+                        session.accept(current.connection(), current.world(), first));
+                assertThrows(IllegalStateException.class, session::progress);
+                assertThrows(IllegalStateException.class, () -> session.observationAt(0));
+                assertThrows(IllegalStateException.class, () -> session.project(0, visible));
+                assertThrows(IllegalStateException.class, () -> session.advanceCache(visible));
+                assertThrows(IllegalStateException.class, session::renderGeneration);
+                assertThrows(IllegalStateException.class, () -> session.cachedMarkerAt(0));
+                assertThrows(IllegalStateException.class, () -> session.copyRenderInstances(0, new int[4]));
+            }).join();
+            assertEquals(some(new ClientSurveySession.Progress(TOTAL, 1)), session.progress());
+            assertEquals(some(Observation.PLACEMENT), session.observationAt(0));
+            assertEquals(generation, session.renderGeneration());
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 
     @Test

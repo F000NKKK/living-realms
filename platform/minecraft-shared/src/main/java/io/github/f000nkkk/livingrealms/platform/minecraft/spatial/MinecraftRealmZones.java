@@ -88,6 +88,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
@@ -1409,7 +1410,14 @@ public final class MinecraftRealmZones {
                 }
                 committed = true;
             }
-            projection.snapTo(sample.x(), sample.y(), sample.z(), 0.0F, 0.0F);
+            float previousYaw = projection.getYRot();
+            float yaw = CitizenStepFacing.yaw(previousYaw,
+                    sample.x() - projection.getX(), sample.z() - projection.getZ());
+            projection.snapTo(sample.x(), sample.y(), sample.z(), yaw, projection.getXRot());
+            if (yaw != previousYaw) {
+                projection.setYBodyRot(yaw);
+                projection.setYHeadRot(yaw);
+            }
             if (sample.arrived()) {
                 player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
                         active.citizen().toString(), active.motion().end().toString()));

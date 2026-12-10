@@ -10,14 +10,14 @@ from preview_citizen_faces import composite_face, renderer_palette, contact_shee
 from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_layer_png
 
 
-def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False):
+def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
     row_bytes = size * 4 + 1
     rows = bytearray(size * row_bytes)
-    if eyes:
+    if eyes or lid:
         for x in (18, 26):
-            for y in (22, 23):
+            for y in ((23,) if lid == "closed" else (22, 23)):
                 for dx in range(4):
                     value = 220 if dx in (0, 3) else 70
                     offset = y * row_bytes + 1 + (x + dx) * 4
@@ -66,13 +66,24 @@ def fixture():
     for variant in CITIZEN_LAYERS:
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = layer_png(
             variant not in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0"),
-            size=texture_size(variant), eyes=variant.startswith("layers/eyes/"))
+            size=texture_size(variant), eyes=variant.startswith("layers/eyes/"),
+            lid=variant.rsplit("/", 1)[-1] if variant in ("layers/eyes/half", "layers/eyes/closed") else None)
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
 
 
 class ResourceTest(unittest.TestCase):
+    def test_blink_frames_keep_the_same_eye_apertures_and_are_required(self):
+        for frame in ("half", "closed"):
+            verify_layer_png(layer_png(size=128, lid=frame), f"layers/eyes/{frame}")
+        with self.assertRaisesRegex(ValueError, "inside both eye apertures"):
+            verify_layer_png(layer_png(size=128, eyes=True), "layers/eyes/closed")
+        files = fixture()
+        name = ASSETS + "textures/entity/citizen/layers/eyes/closed.png"
+        del files[name]
+        self.check(files, "missing or duplicate")
+
     def test_double_resolution_mouth_uses_the_same_eye_clearance(self):
         verify_layer_png(layer_png(size=128, pixel=(23, 28)), "layers/lips/0")
         for pixel in ((19, 23), (29, 22), (83, 23), (93, 22)):

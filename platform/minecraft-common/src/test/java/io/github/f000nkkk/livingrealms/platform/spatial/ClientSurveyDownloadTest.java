@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat.Axis;
@@ -49,6 +50,30 @@ final class ClientSurveyDownloadTest {
     private static SurveyPageDelivery first(int total) {
         return delivery(scope(total), SURVEY, total, 0,
                 Collections.nCopies(Math.min(total, PAGE), Observation.PLACEMENT));
+    }
+
+    @Test
+    void rejectsOffThreadReadAndTransportCallbacksWithoutLosingAnOutstandingPage() {
+        var current = some(context());
+        var budget = new MemoryBudget(64);
+        try (var download = new ClientSurveyDownload(budget)) {
+            assertTrue(download.synchronize(current));
+            assertFalse(download.synchronize(current));
+            assertTrue(download.nextRequest().isSome());
+            CompletableFuture.runAsync(() -> {
+                assertThrows(IllegalStateException.class, download::state);
+                assertThrows(IllegalStateException.class, download::status);
+                assertThrows(IllegalStateException.class, download::progress);
+                assertThrows(IllegalStateException.class, download::nextRequest);
+                assertThrows(IllegalStateException.class, () -> download.observationAt(0));
+                assertThrows(IllegalStateException.class, download::transportFailed);
+                assertThrows(IllegalStateException.class, () -> download.synchronize(current));
+            }).join();
+            assertEquals(ClientSurveyDownload.State.WAITING, download.state());
+            assertTrue(download.accept(current, first(1)));
+            assertEquals(some(Observation.PLACEMENT), download.observationAt(0));
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 
     @Test
