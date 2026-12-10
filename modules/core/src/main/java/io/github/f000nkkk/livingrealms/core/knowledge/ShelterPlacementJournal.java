@@ -15,7 +15,10 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /** Blocking checkpoint codec, never an ordinary tick operation.
@@ -29,6 +32,70 @@ public final class ShelterPlacementJournal {
     public static final int MAX_BYTES = 4096;
 
     private ShelterPlacementJournal() {}
+
+    /** Diagnostic evidence, deliberately not a decision to replay or discard records. */
+    public enum RecoveryAssessment {
+        NO_RECORDS, ORPHAN_RECEIPT, DIFFERENT_INTENT,
+        UNAVAILABLE, UNCHANGED_NO_RECEIPT, APPLIED_NO_RECEIPT,
+        APPLIED_MATCHING_RECEIPT, RECEIPT_DISAGREES_WITH_WORLD,
+        ITEM_ONLY, BLOCK_ONLY, CONFLICT
+    }
+
+    /**
+     * Detached records read under exclusive path ownership. The owner must
+     * keep the domain quiescent between the disk read and native observation.
+     * An observation must refer to the exact pending intent, not a new order.
+     */
+    public record RecoveryEvidence(Option<ShelterPlacementIntent> pending,
+            Option<ShelterWorkReservations.AppliedCheckpoint> receipt) {
+        public RecoveryEvidence {
+            requireNonNull(pending);
+            requireNonNull(receipt);
+        }
+
+        public RecoveryAssessment assess(Option<ShelterPlacementIntent.Observation> observation) {
+            requireNonNull(observation);
+            if (pending.isNone()) {
+                return receipt.isNone() ? RecoveryAssessment.NO_RECORDS : RecoveryAssessment.ORPHAN_RECEIPT;
+            }
+            var intent = pending.toOptional().orElseThrow();
+            if (receipt.isSomeAnd(value -> !intent.equals(value.intent()))) {
+                return RecoveryAssessment.DIFFERENT_INTENT;
+            }
+            var state = intent.classify(observation);
+            if (receipt.isSome()) {
+                return switch (state) {
+                    case APPLIED -> RecoveryAssessment.APPLIED_MATCHING_RECEIPT;
+                    case UNAVAILABLE -> RecoveryAssessment.UNAVAILABLE;
+                    default -> RecoveryAssessment.RECEIPT_DISAGREES_WITH_WORLD;
+                };
+            }
+            return switch (state) {
+                case UNCHANGED -> RecoveryAssessment.UNCHANGED_NO_RECEIPT;
+                case APPLIED -> RecoveryAssessment.APPLIED_NO_RECEIPT;
+                case ITEM_ONLY -> RecoveryAssessment.ITEM_ONLY;
+                case BLOCK_ONLY -> RecoveryAssessment.BLOCK_ONLY;
+                case CONFLICT -> RecoveryAssessment.CONFLICT;
+                case UNAVAILABLE -> RecoveryAssessment.UNAVAILABLE;
+            };
+        }
+    }
+
+    /**
+     * Cold blocking read for startup reconciliation. Only proven absence is
+     * represented as None. A damaged, inaccessible or wrongly typed file
+     * propagates an I/O failure; the host must leave the domain disabled.
+     * Neither path is changed, and a matching receipt is not a durability proof.
+     */
+    public static RecoveryEvidence readRecovery(Path pendingPath, Path receiptPath) throws IOException {
+        requireNonNull(pendingPath);
+        requireNonNull(receiptPath);
+        Option<ShelterPlacementIntent> pending = Files.notExists(pendingPath, LinkOption.NOFOLLOW_LINKS)
+                ? none() : some(load(pendingPath));
+        Option<ShelterWorkReservations.AppliedCheckpoint> receipt = Files.notExists(receiptPath, LinkOption.NOFOLLOW_LINKS)
+                ? none() : some(loadCheckpoint(receiptPath));
+        return new RecoveryEvidence(pending, receipt);
+    }
 
     /** Caller exclusively owns the path; unresolved intent must never be replaced. */
     public static void save(Path path, ShelterPlacementIntent intent) throws IOException {

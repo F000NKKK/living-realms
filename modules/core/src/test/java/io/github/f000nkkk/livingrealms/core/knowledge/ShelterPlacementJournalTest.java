@@ -211,6 +211,79 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void startupEvidenceDistinguishesAbsencePartialEffectsAndContradictoryReceipts() throws IOException {
+        var pendingPath = directory.resolve("pending.lrpj");
+        var receiptPath = directory.resolve("applied.lrpc");
+        var value = valid();
+        var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(value,
+                new ShelterConstructionOrder.Progress(1, 125, ShelterConstructionOrder.Status.READY));
+        var empty = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath);
+        assertTrue(empty.pending().isNone());
+        assertTrue(empty.receipt().isNone());
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.NO_RECORDS, empty.assess(none()));
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
+        var orphan = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath);
+        assertEquals(checkpoint, orphan.receipt().toOptional().orElseThrow());
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.ORPHAN_RECEIPT, orphan.assess(none()));
+        Files.delete(receiptPath);
+
+        ShelterPlacementJournal.save(pendingPath, value);
+        var pending = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath);
+        assertEquals(value, pending.pending().toOptional().orElseThrow());
+        assertTrue(pending.receipt().isNone());
+        var unchanged = some(new ShelterPlacementIntent.Observation(AIR, STONE, 5));
+        var applied = some(new ShelterPlacementIntent.Observation(STONE, STONE, 3));
+        var itemOnly = some(new ShelterPlacementIntent.Observation(AIR, STONE, 3));
+        var blockOnly = some(new ShelterPlacementIntent.Observation(STONE, STONE, 5));
+        var conflict = some(new ShelterPlacementIntent.Observation(STONE, WOOD, 3));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.UNCHANGED_NO_RECEIPT, pending.assess(unchanged));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.APPLIED_NO_RECEIPT, pending.assess(applied));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.ITEM_ONLY, pending.assess(itemOnly));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.BLOCK_ONLY, pending.assess(blockOnly));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.CONFLICT, pending.assess(conflict));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.UNAVAILABLE, pending.assess(none()));
+
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
+        var matched = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath);
+        assertEquals(checkpoint, matched.receipt().toOptional().orElseThrow());
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.APPLIED_MATCHING_RECEIPT, matched.assess(applied));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.UNAVAILABLE, matched.assess(none()));
+        for (var observation : java.util.List.of(unchanged, itemOnly, blockOnly, conflict)) {
+            assertEquals(ShelterPlacementJournal.RecoveryAssessment.RECEIPT_DISAGREES_WITH_WORLD,
+                    matched.assess(observation));
+        }
+        Files.delete(receiptPath);
+        var other = intent(1, 3, 5, 2, WORLD, STONE, SOURCE);
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, new ShelterWorkReservations.AppliedCheckpoint(other,
+                new ShelterConstructionOrder.Progress(2, 125, ShelterConstructionOrder.Status.READY)));
+        var mismatched = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath);
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.DIFFERENT_INTENT, mismatched.assess(applied));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.DIFFERENT_INTENT, mismatched.assess(none()));
+        assertEquals(value, ShelterPlacementJournal.load(pendingPath));
+        assertEquals(other, ShelterPlacementJournal.loadCheckpoint(receiptPath).intent());
+    }
+
+    @Test
+    void recoveryReadNeverTreatsDamagedOrWrongFormatRecordsAsMissing() throws IOException {
+        var pendingPath = directory.resolve("pending.lrpj");
+        var receiptPath = directory.resolve("applied.lrpc");
+        Files.write(pendingPath, new byte[0]);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readRecovery(pendingPath, receiptPath));
+        Files.delete(pendingPath);
+        ShelterPlacementJournal.save(pendingPath, valid());
+        Files.write(receiptPath, new byte[0]);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readRecovery(pendingPath, receiptPath));
+        Files.delete(receiptPath);
+        ShelterPlacementJournal.save(receiptPath, valid());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readRecovery(pendingPath, receiptPath));
+        Files.delete(receiptPath);
+        Files.createDirectory(receiptPath);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readRecovery(pendingPath, receiptPath));
+        assertEquals(valid(), ShelterPlacementJournal.load(pendingPath));
+        assertTrue(Files.isDirectory(receiptPath));
+    }
+
+    @Test
     void atomicRoundTripAndCorruptRecordsRefused() throws IOException {
         var path = directory.resolve("pending.lrpj");
         ShelterPlacementJournal.save(path, valid());
