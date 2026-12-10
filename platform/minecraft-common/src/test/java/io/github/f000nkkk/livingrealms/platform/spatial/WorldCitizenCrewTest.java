@@ -6,6 +6,13 @@ import java.util.Map;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineageStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -18,6 +25,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 
 final class WorldCitizenCrewTest {
 
@@ -642,6 +651,106 @@ final class WorldCitizenCrewTest {
             assertTrue(citizens.ensureInitialCrew(SECOND).isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
             assertEquals(before, citizens.count());
         }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    private static int demographicArenaBytes(int components) {
+        int registryBytes = WorldCitizenSession.CAPACITY * (5 * Integer.BYTES + Byte.BYTES + Long.BYTES);
+        int rowBytes = Long.BYTES + (int) CitizenPopulation.SCHEMA.rowBytes();
+        int bytes = registryBytes + 32 * rowBytes;
+        if (components >= 1) {
+            rowBytes += (int) CitizenGenomeStorage.SCHEMA.rowBytes();
+            bytes += 32 * rowBytes;
+        }
+        if (components >= 2) {
+            rowBytes += (int) CitizenLifeStorage.SCHEMA.rowBytes();
+            bytes += 32 * rowBytes;
+        }
+        if (components >= 3) {
+            rowBytes += (int) CitizenLineageStorage.SCHEMA.rowBytes();
+            bytes += 32 * rowBytes;
+        }
+        return bytes;
+    }
+
+    private static CitizenPosition.State profileRow(UUID id, int components, CitizenLifeProfile.Sex sex) {
+        return new CitizenPosition.State(new CitizenPopulation.Identity(id, FIRST), none(),
+                components >= 1 ? some(CitizenGenetics.founder(42, id)) : none(),
+                components >= 2 ? some(new CitizenLifeProfile(sex, -25L * 365)) : none(),
+                components >= 3 ? some(new CitizenLineage.Founder()) : none());
+    }
+
+    @Test
+    void newbornAllocationFailureAtEachComponentRollsBackIdentityAndKeepsDueEvent() throws IOException {
+        var memory = memory();
+        var mother = new UUID(0, 700);
+        var father = new UUID(0, 701);
+        var child = new UUID(0, 702);
+        try (var settlements = settlements(memory)) {
+            for (int stage = 1; stage <= 3; stage++) {
+                var path = directory.resolve("birth-allocation-" + stage + ".lrct");
+                var rows = new java.util.ArrayList<CitizenPosition.State>();
+                rows.add(profileRow(mother, 3, CitizenLifeProfile.Sex.FEMALE));
+                rows.add(profileRow(father, 3, CitizenLifeProfile.Sex.MALE));
+                int fillerCount = stage == 3 ? 30 : 32;
+                for (int index = 0; index < fillerCount; index++) {
+                    rows.add(profileRow(new UUID(0, 800 + index), stage, CitizenLifeProfile.Sex.MALE));
+                }
+                CitizenArchiveFile.save(path, rows);
+                try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP,
+                        demographicArenaBytes(3))) {
+                    int before = citizens.count();
+                    var rejected = citizens.birth(42, 0, child, mother, father, true);
+                    assertTrue(rejected.isErr());
+                    var failure = rejected.err().toOptional().orElseThrow();
+                    switch (stage) {
+                        case 1 -> assertInstanceOf(WorldCitizenSession.BirthGenome.class, failure);
+                        case 2 -> assertInstanceOf(WorldCitizenSession.BirthLife.class, failure);
+                        case 3 -> assertInstanceOf(WorldCitizenSession.BirthLineage.class, failure);
+                        default -> throw new AssertionError("Invalid stage");
+                    }
+                    assertEquals(before, citizens.count());
+                    assertFalse(citizens.isDirty());
+                    assertTrue(citizens.birth(42, 0, child, mother, father, true).isErr());
+                    assertEquals(before, citizens.count());
+                    var event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    var report = citizens.advanceDemography(42, event.dueDay(), 1, id -> true);
+                    assertEquals(0, report.completed());
+                    assertEquals(0, report.cancelled());
+                    assertEquals(1, report.remaining());
+                    assertEquals(before, citizens.count());
+                }
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void foundingAllocationFailurePreservesCompletedComponentsWithoutDuplicatingRows() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        try (var settlements = settlements(memory)) {
+            for (int stage = 0; stage < 3; stage++) {
+                var path = directory.resolve("founder-allocation-" + stage + ".lrct");
+                try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP,
+                        demographicArenaBytes(stage))) {
+                    assertTrue(citizens.ensureInitialCrew(FIRST)
+                            .isErrAnd(error -> error instanceof CitizenPopulation.AllocationRejected));
+                    assertEquals(4, citizens.count());
+                    assertTrue(citizens.ensureInitialCrew(FIRST).isErr());
+                    assertEquals(4, citizens.count());
+                    try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                        citizens.acknowledgeCheckpoint(checkpoint.write());
+                    }
+                    for (var row : CitizenArchiveFile.load(path)) {
+                        assertEquals(stage >= 1, row.genome().isSome());
+                        assertEquals(stage >= 2, row.life().isSome());
+                        assertTrue(row.lineage().isNone());
+                    }
+                }
+            }
+        }
+        assertEquals(0, staging.reservedBytes());
         assertEquals(0, memory.reservedBytes());
     }
 
