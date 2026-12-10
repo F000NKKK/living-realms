@@ -144,6 +144,15 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 }
             }
         }
+        // Preflight every detached record before any claim allocation, world
+        // read or stock query. A later unresolved order cannot cause reads
+        // for an earlier valid order in a batch that must be rejected.
+        for (var order : input) {
+            var rejected = incompleteRecoveryFailure(order);
+            if (rejected.isSome()) {
+                return err(new RecoveryRejected(order.plan().order(), rejected.toOptional().orElseThrow()));
+            }
+        }
         return open(budget, backend).<Failure>mapErr(MemoryRejected::new).andThen(domain -> {
             boolean published = false;
             try {
@@ -241,6 +250,25 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 ? ok(progress) : err(new PrefixRejected(checked));
     }
 
+    private static boolean validIncompleteCheckpoint(AppliedCheckpoint checkpoint,
+            ShelterPlacementJournal.SavedPlan plan) {
+        var progress = checkpoint.progress();
+        var intent = checkpoint.intent();
+        return progress.status() == ShelterConstructionOrder.Status.READY
+                && progress.totalCells() == plan.requirements().plan().cellCount()
+                && progress.verifiedCells() == intent.cellIndex() + 1
+                && progress.verifiedCells() < progress.totalCells()
+                && plan.matches(intent);
+    }
+
+    private static Option<Admission> incompleteRecoveryFailure(ShelterPlacementJournal.ApprovedRecovery recovery) {
+        var evidence = recovery.evidence();
+        if (evidence.pending().isSome()) return some(Admission.UNRESOLVED_JOURNAL);
+        if (evidence.receipt().isNone()) return some(Admission.MISSING_CHECKPOINT);
+        return validIncompleteCheckpoint(evidence.receipt().toOptional().orElseThrow(), recovery.plan())
+                ? none() : some(Admission.STALE_PREVIEW);
+    }
+
     /**
      * Cold host entry point for an independently reconciled, incomplete order.
      * The host must authenticate the archive and confirm that the journal
@@ -285,15 +313,8 @@ public final class ShelterWorkReservations implements AutoCloseable {
         requireNonNull(stock);
         if (busy || placement != null) return err(Admission.BUSY);
         var requirements = approvedPlan.requirements();
-        var intent = checkpoint.intent();
         var progress = checkpoint.progress();
-        if (progress.status() != ShelterConstructionOrder.Status.READY
-                || progress.totalCells() != requirements.plan().cellCount()
-                || progress.verifiedCells() != intent.cellIndex() + 1
-                || progress.verifiedCells() >= progress.totalCells()) {
-            return err(Admission.STALE_PREVIEW);
-        }
-        if (!approvedPlan.matches(intent)) {
+        if (!validIncompleteCheckpoint(checkpoint, approvedPlan)) {
             return err(Admission.STALE_PREVIEW);
         }
         // Reject conflicting claims before calling a foreign world reader.

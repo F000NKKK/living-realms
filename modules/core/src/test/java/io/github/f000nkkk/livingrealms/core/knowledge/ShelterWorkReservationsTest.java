@@ -1496,6 +1496,39 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void startupDomainPreflightsEveryJournalBeforeAnyWorldOrStockRead() {
+        var first = recovery(1, 11, requirements());
+        var second = recovery(2, 12, requirements(planAt(new BlockPoint(8, 64, 5))));
+        var receipt = second.evidence().receipt().toOptional().orElseThrow();
+        var missing = new ShelterPlacementJournal.ApprovedRecovery(second.plan(),
+                new ShelterPlacementJournal.RecoveryEvidence(none(), none()));
+        var unresolved = new ShelterPlacementJournal.ApprovedRecovery(second.plan(),
+                new ShelterPlacementJournal.RecoveryEvidence(some(receipt.intent()), some(receipt)));
+        var forged = new ShelterPlacementJournal.ApprovedRecovery(second.plan(),
+                new ShelterPlacementJournal.RecoveryEvidence(none(), first.evidence().receipt()));
+        var terminal = new ShelterPlacementJournal.ApprovedRecovery(second.plan(),
+                new ShelterPlacementJournal.RecoveryEvidence(none(), some(
+                        new ShelterWorkReservations.AppliedCheckpoint(receipt.intent(),
+                                new ShelterConstructionOrder.Progress(receipt.progress().totalCells(),
+                                        receipt.progress().totalCells(), ShelterConstructionOrder.Status.COMPLETE)))));
+        var cases = List.of(missing, unresolved, forged, terminal);
+        var failures = List.of(ShelterWorkReservations.Admission.MISSING_CHECKPOINT,
+                ShelterWorkReservations.Admission.UNRESOLVED_JOURNAL,
+                ShelterWorkReservations.Admission.STALE_PREVIEW, ShelterWorkReservations.Admission.STALE_PREVIEW);
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected world read");
+        PlacementMaterialAvailability.Reader neverStock = item -> fail("unexpected stock read");
+        // Even a budget too small for one domain must not mask record rejection.
+        for (var budget : List.of(new MemoryBudget(1), new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES))) {
+            for (int i = 0; i < cases.size(); i++) {
+                var expected = new ShelterWorkReservations.RecoveryRejected(id(2), failures.get(i));
+                assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                        List.of(first, cases.get(i)), neverRead, neverStock).isErrAnd(expected::equals));
+                assertEquals(0, budget.reservedBytes());
+            }
+        }
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);
