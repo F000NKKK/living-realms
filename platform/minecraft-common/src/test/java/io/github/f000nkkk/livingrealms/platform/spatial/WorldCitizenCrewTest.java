@@ -133,6 +133,46 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void pendingBirthSurvivesReloadAndRetriesUntilResourcesAvailable() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("scheduled.lrct");
+        var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
+        var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthEvent event;
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+                event = citizens.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                assertTrue(citizens.scheduleBirth(42, mother, father, true).isErr());
+                assertEquals(0, citizens.advanceDemography(42, event.dueDay() - 1, 1, id -> true).completed());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+            }
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertEquals(event.dueDay() - 1, citizens.day());
+                assertEquals(java.util.List.of(event), citizens.pendingBirths());
+                assertEquals(0, citizens.advanceDemography(42, event.dueDay(), 1, id -> false).completed());
+                assertEquals(1, citizens.pendingBirths().size());
+                assertEquals(1, citizens.advanceDemography(42, event.dueDay(), 1, id -> true).completed());
+                assertEquals(5, citizens.count());
+                assertTrue(citizens.pendingBirths().isEmpty());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+            }
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                assertEquals(5, citizens.count());
+                assertTrue(citizens.pendingBirths().isEmpty());
+                assertEquals(0, citizens.advanceDemography(42, event.dueDay(), 1, id -> true).completed());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void placementIsBoundedDistinctRetryableAndPersistent() throws IOException {
         var memory = memory();
         var path = directory.resolve("placed.lrct");
