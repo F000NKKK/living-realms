@@ -143,8 +143,9 @@ public final class FoundingBlocks {
                 return InteractionResult.FAIL;
             }
             var result = super.place(context);
-            if (result.consumesAction() && context.getPlayer() instanceof ServerPlayer player) {
-                zones.queueFoundingPlacement(player, context.getLevel(), position, getBlock(), definition == CAPITAL);
+            if (context.getPlayer() instanceof ServerPlayer player) {
+                zones.finishFoundingBlockItemPlacement(player, context.getLevel(), position, getBlock(),
+                        definition == CAPITAL, result.consumesAction());
             }
             return result;
         }

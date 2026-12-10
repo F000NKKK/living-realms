@@ -232,6 +232,7 @@
   "message.livingrealms.realm.settlement_pickup_inventory_full": "Освободите ячейку инвентаря для блока основания.",
   "message.livingrealms.realm.settlement_pickup_stale": "Подтверждение устарело или блок изменился. Откройте меню блока снова, находясь рядом.",
   "message.livingrealms.realm.settlement_population": "Логическое население: %s.",
+  "message.livingrealms.realm.settlement_preview_placement_blocked": "Не удалось установить блок основания. Освободите место и повторите попытку, пока видны границы поселения.",
   "message.livingrealms.realm.settlement_preview_ready": "Границы поселения: %s × %s блоков. Shift + ПКМ на том же месте — основать; смена предмета — отменить.",
   "message.livingrealms.realm.settlement_preview_rejected": "Здесь нельзя основать поселение: %s. Выберите другое место.",
   "message.livingrealms.realm.settlement_preview_unavailable": "Предпросмотр недоступен. Проверьте место, вместимость и поддержку клиентом.",

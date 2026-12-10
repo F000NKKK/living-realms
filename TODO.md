@@ -701,6 +701,9 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [ ] P1c command-free citizen interactions and basic autonomous activity, visible motion, stable appearance, first useful management loop. Full professions/house building remain later slices. Pause railway execution work until basic founding loop is proven in-game.
 
 
+- [x] Founding confirmation survives refused vanilla placement: retain the existing preview until placement succeeds, with an EN/RU retry hint. NeoForge 26.3 integrated smoke: the player obstructed the marker, moved clear, retried the same spot without requesting another preview, and founded a capital with four citizens.
+- [ ] Repeat obstructed founding and retry on Fabric, Forge and dedicated servers; include a protection mod and verify unauthorized attempts still refuse.
+
 ### P1d Demography and citizen appearance (current implementation track)
 
 - [x] P1d.1 Four deterministic founders; genome inheritance, life profile, sex, age and bounded ancestry checks; LRMS-owned gestation queue and strict combined LRCT v6 archive (no migration).
