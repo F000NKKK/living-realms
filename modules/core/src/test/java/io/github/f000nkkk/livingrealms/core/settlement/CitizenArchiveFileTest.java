@@ -261,6 +261,26 @@ final class CitizenArchiveFileTest {
     }
 
     @Test
+    void combinedArchivePreservesExactCapacityAndRejectsOvercommittedReservations() throws IOException {
+        var path = directory.resolve("reserved.lrct");
+        var identities = new java.util.ArrayList<CitizenPopulation.Identity>();
+        identities.add(FIRST);
+        identities.add(SECOND);
+        for (int index = 2; index < CitizenPopulation.MAX_ADMISSION_ROWS - 1; index++) {
+            identities.add(new CitizenPopulation.Identity(new UUID(0, 1000 + index), SETTLEMENT));
+        }
+        var birth = CitizenBirthEvent.schedule(SETTLEMENT, FIRST.citizen(), SECOND.citizen(), 0);
+        var exact = new CitizenArchiveFile.Snapshot(states(identities), List.of(birth), 0);
+        CitizenArchiveFile.saveSnapshot(path, exact);
+        assertEquals(exact, CitizenArchiveFile.loadSnapshot(path));
+        var valid = Files.readAllBytes(path);
+        identities.add(new CitizenPopulation.Identity(new UUID(0, 9000), SETTLEMENT));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.saveSnapshot(path,
+                new CitizenArchiveFile.Snapshot(states(identities), List.of(birth), 0)));
+        assertArrayEquals(valid, Files.readAllBytes(path));
+    }
+
+    @Test
     void snapshotRejectsExternallyOverfilledPartition() {
         var catalog = catalog();
         var budget = new MemoryBudget(ARENA_BYTES);
