@@ -376,6 +376,73 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void startupReadBindsAllRecordsToIndependentApprovedArchive() throws IOException {
+        var planPath = directory.resolve("approved.lrps");
+        var pendingPath = directory.resolve("pending.lrpj");
+        var receiptPath = directory.resolve("applied.lrpc");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readApprovedRecovery(
+                planPath, pendingPath, receiptPath));
+        var saved = archivedPlan();
+        ShelterPlacementJournal.savePlan(planPath, saved);
+        var empty = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+        assertEquals(saved.order(), empty.plan().order());
+        assertEquals(saved.requirements().demand(), empty.plan().requirements().demand());
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.NO_RECORDS, empty.evidence().assess(none()));
+        var req = saved.requirements();
+        var cell = req.plan().cellAt(0);
+        var cost = req.costAt(0).toOptional().orElseThrow();
+        var exact = new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(), saved.approval(),
+                0, saved.dimension(), cell.point(), AIR, cell.block().toOptional().orElseThrow(),
+                SOURCE, 3, cost.item(), 5, cost.itemsPerCell());
+        int total = req.plan().cellCount();
+        var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(exact,
+                new ShelterConstructionOrder.Progress(1, total, ShelterConstructionOrder.Status.READY));
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
+        var orphan = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+        assertEquals(checkpoint, orphan.evidence().receipt().toOptional().orElseThrow());
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.ORPHAN_RECEIPT, orphan.evidence().assess(none()));
+
+        ShelterPlacementJournal.save(pendingPath, valid());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readApprovedRecovery(
+                planPath, pendingPath, receiptPath));
+        assertEquals(valid(), ShelterPlacementJournal.load(pendingPath));
+        ShelterPlacementJournal.remove(pendingPath, valid());
+        ShelterPlacementJournal.save(pendingPath, exact);
+        var applied = some(new ShelterPlacementIntent.Observation(exact.desiredBlock(), cost.item(), exact.afterCount()));
+        var matched = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.APPLIED_MATCHING_RECEIPT,
+                matched.evidence().assess(applied));
+
+        Files.delete(receiptPath);
+        var wrongTotal = new ShelterWorkReservations.AppliedCheckpoint(exact,
+                new ShelterConstructionOrder.Progress(1, total + 1, ShelterConstructionOrder.Status.READY));
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, wrongTotal);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readApprovedRecovery(
+                planPath, pendingPath, receiptPath));
+        assertEquals(wrongTotal, ShelterPlacementJournal.loadCheckpoint(receiptPath));
+
+        Files.delete(receiptPath);
+        var other = new ShelterWorkReservations.AppliedCheckpoint(valid(),
+                new ShelterConstructionOrder.Progress(1, total, ShelterConstructionOrder.Status.READY));
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, other);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readApprovedRecovery(
+                planPath, pendingPath, receiptPath));
+        assertEquals(other, ShelterPlacementJournal.loadCheckpoint(receiptPath));
+
+        Files.delete(receiptPath);
+        var next = req.plan().cellAt(1);
+        var nextCost = req.costAt(1).toOptional().orElseThrow();
+        var differentStep = new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(),
+                saved.approval(), 1, saved.dimension(), next.point(), AIR, next.block().toOptional().orElseThrow(),
+                SOURCE, 3, nextCost.item(), 5, nextCost.itemsPerCell());
+        ShelterPlacementJournal.saveCheckpoint(receiptPath, new ShelterWorkReservations.AppliedCheckpoint(
+                differentStep, new ShelterConstructionOrder.Progress(2, total, ShelterConstructionOrder.Status.READY)));
+        assertEquals(ShelterPlacementJournal.RecoveryAssessment.DIFFERENT_INTENT,
+                ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath).evidence().assess(applied));
+        assertEquals(exact, ShelterPlacementJournal.load(pendingPath));
+    }
+
+    @Test
     void approvedPlanArchiveRejectsInvalidGeometryAllocationAndCosts() throws IOException {
         var saved = archivedPlan();
         var path = directory.resolve("approved.lrps");

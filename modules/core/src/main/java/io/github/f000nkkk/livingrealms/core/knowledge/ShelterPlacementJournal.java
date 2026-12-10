@@ -223,6 +223,34 @@ public final class ShelterPlacementJournal {
         return new RecoveryEvidence(pending, receipt);
     }
 
+    /**
+     * Detached startup input. Reading it grants no authority to alter the world
+     * or retire records. The host must authenticate the archived approval and
+     * exclude competing changes throughout reconciliation.
+     */
+    public record ApprovedRecovery(SavedPlan plan, RecoveryEvidence evidence) {}
+
+    /**
+     * Read all three records for a single approved order before observing
+     * native state. Both intent and receipt must refer to the independent
+     * archived plan, and a receipt must describe its exact total cell count.
+     * Two different steps of the same plan remain distinguishable in assess().
+     * A missing archive is an error even if the journal and receipt are absent.
+     */
+    public static ApprovedRecovery readApprovedRecovery(Path planPath, Path pendingPath, Path receiptPath)
+            throws IOException {
+        var plan = loadPlan(planPath);
+        var evidence = readRecovery(pendingPath, receiptPath);
+        if (evidence.pending().isSomeAnd(intent -> !plan.matches(intent))) {
+            throw new IOException("Pending placement does not match approved shelter archive");
+        }
+        if (evidence.receipt().isSomeAnd(receipt -> !plan.matches(receipt.intent())
+                || receipt.progress().totalCells() != plan.requirements().plan().cellCount())) {
+            throw new IOException("Applied receipt does not match approved shelter archive");
+        }
+        return new ApprovedRecovery(plan, evidence);
+    }
+
     /** Caller exclusively owns the path; unresolved intent must never be replaced. */
     public static void save(Path path, ShelterPlacementIntent intent) throws IOException {
         requireNonNull(intent);
