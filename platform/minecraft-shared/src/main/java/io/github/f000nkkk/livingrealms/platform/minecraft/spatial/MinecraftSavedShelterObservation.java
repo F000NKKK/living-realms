@@ -54,7 +54,15 @@ final class MinecraftSavedShelterObservation {
             throw new IOException("Archived shelter is outside the authenticated dimension");
         }
         return ShelterPlacementJournal.inspectRecovery(planPath, pendingPath, receiptPath,
-                reader::prefix, reader::pending);
+                reader::prefix, intent -> {
+                    try {
+                        return reader.pending(intent);
+                    } catch (IOException unavailable) {
+                        // A missing or unsupported saved chunk/slot is not evidence
+                        // of an unchanged placement. Preserve the verified prefix.
+                        return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
+                    }
+                });
     }
 
     /** Single-entry cache: bounded independently of shelter volume or number of regions. */

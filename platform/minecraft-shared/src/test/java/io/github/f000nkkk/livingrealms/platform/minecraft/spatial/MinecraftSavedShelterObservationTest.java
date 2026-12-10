@@ -257,6 +257,11 @@ final class MinecraftSavedShelterObservationTest {
         assertTrue(conflict.pendingState().isNone());
 
         var targetRegion = write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));
+        var missingStock = MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt);
+        assertEquals(sequence, missingStock.sequence());
+        assertEquals(some(new ShelterPlacementJournal.PrefixCheck(1,
+                ShelterPlacementJournal.PrefixObservation.MATCH)), missingStock.prefix());
+        assertEquals(some(ShelterPlacementIntent.Recovery.UNAVAILABLE), missingStock.pendingState());
         var sourceRegion = write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
                 list(barrel(seed.source(), list(stack(3, 28))))));
         var targetBytes = Files.readAllBytes(targetRegion);
