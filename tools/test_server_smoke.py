@@ -11,16 +11,18 @@ import unittest
 from smoke_process import isolated_process
 from server_smoke import (exercise, main, START_MARKER, STOP_MARKER,
                           SEEDED_START_MARKER, archive_digest, verify_seeded_archive,
-                          SHELTER_COMMANDS, SHELTER_FIXTURE_MARKER)
+                          SHELTER_COMMANDS, SHELTER_FIXTURE_MARKER, SHELTER_LOAD,
+                          SHELTER_LOADED, SHELTER_LOADED_MARKER, SHELTER_TEST_CLASS,
+                          verify_shelter_result)
 
 
 class ServerSmokeTest(unittest.TestCase):
-    def exercise_fixture(self, script, startup_timeout=10, start_marker=START_MARKER, seed_shelter=False):
+    def exercise_fixture(self, script, startup_timeout=10, start_marker=START_MARKER, shelter_phase=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "cycle.log"
             exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 10,
-                     start_marker, seed_shelter=seed_shelter)
+                     start_marker, shelter_phase=shelter_phase)
             return log.read_text(encoding="utf-8")
 
     def test_ready_save_stop(self):
@@ -35,28 +37,72 @@ print({STOP_MARKER!r})
         self.assertIn(STOP_MARKER, self.exercise_fixture(script))
 
     def test_shelter_fixture_commands_precede_save(self):
-        script = f'''
+        for phase in ("before", "applied"):
+            script = f'''
 print({START_MARKER!r})
 print('Done (1s)! For help, type "help"')
-for command in {SHELTER_COMMANDS!r}:
+assert input() == {SHELTER_LOAD!r}
+assert input() == {SHELTER_LOADED!r}
+# Simulate delayed loading: the first check returns no marker.
+assert input() == {SHELTER_LOADED!r}
+print({SHELTER_LOADED_MARKER!r})
+for command in {SHELTER_COMMANDS[phase]!r}:
     assert input() == command
-print({SHELTER_FIXTURE_MARKER!r})
+print({(SHELTER_FIXTURE_MARKER + " " + phase)!r})
 assert input() == "save-all flush"
 print("Saved the game")
 assert input() == "stop"
 print({STOP_MARKER!r})
 '''
-        self.assertIn(STOP_MARKER, self.exercise_fixture(script, seed_shelter=True))
+            self.assertIn(STOP_MARKER, self.exercise_fixture(script, shelter_phase=phase))
+
+    def test_restored_phase_never_reseeds(self):
+        script = f'''
+print({START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+assert input() == "save-all flush"
+print("Saved the game")
+assert input() == "stop"
+print({STOP_MARKER!r})
+'''
+        self.assertIn(STOP_MARKER, self.exercise_fixture(script, shelter_phase="restored"))
 
     def test_shelter_fixture_missing_marker_is_not_a_pass(self):
         script = f'''
 print({START_MARKER!r})
 print('Done (1s)! For help, type "help"')
-for command in {SHELTER_COMMANDS!r}:
+assert input() == {SHELTER_LOAD!r}
+assert input() == {SHELTER_LOADED!r}
+print({SHELTER_LOADED_MARKER!r})
+for command in {SHELTER_COMMANDS["before"]!r}:
     assert input() == command
+print({(SHELTER_FIXTURE_MARKER + " applied")!r})
 '''
         with self.assertRaisesRegex(RuntimeError, "shelter fixture command sequence"):
-            self.exercise_fixture(script, seed_shelter=True)
+            self.exercise_fixture(script, shelter_phase="before")
+
+    def test_exact_fresh_shelter_xml_is_required(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory)
+            path = result / f"TEST-{SHELTER_TEST_CLASS}.xml"
+            with self.assertRaisesRegex(RuntimeError, "Missing fresh"):
+                verify_shelter_result(result)
+            suite = (f'<testsuite name="{SHELTER_TEST_CLASS}" tests="1" failures="0" '
+                     'errors="0" skipped="0">')
+            case = f'<testcase classname="{SHELTER_TEST_CLASS}" name="realServerSavedWorld()"/>'
+            path.write_text(suite + case + "</testsuite>", encoding="utf-8")
+            self.assertEqual(path, verify_shelter_result(result))
+            for bad in (case.replace("realServerSavedWorld()", "realServerSavedWorldOther()"),
+                        case.replace(SHELTER_TEST_CLASS, "OtherClass"),
+                        case.replace("/>", "><skipped/></testcase>"),
+                        case + case, ""):
+                path.write_text(suite + bad + "</testsuite>", encoding="utf-8")
+                with self.assertRaisesRegex(RuntimeError, "Expected one successful"):
+                    verify_shelter_result(result)
+            path.write_text(suite.replace('skipped="0"', 'skipped="1"') + case + "</testsuite>",
+                            encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "Expected one successful"):
+                verify_shelter_result(result)
 
     def test_vanilla_ready_without_mod_is_not_a_pass(self):
         with self.assertRaisesRegex(RuntimeError, "server and mod startup"):

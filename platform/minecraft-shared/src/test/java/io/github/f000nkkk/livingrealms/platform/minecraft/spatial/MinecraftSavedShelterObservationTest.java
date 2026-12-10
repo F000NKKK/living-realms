@@ -115,6 +115,10 @@ final class MinecraftSavedShelterObservationTest {
     void realServerSavedWorld() throws IOException {
         var world = System.getProperty("livingrealms.smoke.shelterWorld");
         org.junit.jupiter.api.Assumptions.assumeTrue(world != null, "Explicit isolated server fixture required");
+        var expected = ShelterPlacementIntent.Recovery.valueOf(
+                System.getProperty("livingrealms.smoke.shelterExpected"));
+        assertTrue(expected == ShelterPlacementIntent.Recovery.UNCHANGED
+                || expected == ShelterPlacementIntent.Recovery.APPLIED);
         var root = Path.of(world);
         // level.dat is gzip-compressed NBT; use the actual saved world's version.
         int version;
@@ -136,8 +140,11 @@ final class MinecraftSavedShelterObservationTest {
         }
         var observed = MinecraftSavedShelterObservation.read(
                 Files.isDirectory(modern) ? modern : legacy, version, intent);
-        assertEquals(new ShelterPlacementIntent.Observation(STONE, STONE, 30), observed);
-        assertEquals(ShelterPlacementIntent.Recovery.APPLIED, intent.classify(some(observed)));
+        var expectedObservation = expected == ShelterPlacementIntent.Recovery.UNCHANGED
+                ? new ShelterPlacementIntent.Observation(AIR, STONE, 32)
+                : new ShelterPlacementIntent.Observation(STONE, STONE, 30);
+        assertEquals(expectedObservation, observed);
+        assertEquals(expected, intent.classify(some(observed)));
     }
 
     @Test

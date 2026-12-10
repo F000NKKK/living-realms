@@ -19,6 +19,12 @@ tasks.withType(Test).configureEach {
     if (smokeWorld.isPresent()) {
         systemProperty 'livingrealms.smoke.shelterWorld', smokeWorld.get()
         inputs.property('serverSmokeShelterWorld', smokeWorld.get())
+        def expected = providers.gradleProperty('serverSmokeShelterExpected')
+        if (!expected.isPresent() || !(expected.get() in ['UNCHANGED', 'APPLIED'])) {
+            throw new GradleException('Explicit valid serverSmokeShelterExpected required')
+        }
+        systemProperty 'livingrealms.smoke.shelterExpected', expected.get()
+        inputs.property('serverSmokeShelterExpected', expected.get())
     }
 }
 base.archivesName = "living-realms-${project.name}-mc${minecraft_version}"

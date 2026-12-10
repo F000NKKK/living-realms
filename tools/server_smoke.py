@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 from smoke_process import isolated_process
 
@@ -22,14 +23,31 @@ STOP_MARKER = "Living Realms world session stopped: reservedBytes=0, activeReser
 READY = re.compile(r'Done \([0-9.]+s\)! For help, type "help"')
 SAVE_MARKER = "Saved the game"
 SHELTER_FIXTURE_MARKER = "LivingRealmsShelterFixtureReady"
-# Isolated overworld only; points straddle the x=16 chunk boundary.
-SHELTER_COMMANDS = (
-    "execute in minecraft:overworld run forceload add 15 0 16 0",
-    "execute in minecraft:overworld run setblock 15 100 0 minecraft:stone",
-    "execute in minecraft:overworld run setblock 16 100 0 minecraft:barrel",
-    "execute in minecraft:overworld run item replace block 16 100 0 container.3 with minecraft:stone 30",
-    "say " + SHELTER_FIXTURE_MARKER,
+SHELTER_LOADED_MARKER = "LivingRealmsShelterChunksLoaded"
+SHELTER_TEST_CLASS = (
+    "io.github.f000nkkk.livingrealms.platform.minecraft.spatial."
+    "MinecraftSavedShelterObservationTest"
 )
+# Isolated overworld only; points straddle the x=16 chunk boundary.
+SHELTER_LOAD = "execute in minecraft:overworld run forceload add 15 0 16 0"
+SHELTER_LOADED = (
+    "execute in minecraft:overworld if loaded 15 100 0 if loaded 16 100 0 run say "
+    + SHELTER_LOADED_MARKER
+)
+SHELTER_COMMANDS = {
+    "before": (
+        "execute in minecraft:overworld run setblock 15 100 0 minecraft:air",
+        "execute in minecraft:overworld run setblock 16 100 0 minecraft:barrel",
+        "execute in minecraft:overworld run item replace block 16 100 0 container.3 with minecraft:stone 32",
+        "say " + SHELTER_FIXTURE_MARKER + " before",
+    ),
+    "applied": (
+        "execute in minecraft:overworld run setblock 15 100 0 minecraft:stone",
+        "execute in minecraft:overworld run item replace block 16 100 0 container.3 with minecraft:stone 30",
+        "say " + SHELTER_FIXTURE_MARKER + " applied",
+    ),
+}
+SHELTER_EXPECTED = {"before": "UNCHANGED", "applied": "APPLIED", "restored": "APPLIED"}
 MAX_LOG_LINE_BYTES = 65536
 POLL_SECONDS = 0.1
 PROPERTIES = (
@@ -81,8 +99,26 @@ def send(process, command):
     process.stdin.flush()
 
 
+def await_shelter_chunks(process, transcript, timeout):
+    send(process, SHELTER_LOAD)
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Timed out waiting for loaded shelter fixture chunks")
+        start = transcript.stat().st_size
+        send(process, SHELTER_LOADED)
+        try:
+            wait_for(process, transcript, lambda line: line.endswith(SHELTER_LOADED_MARKER),
+                     min(1.0, remaining), "loaded shelter fixture chunks", start)
+            return
+        except TimeoutError:
+            # Loading is asynchronous; retry only the read-only loaded check.
+            pass
+
+
 def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, start_marker=START_MARKER,
-             seed_shelter=False):
+             shelter_phase=None):
     """Launch the real command (or a fixture in unit tests), save and stop."""
     with transcript.open("w", encoding="utf-8") as output:
         with isolated_process(command, cwd=checkout, stdin=subprocess.PIPE,
@@ -100,13 +136,17 @@ def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, s
                     return len(seen) == 2
 
                 wait_for(process, transcript, ready, startup_timeout, "server and mod startup")
-                if seed_shelter:
+                if shelter_phase in SHELTER_COMMANDS:
+                    await_shelter_chunks(process, transcript, shutdown_timeout)
                     fixture_start = transcript.stat().st_size
-                    for fixture_command in SHELTER_COMMANDS:
+                    for fixture_command in SHELTER_COMMANDS[shelter_phase]:
                         send(process, fixture_command)
                     # Queue ordering marker only; the cold decoder must verify the effects.
-                    wait_for(process, transcript, lambda text: text.endswith(SHELTER_FIXTURE_MARKER),
+                    marker = SHELTER_FIXTURE_MARKER + " " + shelter_phase
+                    wait_for(process, transcript, lambda text: text.endswith(marker),
                              shutdown_timeout, "shelter fixture command sequence", fixture_start)
+                elif shelter_phase is not None and shelter_phase != "restored":
+                    raise ValueError(f"Unknown shelter smoke phase: {shelter_phase}")
                 # Mark the transcript before sending each command; old acknowledgements
                 # and revision-prefix lookalikes must never establish acceptance.
                 save_start = transcript.stat().st_size
@@ -159,27 +199,41 @@ def verify_seeded_archive(archive, expected):
         raise RuntimeError("Seeded zone archive changed during read-only server smoke")
 
 
-def verify_saved_shelter(checkout, loader, world, transcript, timeout):
+def verify_shelter_result(result):
+    path = result / f"TEST-{SHELTER_TEST_CLASS}.xml"
+    if not path.is_file():
+        raise RuntimeError("Missing fresh real saved-world decoder result")
+    root = ET.parse(path).getroot()
+    cases = root.findall("testcase")
+    if (root.tag != "testsuite" or root.get("name") != SHELTER_TEST_CLASS
+            or len(cases) != 1 or cases[0].get("classname") != SHELTER_TEST_CLASS
+            or cases[0].get("name") not in ("realServerSavedWorld", "realServerSavedWorld()")
+            or any(root.get(key) != value for key, value in
+                   (("tests", "1"), ("failures", "0"), ("errors", "0"), ("skipped", "0")))
+            or any(cases[0].find(tag) is not None for tag in ("failure", "error", "skipped"))):
+        raise RuntimeError("Expected one successful real saved-world decoder test")
+    return path
+
+
+def verify_saved_shelter(checkout, loader, world, transcript, timeout, phase):
+    expected = SHELTER_EXPECTED[phase]
+    result = checkout / "platform" / loader / "build" / "test-results" / "test"
+    # The isolated checkout is private. Remove previous test XML before every run
+    # so a successful but skipped Gradle task cannot reuse a prior report.
+    if result.exists():
+        shutil.rmtree(result)
     command = [*gradle_command(checkout), f"-Pplatforms={loader}",
-               f"-PserverSmokeShelterWorld={world}", f":platform:{loader}:test",
-               "--tests", "*MinecraftSavedShelterObservationTest.realServerSavedWorld",
+               f"-PserverSmokeShelterWorld={world}",
+               f"-PserverSmokeShelterExpected={expected}", f":platform:{loader}:test",
+               "--tests", SHELTER_TEST_CLASS + ".realServerSavedWorld",
                "--rerun-tasks", "--no-daemon", "--console=plain"]
     with transcript.open("w", encoding="utf-8") as output:
         with isolated_process(command, cwd=checkout, stdout=output,
                               stderr=subprocess.STDOUT) as process:
             if process.wait(timeout=timeout) != 0:
                 raise RuntimeError(f"Cold shelter verification exited with {process.returncode}")
-    # Do not accept a Gradle invocation that silently ran no selected tests.
-    result = checkout / "platform" / loader / "build" / "test-results" / "test"
-    import xml.etree.ElementTree as ET
-    matches = []
-    for path in result.glob("TEST-*.xml"):
-        root = ET.parse(path).getroot()
-        for case in root.findall("testcase"):
-            if case.get("name", "").startswith("realServerSavedWorld"):
-                matches.append(case)
-    if len(matches) != 1 or any(matches[0].find(tag) is not None for tag in ("failure", "error", "skipped")):
-        raise RuntimeError("Expected one successful real saved-world decoder test")
+    # Preserve the fresh exact result alongside the command transcript.
+    shutil.copyfile(verify_shelter_result(result), transcript.with_suffix(".xml"))
 
 
 def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_timeout,
@@ -209,14 +263,15 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
             expected = seed_archive(checkout, archive, report / "seed.log", startup_timeout) if seed_zones else None
             if seed_zones:
                 (report / "zone-sha256.txt").write_text(expected + "\n", encoding="utf-8")
-            for cycle in (1, 2):
+            phases = ("before", "applied", "restored") if seed_shelter else (None, None)
+            for cycle, phase in enumerate(phases, 1):
                 exercise(command, checkout, report / f"cycle-{cycle}.log",
                          startup_timeout, shutdown_timeout,
                          SEEDED_START_MARKER if seed_zones else EMPTY_START_MARKER,
-                         seed_shelter=seed_shelter and cycle == 1)
-                if seed_shelter:
+                         shelter_phase=phase)
+                if phase is not None:
                     verify_saved_shelter(checkout, loader, run / "smoke-world",
-                                         report / f"shelter-{cycle}.log", startup_timeout)
+                                         report / f"shelter-{cycle}-{phase}.log", startup_timeout, phase)
                 if seed_zones:
                     verify_seeded_archive(archive, expected)
                 if not (run / "smoke-world" / "level.dat").is_file():
@@ -230,8 +285,10 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
                 source = run / name
                 if source.is_dir():
                     shutil.copytree(source, report / name)
-        (report / "PASS").write_text("Both server startup/save/stop cycles completed.\n",
-                                     encoding="utf-8")
+        (report / "PASS").write_text(
+            "Three shelter before/applied/restored startup/save/stop cycles verified.\n"
+            if seed_shelter else "Both server startup/save/stop cycles completed.\n",
+            encoding="utf-8")
 
 
 def main(argv=None):
