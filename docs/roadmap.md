@@ -54,6 +54,10 @@ See [autonomous architecture and cultural knowledge](specifications/autonomous-a
 
 Performance, cross-loader and Linux/Windows/macOS compatibility, safety and tests accompany every phase. Native integrations require all three host adapters in the same increment and independent OS validation. Measure 100, 1,000, 10,000 and 100,000 logical citizens before claiming support; one million aggregate citizens is exploratory. Avoid creating empty modules for every future subsystem.
 
+### Alpha 0.1 implementation ordering
+
+The active branch is P1d in the canonical TODO: four-founder demographic lifecycle, verified economic admission and native appearance. Follow with full quality-gate and real-client acceptance, durable permission-aware resource discovery, independent housing and work assignment, and the first visible autonomous shelter/road construction loop. The current three native skin textures and inherited age/height projection are only a first visual slice. Do not mark the alpha complete until the command-free player story works on all three loaders. The later LOD, professions, economy and scale milestones remain open.
+
 ### Citizen visual assets
 
 The first physical crew uses original Living Realms citizen models, skins and animations (or assets with explicit redistribution and modification permission). MineColonies is a visual reference only: its code is GPLv3 and its art assets are separately All Rights Reserved. No copied models, textures or skins enter the repository or release without explicit permission and documented provenance. Use a shared modular citizen model with independently replaceable profession clothing and skins, while keeping logical ECS citizens independent of physical Minecraft entities. First prove a small persistent crew working on an approved road; scale with virtual citizens and measured LOD in later phases.
