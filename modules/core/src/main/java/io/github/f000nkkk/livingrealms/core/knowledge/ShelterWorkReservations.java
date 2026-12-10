@@ -339,9 +339,9 @@ public final class ShelterWorkReservations implements AutoCloseable {
             if (current.isErr()) {
                 return err(current.err().toOptional().orElseThrow());
             }
-            if (!hold.expected.equals(current.ok().toOptional().orElseThrow())) {
-                return err(Admission.STALE_PREVIEW);
-            }
+            // Exact step identity was checked when acquiring the hold. Since
+            // then, domain exclusion has prevented any replacement or advance.
+            // Preview above rechecks the actor, approval and current reach.
             hold.attempted = true;
             return advance(hold.expected.step().order(), actor, approval, standing, committer);
         } finally {

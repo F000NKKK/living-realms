@@ -104,14 +104,17 @@ final class ShelterPlacementProtocolTest {
         assertTrue(protocol.acknowledge(foreign, JOURNAL_SAVED).isErrAnd(STALE_TICKET::equals));
         var beginFailure = new AtomicReference<ShelterPlacementProtocol.Failure>();
         var ackFailure = new AtomicReference<ShelterPlacementProtocol.Failure>();
+        var phaseFailure = new AtomicReference<ShelterPlacementProtocol.Failure>();
         var thread = new Thread(() -> {
             beginFailure.set(protocol.begin(INTENT).err().toOptional().orElseThrow());
             ackFailure.set(protocol.acknowledge(ticket, JOURNAL_SAVED).err().toOptional().orElseThrow());
+            phaseFailure.set(protocol.phase(ticket).err().toOptional().orElseThrow());
         });
         thread.start();
         thread.join();
         assertEquals(WRONG_THREAD, beginFailure.get());
         assertEquals(WRONG_THREAD, ackFailure.get());
+        assertEquals(WRONG_THREAD, phaseFailure.get());
         assertEquals(READY, protocol.acknowledge(ticket, JOURNAL_SAVED).ok().toOptional().orElseThrow());
     }
 }
