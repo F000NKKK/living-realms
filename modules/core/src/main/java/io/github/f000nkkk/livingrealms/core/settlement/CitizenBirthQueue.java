@@ -16,6 +16,7 @@ import static java.util.Objects.requireNonNull;
 
 /** One owner-confined partition. Persistent event payloads occupy LRMS columns. */
 public final class CitizenBirthQueue {
+    public static final int MAX_PENDING = CitizenPopulation.MAX_ADMISSION_ROWS / 2;
     private static final int ID = 0;
     private static final int SETTLEMENT = 2;
     private static final int MOTHER = 4;
