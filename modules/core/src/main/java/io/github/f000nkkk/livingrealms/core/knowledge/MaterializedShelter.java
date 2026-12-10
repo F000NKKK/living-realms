@@ -96,6 +96,31 @@ public final class MaterializedShelter {
         return palettes;
     }
 
+    public record Cell(BlockPoint point, ShelterPlan.Role role, Option<NamespacedId> block) {}
+
+    public int cellCount() {
+        return plan.cellCount();
+    }
+
+    /** Constant-size random access to the same canonical stream used for preview. */
+    public Cell cellAt(int index) {
+        var role = plan.roleAt(index);
+        var palette = palettes.get(role);
+        return new Cell(plan.positionAt(index), role,
+                palette == null ? none() : some(distributed(palette, plan.roleOrdinalAt(index))));
+    }
+
+    /** Aggregate exact desired block IDs across structural roles. This is not
+     * an item cost: the native adapter must resolve and verify placement states. */
+    public List<PlacementMaterialDemand.ItemCount> blockCounts() {
+        var counts = new java.util.TreeMap<NamespacedId, Integer>();
+        for (var palette : palettes.values()) {
+            for (var allocation : palette) counts.merge(allocation.block(), allocation.count(), Integer::sum);
+        }
+        return counts.entrySet().stream()
+                .map(entry -> new PlacementMaterialDemand.ItemCount(entry.getKey(), entry.getValue())).toList();
+    }
+
     /** Stream geometry in canonical order, distributing accents evenly among role cells. */
     public void visit(Visitor visitor) {
         requireNonNull(visitor);

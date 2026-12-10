@@ -31,6 +31,7 @@ final class ShelterPlanTest {
                                 assertEquals(new BlockPoint(ORIGIN.x() + x, ORIGIN.y() + y, ORIGIN.z() + z),
                                         plan.positionAt(i));
                                 var role = plan.roleAt(i);
+                                assertEquals(counts.getOrDefault(role, 0).intValue(), plan.roleOrdinalAt(i));
                                 counts.merge(role, 1, Integer::sum);
                                 if (y == 0) assertEquals(ShelterPlan.Role.FLOOR, role);
                                 else if (y == h + 1) assertEquals(ShelterPlan.Role.ROOF, role);
@@ -72,6 +73,7 @@ final class ShelterPlanTest {
         assertEquals(high, plan.positionAt(plan.cellCount()-1));
         assertEquals(ShelterPlan.Role.ROOF, plan.roleAt(plan.cellCount()-1));
         assertThrows(IndexOutOfBoundsException.class, () -> plan.roleAt(-1));
+        assertThrows(IndexOutOfBoundsException.class, () -> plan.roleOrdinalAt(-1));
         assertThrows(IndexOutOfBoundsException.class, () -> plan.roleAt(plan.cellCount()));
         assertThrows(IndexOutOfBoundsException.class, () -> plan.positionAt(-1));
         assertThrows(IndexOutOfBoundsException.class, () -> plan.positionAt(plan.cellCount()));

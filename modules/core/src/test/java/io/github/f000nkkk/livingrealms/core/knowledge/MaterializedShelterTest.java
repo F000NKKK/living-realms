@@ -55,6 +55,8 @@ final class MaterializedShelterTest {
         var wallSequence = new ArrayList<NamespacedId>();
         plan.visit((point,role,block) -> {
             assertEquals(shelter().positionAt(points.size()),point);
+            var indexed = plan.cellAt(points.size());
+            assertEquals(new MaterializedShelter.Cell(point, role, block), indexed);
             points.add(point);
             if (role == ShelterPlan.Role.ENTRANCE || role == ShelterPlan.Role.CLEARANCE) {
                 assertTrue(block.isNone());
@@ -65,6 +67,11 @@ final class MaterializedShelterTest {
             }
         });
         assertEquals(125,points.size());
+        assertEquals(points.size(), plan.cellCount());
+        assertEquals(List.of(new PlacementMaterialDemand.ItemCount(ANDESITE,6),
+                new PlacementMaterialDemand.ItemCount(DIORITE,5),
+                new PlacementMaterialDemand.ItemCount(WOOD,50),
+                new PlacementMaterialDemand.ItemCount(STONE,35)), plan.blockCounts());
         assertEquals(Map.of(WOOD,25),counts.get(ShelterPlan.Role.FLOOR));
         assertEquals(Map.of(WOOD,25),counts.get(ShelterPlan.Role.ROOF));
         assertEquals(Map.of(STONE,35,ANDESITE,6,DIORITE,5),counts.get(ShelterPlan.Role.WALL));

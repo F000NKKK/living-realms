@@ -87,6 +87,32 @@ public final class ShelterPlan {
         return Role.CLEARANCE;
     }
 
+    /** Zero-based ordinal within the cell's role, in canonical construction order.
+     * Constant space and time; entrance cells are excluded from wall ordinals. */
+    public int roleOrdinalAt(int index) {
+        var role = roleAt(index);
+        int x = index % width;
+        int slice = index / width;
+        int z = slice % depth;
+        int y = slice / depth;
+        int horizontal = z * width + x;
+        return switch (role) {
+            case FLOOR, ROOF -> horizontal;
+            case ENTRANCE -> y - 1;
+            case CLEARANCE -> (y - 1) * (width - 2) * (depth - 2)
+                    + (z - 1) * (width - 2) + x - 1;
+            case WALL -> {
+                int perimeter = 2 * width + 2 * depth - 4;
+                int before = z == 0 ? x : z == depth - 1
+                        ? width + 2 * (depth - 2) + x
+                        : width + 2 * (z - 1) + (x == 0 ? 0 : 1);
+                int priorEntrances = Math.min(y - 1, 2);
+                if (y <= 2 && horizontal > width / 2) priorEntrances++;
+                yield (y - 1) * perimeter + before - priorEntrances;
+            }
+        };
+    }
+
     public BlockPoint positionAt(int index) {
         if (index < 0 || index >= cellCount()) {
             throw new IndexOutOfBoundsException(index);
