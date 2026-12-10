@@ -29,13 +29,13 @@ final class CitizenClothedBuildTest {
     @Test
     void depthIsBoundedBetweenCollarAndWaistAndNeutralShouldersMeet() {
         assertEquals(4 * TORSO_WIDTH, 5 * ARM_PIVOT - ARM_WIDTH, 1e-6F);
-        assertEquals(0.18F, SLIM_A.frontOffset(3), 1e-6F);
-        assertEquals(0.29F, SLIM_B.frontOffset(3), 1e-6F);
-        assertEquals(0.40F, SLIM_C.frontOffset(3), 1e-6F);
+        assertEquals(0.27F, SLIM_A.frontOffset(3), 1e-6F);
+        assertEquals(0.44F, SLIM_B.frontOffset(3), 1e-6F);
+        assertEquals(0.62F, SLIM_C.frontOffset(3), 1e-6F);
         for (var build : CitizenClothedBuild.values()) {
             for (float end : new float[]{-1,0,9,12,16}) assertEquals(0, build.frontOffset(end));
             for (float y=0; y<=12; y+=0.125F)
-                assertTrue(build.frontOffset(y)>=0 && build.frontOffset(y)<=0.40F);
+                assertTrue(build.frontOffset(y)>=0 && build.frontOffset(y)<=0.62F);
             assertEquals(build.frontOffset(3), build.frontOffset(Math.nextUp(3F)), 1e-6F);
             assertEquals(build.frontOffset(6), build.frontOffset(Math.nextUp(6F)), 1e-6F);
         }

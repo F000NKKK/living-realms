@@ -71,12 +71,33 @@ final class LongVoxelHair {
             cells.add(new Cell(4, -9, z));
         }
         for (int x = -3; x <= 2; x++) cells.add(new Cell(x, -9, 4));
+        // Tie the fringe across the temple corners; keep the eye row clear in front.
+        for (int x : new int[]{-5, 4}) {
+            for (int y = -8; y <= -6; y++) cells.add(new Cell(x, y, -4));
+            for (int y = -7; y <= -5; y++) {
+                cells.add(new Cell(x, y, -3));
+                cells.add(new Cell(x, y, -2));
+            }
+        }
+        // Cut the side silhouette into raised locks instead of a single wall.
+        for (int y = -7; y <= -4; y++) {
+            for (int z = -2; z <= 0; z++) cells.add(new Cell(5, y, z));
+        }
+        for (int y = -5; y <= -2; y++) {
+            for (int z = 0; z <= 1; z++) cells.add(new Cell(-6, y, z));
+        }
         // The rear is two voxels deep at the join and separates into tapered locks.
         for (int x = -4; x <= 3; x++) for (int y = -6; y <= 6; y++) {
             if (y <= 1 || (x <= -2 && y <= 4) || (x >= 1 && y <= 6)) {
                 if (y < 0 || (x != 0 && x != -1)) cells.add(new Cell(x, y, 5));
                 if (y >= 0 && (x <= -2 || x >= 1)) cells.add(new Cell(x, y, 4));
             }
+        }
+        // Offset narrow locks at the back so the depth reads from both rear angles.
+        for (int y = -5; y <= 2; y++) cells.add(new Cell(-3, y, 6));
+        for (int y = -4; y <= 4; y++) {
+            cells.add(new Cell(2, y, 6));
+            if (y <= 1) cells.add(new Cell(3, y, 6));
         }
         return Set.copyOf(cells);
     }

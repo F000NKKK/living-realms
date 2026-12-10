@@ -5,7 +5,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile.Stage;
 
 /** Render-only adult garment silhouettes. Values are in vanilla model pixels. */
 public enum CitizenClothedBuild {
-    ORIGINAL(0), SLIM_A(0.18F), SLIM_B(0.29F), SLIM_C(0.40F);
+    ORIGINAL(0), SLIM_A(0.27F), SLIM_B(0.44F), SLIM_C(0.62F);
 
     public static final float TORSO_WIDTH = 0.90F;
     // Arms meet the torso at rest: 5 * ARM_PIVOT - ARM_WIDTH == 4 * TORSO_WIDTH.

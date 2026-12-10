@@ -34,6 +34,24 @@ class LongVoxelHairTest {
                 "actual volume in every dimension");
     }
 
+    @Test
+    void coversBothTemplesAndKeepsRaisedSideAndBackLocks() {
+        var cells = LongVoxelHair.shape();
+        for (int x : new int[]{-5, 4}) {
+            for (int y = -8; y <= -6; y++) {
+                assertTrue(cells.contains(new LongVoxelHair.Cell(x, y, -4)));
+            }
+            for (int y = -7; y <= -5; y++) {
+                assertTrue(cells.contains(new LongVoxelHair.Cell(x, y, -3)));
+                assertTrue(cells.contains(new LongVoxelHair.Cell(x, y, -2)));
+            }
+        }
+        assertTrue(cells.contains(new LongVoxelHair.Cell(5, -5, -1)));
+        assertTrue(cells.contains(new LongVoxelHair.Cell(-6, -4, 0)));
+        assertTrue(cells.contains(new LongVoxelHair.Cell(2, 4, 6)));
+        assertFalse(cells.contains(new LongVoxelHair.Cell(1, 4, 6)));
+    }
+
     private record Face(LongVoxelHair.Cell cell, Direction normal) {}
 
     @Test

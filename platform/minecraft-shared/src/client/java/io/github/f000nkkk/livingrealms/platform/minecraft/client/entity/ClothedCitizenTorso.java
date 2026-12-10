@@ -22,7 +22,7 @@ final class ClothedCitizenTorso {
     private static final Set<Direction> FRONT = Set.of(Direction.NORTH);
     private static final float[] ROWS = {0, 1.5F, 3, 4.5F, 6, 9, 12};
     // A single, rounded garment front, not two separately shaped forms.
-    private static final float[] ACROSS_DEPTH = {0.32F, 0.90F, 1, 0.90F, 0.32F};
+    private static final float[] ACROSS_DEPTH = {0.20F, 0.82F, 1, 0.82F, 0.20F};
 
     private ClothedCitizenTorso() {}
 
