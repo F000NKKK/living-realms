@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenElbowMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenKneeMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
@@ -71,11 +72,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private boolean dilated;
         private float leftKnee;
         private float rightKnee;
+        private float leftElbow;
+        private float rightElbow;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
         super(context, new CitizenModel(MODULAR_APPEARANCE
-                ? JointedCitizenLegs.bake(0, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
+                ? JointedCitizenLimbs.bake(0, true, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
         if (MODULAR_APPEARANCE) {
             for (var layer : LAYERS) {
                 if (layer != CitizenVisualStyle.Layer.SKIN) addLayer(new TextureLayer(this, layer));
@@ -98,6 +101,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.eyes = CitizenIdleGaze.Eyes.CENTER;
         state.dilated = false;
         state.leftKnee = state.rightKnee = 0;
+        state.leftElbow = state.rightElbow = 0;
         int identityHash = entity.getUUID().hashCode();
         state.skinIndex = Math.floorMod(identityHash, SKINS.size());
         if (entity.hasAppearance()) {
@@ -121,6 +125,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                     if (!state.isVisuallySwimming && !state.isFallFlying) {
                         state.leftKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
                         state.rightKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
+                        if (!entity.isSwinging()) {
+                            state.leftElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
+                            state.rightElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
+                        }
                     }
                     float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
                             state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
@@ -197,10 +205,23 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
      * vanilla animation; no per-entity model, skeleton or collision change. */
     private static final class CitizenModel extends HumanoidModel<State> {
         private final CitizenVisualStyle.Layer surfaceLayer;
-        private final ModelPart leftShin;
-        private final ModelPart rightShin;
-        private final ModelPart leftKneeInset;
-        private final ModelPart rightKneeInset;
+        private final Joint leftKnee;
+        private final Joint rightKnee;
+        private final Joint leftElbow;
+        private final Joint rightElbow;
+
+        private record Joint(ModelPart lower, ModelPart inset) {
+            static Joint of(ModelPart part) {
+                return part.hasChild(JointedCitizenLimbs.LOWER)
+                        ? new Joint(part.getChild(JointedCitizenLimbs.LOWER), part.getChild(JointedCitizenLimbs.INSET)) : null;
+            }
+
+            static void apply(Joint joint, float angle) {
+                if (joint == null) return;
+                joint.lower.xRot = angle;
+                joint.inset.visible = angle != 0;
+            }
+        }
 
         private CitizenModel(ModelPart root) {
             this(root, CitizenVisualStyle.Layer.SKIN);
@@ -209,10 +230,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenModel(ModelPart root, CitizenVisualStyle.Layer surfaceLayer) {
             super(root);
             this.surfaceLayer = surfaceLayer;
-            leftShin = leftLeg.hasChild(JointedCitizenLegs.SHIN) ? leftLeg.getChild(JointedCitizenLegs.SHIN) : null;
-            rightShin = rightLeg.hasChild(JointedCitizenLegs.SHIN) ? rightLeg.getChild(JointedCitizenLegs.SHIN) : null;
-            leftKneeInset = leftShin == null ? null : leftLeg.getChild(JointedCitizenLegs.KNEE_INSET);
-            rightKneeInset = rightShin == null ? null : rightLeg.getChild(JointedCitizenLegs.KNEE_INSET);
+            leftKnee = Joint.of(leftLeg);
+            rightKnee = Joint.of(rightLeg);
+            leftElbow = Joint.of(leftArm);
+            rightElbow = Joint.of(rightArm);
         }
 
         @Override
@@ -230,12 +251,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             proportionArm(leftArm, shape, upper);
             proportionLeg(rightLeg, shape, lower);
             proportionLeg(leftLeg, shape, lower);
-            if (leftShin != null && rightShin != null) {
-                leftShin.xRot = state.leftKnee;
-                rightShin.xRot = state.rightKnee;
-                leftKneeInset.visible = state.leftKnee > 0;
-                rightKneeInset.visible = state.rightKnee > 0;
-            }
+            Joint.apply(leftKnee, state.leftKnee);
+            Joint.apply(rightKnee, state.rightKnee);
+            Joint.apply(leftElbow, state.leftElbow);
+            Joint.apply(rightElbow, state.rightElbow);
             // Reapply after vanilla animation so a reused model never inherits another layer's visibility.
             head.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.HEAD);
             body.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.TORSO);
@@ -265,7 +284,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private TextureLayer(CitizenRenderer parent, CitizenVisualStyle.Layer layer) {
             super(parent);
             this.layer = layer;
-            model = new CitizenModel(JointedCitizenLegs.bake(INFLATION[layer.ordinal()],
+            model = new CitizenModel(JointedCitizenLimbs.bake(INFLATION[layer.ordinal()],
+                    CitizenVisualSurface.visible(layer, CitizenVisualSurface.ARMS),
                     CitizenVisualSurface.visible(layer, CitizenVisualSurface.LEGS)), layer);
         }
 
