@@ -473,7 +473,11 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("settlement_route")
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
-                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
+                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), false))))
+                .then(Commands.literal("settlement_step")
+                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), true))))
                 .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                 .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
@@ -925,8 +929,8 @@ public final class MinecraftRealmZones {
         });
     }
 
-    /** Read-only local terrain route to the founder's current block; no movement or ECS changes. */
-    private int inspectCitizenRoute(ServerPlayer player, int index) {
+    /** Local route preview or an explicit single-cell diagnostic movement toward the founder. */
+    private int inspectCitizenRoute(ServerPlayer player, int index, boolean move) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (lastCitizenPathTick == uiTick) {
                 return settlementFeedback(player, "busy");
@@ -936,6 +940,10 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "route_index", snapshot.size());
             }
             lastCitizenPathTick = uiTick;
+            if (move && (settlements.isDirty() || citizens.isDirty())) {
+                requestSave();
+                return settlementFeedback(player, "projection_pending_save");
+            }
             var state = snapshot.get(index);
             var position = player.blockPosition();
             var goal = new BlockPoint(position.getX(), position.getY(), position.getZ());
@@ -943,11 +951,48 @@ public final class MinecraftRealmZones {
             var level = player.level();
             return CitizenPathSearch.find(value.territory(), start, goal,
                     activeWorldBudget, new MinecraftCitizenPathProbe(level, player)).match(route -> {
+                if (move) {
+                    return moveCitizenStep(player, value, anchor, state, start, route);
+                }
                 player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "route_result",
                         state.identity().citizen().toString(), route.next().toString(), route.distance()));
                 return 1;
             }, error -> settlementFeedback(player, "route_rejected", error.toString()));
         });
+    }
+
+    private int moveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State state,
+            BlockPoint start, CitizenPathSearch.Route route) {
+        if (route.distance() == 0) {
+            return settlementFeedback(player, "step_arrived");
+        }
+        var citizen = state.identity().citizen();
+        var next = route.next();
+        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        var projection = adapter.movable(citizen, settlement.id(), start, next);
+        if (projection == null) {
+            return settlementFeedback(player, "step_blocked");
+        }
+        // The logical commit is authoritative. Never publish native movement if
+        // another citizen occupies the target or the expected position is stale.
+        var result = citizens.step(citizen, settlement.dimension(), start, next);
+        if (result.isErr()) {
+            return settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
+        }
+        try {
+            projection.snapTo(next.x() + 0.5, next.y(), next.z() + 0.5, 0.0F, 0.0F);
+        } catch (RuntimeException failure) {
+            // The committed ECS row stays authoritative; a later clean rotation
+            // retires a mismatched transient projection and recreates it if eligible.
+            LOGGER.error("Cannot publish committed Living Realms citizen step {}", citizen, failure);
+            return settlementFeedback(player, "step_projection_deferred");
+        } finally {
+            requestSave();
+        }
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
+                citizen.toString(), next.toString()));
+        return 1;
     }
 
     private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,

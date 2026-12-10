@@ -12,6 +12,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.AABB;
 
 import static java.util.Objects.requireNonNull;
 
@@ -87,6 +88,42 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 && level.mayInteract(player, position) && level.mayInteract(player, position.above())
                 && level.mayInteract(player, position.below())
                 ? CitizenProjectionBatch.Site.READY : CitizenProjectionBatch.Site.BLOCKED;
+    }
+
+    /**
+     * Resolve a live, centered projection and conservatively check its whole
+     * horizontal swept volume. The caller must commit the logical step first,
+     * then publish the native position without yielding the server owner thread.
+     */
+    CitizenEntity movable(UUID citizen, UUID settlement, BlockPoint from, BlockPoint to) {
+        if (!current() || !authorized.test(citizen, from)
+                || from.y() != to.y()
+                || Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) != 1
+                || site(settlement, from) != CitizenProjectionBatch.Site.READY
+                || site(settlement, to) != CitizenProjectionBatch.Site.READY) {
+            return null;
+        }
+        var existing = level.getEntityInAnyDimension(citizen);
+        if (!(existing instanceof CitizenEntity projection) || !projection.belongsToProjection(settlement)
+                || projection.level() != level || !projection.isAlive()
+                || projection.getX() != from.x() + 0.5 || projection.getY() != from.y()
+                || projection.getZ() != from.z() + 0.5) {
+            return null;
+        }
+        double dx = (long) to.x() - from.x();
+        double dz = (long) to.z() - from.z();
+        var box = projection.getBoundingBox();
+        var swept = new AABB(box.minX + Math.min(0, dx), box.minY, box.minZ + Math.min(0, dz),
+                box.maxX + Math.max(0, dx), box.maxY, box.maxZ + Math.max(0, dz));
+        if (!level.noCollision(projection, swept)
+                || !level.getEntities(projection, swept, candidate -> true).isEmpty()) {
+            return null;
+        }
+        return current() && authorized.test(citizen, from)
+                && level.getEntityInAnyDimension(citizen) == projection
+                && projection.isAlive() && projection.getX() == from.x() + 0.5
+                && projection.getY() == from.y() && projection.getZ() == from.z() + 0.5
+                ? projection : null;
     }
 
     @Override
