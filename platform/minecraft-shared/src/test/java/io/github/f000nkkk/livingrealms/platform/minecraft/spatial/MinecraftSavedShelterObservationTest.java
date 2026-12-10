@@ -8,6 +8,10 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.List;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
@@ -275,6 +279,65 @@ final class MinecraftSavedShelterObservationTest {
                 new NamespacedId("minecraft", "the_nether"), archive, pending, receipt));
         assertArrayEquals(archiveBytes, Files.readAllBytes(archive));
         assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+        assertArrayEquals(receiptBytes, Files.readAllBytes(receipt));
+        assertArrayEquals(targetBytes, Files.readAllBytes(targetRegion));
+        assertArrayEquals(sourceBytes, Files.readAllBytes(sourceRegion));
+
+        // A catalog is not sufficient while the intent remains unresolved.
+        var catalog = directory.resolve("completed.lrbc");
+        ShelterPlacementJournal.saveCompletedCatalog(catalog, List.of());
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var unresolved = ShelterPlacementJournal.readApprovedRecovery(archive, pending, receipt);
+        assertTrue(MinecraftSavedShelterObservation.recoverCatalog(directory, VERSION, WORLD, catalog,
+                budget, MemoryBackend.HEAP, List.of(unresolved), List.of(), item -> fail("unexpected stock read"))
+                .isErrAnd(new ShelterWorkReservations.RecoveryRejected(seed.order(),
+                        ShelterWorkReservations.Admission.UNRESOLVED_JOURNAL)::equals));
+        assertEquals(0, budget.reservedBytes());
+
+        // Synthetic fixture only: remove the pending record to exercise the
+        // cleared-checkpoint entry point. This does not establish reconciliation.
+        ShelterPlacementJournal.remove(pending, second);
+        var cleared = ShelterPlacementJournal.readApprovedRecovery(archive, pending, receipt);
+        var foreign = new NamespacedId("minecraft", "the_nether");
+        var missingCatalog = directory.resolve("absent.lrbc");
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.recoverCatalog(
+                directory, VERSION, foreign, missingCatalog, budget, MemoryBackend.HEAP,
+                List.of(cleared), List.of(), item -> fail("unexpected stock read")));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.recoverCatalog(
+                directory, VERSION, foreign, missingCatalog, budget, MemoryBackend.HEAP,
+                List.of(), List.of(cleared), item -> fail("unexpected stock read")));
+        assertTrue(MinecraftSavedShelterObservation.recoverCatalog(directory, VERSION, WORLD, missingCatalog,
+                budget, MemoryBackend.HEAP, java.util.Collections.nCopies(ShelterWorkReservations.CAPACITY + 1, cleared),
+                List.of(), item -> fail("unexpected stock read"))
+                .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+        assertEquals(0, budget.reservedBytes());
+
+        // Saved region fixture: mismatching version must stop before stock.
+        assertTrue(MinecraftSavedShelterObservation.recoverCatalog(directory, VERSION - 1, WORLD, catalog,
+                budget, MemoryBackend.HEAP, List.of(cleared), List.of(), item -> fail("unexpected stock read"))
+                .isErrAnd(new ShelterWorkReservations.RecoveryRejected(seed.order(),
+                        new ShelterWorkReservations.PrefixRejected(new ShelterPlacementJournal.PrefixCheck(
+                                0, ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)))::equals));
+        assertEquals(0, budget.reservedBytes());
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        try (var work = MinecraftSavedShelterObservation.recoverCatalog(directory, VERSION, WORLD, catalog,
+                budget, MemoryBackend.HEAP, List.of(cleared), List.of(), item -> {
+                    assertEquals(STONE, item);
+                    reads.incrementAndGet();
+                    return some(1000);
+                }).ok().toOptional().orElseThrow()) {
+            assertEquals(checkpoint.progress(), work.progress(seed.order()).toOptional().orElseThrow());
+            int expected = 0;
+            for (int i = 1; i < plan.cellCount(); i++) {
+                expected += requirements.costAt(i).map(cost -> cost.itemsPerCell()).toOptional().orElse(0);
+            }
+            assertEquals(expected, work.reserved(STONE));
+            assertEquals(1, reads.get());
+            assertTrue(work.completedSnapshot().isEmpty());
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertFalse(Files.exists(pending));
+        assertArrayEquals(archiveBytes, Files.readAllBytes(archive));
         assertArrayEquals(receiptBytes, Files.readAllBytes(receipt));
         assertArrayEquals(targetBytes, Files.readAllBytes(targetRegion));
         assertArrayEquals(sourceBytes, Files.readAllBytes(sourceRegion));

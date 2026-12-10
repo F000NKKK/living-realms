@@ -4,8 +4,10 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
@@ -14,6 +16,8 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilChunkPayload;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilSectionPalette;
 import net.minecraft.nbt.ByteTag;
@@ -26,6 +30,7 @@ import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -74,6 +79,44 @@ final class MinecraftSavedShelterObservation {
             throw new IOException("Archived shelter is outside the authenticated dimension");
         }
         return ShelterWorkReservations.verifyCompleted(recovered, reader::prefix);
+    }
+
+    /**
+     * Cold catalog recovery bound to one authenticated saved dimension.
+     * The owner supplies independently authenticated and reconciled complete
+     * records and stable authorized stock quantities, and excludes all native
+     * changes. Reject foreign archives before any region or catalog read.
+     * The bounded reader is confined to this invocation; no native save,
+     * inventory mutation, or automatic server startup is performed.
+     */
+    static Result<ShelterWorkReservations, ShelterWorkReservations.Failure> recoverCatalog(
+            Path regionDirectory, int dataVersion, NamespacedId dimension, Path catalogPath,
+            MemoryBudget budget, MemoryBackend backend,
+            List<ShelterPlacementJournal.ApprovedRecovery> incomplete,
+            List<ShelterPlacementJournal.ApprovedRecovery> completed,
+            PlacementMaterialAvailability.Reader stock) throws IOException {
+        requireNonNull(dimension);
+        requireNonNull(incomplete);
+        requireNonNull(completed);
+        if (incomplete.size() > ShelterWorkReservations.CAPACITY
+                || completed.size() > ShelterWorkReservations.CAPACITY) {
+            return err(ShelterWorkReservations.Admission.CAPACITY);
+        }
+        var active = List.copyOf(incomplete);
+        var terminal = List.copyOf(completed);
+        for (var order : active) {
+            if (!dimension.equals(order.plan().dimension())) {
+                throw new IOException("Incomplete shelter outside authenticated dimension");
+            }
+        }
+        for (var building : terminal) {
+            if (!dimension.equals(building.plan().dimension())) {
+                throw new IOException("Completed shelter outside authenticated dimension");
+            }
+        }
+        var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+        return ShelterPlacementJournal.recoverCatalogDomain(catalogPath, budget, backend,
+                active, terminal, reader::prefix, stock);
     }
 
     /** Single-entry cache: bounded independently of shelter volume or number of regions. */

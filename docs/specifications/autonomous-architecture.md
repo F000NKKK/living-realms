@@ -329,3 +329,6 @@ Before using an LRBC catalog the host can compare it against its independently a
 
 
 The cold recoverCatalogDomain entry point connects LRBC decoding and exact catalog/terminal comparison to the mixed work-domain recovery. It snapshots both bounded input lists, rejects missing, damaged or mismatched catalogs before allocation and any world/stock observation, then verifies physical prefixes and admits claims using those same detached records. The returned domain protects verified completed footprints. This is a callable host gate, not server lifecycle wiring; independent authentication/completeness, exclusion and durability remain host prerequisites. The operation never modifies the catalog or native state.
+
+
+The shared Minecraft cold catalog gate binds both detached record lists to the authenticated saved dimension before catalog or region reads and uses one invocation-local bounded native chunk reader for physical prefix verification. Authorized stock quantities still come from a stable host-supplied reader; saved-prefix agreement is not proof of reconciliation. This adapter does not install a runtime domain, accept the server EULA, or perform a native save. Synthetic region tests exercise the cleared-record gate, not a real reconciliation sequence.
