@@ -198,7 +198,7 @@ public final class MinecraftRealmZones {
     private long lastCitizenPathTick;
     private final Map<UUID, ActiveCitizenStep> activeCitizenSteps = new LinkedHashMap<>();
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
-    private ActiveCitizenRoute activeCitizenRoute;
+    private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
     private static final long ROUTE_TIMEOUT_TICKS = 1200;
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
@@ -405,7 +405,7 @@ public final class MinecraftRealmZones {
                 citizenMotionReservations.release(step.lease());
             }
             activeCitizenSteps.clear();
-            activeCitizenRoute = null;
+            activeCitizenRoutes.clear();
             activeServer = null;
             activeWorldBudget = null;
             session = null;
@@ -974,7 +974,7 @@ public final class MinecraftRealmZones {
             }
             var state = snapshot.get(index);
             if (move && (activeCitizenSteps.containsKey(state.identity().citizen())
-                    || (activeCitizenRoute != null && activeCitizenRoute.citizen().equals(state.identity().citizen())))) {
+                    || activeCitizenRoutes.containsKey(state.identity().citizen()))) {
                 return settlementFeedback(player, "busy");
             }
             var position = player.blockPosition();
@@ -996,7 +996,7 @@ public final class MinecraftRealmZones {
     /** Snapshot the founder's current cell as a fixed goal, not a moving player reference. */
     private int startCitizenRoute(ServerPlayer player, int index) {
         return withOwnedFoundingMarker(player, (settlement, anchor) -> {
-            if (activeCitizenRoute != null) {
+            if (activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
                 return settlementFeedback(player, "busy");
             }
             var snapshot = citizens.positionedCitizens(settlement.id());
@@ -1004,7 +1004,8 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "route_index", snapshot.size());
             }
             var state = snapshot.get(index);
-            if (activeCitizenSteps.containsKey(state.identity().citizen())) {
+            if (activeCitizenSteps.containsKey(state.identity().citizen())
+                    || activeCitizenRoutes.containsKey(state.identity().citizen())) {
                 return settlementFeedback(player, "busy");
             }
             var position = player.blockPosition();
@@ -1013,8 +1014,8 @@ public final class MinecraftRealmZones {
             if (task.arrived()) {
                 return settlementFeedback(player, "step_arrived");
             }
-            activeCitizenRoute = new ActiveCitizenRoute(player, settlement, anchor,
-                    state.identity().citizen(), task, uiTick);
+            activeCitizenRoutes.put(state.identity().citizen(), new ActiveCitizenRoute(player, settlement, anchor,
+                    state.identity().citizen(), task, uiTick));
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
                     state.identity().citizen().toString(), goal.toString()));
             return 1;
@@ -1022,69 +1023,91 @@ public final class MinecraftRealmZones {
     }
 
     private int cancelCitizenRoute(ServerPlayer player) {
-        var route = activeCitizenRoute;
-        if (route == null || route.player() != player || !currentUiPlayer(player)
-                || !activeServer.isSameThread()) {
+        if (!currentUiPlayer(player) || !activeServer.isSameThread()) {
             return settlementFeedback(player, "unavailable");
         }
-        activeCitizenRoute = null;
-        var step = activeCitizenSteps.remove(route.citizen());
+        int cancelled = 0;
+        for (var route : List.copyOf(activeCitizenRoutes.values())) {
+            if (route.player() != player || !activeCitizenRoutes.remove(route.citizen(), route)) {
+                continue;
+            }
+            cancelCitizenRouteStep(activeServer, route.citizen());
+            cancelled++;
+        }
+        if (cancelled == 0) {
+            return settlementFeedback(player, "unavailable");
+        }
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_cancelled_many", cancelled));
+        return 1;
+    }
+
+    private void cancelCitizenRouteStep(MinecraftServer server, UUID citizen) {
+        var step = activeCitizenSteps.remove(citizen);
         if (step != null) {
             try {
-                retireInterruptedCitizen(activeServer, step);
+                retireInterruptedCitizen(server, step);
             } finally {
                 citizenMotionReservations.release(step.lease());
             }
         }
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_cancelled"));
-        return 1;
     }
 
-    /** At most one local route globally, replan each committed step after its checkpoint. */
+    /** Bounded round robin; at most one terrain search per server tick across all routes. */
     private void tickCitizenRoute(MinecraftServer server) {
-        var route = activeCitizenRoute;
-        if (route == null || activeCitizenSteps.containsKey(route.citizen())) {
-            return;
-        }
-        var player = route.player();
-        if (server != activeServer || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
-                || !dimension(player.level()).equals(route.settlement().dimension())
-                || uiTick - route.startedAt() >= ROUTE_TIMEOUT_TICKS) {
-            activeCitizenRoute = null;
-            if (currentUiPlayer(player)) {
-                settlementFeedback(player, "walk_stopped");
+        for (var route : List.copyOf(activeCitizenRoutes.values())) {
+            var player = route.player();
+            if (server != activeServer || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
+                    || !dimension(player.level()).equals(route.settlement().dimension())
+                    || uiTick - route.startedAt() >= ROUTE_TIMEOUT_TICKS) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                cancelCitizenRouteStep(server, route.citizen());
+                if (currentUiPlayer(player)) {
+                    settlementFeedback(player, "walk_stopped");
+                }
+                continue;
             }
-            return;
-        }
-        if (route.task().arrived() || route.task().exhausted()) {
-            activeCitizenRoute = null;
-            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
-                    + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
-            return;
-        }
-        if (settlements.isDirty() || citizens.isDirty() || lastCitizenPathTick == uiTick) {
-            return;
-        }
-        // Never silently retarget a route to an index that has changed.
-        var state = citizens.positionedCitizens(route.settlement().id()).stream()
-                .filter(row -> row.identity().citizen().equals(route.citizen())
-                        && row.position().isSomeAnd(route.task().expected()::equals)).findFirst();
-        if (state.isEmpty()) {
-            activeCitizenRoute = null;
-            settlementFeedback(player, "walk_stopped");
-            return;
-        }
-        lastCitizenPathTick = uiTick;
-        var result = CitizenPathSearch.find(route.settlement().territory(), route.task().expected(),
-                route.task().goal(), activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player));
-        if (result.isErr()) {
-            activeCitizenRoute = null;
-            settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
-            return;
-        }
-        if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                route.task().expected(), result.ok().toOptional().orElseThrow()) == 0) {
-            activeCitizenRoute = null;
+            if (activeCitizenSteps.containsKey(route.citizen())) {
+                continue;
+            }
+            if (route.task().arrived() || route.task().exhausted()) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
+                        + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
+                continue;
+            }
+            if (settlements.isDirty() || citizens.isDirty() || lastCitizenPathTick == uiTick) {
+                continue;
+            }
+            var ownerPos = player.blockPosition();
+            if (!route.settlement().territory().contains(new BlockPoint(ownerPos.getX(), ownerPos.getY(), ownerPos.getZ()))) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                settlementFeedback(player, "walk_stopped");
+                continue;
+            }
+            // Never silently retarget a route to an index that has changed.
+            var state = citizens.positionedCitizens(route.settlement().id()).stream()
+                    .filter(row -> row.identity().citizen().equals(route.citizen())
+                            && row.position().isSomeAnd(route.task().expected()::equals)).findFirst();
+            if (state.isEmpty()) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                settlementFeedback(player, "walk_stopped");
+                continue;
+            }
+            // A serviced route goes to the tail even when its motion is deferred.
+            activeCitizenRoutes.remove(route.citizen(), route);
+            activeCitizenRoutes.put(route.citizen(), route);
+            lastCitizenPathTick = uiTick;
+            var result = CitizenPathSearch.find(route.settlement().territory(), route.task().expected(),
+                    route.task().goal(), activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player));
+            if (result.isErr()) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
+                continue;
+            }
+            if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
+                    route.task().expected(), result.ok().toOptional().orElseThrow()) == 0) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+            }
         }
     }
 
@@ -1174,9 +1197,7 @@ public final class MinecraftRealmZones {
                     retireInterruptedCitizen(server, active);
                 }
             } else if (!renewed) {
-                if (activeCitizenRoute != null && activeCitizenRoute.citizen().equals(active.citizen())) {
-                    activeCitizenRoute = null;
-                }
+                activeCitizenRoutes.remove(active.citizen());
                 retireInterruptedCitizen(server, active);
                 if (currentUiPlayer(active.player())) {
                     settlementFeedback(active.player(), "step_interrupted");
@@ -1186,13 +1207,15 @@ public final class MinecraftRealmZones {
     }
 
     private void advanceCitizenRoute(ActiveCitizenStep active) {
-        var route = activeCitizenRoute;
-        if (route == null || !route.citizen().equals(active.citizen())) {
+        var route = activeCitizenRoutes.remove(active.citizen());
+        if (route == null) {
             return;
         }
         var advanced = route.task().advance(active.motion().start(), active.motion().end());
-        activeCitizenRoute = advanced.isOk() ? new ActiveCitizenRoute(route.player(), route.settlement(),
-                route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt()) : null;
+        if (advanced.isOk()) {
+            activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
+                    route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt()));
+        }
     }
 
     private void retireInterruptedCitizen(MinecraftServer server, ActiveCitizenStep active) {
