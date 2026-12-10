@@ -37,7 +37,10 @@ public final class CitizenPosition {
                     new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT)));
 
     public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
-            Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life) {
+            Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life, Option<CitizenLineage> lineage) {
+        public State(CitizenPopulation.Identity identity, Option<BlockPoint> position, Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life) {
+            this(identity, position, genome, life, none());
+        }
         public State(CitizenPopulation.Identity identity, Option<BlockPoint> position, Option<CitizenGenetics.Genome> genome) {
             this(identity, position, genome, none());
         }
@@ -50,6 +53,7 @@ public final class CitizenPosition {
             requireNonNull(position);
             requireNonNull(genome);
             requireNonNull(life);
+            requireNonNull(lineage);
         }
     }
 
@@ -64,6 +68,7 @@ public final class CitizenPosition {
     private final int component;
     private final Option<Integer> genomeComponent;
     private final Option<Integer> lifeComponent;
+    private final Option<Integer> lineageComponent;
 
     public CitizenPosition(EcsStorage storage, ComponentTypeRegistry catalog) {
         this.storage = requireNonNull(storage);
@@ -86,6 +91,12 @@ public final class CitizenPosition {
                 throw new IllegalArgumentException("Incompatible citizen life schema");
             }
             return lifeType.ordinal();
+        });
+        lineageComponent = catalog.find(CitizenLineageStorage.SCHEMA.id()).map(lineageType -> {
+            if (!CitizenLineageStorage.SCHEMA.equals(lineageType.schema())) {
+                throw new IllegalArgumentException("Incompatible citizen lineage schema");
+            }
+            return lineageType.ordinal();
         });
     }
 
@@ -146,7 +157,7 @@ public final class CitizenPosition {
                 chunk.signature().contains(component)
                         ? some(new BlockPoint(chunk.getInt(row, component, X),
                                 chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
-                        : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row)), Comparator.comparing(state -> state.identity().citizen()));
+                        : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row), snapshotLineage(chunk, row)), Comparator.comparing(state -> state.identity().citizen()));
     }
 
     private Option<CitizenGenetics.Genome> snapshotGenome(
@@ -162,6 +173,14 @@ public final class CitizenPosition {
         if (lifeComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
             return some(new CitizenLifeProfile(CitizenLifeProfile.Sex.values()[chunk.getInt(row, ordinal, 0)],
                     chunk.getLong(row, ordinal, 1)));
+        }
+        return none();
+    }
+
+    private Option<CitizenLineage> snapshotLineage(
+            io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
+        if (lineageComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
+            return some(CitizenLineageStorage.capture(chunk, row, ordinal));
         }
         return none();
     }
