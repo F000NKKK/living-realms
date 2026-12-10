@@ -80,7 +80,7 @@ public final class ShelterPlacementProtocol {
         if (phase == Phase.QUARANTINED) {
             return err(Failure.QUARANTINED);
         }
-        var transition = switch (event) {
+        Result<Phase, Failure> transition = switch (event) {
             case JOURNAL_SAVED -> from(Phase.JOURNAL_PENDING, Phase.READY);
             case START_MUTATION -> from(Phase.READY, Phase.MUTATING);
             case ABORT_BEFORE_WRITE -> from(Phase.READY, Phase.CLEAR_PENDING);
