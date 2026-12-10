@@ -52,7 +52,7 @@ import static java.util.Objects.requireNonNull;
 public final class WorldCitizenSession implements AutoCloseable {
 
     public static final int CAPACITY = CitizenPopulation.MAX_ADMISSION_ROWS;
-    public static final int BIRTH_CAPACITY = CAPACITY / 2;
+    public static final int BIRTH_CAPACITY = CitizenBirthQueue.MAX_PENDING;
     private static final int ECS_BYTES = 65536;
     public static final int ARENA_BYTES = ECS_BYTES + CitizenBirthQueue.memoryBytes(BIRTH_CAPACITY);
     public static final int INITIAL_CREW = CitizenLifeProfile.FOUNDER_COUNT;
@@ -125,7 +125,8 @@ public final class WorldCitizenSession implements AutoCloseable {
             var queue = CitizenBirthQueue.allocate(arena.ok().toOptional().orElseThrow(), BIRTH_CAPACITY)
                     .ok().toOptional().orElseThrow();
             for (var event : snapshot.births()) {
-                if (queue.schedule(event).isErr()) throw new IOException("Cannot restore birth queue");
+                // Archive validation already proves uniqueness and partition capacity.
+                queue.schedule(event).ok().toOptional().orElseThrow();
             }
             var session = new WorldCitizenSession(path, settlements, store, catalog, scope, queue, snapshot.day());
             retained = true;
