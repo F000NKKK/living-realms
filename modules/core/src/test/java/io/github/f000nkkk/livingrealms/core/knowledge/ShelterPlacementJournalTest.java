@@ -488,6 +488,13 @@ final class ShelterPlacementJournalTest {
         assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementDurability(directory.getRoot(),
                 receipt, checkpoint -> true, forced::add));
 
+        var unsupported = new UnsupportedOperationException("fixture provider refusal");
+        var refusing = new ShelterPlacementDurability(pending, receipt, checkpoint -> true,
+                path -> { throw unsupported; });
+        var refusal = assertThrows(IOException.class, () -> refusing.confirm(save));
+        assertSame(unsupported, refusal.getCause());
+        assertTrue(refusal.getMessage().contains("unsupported"));
+
         var failure = new IOException("fixture directory force failure");
         var failing = new ShelterPlacementDurability(pending, receipt, checkpoint -> true, path -> { throw failure; });
         var files = new ShelterPlacementFiles(pending, receipt, plan, first.intent(), none(), failing);

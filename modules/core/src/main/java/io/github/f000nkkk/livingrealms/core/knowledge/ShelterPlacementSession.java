@@ -69,6 +69,19 @@ public final class ShelterPlacementSession {
         return active.dispatch().advance(actor, approval, standing, nativePlacement);
     }
 
+    /**
+     * Owner-only snapshot for an independent save proof. The caller must
+     * establish actual native and logical durability before acknowledging it.
+     * This read neither submits I/O nor changes the transaction phase.
+     */
+    public Result<ShelterWorkReservations.AppliedCheckpoint, ShelterWorkReservations.Failure> checkpoint() {
+        checkOwner();
+        if (active == null) {
+            return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+        }
+        return active.dispatch().checkpoint();
+    }
+
     /** Sticky stop; a reentrant native callback may not start shutdown. */
     public Result<Boolean, ShelterWorkReservations.Failure> beginStop() {
         checkOwner();

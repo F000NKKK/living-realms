@@ -436,6 +436,7 @@ final class ShelterWorkReservationsTest {
             var session = new ShelterPlacementSession(work);
             ShelterPlacementIo.Writer writer = request -> ShelterPlacementDispatch.Persistence.DURABLE;
             assertFalse(session.stopped());
+            assertTrue(session.checkpoint().isErrAnd(stale::equals));
             assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
             assertTrue(session.awaitPending().isErrAnd(busy::equals));
             assertTrue(session.advance(id(11), APPROVAL, standing, never).isErrAnd(stale::equals));
@@ -457,11 +458,17 @@ final class ShelterWorkReservationsTest {
                 phase = session.tick().ok().toOptional().orElseThrow();
             }
             assertEquals(some(ShelterPlacementProtocol.Phase.READY), phase);
+            assertTrue(session.checkpoint().isErr());
             assertTrue(session.advance(id(11), APPROVAL, standing, (i, s) -> {
                 assertTrue(session.beginStop().isErrAnd(busy::equals));
                 assertTrue(session.tick().isErrAnd(busy::equals));
+                assertTrue(session.checkpoint().isErrAnd(busy::equals));
                 return ShelterWorkReservations.NativeOutcome.APPLIED;
             }).isOk());
+            var checkpoint = session.checkpoint().ok().toOptional().orElseThrow();
+            assertEquals(intent, checkpoint.intent());
+            assertEquals(1, checkpoint.progress().verifiedCells());
+            assertEquals(checkpoint, session.checkpoint().ok().toOptional().orElseThrow());
             assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
             assertTrue(session.beginStop().isOk());
             assertFalse(session.stopped());

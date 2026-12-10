@@ -98,6 +98,11 @@ public final class ShelterPlacementDispatch {
         });
     }
 
+    /** Read the exact applied checkpoint without issuing a persistence request. */
+    Result<ShelterWorkReservations.AppliedCheckpoint, ShelterWorkReservations.Failure> checkpoint() {
+        return work.journalCheckpoint(hold);
+    }
+
     /** Sticky owner-side stop admission. Existing persistence must still be reconciled. */
     Result<ShelterPlacementProtocol.Phase, ShelterWorkReservations.Failure> beginStop() {
         return work.journalPhase(hold).inspect(phase -> stopping = true);

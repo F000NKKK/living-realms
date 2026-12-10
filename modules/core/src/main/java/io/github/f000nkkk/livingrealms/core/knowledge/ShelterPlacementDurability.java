@@ -52,13 +52,13 @@ public final class ShelterPlacementDurability implements ShelterPlacementFiles.D
     @Override
     public void confirm(ShelterPlacementDispatch.Request request) throws IOException {
         switch (requireNonNull(request)) {
-            case ShelterPlacementDispatch.SaveIntent ignored -> barrier.force(pendingDirectory);
-            case ShelterPlacementDispatch.RemoveIntent ignored -> barrier.force(pendingDirectory);
+            case ShelterPlacementDispatch.SaveIntent ignored -> force(pendingDirectory);
+            case ShelterPlacementDispatch.RemoveIntent ignored -> force(pendingDirectory);
             case ShelterPlacementDispatch.SaveCheckpoint(var checkpoint) -> {
                 if (!proof.confirmed(checkpoint)) {
                     throw new IOException("Physical and logical shelter checkpoint is not confirmed");
                 }
-                barrier.force(receiptDirectory);
+                force(receiptDirectory);
             }
         }
     }
@@ -71,6 +71,12 @@ public final class ShelterPlacementDurability implements ShelterPlacementFiles.D
     private static void forceDirectory(Path directory) throws IOException {
         try (var channel = FileChannel.open(directory, StandardOpenOption.READ)) {
             channel.force(true);
+        }
+    }
+
+    private void force(Path directory) throws IOException {
+        try {
+            barrier.force(directory);
         } catch (UnsupportedOperationException failure) {
             throw new IOException("Placement directory durability is unsupported", failure);
         }

@@ -247,3 +247,7 @@ A blocking worker-side barrier routes journal creation/removal to the pending re
 ### A4al Server lifecycle failure coverage
 
 CI run 48583922495 reported uncovered rejection paths and the zero-budget shelter drain timeout. All three lifecycle result boundaries now share one typed rejection-to-exception helper, preserving the fail-closed behavior and diagnostic cause value. Controlled latch fixtures exercise a genuinely unfinished write at zero timeout, retained world/simulation ownership and explicit drain/retry. Reentrant native callbacks cannot enter persistence or world shutdown while the reservation domain is busy. No coverage threshold is lowered. Actual Minecraft save proof and portable durability remain outstanding.
+
+### A4am Owner checkpoint snapshot and provider refusal coverage
+
+The active placement session can expose its exact applied checkpoint on the owner thread before the persistence request is dispatched. The snapshot is immutable and is not a save acknowledgement or physical durability proof. The trusted host can use it to correlate a later independently established native/logical save result; a missing active hold or premature snapshot fails without issuing I/O. Directory synchronization now normalizes unsupported-operation failures from the common barrier boundary, with a deterministic provider-refusal fixture covering the branch reported by CI run 48585965113. No native world save, proof publication or gameplay activation is claimed.
