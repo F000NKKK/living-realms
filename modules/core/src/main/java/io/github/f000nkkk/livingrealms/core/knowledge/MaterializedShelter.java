@@ -62,6 +62,10 @@ public final class MaterializedShelter {
             return err(new Failure(ShelterPlan.Role.FLOOR, ConstructionPalette.Failure.CAPACITY));
         }
         var available = new ArrayList<>(stock);
+        var indexByBlock = new java.util.HashMap<NamespacedId, Integer>();
+        for (int i = 0; i < available.size(); i++) {
+            indexByBlock.put(available.get(i).block(), i);
+        }
         var demands = new EnumMap<ShelterPlan.Role, Integer>(ShelterPlan.Role.class);
         for (int i = 0; i < plan.cellCount(); i++) {
             demands.merge(plan.roleAt(i), 1, Integer::sum);
@@ -78,14 +82,11 @@ public final class MaterializedShelter {
             var allocation = selected.ok().toOptional().orElseThrow();
             palettes.put(role, allocation);
             for (var amount : allocation) {
-                for (int i = 0; i < available.size(); i++) {
-                    var row = available.get(i);
-                    if (row.block().equals(amount.block())) {
-                        available.set(i, new ConstructionPalette.Candidate(row.block(), row.family(),
-                                row.tags(), row.available() - amount.count(), row.safe()));
-                        break;
-                    }
-                }
+                // The selector has already rejected duplicate IDs and returned only stock rows.
+                int i = indexByBlock.get(amount.block());
+                var row = available.get(i);
+                available.set(i, new ConstructionPalette.Candidate(row.block(), row.family(),
+                        row.tags(), row.available() - amount.count(), row.safe()));
             }
         }
         return ok(new MaterializedShelter(plan, palettes));
