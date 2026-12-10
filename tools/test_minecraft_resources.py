@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, verify
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, SKIN_HEADER, verify
 
 
 def fixture():
@@ -37,6 +37,8 @@ def fixture():
     for lang in ("en_us", "ru_ru"):
         add(ASSETS + f"lang/{lang}.json",
             {("block" if item in MARKERS else "item") + ".livingrealms." + item: item for item in ITEMS})
+    for variant in CITIZEN_SKINS:
+        files[ASSETS + f"textures/entity/citizen/{variant}.png"] = SKIN_HEADER
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
@@ -95,6 +97,17 @@ class ResourceTest(unittest.TestCase):
             conditions["recipes"] = ["livingrealms:" + item]
             files[name] = json.dumps(document)
             self.check(files)
+
+    def test_citizen_skin_packaging_and_header(self):
+        for variant in CITIZEN_SKINS:
+            name = ASSETS + f"textures/entity/citizen/{variant}.png"
+            files = fixture()
+            del files[name]
+            self.check(files, "missing or duplicate")
+            for bad in (b"", b"not a PNG", SKIN_HEADER[:19] + b"\x20" + SKIN_HEADER[20:]):
+                files = fixture()
+                files[name] = bad
+                self.check(files, "invalid 64x64 RGBA citizen skin header")
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()

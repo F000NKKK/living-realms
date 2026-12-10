@@ -22,4 +22,4 @@ Founding markers, settlement ownership, logical citizens, name management, surve
 
 See [development client and Realm Wand smoke test](docs/development-client.md) for VS Code Run Task / F5, first download, and in-game validation.
 
-This is an early development project, not a playable colony mod yet. Licensing is pending the owner's decision; no redistribution license is granted at this time.
+Current priority: Alpha 0.1, a command-free founding loop with visible human-shaped citizens. The core founding/ownership and logical population are implemented; in-game acceptance of automatic projections, human appearance and basic activity is still pending. This is an early development project, not a verified playable colony mod yet. Licensing is pending the owner's decision; no redistribution license is granted at this time.

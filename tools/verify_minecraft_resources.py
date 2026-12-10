@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import struct
 from zipfile import ZipFile
 
 ASSETS = "assets/livingrealms/"
@@ -12,6 +13,8 @@ ITEMS = ("capital_block", "settlement_block", "realm_wand")
 MARKERS = ITEMS[:2]
 MAX_JSON_BYTES = 1024 * 1024
 MIXINS = "livingrealms.client.mixins.json"
+CITIZEN_SKINS = ("green", "blue", "ochre")
+SKIN_HEADER = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 64, 64, 8, 6, 0, 0, 0)
 
 
 def unique_object(pairs):
@@ -108,6 +111,12 @@ def verify(path):
                     link(model["parent"], "models", ".json")
                 for texture in model.get("textures", {}).values():
                     link(texture, "textures", ".png")
+        for variant in CITIZEN_SKINS:
+            name = ASSETS + f"textures/entity/citizen/{variant}.png"
+            require(name)
+            with jar.open(name) as stream:
+                if stream.read(len(SKIN_HEADER)) != SKIN_HEADER:
+                    raise ValueError(f"{path}: invalid 64x64 RGBA citizen skin header: {name}")
         for language in ("en_us", "ru_ru"):
             translations = document(ASSETS + "lang/" + language + ".json")
             for item in ITEMS:
