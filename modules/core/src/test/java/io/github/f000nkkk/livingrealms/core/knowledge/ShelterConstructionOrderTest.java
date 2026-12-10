@@ -78,6 +78,20 @@ final class ShelterConstructionOrderTest {
     }
 
     @Test
+    void explicitUncertaintyQuarantinesWithoutThrowingOrAdvancing() {
+        var order = new ShelterConstructionOrder(ORDER, HOME, WORKER, APPROVAL, plan());
+        assertTrue(order.advance(WORKER, APPROVAL, ORIGIN, s -> Outcome.COMMITTED).isOk());
+        var standing = plan().cellAt(1).point();
+        assertTrue(order.advance(WORKER, APPROVAL, standing, s -> Outcome.UNCERTAIN)
+                .isErrAnd(Failure.RECONCILIATION_REQUIRED::equals));
+        assertEquals(new Progress(1, 125, Status.UNCERTAIN), order.progress());
+        assertTrue(order.preview(WORKER, APPROVAL, standing).isErrAnd(Failure.RECONCILIATION_REQUIRED::equals));
+        assertTrue(order.advance(WORKER, APPROVAL, standing, s -> { throw new AssertionError(); })
+                .isErrAnd(Failure.RECONCILIATION_REQUIRED::equals));
+        assertFalse(order.cancel());
+    }
+
+    @Test
     void callbackFaultDoesNotAcknowledgeACommit() {
         var plan = plan();
         var order = new ShelterConstructionOrder(ORDER, HOME, WORKER, APPROVAL, plan);

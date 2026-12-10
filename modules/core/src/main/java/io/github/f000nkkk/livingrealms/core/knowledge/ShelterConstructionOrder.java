@@ -21,7 +21,7 @@ public final class ShelterConstructionOrder {
 
     public enum Status { READY, BLOCKED, COMPLETE, CANCELLED, UNCERTAIN }
     public enum Failure { FINISHED, WRONG_WORKER, STALE_APPROVAL, OUT_OF_REACH, REENTRANT, RECONCILIATION_REQUIRED }
-    public enum Outcome { COMMITTED, BLOCKED }
+    public enum Outcome { COMMITTED, BLOCKED, UNCERTAIN }
     public record Step(UUID order, UUID settlement, UUID worker, Revision approval, int index,
             MaterializedShelter.Cell cell) {}
     public record Progress(int verifiedCells, int totalCells, Status status) {}
@@ -35,7 +35,9 @@ public final class ShelterConstructionOrder {
          * For an empty cell verify clearance, never destroy blocks.
          * COMMITTED means the operation is fully acknowledged, including any
          * required durable recovery record. BLOCKED means no side effects.
-         * Unexpected faults must be reconciled by the host before retry.
+         * UNCERTAIN means the host cannot establish whether effects occurred.
+         * It quarantines the order without acknowledging the cell or debiting its claim.
+         * Unexpected faults must also be reconciled by the host before retry.
          */
         Outcome commit(Step step);
     }
@@ -91,6 +93,10 @@ public final class ShelterConstructionOrder {
         executing = true;
         try {
             var outcome = requireNonNull(committer.commit(step));
+            if (outcome == Outcome.UNCERTAIN) {
+                status = Status.UNCERTAIN;
+                return err(Failure.RECONCILIATION_REQUIRED);
+            }
             if (outcome == Outcome.COMMITTED) {
                 index++;
                 status = index == plan.cellCount() ? Status.COMPLETE : Status.READY;

@@ -259,6 +259,33 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void explicitUncertaintyRetainsUnconsumedClaimsAndPreventsPreparedReplay() {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var req = requirements();
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            assertTrue(work.advance(id(1), id(11), APPROVAL, req.plan().cellAt(0).point(),
+                    (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            var standing = req.plan().cellAt(1).point();
+            var prepared = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var rejected = new ShelterWorkReservations.StepRejected(
+                    ShelterConstructionOrder.Failure.RECONCILIATION_REQUIRED);
+            assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing,
+                    (step, cost) -> ShelterConstructionOrder.Outcome.UNCERTAIN).isErrAnd(rejected::equals));
+            assertEquals(190, work.reserved(ITEM));
+            var progress = work.progress(id(1)).toOptional().orElseThrow();
+            assertEquals(1, progress.verifiedCells());
+            assertEquals(ShelterConstructionOrder.Status.UNCERTAIN, progress.status());
+            assertTrue(work.advancePrepared(prepared, id(11), APPROVAL, standing,
+                    (step, cost) -> { throw new AssertionError(); }).isErrAnd(rejected::equals));
+            assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.UNCERTAIN::equals));
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, item -> some(381))
+                    .isErrAnd(error -> error instanceof ShelterWorkReservations.Shortage));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void ambiguousCommitRetainsClaimsUntilHostReconciliationAndCloseInvalidatesDomain() {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         var req = requirements();
