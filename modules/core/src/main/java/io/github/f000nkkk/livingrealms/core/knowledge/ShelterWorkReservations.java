@@ -199,7 +199,17 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public Result<ShelterConstructionOrder.Progress, Failure> reserve(UUID order, UUID settlement,
             UUID worker, Revision approval, NamespacedId dimension, ShelterMaterialRequirements requirements,
             PlacementMaterialAvailability.Reader stock) {
-        return reserveAt(order, settlement, worker, approval, dimension, requirements, stock, 0);
+        checkOpen();
+        requireNonNull(order);
+        requireNonNull(settlement);
+        requireNonNull(worker);
+        requireNonNull(approval);
+        requireNonNull(dimension);
+        requireNonNull(requirements);
+        requireNonNull(stock);
+        if (busy || placement != null) return err(Admission.BUSY);
+        return availableSlot(order, worker, dimension, requirements).andThen(slot ->
+                reserveInSlot(slot, order, settlement, worker, approval, dimension, requirements, stock, 0));
     }
 
     /**
@@ -257,6 +267,12 @@ public final class ShelterWorkReservations implements AutoCloseable {
         if (!approvedPlan.matches(intent)) {
             return err(Admission.STALE_PREVIEW);
         }
+        // Reject conflicting claims before calling a foreign world reader.
+        var admission = availableSlot(approvedPlan.order(), approvedPlan.worker(),
+                approvedPlan.dimension(), requirements);
+        if (admission.isErr()) {
+            return err(admission.err().toOptional().orElseThrow());
+        }
         // Block reentrant claim changes during the external prefix reader.
         // Physical exclusion remains the responsibility of the server host.
         busy = true;
@@ -268,22 +284,14 @@ public final class ShelterWorkReservations implements AutoCloseable {
         } finally {
             busy = false;
         }
-        return reserveAt(approvedPlan.order(), approvedPlan.settlement(), approvedPlan.worker(),
-                approvedPlan.approval(), approvedPlan.dimension(), requirements, stock, progress.verifiedCells());
+        // Owner confinement and the busy guard preserve the admitted slot.
+        return reserveInSlot(admission.ok().toOptional().orElseThrow(), approvedPlan.order(),
+                approvedPlan.settlement(), approvedPlan.worker(), approvedPlan.approval(),
+                approvedPlan.dimension(), requirements, stock, progress.verifiedCells());
     }
 
-    private Result<ShelterConstructionOrder.Progress, Failure> reserveAt(UUID order, UUID settlement,
-            UUID worker, Revision approval, NamespacedId dimension, ShelterMaterialRequirements requirements,
-            PlacementMaterialAvailability.Reader stock, int verified) {
-        checkOpen();
-        requireNonNull(order);
-        requireNonNull(settlement);
-        requireNonNull(worker);
-        requireNonNull(approval);
-        requireNonNull(dimension);
-        requireNonNull(requirements);
-        requireNonNull(stock);
-        if (busy || placement != null) return err(Admission.BUSY);
+    private Result<Integer, Failure> availableSlot(UUID order, UUID worker, NamespacedId dimension,
+            ShelterMaterialRequirements requirements) {
         if (find(order) >= 0) return err(Admission.DUPLICATE_ORDER);
         int free = -1;
         for (int slot = 0; slot < CAPACITY; slot++) {
@@ -298,7 +306,12 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 return err(Admission.OVERLAPPING_PLAN);
             }
         }
-        if (free < 0) return err(Admission.CAPACITY);
+        return free < 0 ? err(Admission.CAPACITY) : ok(free);
+    }
+
+    private Result<ShelterConstructionOrder.Progress, Failure> reserveInSlot(int free, UUID order,
+            UUID settlement, UUID worker, Revision approval, NamespacedId dimension,
+            ShelterMaterialRequirements requirements, PlacementMaterialAvailability.Reader stock, int verified) {
         busy = true;
         try {
             // Cold bounded reconstruction; no world reads while computing the suffix.

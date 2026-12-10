@@ -712,6 +712,45 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void individualRecoveryRejectsLiveConflictsBeforeReadingPrefixOrStock() {
+        var req = requirements();
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var dimension = dimensionFor(id(1));
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader neverRead = (world, cell) -> { throw new AssertionError(); };
+        PlacementMaterialAvailability.Reader neverStock = item -> { throw new AssertionError(); };
+        PlacementMaterialAvailability.Reader full = item -> some(Integer.MAX_VALUE);
+        ShelterPlacementJournal.PrefixReader matches =
+                (world, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimension, req, full).isOk());
+            assertTrue(work.resumeCleared(recovery(1, 12, adjacent), neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.DUPLICATE_ORDER::equals));
+            assertTrue(work.resumeCleared(recovery(2, 11, adjacent), neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.WORKER_BUSY::equals));
+            assertTrue(work.resumeCleared(recovery(2, 12, req), neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.OVERLAPPING_PLAN::equals));
+            assertEquals(192, work.reserved(ITEM));
+            assertTrue(work.resumeCleared(recovery(2, 12, adjacent), matches, full).isOk());
+            assertEquals(382, work.reserved(ITEM));
+            for (int i = 3; i <= ShelterWorkReservations.CAPACITY; i++) {
+                assertTrue(work.reserve(id(i), HOME, id(10 + i), APPROVAL, dimensionFor(id(i)), req, full).isOk());
+            }
+            var other = recovery(new ShelterWorkReservations.PendingStep(new ShelterConstructionOrder.Step(
+                    id(99), HOME, id(199), APPROVAL, 0, req.plan().cellAt(0)), req.costAt(0)), req,
+                    new NamespacedId("minecraft", "the_nether"));
+            assertTrue(work.resumeCleared(other, neverRead, neverStock)
+                    .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+            assertEquals(382 + (ShelterWorkReservations.CAPACITY - 2) * 192, work.reserved(ITEM));
+            assertTrue(work.cancel(id(3)).isOk());
+            assertTrue(work.resumeCleared(other, matches, full).isOk());
+            assertEquals(380 + (ShelterWorkReservations.CAPACITY - 2) * 192, work.reserved(ITEM));
+            assertEquals(1, work.progress(id(99)).toOptional().orElseThrow().verifiedCells());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);

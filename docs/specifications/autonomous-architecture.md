@@ -187,3 +187,7 @@ Before allocating a claim domain or invoking any external reader, the bounded co
 ### A4w Dimension-bound live claim admission
 
 New and restored claims both retain their approved dimension. Admission rejects intersecting active bounds within the same dimension, before stock callbacks; adjacent bounds and distinct dimensions are independent. Journal-bound holds additionally verify the exact active claim dimension rather than relying solely on caller-supplied native context. Wrong-dimension holds release the provisional logical hold without native effects. Tests cover live overlap, adjacency, cross-dimension admission and wrong-dimension intent. Completed or cancelled orders leave the active claim set; durable occupancy and cross-domain protection still belong to the host. The server lifecycle is not yet wired to these capabilities.
+
+### A4x Single-order recovery admission before native reads
+
+After validating the saved receipt against the approved plan, individual recovery uses the same bounded active-claim admission as a fresh order. Duplicate orders, occupied workers, intersecting same-dimension bounds and exhausted capacity fail before either the native prefix reader or stock reader is called. The owner-confined admitted slot is preserved across guarded prefix verification; no claim is published until the verified suffix passes stock admission. No new native writes, cross-domain protection or automatic recovery are introduced.
