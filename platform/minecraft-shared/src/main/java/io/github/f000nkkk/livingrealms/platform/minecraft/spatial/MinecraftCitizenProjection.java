@@ -5,6 +5,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
@@ -159,8 +160,16 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 if (!level.noCollision(entity, expanded)
                         || !level.getEntities(entity, expanded, candidate -> true).isEmpty()) return;
             }
-            entity.applyAppearance(appearance);
+            entity.applyAppearance(appearance, wardrobe(point));
         });
+    }
+
+    /** Called only after loaded-site and owner-thread validation. Occupation and
+     * personal means remain unknown until their authoritative simulation exists. */
+    private CitizenWardrobe.Context wardrobe(BlockPoint point) {
+        float temperature = level.getBiome(block(point)).value().getBaseTemperature();
+        return new CitizenWardrobe.Context(CitizenWardrobe.climate(temperature),
+                CitizenWardrobe.Occupation.UNASSIGNED, CitizenWardrobe.Means.UNKNOWN);
     }
 
     @Override
@@ -173,7 +182,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var entity = new CitizenEntity(CitizenEntities.type(), level);
         entity.setUUID(citizen);
         entity.bindProjection(settlement);
-        appearances.apply(citizen).inspect(entity::applyAppearance);
+        appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
         entity.setNoGravity(true);
         entity.snapTo(point.x() + 0.5, point.y(), point.z() + 0.5, 0.0F, 0.0F);
         if (!level.noCollision(entity)

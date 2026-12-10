@@ -4,7 +4,8 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
-import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -27,6 +28,8 @@ public final class CitizenEntity extends PathfinderMob {
     private static final EntityDataAccessor<Long> GENOME = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Integer> PROFILE = SynchedEntityData.defineId(CitizenEntity.class,
+            EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> VISUAL_STYLE = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.INT);
     private static final int UNKNOWN_PROFILE = -1;
     private static final int STAGE_BITS = 3;
@@ -57,10 +60,11 @@ public final class CitizenEntity extends PathfinderMob {
         super.defineSynchedData(builder);
         builder.define(GENOME, 0L);
         builder.define(PROFILE, UNKNOWN_PROFILE);
+        builder.define(VISUAL_STYLE, CitizenVisualStyle.NO_STYLE);
     }
 
     /** Invoked by the authoritative server projection adapter only. */
-    public void applyAppearance(CitizenAppearance appearance) {
+    public void applyAppearance(CitizenAppearance appearance, CitizenWardrobe.Context wardrobe) {
         requireNonNull(appearance);
         var scale = getAttribute(Attributes.SCALE);
         if (scale != null && scale.getBaseValue() != appearance.scale()) {
@@ -68,6 +72,8 @@ public final class CitizenEntity extends PathfinderMob {
         }
         entityData.set(GENOME, appearance.genome().packed());
         entityData.set(PROFILE, (appearance.sex().ordinal() << STAGE_BITS) | appearance.stage().ordinal());
+        entityData.set(VISUAL_STYLE, CitizenVisualStyle.derive(appearance.genome(), getUUID(),
+                appearance.sex(), appearance.stage(), wardrobe));
     }
 
     public boolean hasAppearance() {
@@ -78,15 +84,8 @@ public final class CitizenEntity extends PathfinderMob {
         return new CitizenGenetics.Genome(entityData.get(GENOME));
     }
 
-    private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
-    private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
-
-    public CitizenLifeProfile.Sex visualSex() {
-        return SEXES[entityData.get(PROFILE) >>> STAGE_BITS];
-    }
-
-    public CitizenLifeProfile.Stage visualStage() {
-        return STAGES[entityData.get(PROFILE) & ((1 << STAGE_BITS) - 1)];
+    public int visualStyleKey() {
+        return entityData.get(VISUAL_STYLE);
     }
 
     public static AttributeSupplier.Builder attributes() {

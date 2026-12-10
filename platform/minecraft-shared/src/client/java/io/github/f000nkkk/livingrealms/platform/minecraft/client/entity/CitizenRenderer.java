@@ -62,8 +62,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             var genome = entity.visualGenome();
             state.skinIndex = genome.phenotype(CitizenGenetics.Locus.HAIR) % SKINS.size();
             if (MODULAR_APPEARANCE) {
-                state.visualKey = CitizenVisualStyle.derive(genome, entity.getUUID(),
-                        entity.visualSex(), entity.visualStage());
+                state.visualKey = entity.visualStyleKey();
             }
         }
     }
@@ -107,6 +106,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         public void submit(PoseStack pose, SubmitNodeCollector collector, int light, State state,
                 float yRot, float xRot) {
             if (state.visualKey == CitizenVisualStyle.NO_STYLE || state.isInvisible) return;
+            if ((layer == CitizenVisualStyle.Layer.COAT || layer == CitizenVisualStyle.Layer.APRON)
+                    && CitizenVisualStyle.variant(state.visualKey, layer) == 0) return;
             coloredCutoutModelCopyLayerRender(model, texture(state, layer), pose, collector, light,
                     state, WHITE, layer.ordinal());
         }
