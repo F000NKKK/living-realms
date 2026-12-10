@@ -148,14 +148,13 @@ public final class ShelterWorkReservations implements AutoCloseable {
      * re-admitted. No native writes or replay are performed here.
      */
     public Result<ShelterConstructionOrder.Progress, Failure> restore(AppliedCheckpoint checkpoint,
-            ShelterMaterialRequirements requirements, NamespacedId dimension,
-            PlacementMaterialAvailability.Reader stock) {
+            ShelterPlacementJournal.SavedPlan approvedPlan, PlacementMaterialAvailability.Reader stock) {
         checkOpen();
         requireNonNull(checkpoint);
-        requireNonNull(requirements);
-        requireNonNull(dimension);
+        requireNonNull(approvedPlan);
         requireNonNull(stock);
         if (busy || placement != null) return err(Admission.BUSY);
+        var requirements = approvedPlan.requirements();
         var intent = checkpoint.intent();
         var progress = checkpoint.progress();
         if (progress.status() != ShelterConstructionOrder.Status.READY
@@ -164,13 +163,11 @@ public final class ShelterWorkReservations implements AutoCloseable {
                 || progress.verifiedCells() >= progress.totalCells()) {
             return err(Admission.STALE_PREVIEW);
         }
-        var step = new ShelterConstructionOrder.Step(intent.order(), intent.settlement(), intent.worker(),
-                intent.approval(), intent.cellIndex(), requirements.plan().cellAt(intent.cellIndex()));
-        if (!intent.matches(new PendingStep(step, requirements.costAt(intent.cellIndex())), dimension)) {
+        if (!approvedPlan.matches(intent)) {
             return err(Admission.STALE_PREVIEW);
         }
-        return reserveAt(intent.order(), intent.settlement(), intent.worker(), intent.approval(),
-                requirements, stock, progress.verifiedCells());
+        return reserveAt(approvedPlan.order(), approvedPlan.settlement(), approvedPlan.worker(),
+                approvedPlan.approval(), requirements, stock, progress.verifiedCells());
     }
 
     private Result<ShelterConstructionOrder.Progress, Failure> reserveAt(UUID order, UUID settlement,

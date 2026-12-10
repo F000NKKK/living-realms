@@ -57,6 +57,18 @@ public final class ShelterPlacementJournal {
                 throw new IllegalArgumentException("Invalid archived dimension");
             }
         }
+
+        /** Compare against independent archived identity, exact cell and frozen cost. */
+        public boolean matches(ShelterPlacementIntent intent) {
+            requireNonNull(intent);
+            int index = intent.cellIndex();
+            if (index >= requirements.plan().cellCount()) {
+                return false;
+            }
+            var step = new ShelterConstructionOrder.Step(order, settlement, worker, approval, index,
+                    requirements.plan().cellAt(index));
+            return intent.matches(new ShelterWorkReservations.PendingStep(step, requirements.costAt(index)), dimension);
+        }
     }
 
     /** Cold immutable archive; the host owns an exclusive path per order/revision. */

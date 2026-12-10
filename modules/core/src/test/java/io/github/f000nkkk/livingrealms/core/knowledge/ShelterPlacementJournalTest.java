@@ -340,6 +340,42 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void archivedPlanOnlyMatchesItsExactCellAndFrozenItemCost() throws IOException {
+        var path = directory.resolve("approved.lrps");
+        ShelterPlacementJournal.savePlan(path, archivedPlan());
+        var saved = ShelterPlacementJournal.loadPlan(path);
+        var req = saved.requirements();
+        var cell = req.plan().cellAt(0);
+        var cost = req.costAt(0).toOptional().orElseThrow();
+        var exact = new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(), saved.approval(),
+                0, saved.dimension(), cell.point(), AIR, cell.block().toOptional().orElseThrow(),
+                SOURCE, 3, cost.item(), 5, cost.itemsPerCell());
+        assertTrue(saved.matches(exact));
+        assertFalse(saved.matches(valid()));
+        assertFalse(saved.matches(new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(),
+                saved.approval(), req.plan().cellCount(), saved.dimension(), cell.point(), AIR,
+                exact.desiredBlock(), SOURCE, 3, cost.item(), 5, cost.itemsPerCell())));
+        assertFalse(saved.matches(new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(),
+                saved.approval(), 0, saved.dimension(), cell.point(), AIR, exact.desiredBlock(),
+                SOURCE, 3, cost.item(), 5, 1)));
+        assertFalse(saved.matches(new ShelterPlacementIntent(saved.order(), saved.settlement(), saved.worker(),
+                saved.approval(), 0, saved.dimension(), cell.point(), AIR, WOOD,
+                SOURCE, 3, cost.item(), 5, cost.itemsPerCell())));
+        var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(exact,
+                new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.READY));
+        var budget = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget(
+                ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget,
+                io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            int remaining = req.demand().getFirst().count() - cost.itemsPerCell();
+            assertEquals(checkpoint.progress(), work.restore(checkpoint, saved, item -> some(remaining))
+                    .ok().toOptional().orElseThrow());
+            assertEquals(remaining, work.reserved(cost.item()));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void approvedPlanArchiveRejectsInvalidGeometryAllocationAndCosts() throws IOException {
         var saved = archivedPlan();
         var path = directory.resolve("approved.lrps");

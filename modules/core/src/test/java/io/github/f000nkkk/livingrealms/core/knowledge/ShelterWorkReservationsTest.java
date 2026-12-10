@@ -558,11 +558,15 @@ final class ShelterWorkReservationsTest {
             assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing,
                     (s, c) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
             checkpoint = work.journalCheckpoint(hold).ok().toOptional().orElseThrow();
-            assertTrue(work.restore(checkpoint, req, intent.dimension(), item -> { throw new AssertionError(); })
+            var saved = new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), intent.worker(),
+                    intent.approval(), intent.dimension(), req);
+            assertTrue(work.restore(checkpoint, saved, item -> { throw new AssertionError(); })
                     .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
         }
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             var intent = checkpoint.intent();
+            var saved = new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), intent.worker(),
+                    intent.approval(), intent.dimension(), req);
             var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
             var noStock = (PlacementMaterialAvailability.Reader) item -> { throw new AssertionError(); };
             for (var progress : List.of(
@@ -570,15 +574,33 @@ final class ShelterWorkReservationsTest {
                     new ShelterConstructionOrder.Progress(1, req.plan().cellCount() + 1, ShelterConstructionOrder.Status.READY),
                     new ShelterConstructionOrder.Progress(2, req.plan().cellCount(), ShelterConstructionOrder.Status.READY))) {
                 assertTrue(work.restore(new ShelterWorkReservations.AppliedCheckpoint(intent, progress),
-                        req, intent.dimension(), noStock).isErrAnd(stale::equals));
+                        saved, noStock).isErrAnd(stale::equals));
             }
-            assertTrue(work.restore(checkpoint, req, new NamespacedId("minecraft", "the_nether"), noStock)
-                    .isErrAnd(stale::equals));
-            assertTrue(work.restore(checkpoint, req, intent.dimension(), item -> some(189))
+            for (var different : List.of(
+                    new ShelterPlacementJournal.SavedPlan(id(99), intent.settlement(), intent.worker(),
+                            intent.approval(), intent.dimension(), req),
+                    new ShelterPlacementJournal.SavedPlan(intent.order(), id(99), intent.worker(),
+                            intent.approval(), intent.dimension(), req),
+                    new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), id(99),
+                            intent.approval(), intent.dimension(), req),
+                    new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), intent.worker(),
+                            new Revision(intent.approval().value() + 1), intent.dimension(), req),
+                    new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), intent.worker(),
+                            intent.approval(), new NamespacedId("minecraft", "the_nether"), req))) {
+                assertTrue(work.restore(checkpoint, different, noStock).isErrAnd(stale::equals));
+            }
+            int last = req.plan().cellCount() - 1;
+            var finalIntent = journalIntent(new ShelterWorkReservations.PendingStep(
+                    new ShelterConstructionOrder.Step(intent.order(), intent.settlement(), intent.worker(),
+                            intent.approval(), last, req.plan().cellAt(last)), req.costAt(last)));
+            assertTrue(work.restore(new ShelterWorkReservations.AppliedCheckpoint(finalIntent,
+                    new ShelterConstructionOrder.Progress(last + 1, last + 1, ShelterConstructionOrder.Status.READY)),
+                    saved, noStock).isErrAnd(stale::equals));
+            assertTrue(work.restore(checkpoint, saved, item -> some(189))
                     .isErrAnd(error -> error.equals(new ShelterWorkReservations.Shortage(
                             new PlacementMaterialAvailability.Line(ITEM, 190, 189, 1)))));
             assertEquals(0, work.reserved(ITEM));
-            assertEquals(checkpoint.progress(), work.restore(checkpoint, req, intent.dimension(), item -> some(190))
+            assertEquals(checkpoint.progress(), work.restore(checkpoint, saved, item -> some(190))
                     .ok().toOptional().orElseThrow());
             assertEquals(190, work.reserved(ITEM));
             var standing = req.plan().cellAt(1).point();
