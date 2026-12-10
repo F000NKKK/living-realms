@@ -14,6 +14,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import java.util.Map;
@@ -148,6 +149,12 @@ public final class MinecraftRealmZones {
     private final Map<FoundingLocation, Option<FoundingPlacement>> foundingPlacements = new LinkedHashMap<>();
     private static final long FOUNDING_PREVIEW_TICKS = 200;
     private final Map<UUID, FoundingPreview> foundingPreviews = new LinkedHashMap<>();
+    private static final long PICKUP_CONFIRM_TICKS = 200;
+    private static final double PICKUP_REACH_SQUARED = 36.0;
+    private final Map<UUID, PendingMarkerPickup> pendingMarkerPickups = new LinkedHashMap<>();
+
+    private record PendingMarkerPickup(ServerPlayer player, UUID token, UUID settlement, Revision revision,
+            NamespacedId dimension, BlockPoint anchor, boolean capital, long expires) {}
 
     private record FoundingPreview(ServerPlayer player, NamespacedId dimension, BlockPoint anchor,
             boolean capital, Cuboid territory, long expires) {}
@@ -322,6 +329,8 @@ public final class MinecraftRealmZones {
             foundingPreviews.values().removeIf(preview -> !currentUiPlayer(preview.player())
                     || !FoundingBlocks.holdingMarker(preview.player()) || uiTick >= preview.expires()
                     || !dimension(preview.player().level()).equals(preview.dimension()));
+            pendingMarkerPickups.values().removeIf(pending -> !currentUiPlayer(pending.player())
+                    || uiTick >= pending.expires() || !dimension(pending.player().level()).equals(pending.dimension()));
             tickCitizenMotion(server);
             tickCitizenRoute(server);
             tickCitizenProjection(server);
@@ -409,6 +418,7 @@ public final class MinecraftRealmZones {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
             foundingPreviews.clear();
+            pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
             for (var step : activeCitizenSteps.values()) {
                 citizenMotionReservations.release(step.lease());
@@ -515,6 +525,16 @@ public final class MinecraftRealmZones {
                                         IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
                 .then(Commands.literal("settlement_walk_cancel")
                         .executes(context -> cancelCitizenRoute(context.getSource().getPlayerOrException())))
+                .then(Commands.literal(SettlementDialog.PICKUP)
+                        .then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                                .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
+                                        .executes(this::beginMarkerPickup))))
+                .then(Commands.literal(SettlementDialog.PICKUP_CONFIRM)
+                        .then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                                .executes(context -> finishMarkerPickup(context, true))))
+                .then(Commands.literal(SettlementDialog.PICKUP_CANCEL)
+                        .then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                                .executes(context -> finishMarkerPickup(context, false))))
                 .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                 .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
@@ -758,7 +778,7 @@ public final class MinecraftRealmZones {
         var anchor = new BlockPoint(position.getX(), position.getY(), position.getZ());
         var removal = settlements.markerRemoval(dimension(serverLevel), anchor, actor);
         if (removal != MarkerRemoval.UNREGISTERED) {
-            return removal == MarkerRemoval.OWNER;
+            return false; // Registered anchors are picked up through the explicit owner confirmation.
         }
         // An attempted removal invalidates any queued founding at this location,
         // even if a subsequent vanilla or loader check prevents destruction.
@@ -1475,6 +1495,79 @@ public final class MinecraftRealmZones {
                     }
                     return settlementFeedback(player, "marker_access_denied");
                 }, () -> settlementFeedback(player, "marker_access_denied"));
+    }
+
+    private int beginMarkerPickup(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        var player = context.getSource().getPlayerOrException();
+        UUID id;
+        try {
+            id = UUID.fromString(StringArgumentType.getString(context, TARGET_ID));
+        } catch (IllegalArgumentException invalid) {
+            return settlementFeedback(player, "marker_access_denied");
+        }
+        var expected = new Revision(LongArgumentType.getLong(context, TARGET_REVISION));
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!value.id().equals(id) || !value.revision().equals(expected)
+                    || !withinPickupReach(player, anchor)) {
+                return settlementFeedback(player, "pickup_stale");
+            }
+            if (!pendingMarkerPickups.containsKey(player.getUUID())
+                    && pendingMarkerPickups.size() >= MAX_SELECTIONS) {
+                return settlementFeedback(player, "busy");
+            }
+            var members = settlements.ownedPolityMembers(player.getUUID());
+            boolean capital = members.getFirst().id().equals(id);
+            var pending = new PendingMarkerPickup(player, UUID.randomUUID(), id, expected,
+                    value.dimension(), anchor, capital, uiTick + PICKUP_CONFIRM_TICKS);
+            pendingMarkerPickups.put(player.getUUID(), pending);
+            SettlementDialog.confirmPickup(player, COMMAND, pending.token());
+            return 1;
+        });
+    }
+
+    private int finishMarkerPickup(CommandContext<CommandSourceStack> context, boolean confirm)
+            throws CommandSyntaxException {
+        var player = context.getSource().getPlayerOrException();
+        if (!isAvailable() || !currentUiPlayer(player) || !activeServer.isSameThread()) {
+            return settlementFeedback(player, "unavailable");
+        }
+        var pending = pendingMarkerPickups.get(player.getUUID());
+        if (pending == null || pending.player() != player || uiTick >= pending.expires()
+                || !pending.token().toString().equals(StringArgumentType.getString(context, TARGET_ID))) {
+            return settlementFeedback(player, "pickup_stale");
+        }
+        pendingMarkerPickups.remove(player.getUUID());
+        if (!confirm) {
+            return 1;
+        }
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!value.id().equals(pending.settlement()) || !value.revision().equals(pending.revision())
+                    || !value.dimension().equals(pending.dimension()) || !anchor.equals(pending.anchor())
+                    || !withinPickupReach(player, anchor) || !foundingMarkerAvailable(player, anchor, pending.capital())) {
+                return settlementFeedback(player, "pickup_stale");
+            }
+            var inventory = player.getInventory();
+            int slot = inventory.getFreeSlot();
+            if (slot < 0) {
+                return settlementFeedback(player, "pickup_inventory_full");
+            }
+            var level = player.level();
+            var pos = new BlockPos(anchor.x(), anchor.y(), anchor.z());
+            var block = level.getBlockState(pos).getBlock();
+            var item = new ItemStack(block.asItem());
+            // No vanilla drops. The archived settlement and its citizens are deliberately unchanged.
+            if (!level.removeBlock(pos, false)) {
+                return settlementFeedback(player, "pickup_stale");
+            }
+            inventory.setItem(slot, item);
+            inventory.setChanged();
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "pickup_done"));
+            return 1;
+        });
+    }
+
+    private static boolean withinPickupReach(ServerPlayer player, BlockPoint anchor) {
+        return player.distanceToSqr(anchor.x() + 0.5, anchor.y() + 0.5, anchor.z() + 0.5) <= PICKUP_REACH_SQUARED;
     }
 
     private record NameEditTarget(UUID id, Revision revision) {}

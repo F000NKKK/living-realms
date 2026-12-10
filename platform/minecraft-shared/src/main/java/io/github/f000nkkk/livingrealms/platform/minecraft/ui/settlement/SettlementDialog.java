@@ -41,6 +41,9 @@ public final class SettlementDialog {
     public static final String RENAME_SETTLEMENT = "settlement_name_at";
     public static final String RENAME_POLITY = "state_name_at";
     public static final String ROSTER_PAGE = "settlement_page";
+    public static final String PICKUP = "settlement_pickup";
+    public static final String PICKUP_CONFIRM = "settlement_pickup_confirm";
+    public static final String PICKUP_CANCEL = "settlement_pickup_cancel";
 
     private SettlementDialog() {}
 
@@ -89,10 +92,26 @@ public final class SettlementDialog {
         if (page.hasNext()) {
             actions.add(pageButton(commandRoot, view, page.index() + 1, "roster_next"));
         }
+        actions.add(action("pickup", "/" + commandRoot + " " + PICKUP + " "
+                + settlement.id() + " " + settlement.revision().value()));
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
                 List.copyOf(body), List.copyOf(inputs));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    public static void confirmPickup(ServerPlayer player, String root, UUID token) {
+        var common = new CommonDialogData(Component.translatable(KEY + "pickup_title"), Optional.empty(),
+                true, false, DialogAction.CLOSE, List.of(line("pickup_warning")), List.of());
+        player.openDialog(Holder.direct(new MultiActionDialog(common, List.of(
+                action("pickup_cancel", "/" + root + " " + PICKUP_CANCEL + " " + token),
+                action("pickup_confirm", "/" + root + " " + PICKUP_CONFIRM + " " + token)),
+                Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    private static ActionButton action(String label, String command) {
+        return new ActionButton(new CommonButtonData(Component.translatable(KEY + label), BODY_WIDTH),
+                Optional.of(new StaticAction(new ClickEvent.RunCommand(command))));
     }
 
     private static ActionButton pageButton(String root, MarkerView view, int index, String label) {

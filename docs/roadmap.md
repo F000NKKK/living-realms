@@ -32,6 +32,12 @@ Every native integration begins with a player story and a visible success, failu
 
 First founding story: craft the marker, right-click a candidate to preview the initial 33×33 footprint at ground level, move the candidate if it overlaps, then deliberately confirm the same position with sneak + right-click. Switching items cancels. No marker consumption during preview. Restore existing owned markers normally. Remaining acceptance: red invalid footprint and friendly reason, first-time hints, automatic crew recovery, robust same-tick competing placements, real client test. Normal management must move to marker/NPC interaction and automatic jobs rather than typing commands.
 
+### Marker pickup, migration and emergent states
+
+Picking up a registered founding marker is an explicit owner-only menu action with confirmation, inventory space check and no change to archived ownership, territory or population. Ordinary mining of registered markers is blocked; unregistered blocks remain ordinary blocks. Replacing the correct marker at its old anchor restores access, without creating another crew. Missing marker must ultimately not pause ongoing simulation.
+
+Migration is a separate, deliberately confirmed story: choose new site, preview both territories and the population split, confirm, then relocate approximately 70% of the existing population (preserve UUIDs, professions and knowledge; rounding policy to be finalized). About 30% remain with their homes and local infrastructure. The old settlement becomes an autonomous polity with its own government, economy, diplomacy and eventually military decisions; the new settlement remains player-controlled. Existing buildings and territory do not teleport. No automatic declaration of war on the player. A later transactional migration implementation must validate capacities, ownership, archive consistency, physical arrival, and failure recovery before any irreversible split. No migration from simple marker pickup; no silent state loss, duplication or manual restart. AI economy, autonomous government and military/diplomacy are dependencies, not implemented features.
+
 ## Expansion
 
 - 0.2–0.4: virtual citizen LOD, general construction, road network and architectural generation from multiple examples.
