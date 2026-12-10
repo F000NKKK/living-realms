@@ -24,6 +24,7 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -107,6 +108,32 @@ final class ServerSimulationLifecycleTest {
             assertTrue(work.cancel(new UUID(0, 1)).isOk());
             lifecycle.start();
             lifecycle.stop();
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void explicitSaveNotificationDoesNotAuthorizeUnattachedOrGenericSession() {
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var placement = activeShelter(work, request -> ShelterPlacementDispatch.Persistence.DURABLE);
+            var lifecycle = new ServerSimulationLifecycle();
+            var intent = new ShelterPlacementIntent(new UUID(0, 1), new UUID(0, 2), new UUID(0, 3),
+                    new Revision(1), 0, new NamespacedId("minecraft", "overworld"), new BlockPoint(3, 64, 5),
+                    new NamespacedId("minecraft", "air"), new NamespacedId("minecraft", "stone"),
+                    new BlockPoint(0, 64, 0), 0, new NamespacedId("minecraft", "cobblestone"), 32, 2);
+            var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(intent,
+                    new io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.Progress(1, 100,
+                            io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.Status.READY));
+            var observation = some(new ShelterPlacementIntent.Observation(intent.desiredBlock(), intent.item(), intent.afterCount()));
+            var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
+            lifecycle.start();
+            lifecycle.attachShelter(placement);
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, none()).isErrAnd(stale::equals));
+            lifecycle.stop();
+            assertTrue(lifecycle.confirmShelterSaved(checkpoint, observation).isErrAnd(stale::equals));
         }
         assertEquals(0, budget.reservedBytes());
     }

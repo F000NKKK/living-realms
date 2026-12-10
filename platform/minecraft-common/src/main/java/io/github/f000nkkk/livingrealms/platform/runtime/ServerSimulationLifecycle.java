@@ -6,10 +6,14 @@ import java.util.function.Supplier;
 import static java.util.Objects.requireNonNull;
 
 import io.github.f000nkkk.livingrealms.core.ecs.SimulationSession;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementProtocol;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSession;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 
@@ -62,6 +66,23 @@ public final class ServerSimulationLifecycle {
             throw new IllegalStateException("Shelter attachment requires an unoccupied running server");
         }
         shelter = placement;
+    }
+
+    /**
+     * Explicit notification from a trusted native save authority, never the
+     * generic level-save event. The authority must independently establish
+     * physical/logical durability and read the exact target and source slot
+     * while exclusion remains held. No file or Minecraft I/O occurs here.
+     */
+    public Result<Boolean, ShelterWorkReservations.Failure> confirmShelterSaved(
+            ShelterWorkReservations.AppliedCheckpoint checkpoint,
+            Option<ShelterPlacementIntent.Observation> observation) {
+        requireNonNull(checkpoint);
+        requireNonNull(observation);
+        if (shelter == null) {
+            return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+        }
+        return shelter.confirmSaved(checkpoint, observation);
     }
 
     public void tick() {

@@ -111,14 +111,18 @@ public final class ShelterPlacementSession {
 
     /**
      * Trusted owner notification after actual physical and logical durability
-     * is independently established. Only the exact live checkpoint snapshot
-     * can be published; this is not itself a native save or verification.
+     * is independently established. The host must also obtain a fresh observation
+     * of the exact target and source slot under its still-held exclusion.
+     * Only the live checkpoint and matching applied state may be published.
+     * Observation equality alone does not establish save durability or authorship.
      * May be called during orderly stop to finish an already applied step.
      */
     public Result<Boolean, ShelterWorkReservations.Failure> confirmSaved(
-            ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+            ShelterWorkReservations.AppliedCheckpoint checkpoint,
+            Option<ShelterPlacementIntent.Observation> observation) {
         checkOwner();
         requireNonNull(checkpoint);
+        requireNonNull(observation);
         if (active == null || active.proof().isNone()) {
             return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
         }
@@ -126,7 +130,14 @@ public final class ShelterPlacementSession {
             if (current != checkpoint) {
                 return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
             }
-            active.proof().toOptional().orElseThrow().publish(current);
+            var proof = active.proof().toOptional().orElseThrow();
+            if (proof.confirmed(current)) {
+                return err(ShelterWorkReservations.Admission.STALE_PREVIEW);
+            }
+            if (current.intent().classify(observation) != ShelterPlacementIntent.Recovery.APPLIED) {
+                return err(ShelterWorkReservations.Admission.UNCERTAIN);
+            }
+            proof.publish(current);
             return ok(true);
         });
     }
