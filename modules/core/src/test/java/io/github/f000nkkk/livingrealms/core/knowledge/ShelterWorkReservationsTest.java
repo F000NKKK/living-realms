@@ -543,6 +543,55 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void restoreReclaimsOnlyUnverifiedSuffixAndRejectsMismatchedReceipt() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterWorkReservations.AppliedCheckpoint checkpoint;
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, req, item -> some(192)).isOk());
+            var standing = req.plan().cellAt(0).point();
+            var pending = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(pending);
+            var hold = work.holdJournalPlacement(pending, intent, intent.dimension(), id(11), APPROVAL, standing)
+                    .ok().toOptional().orElseThrow();
+            assertTrue(work.acknowledgeJournal(hold, ShelterPlacementProtocol.Event.JOURNAL_SAVED).isOk());
+            assertTrue(work.advanceJournalPlacement(hold, id(11), APPROVAL, standing,
+                    (s, c) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
+            checkpoint = work.journalCheckpoint(hold).ok().toOptional().orElseThrow();
+            assertTrue(work.restore(checkpoint, req, intent.dimension(), item -> { throw new AssertionError(); })
+                    .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+        }
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var intent = checkpoint.intent();
+            var stale = ShelterWorkReservations.Admission.STALE_PREVIEW;
+            var noStock = (PlacementMaterialAvailability.Reader) item -> { throw new AssertionError(); };
+            for (var progress : List.of(
+                    new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.COMPLETE),
+                    new ShelterConstructionOrder.Progress(1, req.plan().cellCount() + 1, ShelterConstructionOrder.Status.READY),
+                    new ShelterConstructionOrder.Progress(2, req.plan().cellCount(), ShelterConstructionOrder.Status.READY))) {
+                assertTrue(work.restore(new ShelterWorkReservations.AppliedCheckpoint(intent, progress),
+                        req, intent.dimension(), noStock).isErrAnd(stale::equals));
+            }
+            assertTrue(work.restore(checkpoint, req, new NamespacedId("minecraft", "the_nether"), noStock)
+                    .isErrAnd(stale::equals));
+            assertTrue(work.restore(checkpoint, req, intent.dimension(), item -> some(189))
+                    .isErrAnd(error -> error.equals(new ShelterWorkReservations.Shortage(
+                            new PlacementMaterialAvailability.Line(ITEM, 190, 189, 1)))));
+            assertEquals(0, work.reserved(ITEM));
+            assertEquals(checkpoint.progress(), work.restore(checkpoint, req, intent.dimension(), item -> some(190))
+                    .ok().toOptional().orElseThrow());
+            assertEquals(190, work.reserved(ITEM));
+            var standing = req.plan().cellAt(1).point();
+            assertEquals(1, work.preview(id(1), id(11), APPROVAL, standing)
+                    .ok().toOptional().orElseThrow().step().index());
+            assertTrue(work.advance(id(1), id(11), APPROVAL, standing,
+                    (s, c) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            assertEquals(188, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void explicitUncertaintyRetainsUnconsumedClaimsAndPreventsPreparedReplay() {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         var req = requirements();

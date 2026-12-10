@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.ArrayList;
+import java.util.TreeMap;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -135,6 +137,45 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public Result<ShelterConstructionOrder.Progress, Failure> reserve(UUID order, UUID settlement,
             UUID worker, Revision approval, ShelterMaterialRequirements requirements,
             PlacementMaterialAvailability.Reader stock) {
+        return reserveAt(order, settlement, worker, approval, requirements, stock, 0);
+    }
+
+    /**
+     * Cold restoration only, after independently reconciled durable state.
+     * The host must supply the original approved materialized plan and frozen
+     * costs, not a newly selected palette. A receipt is evidence, not proof
+     * of the entire prefix or native authority. Completed orders are not
+     * re-admitted. No native writes or replay are performed here.
+     */
+    public Result<ShelterConstructionOrder.Progress, Failure> restore(AppliedCheckpoint checkpoint,
+            ShelterMaterialRequirements requirements, NamespacedId dimension,
+            PlacementMaterialAvailability.Reader stock) {
+        checkOpen();
+        requireNonNull(checkpoint);
+        requireNonNull(requirements);
+        requireNonNull(dimension);
+        requireNonNull(stock);
+        if (busy || placement != null) return err(Admission.BUSY);
+        var intent = checkpoint.intent();
+        var progress = checkpoint.progress();
+        if (progress.status() != ShelterConstructionOrder.Status.READY
+                || progress.totalCells() != requirements.plan().cellCount()
+                || progress.verifiedCells() != intent.cellIndex() + 1
+                || progress.verifiedCells() >= progress.totalCells()) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        var step = new ShelterConstructionOrder.Step(intent.order(), intent.settlement(), intent.worker(),
+                intent.approval(), intent.cellIndex(), requirements.plan().cellAt(intent.cellIndex()));
+        if (!intent.matches(new PendingStep(step, requirements.costAt(intent.cellIndex())), dimension)) {
+            return err(Admission.STALE_PREVIEW);
+        }
+        return reserveAt(intent.order(), intent.settlement(), intent.worker(), intent.approval(),
+                requirements, stock, progress.verifiedCells());
+    }
+
+    private Result<ShelterConstructionOrder.Progress, Failure> reserveAt(UUID order, UUID settlement,
+            UUID worker, Revision approval, ShelterMaterialRequirements requirements,
+            PlacementMaterialAvailability.Reader stock, int verified) {
         checkOpen();
         requireNonNull(order);
         requireNonNull(settlement);
@@ -156,16 +197,26 @@ public final class ShelterWorkReservations implements AutoCloseable {
         if (free < 0) return err(Admission.CAPACITY);
         busy = true;
         try {
-            var availability = PlacementMaterialAvailability.compare(requirements.demand(), item ->
+            // Cold bounded reconstruction; no world reads while computing the suffix.
+            var needed = new TreeMap<NamespacedId, Integer>();
+            for (int i = verified; i < requirements.plan().cellCount(); i++) {
+                requirements.costAt(i).inspect(cost -> needed.merge(cost.item(), cost.itemsPerCell(), Integer::sum));
+            }
+            var suffix = new ArrayList<PlacementMaterialDemand.ItemCount>(needed.size());
+            needed.forEach((item, count) -> suffix.add(new PlacementMaterialDemand.ItemCount(item, count)));
+            var availability = PlacementMaterialAvailability.compare(suffix, item ->
                     requireNonNull(stock.available(item)).map(count -> count < 0 ? count
                             : Math.max(0, count - reserved(item))));
             if (availability.isErr()) return err(new StockRejected(availability.err().toOptional().orElseThrow()));
             for (var line : availability.ok().toOptional().orElseThrow()) {
                 if (line.missing() != 0) return err(new Shortage(line));
             }
-            var construction = new ShelterConstructionOrder(order, settlement, worker, approval, requirements.plan());
+            var construction = new ShelterConstructionOrder(order, settlement, worker, approval,
+                    requirements.plan(), verified);
             var demand = requirements.demand();
-            for (int i = 0; i < demand.size(); i++) remaining.set(offset(free, i), demand.get(i).count());
+            for (int i = 0; i < demand.size(); i++) {
+                remaining.set(offset(free, i), needed.getOrDefault(demand.get(i).item(), 0));
+            }
             claims[free] = new Claim(order, worker, requirements, construction);
             return ok(construction.progress());
         } finally {

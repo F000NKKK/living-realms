@@ -53,11 +53,18 @@ public final class ShelterConstructionOrder {
 
     public ShelterConstructionOrder(UUID order, UUID settlement, UUID worker,
             Revision approval, MaterializedShelter plan) {
+        this(order, settlement, worker, approval, plan, 0);
+    }
+
+    // Only the reservation domain may restore an independently reconciled prefix.
+    ShelterConstructionOrder(UUID order, UUID settlement, UUID worker,
+            Revision approval, MaterializedShelter plan, int verified) {
         this.order = requireNonNull(order);
         this.settlement = requireNonNull(settlement);
         this.worker = requireNonNull(worker);
         this.approval = requireNonNull(approval);
         this.plan = requireNonNull(plan);
+        this.index = verified;
     }
 
     public Progress progress() {
