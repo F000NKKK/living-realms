@@ -35,11 +35,11 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 4;
+    private static final int VERSION = 5;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
-    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected {}
+    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected, LineageRejected {}
 
     public record MemoryRejected(MemoryError cause) implements RestoreFailure {}
 
@@ -50,6 +50,8 @@ public final class CitizenArchiveFile {
     public record GenomeRejected(CitizenGenomeStorage.Failure cause) implements RestoreFailure {}
 
     public record LifeRejected(CitizenLifeStorage.Failure cause) implements RestoreFailure {}
+
+    public record LineageRejected(CitizenLineageStorage.Failure cause) implements RestoreFailure {}
 
     private CitizenArchiveFile() {}
 
@@ -71,7 +73,7 @@ public final class CitizenArchiveFile {
                 var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
                 var position = readPosition(data);
                 var genome = readGenome(data);
-                values.add(new CitizenPosition.State(identity, position, genome, readLife(data)));
+                values.add(new CitizenPosition.State(identity, position, genome, readLife(data), readLineage(data)));
             }
             if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
                 throw new IOException("Citizen archive checksum mismatch");
@@ -102,6 +104,7 @@ public final class CitizenArchiveFile {
                 writePosition(data, state.position());
                 writeGenome(data, state.genome());
                 writeLife(data, state.life());
+                writeLineage(data, state.lineage());
             }
             new DataOutputStream(output).writeInt((int) checksum.getValue());
         });
@@ -152,6 +155,13 @@ public final class CitizenArchiveFile {
                                         .initialize(admission.ok().toOptional().orElseThrow(), life);
                                 if (initialized instanceof Err(var failure)) {
                                     return err(new LifeRejected(failure));
+                                }
+                            }
+                            if (state.lineage() instanceof Some<CitizenLineage>(var lineage)) {
+                                var initialized = new CitizenLineageStorage(store, catalog)
+                                        .initialize(admission.ok().toOptional().orElseThrow(), lineage);
+                                if (initialized instanceof Err(var failure)) {
+                                    return err(new LineageRejected(failure));
                                 }
                             }
                         }
@@ -232,6 +242,33 @@ public final class CitizenArchiveFile {
         if (life instanceof Some<CitizenLifeProfile>(var value)) {
             data.writeByte(value.sex() == CitizenLifeProfile.Sex.FEMALE ? 1 : 2);
             data.writeLong(value.birthDay());
+        } else {
+            data.writeByte(0);
+        }
+    }
+
+    private static Option<CitizenLineage> readLineage(DataInputStream data) throws IOException {
+        int kind = data.readUnsignedByte();
+        if (kind == 0) return none();
+        if (kind == 1) return some(new CitizenLineage.Founder());
+        if (kind == 2) {
+            UUID mother = readUuid(data);
+            UUID father = readUuid(data);
+            if (mother.equals(father)) throw new IOException("Duplicate parent identity");
+            return some(new CitizenLineage.Parents(mother, father));
+        }
+        throw new IOException("Invalid citizen lineage flag");
+    }
+
+    private static void writeLineage(DataOutputStream data, Option<CitizenLineage> lineage) throws IOException {
+        if (lineage instanceof Some<CitizenLineage>(var value)) {
+            if (value instanceof CitizenLineage.Parents(var mother, var father)) {
+                data.writeByte(2);
+                writeUuid(data, mother);
+                writeUuid(data, father);
+            } else {
+                data.writeByte(1);
+            }
         } else {
             data.writeByte(0);
         }
