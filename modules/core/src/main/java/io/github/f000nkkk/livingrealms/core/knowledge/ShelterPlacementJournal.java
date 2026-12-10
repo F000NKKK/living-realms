@@ -285,6 +285,70 @@ public final class ShelterPlacementJournal {
         return new ApprovedRecovery(plan, evidence);
     }
 
+    /** Relation of the retained receipt to the current pending step of the approved plan. */
+    public enum RecoverySequence { EMPTY, RECEIPT_ONLY, FIRST_INTENT, MATCHING_RECEIPT, PREDECESSOR, CONFLICT }
+
+    @FunctionalInterface
+    public interface PendingReader {
+        /** Observe exactly the supplied pending target and stock slot. */
+        Option<ShelterPlacementIntent.Observation> read(ShelterPlacementIntent intent) throws IOException;
+    }
+
+    /** Evidence only: no combination authorizes replay, retirement or refund. */
+    public record RecoveryInspection(RecoverySequence sequence, Option<PrefixCheck> prefix,
+            Option<ShelterPlacementIntent.Recovery> pendingState) {}
+
+    /**
+     * Inspect validated archived records under host-owned exclusion. A retained
+     * predecessor is normal only when every intervening cell is unpaid and the
+     * entire prefix before the pending cell currently matches. Never recheck a
+     * predecessor's old stock count: later placements may have used its slot.
+     * An unrelated/skipped/backwards sequence or broken prefix stops all further
+     * reads. No record is removed, rewritten or considered durably applied.
+     */
+    public static RecoveryInspection inspectRecovery(Path planPath, Path pendingPath, Path receiptPath,
+            PrefixReader prefixReader, PendingReader pendingReader) throws IOException {
+        requireNonNull(prefixReader);
+        requireNonNull(pendingReader);
+        var recovered = readApprovedRecovery(planPath, pendingPath, receiptPath);
+        var evidence = recovered.evidence();
+        var plan = recovered.plan();
+        if (evidence.pending().isNone()) {
+            if (evidence.receipt().isNone()) {
+                return new RecoveryInspection(RecoverySequence.EMPTY, none(), none());
+            }
+            var receipt = evidence.receipt().toOptional().orElseThrow();
+            return new RecoveryInspection(RecoverySequence.RECEIPT_ONLY,
+                    some(verifyPrefix(plan, receipt.progress().verifiedCells(), prefixReader)), none());
+        }
+        var intent = evidence.pending().toOptional().orElseThrow();
+        RecoverySequence sequence = RecoverySequence.FIRST_INTENT;
+        int previous = 0;
+        if (evidence.receipt().isSome()) {
+            var receipt = evidence.receipt().toOptional().orElseThrow();
+            if (receipt.intent().equals(intent)) {
+                sequence = RecoverySequence.MATCHING_RECEIPT;
+                previous = intent.cellIndex();
+            } else {
+                sequence = RecoverySequence.PREDECESSOR;
+                previous = receipt.progress().verifiedCells();
+            }
+        }
+        if (previous > intent.cellIndex()) {
+            return new RecoveryInspection(RecoverySequence.CONFLICT, none(), none());
+        }
+        for (int i = previous; i < intent.cellIndex(); i++) {
+            if (plan.requirements().costAt(i).isSome()) {
+                return new RecoveryInspection(RecoverySequence.CONFLICT, none(), none());
+            }
+        }
+        var prefix = verifyPrefix(plan, intent.cellIndex(), prefixReader);
+        if (prefix.observation() != PrefixObservation.MATCH) {
+            return new RecoveryInspection(sequence, some(prefix), none());
+        }
+        return new RecoveryInspection(sequence, some(prefix), some(intent.classify(pendingReader.read(intent))));
+    }
+
     /** Caller exclusively owns the path; unresolved intent must never be replaced. */
     public static void save(Path path, ShelterPlacementIntent intent) throws IOException {
         requireNonNull(intent);

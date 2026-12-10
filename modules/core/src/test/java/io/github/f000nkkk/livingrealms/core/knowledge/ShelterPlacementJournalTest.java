@@ -320,6 +320,85 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void recoveryInspectionSeparatesRetainedPredecessorFromInvalidSequence() throws IOException {
+        var plan = archivedPlan();
+        var archive = directory.resolve("approved.lrps");
+        var pending = directory.resolve("pending.lrpj");
+        var receipt = directory.resolve("applied.lrpc");
+        ShelterPlacementJournal.savePlan(archive, plan);
+        var first = receiptAt(plan, 0);
+        var second = receiptAt(plan, 1);
+        var third = receiptAt(plan, 2);
+        ShelterPlacementJournal.PrefixReader neverPrefix = (dimension, cell) -> fail("unexpected prefix read");
+        ShelterPlacementJournal.PendingReader neverPending = intent -> fail("unexpected pending read");
+        var empty = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt, neverPrefix, neverPending);
+        assertEquals(ShelterPlacementJournal.RecoverySequence.EMPTY, empty.sequence());
+        assertTrue(empty.prefix().isNone());
+        assertTrue(empty.pendingState().isNone());
+
+        ShelterPlacementJournal.save(pending, first.intent());
+        var firstRead = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt, neverPrefix, intent -> {
+            assertEquals(first.intent(), intent);
+            return some(new ShelterPlacementIntent.Observation(intent.beforeBlock(), intent.item(), intent.beforeCount()));
+        });
+        assertEquals(ShelterPlacementJournal.RecoverySequence.FIRST_INTENT, firstRead.sequence());
+        assertEquals(some(UNCHANGED), firstRead.pendingState());
+        assertEquals(some(new ShelterPlacementJournal.PrefixCheck(0, ShelterPlacementJournal.PrefixObservation.MATCH)),
+                firstRead.prefix());
+
+        ShelterPlacementJournal.remove(pending, first.intent());
+        ShelterPlacementJournal.save(pending, second.intent());
+        assertEquals(ShelterPlacementJournal.RecoverySequence.CONFLICT,
+                ShelterPlacementJournal.inspectRecovery(archive, pending, receipt, neverPrefix, neverPending).sequence());
+        ShelterPlacementJournal.saveCheckpoint(receipt, first);
+        var seen = new java.util.ArrayList<MaterializedShelter.Cell>();
+        var inspected = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt,
+                (dimension, cell) -> {
+                    assertEquals(plan.dimension(), dimension);
+                    seen.add(cell);
+                    return ShelterPlacementJournal.PrefixObservation.MATCH;
+                }, intent -> {
+                    assertEquals(second.intent(), intent);
+                    return some(new ShelterPlacementIntent.Observation(intent.desiredBlock(), intent.item(), intent.afterCount()));
+                });
+        assertEquals(ShelterPlacementJournal.RecoverySequence.PREDECESSOR, inspected.sequence());
+        assertEquals(java.util.List.of(plan.requirements().plan().cellAt(0)), seen);
+        assertEquals(some(APPLIED), inspected.pendingState());
+        for (var failure : java.util.List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+            var blocked = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt,
+                    (dimension, cell) -> failure, neverPending);
+            assertEquals(ShelterPlacementJournal.RecoverySequence.PREDECESSOR, blocked.sequence());
+            assertEquals(some(new ShelterPlacementJournal.PrefixCheck(0, failure)), blocked.prefix());
+            assertTrue(blocked.pendingState().isNone());
+        }
+        ShelterPlacementJournal.remove(pending, second.intent());
+        ShelterPlacementJournal.save(pending, third.intent());
+        assertEquals(ShelterPlacementJournal.RecoverySequence.CONFLICT,
+                ShelterPlacementJournal.inspectRecovery(archive, pending, receipt, neverPrefix, neverPending).sequence());
+        ShelterPlacementJournal.remove(pending, third.intent());
+        ShelterPlacementJournal.save(pending, second.intent());
+        ShelterPlacementJournal.advanceCheckpoint(receipt, pending, plan, first, second);
+        var matching = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt,
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH, intent -> none());
+        assertEquals(ShelterPlacementJournal.RecoverySequence.MATCHING_RECEIPT, matching.sequence());
+        assertEquals(some(UNAVAILABLE), matching.pendingState());
+        ShelterPlacementJournal.remove(pending, second.intent());
+        ShelterPlacementJournal.save(pending, first.intent());
+        assertEquals(ShelterPlacementJournal.RecoverySequence.CONFLICT,
+                ShelterPlacementJournal.inspectRecovery(archive, pending, receipt, neverPrefix, neverPending).sequence());
+        ShelterPlacementJournal.remove(pending, first.intent());
+        var receiptOnly = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt,
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH, neverPending);
+        assertEquals(ShelterPlacementJournal.RecoverySequence.RECEIPT_ONLY, receiptOnly.sequence());
+        assertEquals(some(new ShelterPlacementJournal.PrefixCheck(2, ShelterPlacementJournal.PrefixObservation.MATCH)),
+                receiptOnly.prefix());
+        assertTrue(receiptOnly.pendingState().isNone());
+        assertEquals(second, ShelterPlacementJournal.loadCheckpoint(receipt));
+        assertFalse(Files.exists(pending));
+    }
+
+    @Test
     void placementFilesWriteAndAdvanceOnlyTheExactReceiptWithDurabilityBarrier() throws IOException {
         var plan = archivedPlan();
         var pending = directory.resolve("pending.lrpj");
