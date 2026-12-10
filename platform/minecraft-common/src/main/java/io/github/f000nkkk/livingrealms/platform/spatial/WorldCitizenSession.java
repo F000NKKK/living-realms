@@ -142,6 +142,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     public Result<EntityRef, CitizenPopulation.Failure> admit(UUID citizen, UUID settlement) {
         requireNonNull(citizen);
         requireNonNull(settlement);
+        if (births.containsId(citizen)) return err(CitizenPopulation.Admission.DUPLICATE);
         if (availableAdmissionSlots() == 0) return err(CitizenPopulation.Admission.CAPACITY);
         var next = revision.next().ok().toOptional().orElseThrow();
         return population.admit(settlements.registry(), citizen, settlement).map(reference -> {
@@ -246,6 +247,7 @@ public final class WorldCitizenSession implements AutoCloseable {
      * No partial child survives a typed rejection; checkpoint revision advances only on success. */
     public Result<CitizenBirthPlanner.Newborn, BirthFailure> birth(long seed, long day, UUID child,
             UUID mother, UUID father, boolean resourcesAvailable) {
+        if (births.containsId(child)) return err(BirthAdmission.DUPLICATE_CHILD);
         return planBirth(seed, day, child, mother, father, resourcesAvailable).andThen(newborn ->
                 availableAdmissionSlots() == 0
                         ? err(new BirthPopulation(CitizenPopulation.Admission.CAPACITY))
