@@ -758,6 +758,41 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void incompleteProfilesFutureBirthsAndUnknownAncestryAreExcluded() throws IOException {
+        var memory = memory();
+        var path = directory.resolve("incomplete-families.lrct");
+        var mother = new UUID(0, 100);
+        var father = new UUID(0, 101);
+        var noGenome = new UUID(0, 102);
+        var noLineage = new UUID(0, 103);
+        var future = new UUID(0, 104);
+        var orphan = new UUID(0, 105);
+        var adult = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -25L * 365);
+        var identity = new CitizenPopulation.Identity(noGenome, FIRST);
+        var genome = CitizenGenetics.founder(42, noGenome);
+        var rows = java.util.List.of(profileRow(mother, 3, CitizenLifeProfile.Sex.FEMALE),
+                profileRow(father, 3, CitizenLifeProfile.Sex.MALE),
+                new CitizenPosition.State(identity, none(), none(), some(adult), some(new CitizenLineage.Founder())),
+                profileRow(noLineage, 2, CitizenLifeProfile.Sex.FEMALE),
+                new CitizenPosition.State(new CitizenPopulation.Identity(future, FIRST), none(), some(genome),
+                        some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 1)), some(new CitizenLineage.Founder())),
+                new CitizenPosition.State(new CitizenPopulation.Identity(orphan, FIRST), none(), some(genome), some(adult),
+                        some(new CitizenLineage.Parents(new UUID(9, 1), new UUID(9, 2)))));
+        var pending = io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthEvent.schedule(FIRST, noGenome, father, 0);
+        CitizenArchiveFile.saveSnapshot(path, new CitizenArchiveFile.Snapshot(rows, java.util.List.of(pending), 0));
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.birth(42, 0, new UUID(0, 900), noGenome, father, true)
+                    .isErrAnd(WorldCitizenSession.BirthAdmission.INCOMPLETE_PARENT::equals));
+            assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> m.equals(orphan), id -> true).scheduled());
+            assertEquals(1, citizens.advanceDemography(42, pending.dueDay(), 8, id -> true).cancelled());
+            assertTrue(citizens.pendingBirths().isEmpty());
+            assertEquals(1, citizens.planFamilies(42, 32, (m, f) -> m.equals(mother), id -> true).scheduled());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void exhaustedArenaRetainsPartialCrewAndRetryDoesNotDuplicate() throws IOException {
         // Registry: 4 int columns + 1 byte column; locations: int + long.
         // One 32-row chunk: entity handle and four identity long columns.
