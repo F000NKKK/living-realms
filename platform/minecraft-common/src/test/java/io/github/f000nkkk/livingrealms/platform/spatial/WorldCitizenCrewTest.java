@@ -782,12 +782,18 @@ final class WorldCitizenCrewTest {
         CitizenArchiveFile.saveSnapshot(path, new CitizenArchiveFile.Snapshot(rows, java.util.List.of(pending), 0));
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.appearance(future).isNone());
+            assertTrue(citizens.appearance(noGenome).isNone());
             assertTrue(citizens.birth(42, 0, new UUID(0, 900), noGenome, father, true)
                     .isErrAnd(WorldCitizenSession.BirthAdmission.INCOMPLETE_PARENT::equals));
             assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> m.equals(orphan), id -> true).scheduled());
             assertEquals(1, citizens.advanceDemography(42, pending.dueDay(), 8, id -> true).cancelled());
             assertTrue(citizens.pendingBirths().isEmpty());
+            assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> m.equals(orphan), id -> true).scheduled());
             assertEquals(1, citizens.planFamilies(42, 32, (m, f) -> m.equals(mother), id -> true).scheduled());
+            assertTrue(citizens.appearance(mother).isSome());
+            assertTrue(citizens.appearance(noGenome).isNone());
+            assertTrue(citizens.appearance(UNKNOWN).isNone());
         }
         assertEquals(0, memory.reservedBytes());
     }
