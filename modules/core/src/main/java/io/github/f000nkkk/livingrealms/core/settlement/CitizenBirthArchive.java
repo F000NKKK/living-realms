@@ -73,7 +73,7 @@ public final class CitizenBirthArchive {
         if (count < 0 || count > capacity) throw new IOException("Invalid birth event count");
     }
 
-    private static void validate(List<CitizenBirthEvent> events, int capacity) throws IOException {
+    static void validate(List<CitizenBirthEvent> events, int capacity) throws IOException {
         checkCount(events.size(), capacity);
         var ids = new HashSet<UUID>();
         var mothers = new HashSet<UUID>();
