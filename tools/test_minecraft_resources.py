@@ -10,7 +10,7 @@ from preview_citizen_faces import composite_face, renderer_palette, contact_shee
 from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_layer_png
 
 
-def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None):
+def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
     row_bytes = size * 4 + 1
@@ -19,7 +19,10 @@ def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=
         for x in (18, 26):
             for y in ((23,) if lid == "closed" else (22, 23)):
                 for dx in range(4):
-                    value = 220 if dx in (0, 3) else 70
+                    pattern = {"center": (220, 70, 70, 220), "left": (145, 70, 145, 220),
+                               "right": (220, 145, 70, 145)}
+                    selected = "right" if mismatched and x == 26 else gaze
+                    value = pattern[selected][dx]
                     offset = y * row_bytes + 1 + (x + dx) * 4
                     rows[offset:offset + 4] = bytes((value, value, value, 255))
     elif opaque:
@@ -67,7 +70,8 @@ def fixture():
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = layer_png(
             variant not in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0"),
             size=texture_size(variant), eyes=variant.startswith("layers/eyes/"),
-            lid=variant.rsplit("/", 1)[-1] if variant in ("layers/eyes/half", "layers/eyes/closed") else None)
+            lid=variant.rsplit("/", 1)[-1] if variant in ("layers/eyes/half", "layers/eyes/closed") else None,
+            gaze=next((d for d in ("left", "right") if f"eyes/{d}-" in variant), "center"))
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
@@ -83,6 +87,14 @@ class ResourceTest(unittest.TestCase):
         name = ASSETS + "textures/entity/citizen/layers/eyes/closed.png"
         del files[name]
         self.check(files, "missing or duplicate")
+
+    def test_open_glances_keep_both_sockets_and_cannot_cross_the_eyes(self):
+        for direction in ("left", "right"):
+            verify_layer_png(layer_png(size=128, eyes=True, gaze=direction), f"layers/eyes/{direction}-0")
+        with self.assertRaisesRegex(ValueError, "same local gaze"):
+            verify_layer_png(layer_png(size=128, eyes=True, gaze="left", mismatched=True), "layers/eyes/left-0")
+        with self.assertRaisesRegex(ValueError, "bounded half-texel gaze"):
+            verify_layer_png(layer_png(size=128, eyes=True), "layers/eyes/right-0")
 
     def test_double_resolution_mouth_uses_the_same_eye_clearance(self):
         verify_layer_png(layer_png(size=128, pixel=(23, 28)), "layers/lips/0")

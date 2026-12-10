@@ -45,6 +45,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final int WHITE = 0xffffffff;
     private static final CitizenVisualStyle.Layer[] LAYERS = CitizenVisualStyle.Layer.values();
     private static final Identifier[][] TEXTURES = catalog();
+    private static final List<Identifier> LEFT_EYES = List.of(
+            skin("layers/eyes/left-0"), skin("layers/eyes/left-1"), skin("layers/eyes/left-2"));
+    private static final List<Identifier> RIGHT_EYES = List.of(
+            skin("layers/eyes/right-0"), skin("layers/eyes/right-1"), skin("layers/eyes/right-2"));
     private static final Identifier HALF_EYES = skin("layers/eyes/half");
     private static final Identifier CLOSED_EYES = skin("layers/eyes/closed");
     private static final boolean MODULAR_APPEARANCE = ExperimentalFeatures.enabled();
@@ -55,6 +59,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenBodyShape shape = CitizenBodyShape.NEUTRAL;
         private CitizenRenderDetail detail = CitizenRenderDetail.FULL;
         private CitizenBlink blink = CitizenBlink.OPEN;
+        private CitizenIdleGaze.Eyes eyes = CitizenIdleGaze.Eyes.CENTER;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -78,6 +83,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.shape = CitizenBodyShape.NEUTRAL;
         state.detail = CitizenRenderDetail.FULL;
         state.blink = CitizenBlink.OPEN;
+        state.eyes = CitizenIdleGaze.Eyes.CENTER;
         int identityHash = entity.getUUID().hashCode();
         state.skinIndex = Math.floorMod(identityHash, SKINS.size());
         if (entity.hasAppearance()) {
@@ -91,6 +97,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 if (state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater && !state.isUsingItem) {
                     float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
                             state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
+                    state.eyes = CitizenIdleGaze.eyes(idleYaw);
                     state.yRot += idleYaw;
                     state.xRot += CitizenIdleGaze.pitch(idleYaw, state.xRot, identityHash);
                 }
@@ -110,6 +117,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         }
         int variant = layer == CitizenVisualStyle.Layer.HAIR ? CitizenVisualStyle.hairStyle(state.visualKey)
                 : CitizenVisualStyle.variant(state.visualKey, layer);
+        if (layer == CitizenVisualStyle.Layer.EYES) {
+            return switch (state.eyes) {
+                case LEFT -> LEFT_EYES.get(variant);
+                case RIGHT -> RIGHT_EYES.get(variant);
+                case CENTER -> TEXTURES[layer.ordinal()][variant];
+            };
+        }
         return TEXTURES[layer.ordinal()][variant];
     }
 

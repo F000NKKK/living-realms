@@ -1,10 +1,28 @@
 // Original Living Realms procedural pixel art. Run with Node.js from repository root.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { deflateSync } from "node:zlib";
 function generate(){
 const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
 const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
+// Face UV increases across both eyes in the same direction. Offset half a
+// 128px texel using coverage weights rather than deleting the eye's sclera.
+const eyeSize=128;
+function openEyes(variant, shift=0){
+ const pixels=new Uint8Array(eyeSize*eyeSize*4), iris=palette.eyes[variant];
+ const coverage=shift===0?[0,1,1,0]:shift<0?[0.5,1,0.5,0]:[0,0.5,1,0.5];
+ for(const x of [18,26]) for(let dy=0;dy<2;dy++) for(let dx=0;dx<4;dx++){
+   const sclera=dy===0?[158,149,137]:[186,174,156];
+   const shade=dy===0?-19:-5;
+   const mix=coverage[dx];
+   const offset=((22+dy)*eyeSize+x+dx)*4;
+   for(let channel=0;channel<3;channel++)
+     pixels[offset+channel]=Math.round(sclera[channel]*(1-mix)+(iris[channel]+shade)*mix);
+   pixels[offset+3]=255;
+ }
+ return pixels;
+}
 for(const layer of layers) for(let variant=0;variant<3;variant++){
  const size=layer==="eyes" || layer==="lips" ? 128 : 64;
  const pixels=new Uint8Array(size*size*4);
@@ -14,15 +32,7 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  const box=(part,color)=>{sides(part,0,part[3],color);caps(part,color,true,true);};
  switch(layer){
  case "skin": {const skin=palette.skin[variant];box(head,skin);box(body,[115,105,90]);for(const a of arms){box(a,skin);sides(a,0,7,[115,105,90]);caps(a,[115,105,90],true,false);}for(const l of legs)box(l,[81,75,68]);break;}
- case "eyes": {const c=palette.eyes[variant];
- // Matte eye corners under a shaded upper lid; keep both irises centered.
- for(const x of [18,26]){
-   rect(x,22,4,1,[137,126,112]);
-   rect(x,23,4,1,[170,158,139]);
-   rect(x+1,22,2,1,c,-33);
-   rect(x+1,23,2,1,c,-11);
- }
- break;}
+ case "eyes": {pixels.set(openEyes(variant));break;}
  case "face": {const shadow=[238,238,238];rect(8,12,1,2,shadow);rect(15,12,1,2,shadow);if(variant===1){rect(9,13,1,1,[247,247,247]);rect(14,13,1,1,[247,247,247]);}if(variant===2){rect(9,15,2,1,shadow);rect(13,15,2,1,shadow);}break;}
  case "nose": {rect(11,12,1,1,[252,252,252]);rect(12,12,1,1,[239,239,239]);if(variant===1)rect(12,13,1,1,[242,242,242]);if(variant===2)rect(11,13,2,1,[247,247,247]);break;}
  case "eyebrows": {const c=[245,245,245];
@@ -69,6 +79,11 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  }
  result.push({name:`${layer}/${variant}.png`,pixels,size});
 }
+for (const [direction, offset] of [["left",-1],["right",1]]) {
+ for(let variant=0;variant<3;variant++) {
+   result.push({name:`eyes/${direction}-${variant}.png`,pixels:openEyes(variant, offset),size:eyeSize});
+ }
+}
 // Both blink frames replace the existing eye decal rather than adding a draw call.
 for (const frame of ["half", "closed"]) {
  const size=128, pixels=new Uint8Array(size*size*4);
@@ -87,7 +102,7 @@ for (const frame of ["half", "closed"]) {
 }
 return result;
 }
-function png(pixels){
+function png(pixels, compress=false){
 const size=Math.sqrt(pixels.length/4);
 const bytes=(n)=>[(n>>>24)&255,(n>>>16)&255,(n>>>8)&255,n&255];
 function crc(data){let c=0xffffffff;for(const b of data){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0);}return (c^0xffffffff)>>>0;}
@@ -97,11 +112,12 @@ let aa=1,bb=0;for(const b of raw){aa=(aa+b)%65521;bb=(bb+aa)%65521;}
 const z=[0x78,0x01];
 for(let offset=0;offset<raw.length;offset+=65535){const n=Math.min(65535,raw.length-offset);z.push(offset+n===raw.length?1:0,n&255,n>>>8,(~n)&255,((~n)>>>8)&255,...raw.slice(offset,offset+n));}
 z.push(...bytes((bb<<16)|aa));
-return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...bytes(size),...bytes(size),8,6,0,0,0]),...chunk("IDAT",z),...chunk("IEND",[])]);
+return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...bytes(size),...bytes(size),8,6,0,0,0]),...chunk("IDAT",compress?deflateSync(Uint8Array.from(raw)):z),...chunk("IEND",[])]);
 }
 // CLI
 for (const asset of generate()) {
     const path = "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen/layers/" + asset.name;
     mkdirSync(dirname(path), {recursive: true});
-    writeFileSync(path, png(asset.pixels));
+    const openEye = /^eyes\/(?:[0-2]|(?:left|right)-[0-2])\.png$/.test(asset.name);
+    writeFileSync(path, png(asset.pixels, openEye));
 }

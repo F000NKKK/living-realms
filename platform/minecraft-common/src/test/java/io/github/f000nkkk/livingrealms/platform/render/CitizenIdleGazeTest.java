@@ -7,6 +7,17 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class CitizenIdleGazeTest {
     @Test
+    void gazeSelectsBothDirectionsAndRestoresNeutralAtTheHeadTurnBoundary() {
+        assertEquals(CitizenIdleGaze.Eyes.CENTER, CitizenIdleGaze.eyes(0));
+        assertEquals(CitizenIdleGaze.Eyes.CENTER, CitizenIdleGaze.eyes(Math.nextDown(5F)));
+        assertEquals(CitizenIdleGaze.Eyes.CENTER, CitizenIdleGaze.eyes(Math.nextUp(-5F)));
+        assertEquals(CitizenIdleGaze.Eyes.LEFT, CitizenIdleGaze.eyes(5F));
+        assertEquals(CitizenIdleGaze.Eyes.RIGHT, CitizenIdleGaze.eyes(-5F));
+        assertEquals(CitizenIdleGaze.Eyes.CENTER, CitizenIdleGaze.eyes(Float.NaN));
+        assertEquals(CitizenIdleGaze.Eyes.CENTER, CitizenIdleGaze.eyes(Float.POSITIVE_INFINITY));
+    }
+
+    @Test
     void easesInHoldsThenReturnsAndAlternatesDirection() {
         assertEquals(0, yaw(0, 0, 0, 0, 0, 0));
         assertEquals(4.5F, yaw(TURN_TICKS / 2, 0, 0, 0, 0, 0));

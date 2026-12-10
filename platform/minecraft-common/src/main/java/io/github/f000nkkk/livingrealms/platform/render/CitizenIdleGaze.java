@@ -12,6 +12,7 @@ public final class CitizenIdleGaze {
     private static final float MAX_AUTHORED_PITCH = 12F;
     private static final int BASE_YAW = 9;
     private static final int YAW_VARIANTS = 6;
+    private static final float EYE_DIRECTION_YAW = 5F;
     private static final float MAX_IDLE_YAW = BASE_YAW + YAW_VARIANTS - 1;
     private static final float BASE_PITCH = 2F;
     private static final int PITCH_VARIANTS = 3;
@@ -21,6 +22,16 @@ public final class CitizenIdleGaze {
     private static final int PHASE_MIX = 0x9E3779B9;
 
     private CitizenIdleGaze() {}
+
+    public enum Eyes { CENTER, LEFT, RIGHT }
+
+    /** In front-facing model UVs a positive model yaw turns the head to the left. */
+    public static Eyes eyes(float idleYaw) {
+        if (!Float.isFinite(idleYaw)) return Eyes.CENTER;
+        if (idleYaw >= EYE_DIRECTION_YAW) return Eyes.LEFT;
+        if (idleYaw <= -EYE_DIRECTION_YAW) return Eyes.RIGHT;
+        return Eyes.CENTER;
+    }
 
     public static float yaw(int tick, float partialTick, int identityHash,
             float walkSpeed, float authoredYaw, double cameraDistanceSq) {

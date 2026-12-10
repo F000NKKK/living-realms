@@ -17,7 +17,9 @@ MIXINS = "livingrealms.client.mixins.json"
 CITIZEN_SKINS = ("green", "blue", "ochre")
 CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
                        for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
-                       for variant in range(3)) + ("layers/eyes/half", "layers/eyes/closed")
+                       for variant in range(3)) + ("layers/eyes/half", "layers/eyes/closed") + tuple(
+                           f"layers/eyes/{direction}-{variant}"
+                           for direction in ("left", "right") for variant in range(3))
 def png_header(size):
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", size, size, 8, 6, 0, 0, 0)
 
@@ -105,13 +107,24 @@ def verify_layer_png(data, variant):
         actual = frozenset((i % size, i // size) for i, opacity in enumerate(alpha) if opacity)
         if actual != EYE_PIXELS:
             raise ValueError("eyes must use two symmetric centered apertures")
-        for x in (18, 26):
-            for y in (22, 23):
-                def brightness(px):
-                    offset = (y * size + px) * 4
-                    return sum(pixels[offset:offset + 3])
-                if min(brightness(x), brightness(x + 3)) <= max(brightness(x + 1), brightness(x + 2)):
-                    raise ValueError("iris must be centered between brighter sclera pixels")
+        direction = variant.rsplit("/", 1)[-1].split("-", 1)[0]
+        for y in (22, 23):
+            def row(start):
+                offset = (y * size + start) * 4
+                return tuple(pixels[offset + dx * 4:offset + dx * 4 + 3] for dx in range(4))
+
+            colors = row(18)
+            if colors != row(26):
+                raise ValueError("both eyes must use the same local gaze, not a mirrored offset")
+            a, b, c, d = map(sum, colors)
+            if direction == "left":
+                valid = a == c and b < a < d
+            elif direction == "right":
+                valid = b == d and c < b < a
+            else:
+                valid = a == d and b == c and b < a
+            if not valid:
+                raise ValueError("iris must preserve centered or bounded half-texel gaze")
     if layer in TINTED_LAYERS:
         for y in range(size):
             start = y * size * 4
