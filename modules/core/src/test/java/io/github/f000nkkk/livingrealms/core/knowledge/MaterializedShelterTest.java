@@ -68,10 +68,10 @@ final class MaterializedShelterTest {
         });
         assertEquals(125,points.size());
         assertEquals(points.size(), plan.cellCount());
-        assertEquals(List.of(new PlacementMaterialDemand.ItemCount(ANDESITE,6),
-                new PlacementMaterialDemand.ItemCount(DIORITE,5),
-                new PlacementMaterialDemand.ItemCount(WOOD,50),
-                new PlacementMaterialDemand.ItemCount(STONE,35)), plan.blockCounts());
+        assertEquals(List.of(new MaterializedShelter.BlockCount(ANDESITE,6),
+                new MaterializedShelter.BlockCount(DIORITE,5),
+                new MaterializedShelter.BlockCount(WOOD,50),
+                new MaterializedShelter.BlockCount(STONE,35)), plan.blockCounts());
         assertEquals(Map.of(WOOD,25),counts.get(ShelterPlan.Role.FLOOR));
         assertEquals(Map.of(WOOD,25),counts.get(ShelterPlan.Role.ROOF));
         assertEquals(Map.of(STONE,35,ANDESITE,6,DIORITE,5),counts.get(ShelterPlan.Role.WALL));

@@ -112,13 +112,15 @@ public final class MaterializedShelter {
 
     /** Aggregate exact desired block IDs across structural roles. This is not
      * an item cost: the native adapter must resolve and verify placement states. */
-    public List<PlacementMaterialDemand.ItemCount> blockCounts() {
+    public record BlockCount(NamespacedId block, int count) {}
+
+    public List<BlockCount> blockCounts() {
         var counts = new java.util.TreeMap<NamespacedId, Integer>();
         for (var palette : palettes.values()) {
             for (var allocation : palette) counts.merge(allocation.block(), allocation.count(), Integer::sum);
         }
         return counts.entrySet().stream()
-                .map(entry -> new PlacementMaterialDemand.ItemCount(entry.getKey(), entry.getValue())).toList();
+                .map(entry -> new BlockCount(entry.getKey(), entry.getValue())).toList();
     }
 
     /** Stream geometry in canonical order, distributing accents evenly among role cells. */

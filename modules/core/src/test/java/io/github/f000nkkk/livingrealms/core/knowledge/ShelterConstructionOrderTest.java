@@ -83,9 +83,16 @@ final class ShelterConstructionOrderTest {
         var order = new ShelterConstructionOrder(ORDER, HOME, WORKER, APPROVAL, plan);
         assertThrows(IllegalStateException.class, () -> order.advance(WORKER, APPROVAL, ORIGIN,
                 s -> { throw new IllegalStateException(); }));
-        assertEquals(new Progress(0, 125, Status.READY), order.progress());
-        assertThrows(NullPointerException.class, () -> order.advance(WORKER, APPROVAL, ORIGIN, s -> null));
-        assertTrue(order.cancel());
+        assertEquals(new Progress(0, 125, Status.UNCERTAIN), order.progress());
+        assertTrue(order.advance(WORKER, APPROVAL, ORIGIN, s -> { throw new AssertionError(); })
+                .isErrAnd(Failure.RECONCILIATION_REQUIRED::equals));
+        assertFalse(order.cancel());
+        var invalid = new ShelterConstructionOrder(ORDER, HOME, WORKER, APPROVAL, plan);
+        assertThrows(NullPointerException.class, () -> invalid.advance(WORKER, APPROVAL, ORIGIN, s -> null));
+        assertEquals(Status.UNCERTAIN, invalid.progress().status());
+        var fatal = new ShelterConstructionOrder(ORDER, HOME, WORKER, APPROVAL, plan);
+        assertThrows(AssertionError.class, () -> fatal.advance(WORKER, APPROVAL, ORIGIN, s -> { throw new AssertionError(); }));
+        assertEquals(Status.UNCERTAIN, fatal.progress().status());
         assertThrows(NullPointerException.class, () -> new ShelterConstructionOrder(null, HOME, WORKER, APPROVAL, plan));
         assertThrows(NullPointerException.class, () -> new ShelterConstructionOrder(ORDER, null, WORKER, APPROVAL, plan));
         assertThrows(NullPointerException.class, () -> new ShelterConstructionOrder(ORDER, HOME, null, APPROVAL, plan));

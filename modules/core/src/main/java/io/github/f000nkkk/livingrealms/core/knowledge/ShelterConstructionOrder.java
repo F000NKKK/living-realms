@@ -19,8 +19,8 @@ import static java.util.Objects.requireNonNull;
 public final class ShelterConstructionOrder {
     public static final int MAX_REACH = 3;
 
-    public enum Status { READY, BLOCKED, COMPLETE, CANCELLED }
-    public enum Failure { FINISHED, WRONG_WORKER, STALE_APPROVAL, OUT_OF_REACH, REENTRANT }
+    public enum Status { READY, BLOCKED, COMPLETE, CANCELLED, UNCERTAIN }
+    public enum Failure { FINISHED, WRONG_WORKER, STALE_APPROVAL, OUT_OF_REACH, REENTRANT, RECONCILIATION_REQUIRED }
     public enum Outcome { COMMITTED, BLOCKED }
     public record Step(UUID order, UUID settlement, UUID worker, Revision approval, int index,
             MaterializedShelter.Cell cell) {}
@@ -71,6 +71,7 @@ public final class ShelterConstructionOrder {
         requireNonNull(committer);
         if (executing) return err(Failure.REENTRANT);
         if (status == Status.COMPLETE || status == Status.CANCELLED) return err(Failure.FINISHED);
+        if (status == Status.UNCERTAIN) return err(Failure.RECONCILIATION_REQUIRED);
         if (!worker.equals(actor)) return err(Failure.WRONG_WORKER);
         if (!approval.equals(currentApproval)) return err(Failure.STALE_APPROVAL);
         var cell = plan.cellAt(index);
@@ -88,6 +89,11 @@ public final class ShelterConstructionOrder {
                 status = Status.BLOCKED;
             }
             return ok(progress());
+        } catch (RuntimeException | Error failure) {
+            // A foreign transaction may have changed the world before throwing.
+            // Quarantine the order: neither retry nor cancellation can hide ambiguity.
+            status = Status.UNCERTAIN;
+            throw failure;
         } finally {
             executing = false;
         }
@@ -95,7 +101,7 @@ public final class ShelterConstructionOrder {
 
     /** Cancel unfinished work. Already committed blocks are not undone or refunded. */
     public boolean cancel() {
-        if (executing || status == Status.COMPLETE || status == Status.CANCELLED) return false;
+        if (executing || status == Status.COMPLETE || status == Status.CANCELLED || status == Status.UNCERTAIN) return false;
         status = Status.CANCELLED;
         return true;
     }
