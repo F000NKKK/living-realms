@@ -31,14 +31,15 @@ final class JointedCitizenLimbs {
     private JointedCitizenLimbs() {}
 
     static ModelPart bake(float grow, boolean jointsInArms, boolean jointsInLegs) {
-        return bake(grow, jointsInArms, jointsInLegs, false);
+        return bake(grow, jointsInArms, jointsInLegs, false, false);
     }
 
-    static ModelPart bake(float grow, boolean jointsInArms, boolean jointsInLegs, boolean extendedHair) {
+    static ModelPart bake(float grow, boolean jointsInArms, boolean jointsInLegs, boolean extendedHair,
+            boolean torsoContours) {
         var mesh = PlayerModel.createMesh(new CubeDeformation(grow), false);
         if (extendedHair) FemaleCitizenHair.attach(mesh.getRoot().getChild("head"));
         var original = LayerDefinition.create(mesh, UV_SIZE, UV_SIZE).bakeRoot();
-        if (!jointsInArms && !jointsInLegs) return original;
+        if (!jointsInArms && !jointsInLegs && !torsoContours) return original;
         Map<String, ModelPart> children = new LinkedHashMap<>();
         for (var entry : mesh.getRoot().getChildren()) {
             String name = entry.getKey();
@@ -48,6 +49,7 @@ final class JointedCitizenLimbs {
                 case "right_leg" -> jointsInLegs ? limb(child.getInitialPose(), grow, RIGHT_LEG) : child;
                 case "left_arm" -> jointsInArms ? limb(child.getInitialPose(), grow, LEFT_ARM) : child;
                 case "right_arm" -> jointsInArms ? limb(child.getInitialPose(), grow, RIGHT_ARM) : child;
+                case "body" -> torsoContours ? ClothedCitizenTorso.bake(child, grow) : child;
                 default -> child;
             });
         }

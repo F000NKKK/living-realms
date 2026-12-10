@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenClothedBuild;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenHairSilhouette;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
@@ -100,6 +101,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenBlink blink = CitizenBlink.OPEN;
         private CitizenIdleGaze.Eyes eyes = CitizenIdleGaze.Eyes.CENTER;
         private boolean dilated;
+        private CitizenClothedBuild clothedBuild = CitizenClothedBuild.ORIGINAL;
         private CitizenHairSilhouette hair = CitizenHairSilhouette.ORIGINAL;
         private float leftKnee;
         private float rightKnee;
@@ -109,7 +111,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
         super(context, new CitizenModel(MODULAR_APPEARANCE
-                ? JointedCitizenLimbs.bake(0, true, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
+                ? JointedCitizenLimbs.bake(0, true, true, false, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
         if (MODULAR_APPEARANCE) {
             for (var layer : LAYERS) {
                 if (layer != CitizenVisualStyle.Layer.SKIN) addLayer(new TextureLayer(this, layer));
@@ -131,6 +133,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.blink = CitizenBlink.OPEN;
         state.eyes = CitizenIdleGaze.Eyes.CENTER;
         state.dilated = false;
+        state.clothedBuild = CitizenClothedBuild.ORIGINAL;
         state.hair = CitizenHairSilhouette.ORIGINAL;
         state.leftKnee = state.rightKnee = 0;
         state.leftElbow = state.rightElbow = 0;
@@ -141,6 +144,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.skinIndex = genome.phenotype(CitizenGenetics.Locus.HAIR) % SKINS.size();
             if (MODULAR_APPEARANCE) {
                 state.visualKey = entity.visualStyleKey();
+                state.clothedBuild = CitizenClothedBuild.select(entity.visualSex(), entity.visualStage(), identityHash);
                 state.hair = CitizenHairSilhouette.select(entity.visualSex(), entity.visualStage(),
                         CitizenVisualStyle.hairStyle(state.visualKey));
                 state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
@@ -261,7 +265,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     /** Both the base and every reusable overlay evaluate the same proportions after
      * vanilla animation; no per-entity model, skeleton or collision change. */
     private static final class CitizenModel extends HumanoidModel<State> {
+        private static final CitizenClothedBuild[] BUILDS = CitizenClothedBuild.values();
         private final CitizenVisualStyle.Layer surfaceLayer;
+        private final ModelPart[] torsoVariants;
         private final Joint leftKnee;
         private final Joint rightKnee;
         private final Joint leftElbow;
@@ -287,6 +293,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenModel(ModelPart root, CitizenVisualStyle.Layer surfaceLayer) {
             super(root);
             this.surfaceLayer = surfaceLayer;
+            if (body.hasChild(ClothedCitizenTorso.ORIGINAL)) {
+                torsoVariants = new ModelPart[BUILDS.length];
+                for (var build : BUILDS) {
+                    torsoVariants[build.ordinal()] = body.getChild(
+                            build == CitizenClothedBuild.ORIGINAL ? ClothedCitizenTorso.ORIGINAL : build.name());
+                }
+            } else torsoVariants = null;
             leftKnee = Joint.of(leftLeg);
             rightKnee = Joint.of(rightLeg);
             leftElbow = Joint.of(leftArm);
@@ -301,11 +314,15 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             float lower = shape.legOffset();
             head.xScale = head.yScale = head.zScale = shape.headScale();
             head.y += upper;
-            body.xScale = shape.shoulderWidth();
+            boolean slim = state.clothedBuild != CitizenClothedBuild.ORIGINAL;
+            if (torsoVariants != null) {
+                for (int i=0; i<torsoVariants.length; i++) torsoVariants[i].visible = i == state.clothedBuild.ordinal();
+            }
+            body.xScale = slim ? CitizenClothedBuild.TORSO_WIDTH : shape.shoulderWidth();
             body.yScale = shape.torsoLength();
             body.y += upper;
-            proportionArm(rightArm, shape, upper);
-            proportionArm(leftArm, shape, upper);
+            proportionArm(rightArm, shape, upper, slim);
+            proportionArm(leftArm, shape, upper, slim);
             proportionLeg(rightLeg, shape, lower);
             proportionLeg(leftLeg, shape, lower);
             Joint.apply(leftKnee, state.leftKnee);
@@ -323,10 +340,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             rightLeg.visible = leftLeg.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.LEGS);
         }
 
-        private static void proportionArm(ModelPart arm, CitizenBodyShape shape, float upper) {
-            arm.x *= shape.shoulderWidth();
+        private static void proportionArm(ModelPart arm, CitizenBodyShape shape, float upper, boolean slim) {
+            arm.x *= slim ? CitizenClothedBuild.ARM_PIVOT : shape.shoulderWidth();
             arm.y += upper;
-            arm.xScale = arm.zScale = shape.limbWidth();
+            arm.xScale = slim ? CitizenClothedBuild.ARM_WIDTH : shape.limbWidth();
+            arm.zScale = shape.limbWidth();
             arm.yScale = shape.armLength();
         }
 
@@ -348,7 +366,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             model = new CitizenModel(JointedCitizenLimbs.bake(INFLATION[layer.ordinal()],
                     CitizenVisualSurface.visible(layer, CitizenVisualSurface.ARMS),
                     CitizenVisualSurface.visible(layer, CitizenVisualSurface.LEGS),
-                    layer == CitizenVisualStyle.Layer.HAIR), layer);
+                    layer == CitizenVisualStyle.Layer.HAIR,
+                    CitizenVisualSurface.visible(layer, CitizenVisualSurface.TORSO)), layer);
         }
 
         @Override
