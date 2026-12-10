@@ -21,6 +21,15 @@ SEED_MARKER = "Living Realms zone fixture verified: zones=2, revision=3"
 STOP_MARKER = "Living Realms world session stopped: reservedBytes=0, activeReservations=0"
 READY = re.compile(r'Done \([0-9.]+s\)! For help, type "help"')
 SAVE_MARKER = "Saved the game"
+SHELTER_FIXTURE_MARKER = "LivingRealmsShelterFixtureReady"
+# Isolated overworld only; points straddle the x=16 chunk boundary.
+SHELTER_COMMANDS = (
+    "execute in minecraft:overworld run forceload add 15 0 16 0",
+    "execute in minecraft:overworld run setblock 15 100 0 minecraft:stone",
+    "execute in minecraft:overworld run setblock 16 100 0 minecraft:barrel",
+    "execute in minecraft:overworld run item replace block 16 100 0 container.3 with minecraft:stone 30",
+    "say " + SHELTER_FIXTURE_MARKER,
+)
 MAX_LOG_LINE_BYTES = 65536
 POLL_SECONDS = 0.1
 PROPERTIES = (
@@ -72,7 +81,8 @@ def send(process, command):
     process.stdin.flush()
 
 
-def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, start_marker=START_MARKER):
+def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, start_marker=START_MARKER,
+             seed_shelter=False):
     """Launch the real command (or a fixture in unit tests), save and stop."""
     with transcript.open("w", encoding="utf-8") as output:
         with isolated_process(command, cwd=checkout, stdin=subprocess.PIPE,
@@ -90,6 +100,13 @@ def exercise(command, checkout, transcript, startup_timeout, shutdown_timeout, s
                     return len(seen) == 2
 
                 wait_for(process, transcript, ready, startup_timeout, "server and mod startup")
+                if seed_shelter:
+                    fixture_start = transcript.stat().st_size
+                    for fixture_command in SHELTER_COMMANDS:
+                        send(process, fixture_command)
+                    # Queue ordering marker only; the cold decoder must verify the effects.
+                    wait_for(process, transcript, lambda text: text.endswith(SHELTER_FIXTURE_MARKER),
+                             shutdown_timeout, "shelter fixture command sequence", fixture_start)
                 # Mark the transcript before sending each command; old acknowledgements
                 # and revision-prefix lookalikes must never establish acceptance.
                 save_start = transcript.stat().st_size
@@ -142,13 +159,37 @@ def verify_seeded_archive(archive, expected):
         raise RuntimeError("Seeded zone archive changed during read-only server smoke")
 
 
-def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_timeout, seed_zones=False):
+def verify_saved_shelter(checkout, loader, world, transcript, timeout):
+    command = [*gradle_command(checkout), f"-Pplatforms={loader}",
+               f"-PserverSmokeShelterWorld={world}", f":platform:{loader}:test",
+               "--tests", "*MinecraftSavedShelterObservationTest.realServerSavedWorld",
+               "--rerun-tasks", "--no-daemon", "--console=plain"]
+    with transcript.open("w", encoding="utf-8") as output:
+        with isolated_process(command, cwd=checkout, stdout=output,
+                              stderr=subprocess.STDOUT) as process:
+            if process.wait(timeout=timeout) != 0:
+                raise RuntimeError(f"Cold shelter verification exited with {process.returncode}")
+    # Do not accept a Gradle invocation that silently ran no selected tests.
+    result = checkout / "platform" / loader / "build" / "test-results" / "test"
+    import xml.etree.ElementTree as ET
+    matches = []
+    for path in result.glob("TEST-*.xml"):
+        root = ET.parse(path).getroot()
+        for case in root.findall("testcase"):
+            if case.get("name", "").startswith("realServerSavedWorld"):
+                matches.append(case)
+    if len(matches) != 1 or any(matches[0].find(tag) is not None for tag in ("failure", "error", "skipped")):
+        raise RuntimeError("Expected one successful real saved-world decoder test")
+
+
+def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_timeout,
+              seed_zones=False, seed_shelter=False):
     """Clone only committed sources; the temporary clone owns every generated game file."""
     report.mkdir(parents=True, exist_ok=False)
     commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"],
                                      text=True).strip()
     (report / "run.txt").write_text(
-        f"commit={commit}\nloader={loader}\nexperimental={str(experimental).lower()}\nseed_zones={str(seed_zones).lower()}\n",
+        f"commit={commit}\nloader={loader}\nexperimental={str(experimental).lower()}\nseed_zones={str(seed_zones).lower()}\nseed_shelter={str(seed_shelter).lower()}\n",
         encoding="utf-8")
     with tempfile.TemporaryDirectory(prefix="livingrealms-server-smoke-") as directory:
         checkout = Path(directory) / "checkout"
@@ -171,7 +212,11 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
             for cycle in (1, 2):
                 exercise(command, checkout, report / f"cycle-{cycle}.log",
                          startup_timeout, shutdown_timeout,
-                         SEEDED_START_MARKER if seed_zones else EMPTY_START_MARKER)
+                         SEEDED_START_MARKER if seed_zones else EMPTY_START_MARKER,
+                         seed_shelter=seed_shelter and cycle == 1)
+                if seed_shelter:
+                    verify_saved_shelter(checkout, loader, run / "smoke-world",
+                                         report / f"shelter-{cycle}.log", startup_timeout)
                 if seed_zones:
                     verify_seeded_archive(archive, expected)
                 if not (run / "smoke-world" / "level.dat").is_file():
@@ -198,6 +243,8 @@ def main(argv=None):
                         help="You have read and agree to https://www.minecraft.net/eula")
     parser.add_argument("--experimental", action="store_true")
     parser.add_argument("--seed-zones", action="store_true", help="Restore two real test-only seeded zones")
+    parser.add_argument("--seed-shelter", action="store_true",
+                        help="Create and cold-verify a cross-chunk block/barrel fixture in the isolated world")
     parser.add_argument("--startup-timeout", type=int, default=900)
     parser.add_argument("--shutdown-timeout", type=int, default=120)
     args = parser.parse_args(argv)
@@ -208,7 +255,7 @@ def main(argv=None):
     if min(args.startup_timeout, args.shutdown_timeout) <= 0:
         parser.error("Timeouts must be positive")
     run_smoke(args.repo.resolve(), args.loader, args.experimental, args.report.resolve(),
-              args.startup_timeout, args.shutdown_timeout, args.seed_zones)
+              args.startup_timeout, args.shutdown_timeout, args.seed_zones, args.seed_shelter)
 
 
 if __name__ == "__main__":

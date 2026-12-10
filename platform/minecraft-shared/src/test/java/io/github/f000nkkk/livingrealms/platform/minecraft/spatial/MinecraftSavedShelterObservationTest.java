@@ -112,6 +112,35 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
+    void realServerSavedWorld() throws IOException {
+        var world = System.getProperty("livingrealms.smoke.shelterWorld");
+        org.junit.jupiter.api.Assumptions.assumeTrue(world != null, "Explicit isolated server fixture required");
+        var root = Path.of(world);
+        // level.dat is gzip-compressed NBT; use the actual saved world's version.
+        int version;
+        try (var input = new DataInputStream(new java.util.zip.GZIPInputStream(
+                Files.newInputStream(root.resolve("level.dat"))))) {
+            var level = NbtIo.read(input, net.minecraft.nbt.NbtAccounter.create(32L * 1024 * 1024));
+            var data = level.getCompound("Data").orElseThrow(() -> new IOException("Missing level data"));
+            version = data.getInt("DataVersion").orElseThrow(() -> new IOException("Missing level data version"));
+        }
+        var intent = new ShelterPlacementIntent(new UUID(0, 1), new UUID(0, 2), new UUID(0, 3),
+                new Revision(1), 0, WORLD, new BlockPoint(15, 100, 0), AIR, STONE,
+                new BlockPoint(16, 100, 0), 3, STONE, 32, 2);
+        // 26.3 may relocate the overworld dimension directory. Do not select
+        // an arbitrary matching region elsewhere in the world.
+        var modern = root.resolve("dimensions/minecraft/overworld/region");
+        var legacy = root.resolve("region");
+        if (Files.isDirectory(modern) == Files.isDirectory(legacy)) {
+            throw new IOException("Missing or ambiguous overworld region directory");
+        }
+        var observed = MinecraftSavedShelterObservation.read(
+                Files.isDirectory(modern) ? modern : legacy, version, intent);
+        assertEquals(new ShelterPlacementIntent.Observation(STONE, STONE, 30), observed);
+        assertEquals(ShelterPlacementIntent.Recovery.APPLIED, intent.classify(some(observed)));
+    }
+
+    @Test
     void mixedPaletteRoundTripAndDefaultBarrelState() throws IOException {
         var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
         for (var source : new Tag[]{barrelState(), StringTag.valueOf("barrel")}) {

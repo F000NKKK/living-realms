@@ -12,6 +12,11 @@ on:
         required: true
         default: true
         type: boolean
+      seed_shelter:
+        description: "Create and cold-verify a real cross-chunk shelter fixture"
+        required: true
+        default: false
+        type: boolean
       experimental:
         description: "Enable the shared experimental mode"
         required: true
@@ -43,12 +48,14 @@ jobs:
         env:
           EXPERIMENTAL: ${{ inputs.experimental }}
           SEED_ZONES: ${{ inputs.seed_zones }}
+          SEED_SHELTER: ${{ inputs.seed_shelter }}
           LOADER: ${{ matrix.loader }}
         shell: pwsh
         run: |
           $extra = @()
           if ($env:EXPERIMENTAL -eq 'true') { $extra += '--experimental' }
           if ($env:SEED_ZONES -eq 'true') { $extra += '--seed-zones' }
+          if ($env:SEED_SHELTER -eq 'true') { $extra += '--seed-shelter' }
           python tools/server_smoke.py $env:LOADER --accept-eula --report "build/server-smoke-$env:LOADER" @extra
           exit $LASTEXITCODE
       - uses: actions/upload-artifact@v4

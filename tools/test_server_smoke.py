@@ -10,15 +10,17 @@ import unittest
 
 from smoke_process import isolated_process
 from server_smoke import (exercise, main, START_MARKER, STOP_MARKER,
-                          SEEDED_START_MARKER, archive_digest, verify_seeded_archive)
+                          SEEDED_START_MARKER, archive_digest, verify_seeded_archive,
+                          SHELTER_COMMANDS, SHELTER_FIXTURE_MARKER)
 
 
 class ServerSmokeTest(unittest.TestCase):
-    def exercise_fixture(self, script, startup_timeout=10, start_marker=START_MARKER):
+    def exercise_fixture(self, script, startup_timeout=10, start_marker=START_MARKER, seed_shelter=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             log = root / "cycle.log"
-            exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 10, start_marker)
+            exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 10,
+                     start_marker, seed_shelter=seed_shelter)
             return log.read_text(encoding="utf-8")
 
     def test_ready_save_stop(self):
@@ -31,6 +33,30 @@ assert input() == "stop"
 print({STOP_MARKER!r})
 '''
         self.assertIn(STOP_MARKER, self.exercise_fixture(script))
+
+    def test_shelter_fixture_commands_precede_save(self):
+        script = f'''
+print({START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+for command in {SHELTER_COMMANDS!r}:
+    assert input() == command
+print({SHELTER_FIXTURE_MARKER!r})
+assert input() == "save-all flush"
+print("Saved the game")
+assert input() == "stop"
+print({STOP_MARKER!r})
+'''
+        self.assertIn(STOP_MARKER, self.exercise_fixture(script, seed_shelter=True))
+
+    def test_shelter_fixture_missing_marker_is_not_a_pass(self):
+        script = f'''
+print({START_MARKER!r})
+print('Done (1s)! For help, type "help"')
+for command in {SHELTER_COMMANDS!r}:
+    assert input() == command
+'''
+        with self.assertRaisesRegex(RuntimeError, "shelter fixture command sequence"):
+            self.exercise_fixture(script, seed_shelter=True)
 
     def test_vanilla_ready_without_mod_is_not_a_pass(self):
         with self.assertRaisesRegex(RuntimeError, "server and mod startup"):
