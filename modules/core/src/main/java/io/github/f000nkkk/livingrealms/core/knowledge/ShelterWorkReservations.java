@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.TreeMap;
 import java.util.UUID;
 
@@ -33,12 +34,14 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int CAPACITY = 16;
     public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
 
-    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected {}
+    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected, MemoryRejected, RecoveryRejected {}
     public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
     public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
     public record PrefixRejected(ShelterPlacementJournal.PrefixCheck check) implements Failure {}
+    public record MemoryRejected(MemoryError cause) implements Failure {}
+    public record RecoveryRejected(UUID order, Failure cause) implements Failure {}
 
     @FunctionalInterface
     public interface Committer {
@@ -101,6 +104,45 @@ public final class ShelterWorkReservations implements AutoCloseable {
         } finally {
             if (!retained) scope.close();
         }
+    }
+
+    /**
+     * Cold all-or-nothing publication of a new claim domain. All inputs must
+     * have been independently authenticated and reconciled; the host supplies
+     * one stable authorized stock snapshot and excludes native mutations.
+     * The input is the complete set of incomplete orders for this domain,
+     * not a directory scan. The host must also exclude overlapping plans and
+     * conflicting domains. A failed admission discards all provisional claims
+     * and returns the memory budget. No world writes or disk I/O occur here.
+     */
+    public static Result<ShelterWorkReservations, Failure> recoverDomain(MemoryBudget budget,
+            MemoryBackend backend, List<ShelterPlacementJournal.ApprovedRecovery> orders,
+            ShelterPlacementJournal.PrefixReader prefix, PlacementMaterialAvailability.Reader stock) {
+        requireNonNull(orders);
+        requireNonNull(prefix);
+        requireNonNull(stock);
+        if (orders.size() > CAPACITY) {
+            return err(Admission.CAPACITY);
+        }
+        var input = List.copyOf(orders);
+        return open(budget, backend).<Failure>mapErr(MemoryRejected::new).andThen(domain -> {
+            boolean published = false;
+            try {
+                for (var order : input) {
+                    var restored = domain.resumeCleared(order, prefix, stock);
+                    if (restored.isErr()) {
+                        return err(new RecoveryRejected(order.plan().order(),
+                                restored.err().toOptional().orElseThrow()));
+                    }
+                }
+                published = true;
+                return ok(domain);
+            } finally {
+                if (!published) {
+                    domain.close();
+                }
+            }
+        });
     }
 
     private void checkOpen() {

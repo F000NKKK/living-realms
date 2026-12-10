@@ -638,6 +638,69 @@ final class ShelterWorkReservationsTest {
         assertEquals(0, budget.reservedBytes());
     }
 
+    private static ShelterPlacementJournal.ApprovedRecovery recovery(int order, int worker,
+            ShelterMaterialRequirements req) {
+        var pending = new ShelterWorkReservations.PendingStep(new ShelterConstructionOrder.Step(
+                id(order), HOME, id(worker), APPROVAL, 0, req.plan().cellAt(0)), req.costAt(0));
+        var intent = journalIntent(pending);
+        var plan = new ShelterPlacementJournal.SavedPlan(intent.order(), HOME, intent.worker(),
+                APPROVAL, intent.dimension(), req);
+        var receipt = new ShelterWorkReservations.AppliedCheckpoint(intent,
+                new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.READY));
+        return new ShelterPlacementJournal.ApprovedRecovery(plan,
+                new ShelterPlacementJournal.RecoveryEvidence(none(), some(receipt)));
+    }
+
+    @Test
+    void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
+        var req = requirements();
+        var first = recovery(1, 11, req);
+        var second = recovery(2, 12, req);
+        var orders = List.of(first, second);
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> { throw new AssertionError(); };
+        PlacementMaterialAvailability.Reader neverStock = item -> { throw new AssertionError(); };
+        ShelterPlacementJournal.PrefixReader matches = (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                java.util.Collections.nCopies(ShelterWorkReservations.CAPACITY + 1, first), neverRead, neverStock)
+                .isErrAnd(ShelterWorkReservations.Admission.CAPACITY::equals));
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(ShelterWorkReservations.recoverDomain(new MemoryBudget(1), MemoryBackend.HEAP,
+                orders, neverRead, neverStock).isErrAnd(ShelterWorkReservations.MemoryRejected.class::isInstance));
+        try (var empty = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(), neverRead, neverStock).ok().toOptional().orElseThrow()) {
+            assertEquals(0, empty.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+        var shortage = new ShelterWorkReservations.RecoveryRejected(id(2), new ShelterWorkReservations.Shortage(
+                new PlacementMaterialAvailability.Line(ITEM, 190, 189, 1)));
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                orders, matches, item -> some(379)).isErrAnd(shortage::equals));
+        assertEquals(0, budget.reservedBytes());
+        var duplicate = new ShelterWorkReservations.RecoveryRejected(id(1),
+                ShelterWorkReservations.Admission.DUPLICATE_ORDER);
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(first, first), matches, item -> some(380)).isErrAnd(duplicate::equals));
+        assertEquals(0, budget.reservedBytes());
+        var count = new java.util.concurrent.atomic.AtomicInteger();
+        assertThrows(IllegalStateException.class, () -> ShelterWorkReservations.recoverDomain(budget,
+                MemoryBackend.HEAP, orders, matches, item -> {
+                    if (count.incrementAndGet() == 2) throw new IllegalStateException("stock read failed");
+                    return some(380);
+                }));
+        assertEquals(2, count.get());
+        assertEquals(0, budget.reservedBytes());
+        try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                orders, matches, item -> some(380)).ok().toOptional().orElseThrow()) {
+            assertEquals(ShelterWorkReservations.MEMORY_BYTES, budget.reservedBytes());
+            assertEquals(380, work.reserved(ITEM));
+            for (var order : orders) {
+                assertEquals(1, work.progress(order.plan().order()).toOptional().orElseThrow().verifiedCells());
+            }
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
     @Test
     void explicitUncertaintyRetainsUnconsumedClaimsAndPreventsPreparedReplay() {
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
