@@ -253,6 +253,36 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void stepRejectsTerritoryBoundaryAndIgnoresForeignAndUnplacedRows() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("step-boundary.lrct"),
+                        settlements, memory, MemoryBackend.HEAP)) {
+            var foreign = citizens.admit(new UUID(0, 1), SECOND).ok().toOptional().orElseThrow();
+            assertTrue(citizens.place(foreign, WORLD, new BlockPoint(17, 64, 0)).isOk());
+            assertTrue(citizens.admit(new UUID(0, 2), FIRST).isOk());
+            var moverId = new UUID(0, 3);
+            var mover = citizens.admit(moverId, FIRST).ok().toOptional().orElseThrow();
+            var boundary = new BlockPoint(16, 64, 0);
+            assertTrue(citizens.place(mover, WORLD, boundary).isOk());
+            try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                citizens.acknowledgeCheckpoint(checkpoint.write());
+            }
+            assertEquals(WorldCitizenSession.StepFailure.OUTSIDE_TERRITORY,
+                    citizens.step(moverId, WORLD, boundary, new BlockPoint(17, 64, 0)).err().toOptional().orElseThrow());
+            assertFalse(citizens.isDirty());
+            var inside = new BlockPoint(15, 64, 0);
+            assertEquals(inside, citizens.step(moverId, WORLD, boundary, inside).ok().toOptional().orElseThrow());
+            assertTrue(citizens.isDirty());
+            assertEquals(new BlockPoint(17, 64, 0), citizens.position(foreign).toOptional().orElseThrow());
+            assertEquals(3, citizens.count());
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void unplacingKeepsIdentityAndDirtyStateAcrossCheckpoint() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
