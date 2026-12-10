@@ -294,9 +294,65 @@ public final class ShelterPlacementJournal {
         Option<ShelterPlacementIntent.Observation> read(ShelterPlacementIntent intent) throws IOException;
     }
 
+    /** Sequence-aware diagnostic summary, not an instruction to mutate or resume. */
+    public enum RecoveryFinding {
+        NO_RECORDS, VERIFIED_RECEIPT_PREFIX, PENDING_UNCHANGED, APPLIED_WITHOUT_MATCHING_RECEIPT,
+        APPLIED_WITH_MATCHING_RECEIPT, SEQUENCE_CONFLICT, PREFIX_CONFLICT, UNAVAILABLE,
+        ITEM_ONLY, BLOCK_ONLY, PENDING_CONFLICT, RECEIPT_DISAGREEMENT, INCONSISTENT_EVIDENCE
+    }
+
     /** Evidence only: no combination authorizes replay, retirement or refund. */
     public record RecoveryInspection(RecoverySequence sequence, Option<PrefixCheck> prefix,
-            Option<ShelterPlacementIntent.Recovery> pendingState) {}
+            Option<ShelterPlacementIntent.Recovery> pendingState) {
+        public RecoveryInspection {
+            requireNonNull(sequence);
+            requireNonNull(prefix);
+            requireNonNull(pendingState);
+        }
+
+        /**
+         * Preserve the distinction between an older receipt and a matching
+         * receipt. A matching receipt disagrees with any observed state other
+         * than APPLIED; unavailable evidence remains unknown. Even a verified
+         * receipt prefix proves neither the remaining suffix nor live authority.
+         */
+        public RecoveryFinding finding() {
+            if (sequence == RecoverySequence.EMPTY || sequence == RecoverySequence.CONFLICT) {
+                if (prefix.isSome() || pendingState.isSome()) return RecoveryFinding.INCONSISTENT_EVIDENCE;
+                return sequence == RecoverySequence.EMPTY
+                        ? RecoveryFinding.NO_RECORDS : RecoveryFinding.SEQUENCE_CONFLICT;
+            }
+            if (prefix.isNone()) return RecoveryFinding.INCONSISTENT_EVIDENCE;
+            var checked = prefix.toOptional().orElseThrow();
+            if (checked.matchedCells() < 0 || checked.observation() == null) {
+                return RecoveryFinding.INCONSISTENT_EVIDENCE;
+            }
+            if (checked.observation() != PrefixObservation.MATCH) {
+                if (pendingState.isSome()) return RecoveryFinding.INCONSISTENT_EVIDENCE;
+                return checked.observation() == PrefixObservation.CONFLICT
+                        ? RecoveryFinding.PREFIX_CONFLICT : RecoveryFinding.UNAVAILABLE;
+            }
+            if (sequence == RecoverySequence.RECEIPT_ONLY) {
+                return pendingState.isNone() ? RecoveryFinding.VERIFIED_RECEIPT_PREFIX
+                        : RecoveryFinding.INCONSISTENT_EVIDENCE;
+            }
+            if (pendingState.isNone()) return RecoveryFinding.INCONSISTENT_EVIDENCE;
+            var state = pendingState.toOptional().orElseThrow();
+            if (state == ShelterPlacementIntent.Recovery.UNAVAILABLE) return RecoveryFinding.UNAVAILABLE;
+            if (sequence == RecoverySequence.MATCHING_RECEIPT) {
+                return state == ShelterPlacementIntent.Recovery.APPLIED
+                        ? RecoveryFinding.APPLIED_WITH_MATCHING_RECEIPT : RecoveryFinding.RECEIPT_DISAGREEMENT;
+            }
+            return switch (state) {
+                case UNCHANGED -> RecoveryFinding.PENDING_UNCHANGED;
+                case APPLIED -> RecoveryFinding.APPLIED_WITHOUT_MATCHING_RECEIPT;
+                case ITEM_ONLY -> RecoveryFinding.ITEM_ONLY;
+                case BLOCK_ONLY -> RecoveryFinding.BLOCK_ONLY;
+                case CONFLICT -> RecoveryFinding.PENDING_CONFLICT;
+                case UNAVAILABLE -> RecoveryFinding.UNAVAILABLE;
+            };
+        }
+    }
 
     /**
      * Inspect validated archived records under host-owned exclusion. A retained

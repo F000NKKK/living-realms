@@ -364,6 +364,63 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void recoveryFindingSeparatesMatchingReceiptFromPredecessorAndPartialEffects() {
+        var match = some(new ShelterPlacementJournal.PrefixCheck(2, ShelterPlacementJournal.PrefixObservation.MATCH));
+        var conflict = some(new ShelterPlacementJournal.PrefixCheck(1, ShelterPlacementJournal.PrefixObservation.CONFLICT));
+        var unavailable = some(new ShelterPlacementJournal.PrefixCheck(1, ShelterPlacementJournal.PrefixObservation.UNAVAILABLE));
+        var expected = java.util.Map.of(
+                UNCHANGED, ShelterPlacementJournal.RecoveryFinding.PENDING_UNCHANGED,
+                APPLIED, ShelterPlacementJournal.RecoveryFinding.APPLIED_WITHOUT_MATCHING_RECEIPT,
+                ITEM_ONLY, ShelterPlacementJournal.RecoveryFinding.ITEM_ONLY,
+                BLOCK_ONLY, ShelterPlacementJournal.RecoveryFinding.BLOCK_ONLY,
+                CONFLICT, ShelterPlacementJournal.RecoveryFinding.PENDING_CONFLICT,
+                UNAVAILABLE, ShelterPlacementJournal.RecoveryFinding.UNAVAILABLE);
+        for (var sequence : java.util.EnumSet.of(ShelterPlacementJournal.RecoverySequence.FIRST_INTENT,
+                ShelterPlacementJournal.RecoverySequence.PREDECESSOR,
+                ShelterPlacementJournal.RecoverySequence.MATCHING_RECEIPT)) {
+            for (var state : ShelterPlacementIntent.Recovery.values()) {
+                var finding = sequence == ShelterPlacementJournal.RecoverySequence.MATCHING_RECEIPT
+                        ? switch (state) {
+                            case APPLIED -> ShelterPlacementJournal.RecoveryFinding.APPLIED_WITH_MATCHING_RECEIPT;
+                            case UNAVAILABLE -> ShelterPlacementJournal.RecoveryFinding.UNAVAILABLE;
+                            default -> ShelterPlacementJournal.RecoveryFinding.RECEIPT_DISAGREEMENT;
+                        } : expected.get(state);
+                assertEquals(finding, new ShelterPlacementJournal.RecoveryInspection(sequence, match, some(state)).finding());
+            }
+        }
+        for (var sequence : java.util.EnumSet.complementOf(java.util.EnumSet.of(
+                ShelterPlacementJournal.RecoverySequence.EMPTY, ShelterPlacementJournal.RecoverySequence.CONFLICT))) {
+            assertEquals(ShelterPlacementJournal.RecoveryFinding.PREFIX_CONFLICT,
+                    new ShelterPlacementJournal.RecoveryInspection(sequence, conflict, none()).finding());
+            assertEquals(ShelterPlacementJournal.RecoveryFinding.UNAVAILABLE,
+                    new ShelterPlacementJournal.RecoveryInspection(sequence, unavailable, none()).finding());
+            assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                    new ShelterPlacementJournal.RecoveryInspection(sequence, conflict, some(APPLIED)).finding());
+            assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                    new ShelterPlacementJournal.RecoveryInspection(sequence, none(), none()).finding());
+            var invalid = some(new ShelterPlacementJournal.PrefixCheck(-1, ShelterPlacementJournal.PrefixObservation.MATCH));
+            assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                    new ShelterPlacementJournal.RecoveryInspection(sequence, invalid, none()).finding());
+        }
+        var empty = ShelterPlacementJournal.RecoverySequence.EMPTY;
+        var sequenceConflict = ShelterPlacementJournal.RecoverySequence.CONFLICT;
+        var receiptOnly = ShelterPlacementJournal.RecoverySequence.RECEIPT_ONLY;
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.NO_RECORDS,
+                new ShelterPlacementJournal.RecoveryInspection(empty, none(), none()).finding());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.SEQUENCE_CONFLICT,
+                new ShelterPlacementJournal.RecoveryInspection(sequenceConflict, none(), none()).finding());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.VERIFIED_RECEIPT_PREFIX,
+                new ShelterPlacementJournal.RecoveryInspection(receiptOnly, match, none()).finding());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                new ShelterPlacementJournal.RecoveryInspection(empty, match, none()).finding());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                new ShelterPlacementJournal.RecoveryInspection(receiptOnly, match, some(APPLIED)).finding());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                new ShelterPlacementJournal.RecoveryInspection(ShelterPlacementJournal.RecoverySequence.FIRST_INTENT,
+                        match, none()).finding());
+    }
+
+    @Test
     void recoveryInspectionSeparatesRetainedPredecessorFromInvalidSequence() throws IOException {
         var plan = archivedPlan();
         var archive = directory.resolve("approved.lrps");
@@ -408,6 +465,7 @@ final class ShelterPlacementJournalTest {
         assertEquals(ShelterPlacementJournal.RecoverySequence.PREDECESSOR, inspected.sequence());
         assertEquals(java.util.List.of(plan.requirements().plan().cellAt(0)), seen);
         assertEquals(some(APPLIED), inspected.pendingState());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.APPLIED_WITHOUT_MATCHING_RECEIPT, inspected.finding());
         for (var failure : java.util.List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
                 ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
             var blocked = ShelterPlacementJournal.inspectRecovery(archive, pending, receipt,
@@ -427,6 +485,7 @@ final class ShelterPlacementJournalTest {
                 (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH, intent -> none());
         assertEquals(ShelterPlacementJournal.RecoverySequence.MATCHING_RECEIPT, matching.sequence());
         assertEquals(some(UNAVAILABLE), matching.pendingState());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.UNAVAILABLE, matching.finding());
         ShelterPlacementJournal.remove(pending, second.intent());
         ShelterPlacementJournal.save(pending, first.intent());
         assertEquals(ShelterPlacementJournal.RecoverySequence.CONFLICT,
