@@ -166,6 +166,41 @@ final class CitizenArchiveFileTest {
     }
 
     @Test
+    void exactCapacityRestoresAndUniqueOversizedSavePreservesPreviousArchive() throws IOException {
+        var path = directory.resolve("capacity.lrct");
+        var budget = new MemoryBudget(ARENA_BYTES);
+        var catalog = catalog();
+        int limit = CitizenPopulation.MAX_ADMISSION_ROWS;
+        var identities = new ArrayList<CitizenPopulation.Identity>();
+        for (int index = 0; index < limit; index++) {
+            identities.add(new CitizenPopulation.Identity(new UUID(19, index), SETTLEMENT));
+        }
+        var exact = states(identities);
+        CitizenArchiveFile.save(path, exact);
+        byte[] previous = Files.readAllBytes(path);
+        identities.add(new CitizenPopulation.Identity(new UUID(19, limit), SETTLEMENT));
+        var oversized = states(identities);
+        var failure = assertThrows(IOException.class, () -> CitizenArchiveFile.save(path, oversized));
+        assertEquals("Invalid citizen archive record count", failure.getMessage());
+        assertArrayEquals(previous, Files.readAllBytes(path));
+        assertEquals(exact, CitizenArchiveFile.load(path));
+        try (var settlements = settlements()) {
+            try (var store = CitizenArchiveFile.restore(exact, settlements, budget, MemoryBackend.HEAP,
+                    ARENA_BYTES, limit, catalog).ok().toOptional().orElseThrow()) {
+                assertEquals(limit, store.size());
+                assertEquals(exact, new CitizenPosition(store, catalog).snapshot().ok().toOptional().orElseThrow());
+                assertEquals(exact.stream().map(CitizenPosition.State::identity).toList(),
+                        new CitizenPopulation(store, catalog).snapshot().ok().toOptional().orElseThrow());
+            }
+            assertEquals(0, budget.reservedBytes());
+            assertEquals(new CitizenArchiveFile.CitizenRejected(CitizenPopulation.Admission.CAPACITY),
+                    CitizenArchiveFile.restore(oversized, settlements, budget, MemoryBackend.HEAP,
+                            ARENA_BYTES, limit + 1, catalog).err().toOptional().orElseThrow());
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void snapshotRejectsExternallyOverfilledPartition() {
         var catalog = catalog();
         var budget = new MemoryBudget(ARENA_BYTES);
