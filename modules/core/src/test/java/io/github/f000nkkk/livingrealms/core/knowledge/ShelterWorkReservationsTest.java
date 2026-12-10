@@ -422,6 +422,65 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void diskBackedDispatchPersistsTwoPaidStepsAndAbortsThird(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var pendingPath = directory.resolve("pending.lrpj");
+        var receiptPath = directory.resolve("applied.lrpc");
+        var planPath = directory.resolve("approved.lrps");
+        var plan = new ShelterPlacementJournal.SavedPlan(id(1), HOME, id(11), APPROVAL,
+                dimensionFor(id(1)), req);
+        ShelterPlacementJournal.savePlan(planPath, plan);
+        var approved = ShelterPlacementJournal.loadPlan(planPath);
+        var owner = Thread.currentThread();
+        io.github.f000nkkk.livingrealms.foundation.types.Option<ShelterWorkReservations.AppliedCheckpoint> previous = none();
+        var confirmations = new java.util.concurrent.atomic.AtomicInteger();
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, plan.dimension(), req, item -> some(192)).isOk());
+            for (int i = 0; i < 3; i++) {
+                var standing = req.plan().cellAt(i).point();
+                var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                var intent = journalIntent(step);
+                var dispatch = ShelterPlacementDispatch.begin(work, step, intent, plan.dimension(), id(11), APPROVAL,
+                        standing).ok().toOptional().orElseThrow();
+                var files = new ShelterPlacementFiles(pendingPath, receiptPath, approved, intent, previous, request -> {
+                    assertNotSame(owner, Thread.currentThread());
+                    confirmations.incrementAndGet(); // fixture barrier, not actual world durability
+                });
+                var io = new ShelterPlacementIo(dispatch, files);
+                assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                assertEquals(some(ShelterPlacementProtocol.Phase.READY), io.awaitPending().ok().toOptional().orElseThrow());
+                assertEquals(intent, ShelterPlacementJournal.load(pendingPath));
+                if (i < 2) {
+                    assertTrue(dispatch.advance(id(11), APPROVAL, standing,
+                            (saved, prepared) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
+                    assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                    assertEquals(some(ShelterPlacementProtocol.Phase.CLEAR_PENDING),
+                            io.awaitPending().ok().toOptional().orElseThrow());
+                    var checkpoint = ShelterPlacementJournal.loadCheckpoint(receiptPath);
+                    assertEquals(intent, checkpoint.intent());
+                    assertEquals(i + 1, checkpoint.progress().verifiedCells());
+                    previous = some(checkpoint);
+                } else {
+                    assertTrue(dispatch.abortBeforeWrite().isOk());
+                }
+                assertEquals(intent, ShelterPlacementJournal.load(pendingPath));
+                assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                assertEquals(some(ShelterPlacementProtocol.Phase.RELEASED),
+                        io.awaitPending().ok().toOptional().orElseThrow());
+                var evidence = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+                assertTrue(evidence.evidence().pending().isNone());
+                assertEquals(previous, evidence.evidence().receipt());
+            }
+            assertEquals(188, work.reserved(ITEM));
+            assertEquals(2, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+            assertEquals(8, confirmations.get());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void placementIoUsesOneDetachedWorkerAndAcknowledgesOnlyOnOwner() throws Exception {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);

@@ -26,6 +26,8 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
     private final ShelterPlacementIntent intent;
     private final Option<ShelterWorkReservations.AppliedCheckpoint> previous;
     private final Durability durability;
+    private enum Stage { NEW, INTENT_DURABLE, RECEIPT_DURABLE, CLOSED, UNCERTAIN }
+    private Stage stage = Stage.NEW;
 
     public ShelterPlacementFiles(Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
             ShelterPlacementIntent intent, Option<ShelterWorkReservations.AppliedCheckpoint> previous,
@@ -47,16 +49,22 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
      * durability barrier after a successful write. Never compensate or retry.
      */
     @Override
-    public ShelterPlacementDispatch.Persistence write(ShelterPlacementDispatch.Request request) {
+    public synchronized ShelterPlacementDispatch.Persistence write(ShelterPlacementDispatch.Request request) {
         requireNonNull(request);
+        if (stage == Stage.CLOSED || stage == Stage.UNCERTAIN) {
+            return ShelterPlacementDispatch.Persistence.UNCERTAIN;
+        }
         try {
-            switch (request) {
+            var next = switch (request) {
                 case ShelterPlacementDispatch.SaveIntent(var value) -> {
+                    requireStage(Stage.NEW);
                     requireIntent(value);
                     verifyPredecessor();
                     ShelterPlacementJournal.save(pendingPath, intent);
+                    yield Stage.INTENT_DURABLE;
                 }
                 case ShelterPlacementDispatch.SaveCheckpoint(var checkpoint) -> {
+                    requireStage(Stage.INTENT_DURABLE);
                     requireIntent(checkpoint.intent());
                     if (checkpoint.progress().totalCells() != approved.requirements().plan().cellCount()) {
                         throw new IOException("Unexpected shelter checkpoint total");
@@ -71,16 +79,35 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
                     } else {
                         ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
                     }
+                    yield Stage.RECEIPT_DURABLE;
                 }
                 case ShelterPlacementDispatch.RemoveIntent(var value) -> {
+                    if (stage != Stage.INTENT_DURABLE && stage != Stage.RECEIPT_DURABLE) {
+                        throw new IOException("Placement is not ready for journal removal");
+                    }
                     requireIntent(value);
                     ShelterPlacementJournal.remove(pendingPath, intent);
+                    yield Stage.CLOSED;
                 }
-            }
+            };
+            // Mark uncertain before invoking external durability code, including
+            // reentrant calls and unchecked exceptions from that boundary.
+            stage = Stage.UNCERTAIN;
             durability.confirm(request);
+            stage = next;
             return ShelterPlacementDispatch.Persistence.DURABLE;
         } catch (IOException failure) {
+            stage = Stage.UNCERTAIN;
             return ShelterPlacementDispatch.Persistence.UNCERTAIN;
+        } catch (RuntimeException | Error failure) {
+            stage = Stage.UNCERTAIN;
+            throw failure;
+        }
+    }
+
+    private void requireStage(Stage expected) throws IOException {
+        if (stage != expected) {
+            throw new IOException("Unexpected placement persistence phase");
         }
     }
 
