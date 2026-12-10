@@ -45,8 +45,9 @@ final class MinecraftSavedShelterObservation {
         var source = sameChunk(intent.target(), intent.source())
                 ? target : readChunk(regionDirectory, dataVersion, intent.source());
         var selected = paletteEntry(target, intent.target());
-        // Placement intents only cover stateless blocks. The modern codec
-        // represents such a palette entry as a string, never a property map.
+        // Placement intents only cover stateless blocks. A compact identifier
+        // encodes the default state; trusted plan admission separately excludes
+        // blocks with properties. Refuse explicit property maps at this target.
         if (!(selected instanceof StringTag string)) {
             throw new IOException("Persisted target is not a stateless block");
         }
@@ -55,19 +56,31 @@ final class MinecraftSavedShelterObservation {
             throw new IOException("Unexpected block entity at placement target");
         }
         var sourceState = paletteEntry(source, intent.source());
-        if (!(sourceState instanceof CompoundTag state)
-                || !matchesId(state.getStringOr("id", ""), BARREL)
-                || state.getCompound("properties").isEmpty()) {
+        if (!isBarrelState(sourceState)) {
             throw new IOException("Persisted source is not an ordinary barrel state");
         }
         var barrel = blockEntity(source, intent.source());
         if (barrel == null || !matchesId(barrel.getStringOr("id", ""), BARREL)
                 || barrel.contains("lock") || barrel.contains("Lock")
                 || barrel.contains("LootTable") || barrel.contains("loot_table")
-                || barrel.contains("components") || barrel.getBooleanOr("keepPacked", false)) {
+                || barrel.contains("components") || packed(barrel)) {
             throw new IOException("Persisted source is not an unlocked materialized barrel");
         }
         return new ShelterPlacementIntent.Observation(block, intent.item(), slotCount(barrel, intent));
+    }
+
+    private static boolean isBarrelState(Tag state) {
+        if (state instanceof StringTag string) {
+            return matchesId(string.value(), BARREL);
+        }
+        return state instanceof CompoundTag compound
+                && matchesId(compound.getStringOr("id", ""), BARREL)
+                && compound.getCompound("properties").isPresent();
+    }
+
+    private static boolean packed(CompoundTag barrel) {
+        return barrel.contains("keepPacked")
+                && (!(barrel.get("keepPacked") instanceof ByteTag) || barrel.getBooleanOr("keepPacked", false));
     }
 
     private static boolean sameChunk(BlockPoint a, BlockPoint b) {

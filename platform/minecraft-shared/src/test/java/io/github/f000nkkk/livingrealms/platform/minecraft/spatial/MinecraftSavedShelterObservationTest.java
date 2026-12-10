@@ -1,0 +1,176 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class MinecraftSavedShelterObservationTest {
+    private static final int VERSION = 5023;
+    private static final int SECTOR = 4096;
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final NamespacedId STONE = new NamespacedId("minecraft", "stone");
+    private static final NamespacedId AIR = new NamespacedId("minecraft", "air");
+    @TempDir Path directory;
+
+    private static ShelterPlacementIntent intent(BlockPoint source, int before, int cost) {
+        return new ShelterPlacementIntent(new UUID(0, 1), new UUID(0, 2), new UUID(0, 3),
+                new Revision(1), 0, WORLD, new BlockPoint(-16, 64, 0), AIR, STONE,
+                source, 3, STONE, before, cost);
+    }
+
+    private static CompoundTag barrelState() {
+        var state = new CompoundTag();
+        state.putString("id", "minecraft:barrel");
+        var properties = new CompoundTag();
+        properties.putString("facing", "north");
+        properties.putString("open", "false");
+        state.put("properties", properties);
+        return state;
+    }
+
+    private static CompoundTag stack(int slot, int count) {
+        var stack = new CompoundTag();
+        stack.putByte("Slot", (byte) slot);
+        stack.putString("id", "minecraft:stone");
+        if (count != 1) stack.putInt("count", count);
+        return stack;
+    }
+
+    private static CompoundTag barrel(BlockPoint source, ListTag items) {
+        var row = new CompoundTag();
+        row.putString("id", "minecraft:barrel");
+        row.putInt("x", source.x());
+        row.putInt("y", source.y());
+        row.putInt("z", source.z());
+        row.put("Items", items);
+        return row;
+    }
+
+    private static ListTag list(Tag... rows) {
+        var list = new ListTag();
+        for (var row : rows) list.add(row);
+        return list;
+    }
+
+    private static CompoundTag chunk(int x, int z, Tag first, Tag second, ListTag entities) {
+        var root = new CompoundTag();
+        root.putInt("DataVersion", VERSION);
+        root.putInt("xPos", x);
+        root.putInt("zPos", z);
+        root.putString("Status", "minecraft:full");
+        var section = new CompoundTag();
+        section.putByte("Y", (byte) 4);
+        var states = new CompoundTag();
+        if (second == null) {
+            states.put("palette", list(first));
+        } else {
+            states.put("palette", list(first, second));
+            long[] data = new long[256];
+            data[0] = 1L << 4; // local (1,0,0) selects the second palette entry
+            states.putLongArray("data", data);
+        }
+        section.put("block_states", states);
+        root.put("sections", list(section));
+        root.put("block_entities", entities);
+        return root;
+    }
+
+    /** Serialize with the actual loader's NBT implementation, not a hand-built NBT encoder. */
+    private Path write(int x, int z, CompoundTag root) throws IOException {
+        var buffer = new ByteArrayOutputStream();
+        try (var out = new DataOutputStream(buffer)) {
+            NbtIo.write(root, out);
+        }
+        byte[] payload = buffer.toByteArray();
+        int sectors = (payload.length + 5 + SECTOR - 1) / SECTOR;
+        var region = ByteBuffer.allocate((sectors + 2) * SECTOR);
+        int entry = Math.floorMod(x, 32) + 32 * Math.floorMod(z, 32);
+        region.putInt(entry * Integer.BYTES, (2 << 8) | sectors);
+        region.position(2 * SECTOR);
+        region.putInt(payload.length + 1).put((byte) 3).put(payload);
+        return Files.write(directory.resolve("r." + Math.floorDiv(x, 32) + "."
+                + Math.floorDiv(z, 32) + ".mca"), region.array());
+    }
+
+    @Test
+    void mixedPaletteRoundTripAndDefaultBarrelState() throws IOException {
+        var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
+        for (var source : new Tag[]{barrelState(), new StringTag("barrel")}) {
+            var root = chunk(-1, 0, new StringTag("minecraft:stone"), source,
+                    list(barrel(intent.source(), list(stack(3, 30), stack(7, 4)))));
+            var path = write(-1, 0, root);
+            var original = Files.readAllBytes(path);
+            var observed = MinecraftSavedShelterObservation.read(directory, VERSION, intent);
+            assertEquals(new ShelterPlacementIntent.Observation(STONE, STONE, 30), observed);
+            assertEquals(ShelterPlacementIntent.Recovery.APPLIED, intent.classify(some(observed)));
+            assertArrayEquals(original, Files.readAllBytes(path));
+        }
+    }
+
+    @Test
+    void distinctRegionsAndExhaustedOrDefaultCountSlot() throws IOException {
+        var intent = intent(new BlockPoint(512, 64, 0), 1, 1);
+        write(-1, 0, chunk(-1, 0, new StringTag("stone"), null, list()));
+        var source = chunk(32, 0, new StringTag("minecraft:barrel"), null,
+                list(barrel(intent.source(), list(stack(5, 2)))));
+        write(32, 0, source);
+        var empty = MinecraftSavedShelterObservation.read(directory, VERSION, intent);
+        assertEquals(0, empty.count());
+        assertEquals(ShelterPlacementIntent.Recovery.APPLIED, intent.classify(some(empty)));
+        write(32, 0, chunk(32, 0, new StringTag("barrel"), null,
+                list(barrel(intent.source(), list(stack(3, 1)))));
+        var one = MinecraftSavedShelterObservation.read(directory, VERSION, intent);
+        assertEquals(1, one.count());
+        assertEquals(ShelterPlacementIntent.Recovery.BLOCK_ONLY, intent.classify(some(one)));
+    }
+
+    @Test
+    void rejectsWrongVersionCoordinatesAndUnexpectedTargetProperties() throws IOException {
+        var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
+        var entities = list(barrel(intent.source(), list(stack(3, 30))));
+        write(-1, 0, chunk(-1, 0, new StringTag("stone"), barrelState(), entities));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION - 1, intent));
+        write(-1, 0, chunk(0, 0, new StringTag("stone"), barrelState(), entities));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
+        write(-1, 0, chunk(-1, 0, barrelState(), barrelState(), entities));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
+    }
+
+    @Test
+    void rejectsLockedPackedDuplicateAndNonordinaryInventoryEvidence() throws IOException {
+        var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
+        for (String key : new String[]{"lock", "Lock", "LootTable", "loot_table", "components", "keepPacked"}) {
+            var row = barrel(intent.source(), list(stack(3, 30)));
+            row.putString(key, "fixture");
+            write(-1, 0, chunk(-1, 0, new StringTag("stone"), barrelState(), list(row)));
+            assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent), key);
+        }
+        var modified = stack(3, 30);
+        modified.put("components", new CompoundTag());
+        for (var items : new ListTag[]{list(stack(3, 30), stack(3, 30)), list(stack(27, 1)),
+                list(stack(3, 0)), list(modified)}) {
+            write(-1, 0, chunk(-1, 0, new StringTag("stone"), barrelState(),
+                    list(barrel(intent.source(), items))));
+            assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
+        }
+    }
+}
