@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import net.minecraft.core.BlockPos;
@@ -18,10 +19,13 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /** Loaded-only, read-only bridge to the first physical placement transaction.
@@ -83,6 +87,77 @@ final class MinecraftShelterPlacementProbe {
         return fresh.ok().toOptional().orElseThrow().equals(expected) ? fresh : err(Failure.STALE_INTENT);
     }
 
+    /**
+     * Read the exact recorded target and barrel slot, including an exhausted
+     * stack. This does not require the worker to still be present, but does
+     * require current owner interaction and stock-source authority.
+     * An absent result cannot justify clearing or replaying a journal.
+     * A returned observation cannot establish who caused the effects.
+     */
+    Option<ShelterPlacementIntent.Observation> observe(ShelterPlacementIntent intent) {
+        requireNonNull(intent);
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator()
+                || !player.mayBuild() || !intent.dimension().equals(MinecraftRealmZones.dimension(level))
+                || intent.slot() >= BARREL_SLOTS || !permitted(intent.target()) || !permitted(intent.source())
+                || !extractionAuthorized.test(intent.source())) {
+            return none();
+        }
+        var targetChunk = loaded(intent.target());
+        var sourceChunk = loaded(intent.source());
+        if (targetChunk == null || sourceChunk == null) {
+            return none();
+        }
+        var state = targetChunk.getBlockState(position(intent.target()));
+        // The journal only represents exact stateless blocks, not block entities or properties.
+        if (!state.getProperties().isEmpty() || state.hasBlockEntity()) {
+            return none();
+        }
+        var targetId = blockIdentity(state);
+        if (targetId.isNone()) {
+            return none();
+        }
+        var barrel = ordinaryBarrel(sourceChunk, position(intent.source()));
+        if (barrel == null) {
+            return none();
+        }
+        var stack = barrel.getItem(intent.slot());
+        var block = targetId.toOptional().orElseThrow();
+        if (stack.isEmpty()) {
+            return some(new ShelterPlacementIntent.Observation(block, intent.item(), 0));
+        }
+        if (!stack.getComponentsPatch().isEmpty()) {
+            return none();
+        }
+        var item = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        if (item == null || BuiltInRegistries.ITEM.getValue(item) != stack.getItem()) {
+            return none();
+        }
+        return some(new ShelterPlacementIntent.Observation(block,
+                new NamespacedId(item.getNamespace(), item.getPath()), stack.getCount()));
+    }
+
+    private static Option<NamespacedId> blockIdentity(BlockState state) {
+        var key = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (key == null || BuiltInRegistries.BLOCK.getValue(key) != state.getBlock()) {
+            return none();
+        }
+        return some(new NamespacedId(key.getNamespace(), key.getPath()));
+    }
+
+    // Only the already-loaded, ordinary vanilla barrel; no loot unpacking.
+    private BarrelBlockEntity ordinaryBarrel(LevelChunk chunk, BlockPos pos) {
+        if (chunk.getBlockState(pos).getBlock() != Blocks.BARREL) {
+            return null;
+        }
+        var container = level.getBlockEntity(pos);
+        if (!(container instanceof BarrelBlockEntity barrel) || barrel.getClass() != BarrelBlockEntity.class
+                || barrel.isRemoved() || barrel.getLevel() != level || barrel.isLocked()
+                || barrel.getLootTable() != null || barrel.getContainerSize() != BARREL_SLOTS) {
+            return null;
+        }
+        return barrel;
+    }
+
     private Result<ShelterPlacementIntent, Failure> prepareSlots(ShelterWorkReservations.PendingStep pending,
             BlockPoint standing, BlockPoint source, int firstSlot, int endSlot) {
         requireNonNull(pending);
@@ -117,21 +192,19 @@ final class MinecraftShelterPlacementProbe {
             return err(Failure.COST);
         }
         var sourcePos = position(source);
-        if (sourceChunk.getBlockState(sourcePos).getBlock() != Blocks.BARREL) return err(Failure.SOURCE);
-        var container = level.getBlockEntity(sourcePos);
-        if (!(container instanceof BarrelBlockEntity barrel) || barrel.getClass() != BarrelBlockEntity.class
-                || barrel.isRemoved() || barrel.getLevel() != level || barrel.isLocked()
-                || barrel.getLootTable() != null || barrel.getContainerSize() != BARREL_SLOTS) return err(Failure.SOURCE);
+        var barrel = ordinaryBarrel(sourceChunk, sourcePos);
+        if (barrel == null) return err(Failure.SOURCE);
         for (int slot = firstSlot; slot < endSlot; slot++) {
             var stack = barrel.getItem(slot);
             if (stack.isEmpty() || !stack.getComponentsPatch().isEmpty() || stack.getCount() < cost.itemsPerCell()) continue;
             var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
             if (id == null || BuiltInRegistries.ITEM.getValue(id) != stack.getItem()
                     || !cost.item().equals(new NamespacedId(id.getNamespace(), id.getPath()))) continue;
-            var old = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            var old = blockIdentity(state);
+            if (old.isNone()) return err(Failure.TARGET);
             return ok(new ShelterPlacementIntent(step.order(), step.settlement(), step.worker(), step.approval(),
                     step.index(), MinecraftRealmZones.dimension(level), target,
-                    new NamespacedId(old.getNamespace(), old.getPath()), block, source, slot, cost.item(),
+                    old.toOptional().orElseThrow(), block, source, slot, cost.item(),
                     stack.getCount(), cost.itemsPerCell()));
         }
         return err(Failure.STOCK);
