@@ -1,0 +1,117 @@
+package io.github.f000nkkk.livingrealms.core.knowledge;
+
+import java.io.IOException;
+import java.nio.file.Path;
+
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Blocking persistence port for one admitted placement. The host owns the
+ * distinct, trusted, non-aliasing paths and authenticates the approved plan
+ * and previous receipt. A filesystem write is not itself durable acknowledgement.
+ * No mutable native state may be accessed by this worker-side adapter.
+ */
+public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
+    @FunctionalInterface
+    public interface Durability {
+        /** Confirm the required directory metadata and, for a checkpoint, physical and logical durability. */
+        void confirm(ShelterPlacementDispatch.Request request) throws IOException;
+    }
+
+    private final Path pendingPath;
+    private final Path receiptPath;
+    private final ShelterPlacementJournal.SavedPlan approved;
+    private final ShelterPlacementIntent intent;
+    private final Option<ShelterWorkReservations.AppliedCheckpoint> previous;
+    private final Durability durability;
+
+    public ShelterPlacementFiles(Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
+            ShelterPlacementIntent intent, Option<ShelterWorkReservations.AppliedCheckpoint> previous,
+            Durability durability) {
+        this.pendingPath = requireNonNull(pendingPath).toAbsolutePath().normalize();
+        this.receiptPath = requireNonNull(receiptPath).toAbsolutePath().normalize();
+        this.approved = requireNonNull(approved);
+        this.intent = requireNonNull(intent);
+        this.previous = requireNonNull(previous);
+        this.durability = requireNonNull(durability);
+        if (this.pendingPath.equals(this.receiptPath)) {
+            throw new IllegalArgumentException("Placement paths must be distinct");
+        }
+    }
+
+    /**
+     * Called only for a request issued by the exclusive dispatcher. All
+     * ordinary storage failures become uncertainty, including a failed
+     * durability barrier after a successful write. Never compensate or retry.
+     */
+    @Override
+    public ShelterPlacementDispatch.Persistence write(ShelterPlacementDispatch.Request request) {
+        requireNonNull(request);
+        try {
+            switch (request) {
+                case ShelterPlacementDispatch.SaveIntent(var value) -> {
+                    requireIntent(value);
+                    verifyPredecessor();
+                    ShelterPlacementJournal.save(pendingPath, intent);
+                }
+                case ShelterPlacementDispatch.SaveCheckpoint(var checkpoint) -> {
+                    requireIntent(checkpoint.intent());
+                    if (checkpoint.progress().totalCells() != approved.requirements().plan().cellCount()) {
+                        throw new IOException("Unexpected shelter checkpoint total");
+                    }
+                    verifyPredecessor();
+                    if (!ShelterPlacementJournal.load(pendingPath).equals(intent)) {
+                        throw new IOException("Pending placement changed");
+                    }
+                    if (previous.isSome()) {
+                        ShelterPlacementJournal.advanceCheckpoint(receiptPath, pendingPath, approved,
+                                previous.toOptional().orElseThrow(), checkpoint);
+                    } else {
+                        ShelterPlacementJournal.saveCheckpoint(receiptPath, checkpoint);
+                    }
+                }
+                case ShelterPlacementDispatch.RemoveIntent(var value) -> {
+                    requireIntent(value);
+                    ShelterPlacementJournal.remove(pendingPath, intent);
+                }
+            }
+            durability.confirm(request);
+            return ShelterPlacementDispatch.Persistence.DURABLE;
+        } catch (IOException failure) {
+            return ShelterPlacementDispatch.Persistence.UNCERTAIN;
+        }
+    }
+
+    private void requireIntent(ShelterPlacementIntent value) throws IOException {
+        if (!intent.equals(value) || !approved.matches(value)) {
+            throw new IOException("Unexpected approved placement");
+        }
+    }
+
+    /** Verify the exact persisted predecessor and forbid gaps containing paid cells. */
+    private void verifyPredecessor() throws IOException {
+        var actual = ShelterPlacementJournal.readRecovery(pendingPath, receiptPath).receipt();
+        if (!actual.equals(previous)) {
+            throw new IOException("Unexpected previous placement receipt");
+        }
+        int start = 0;
+        if (previous.isSome()) {
+            var receipt = previous.toOptional().orElseThrow();
+            if (!approved.matches(receipt.intent())
+                    || receipt.progress().totalCells() != approved.requirements().plan().cellCount()) {
+                throw new IOException("Previous receipt differs from approved plan");
+            }
+            start = receipt.progress().verifiedCells();
+        }
+        if (start > intent.cellIndex()) {
+            throw new IOException("Placement cursor does not advance");
+        }
+        for (int i = start; i < intent.cellIndex(); i++) {
+            if (approved.requirements().costAt(i).isSome()) {
+                throw new IOException("Placement skips a paid cell");
+            }
+        }
+    }
+}

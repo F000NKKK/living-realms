@@ -320,6 +320,88 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void placementFilesWriteAndAdvanceOnlyTheExactReceiptWithDurabilityBarrier() throws IOException {
+        var plan = archivedPlan();
+        var pending = directory.resolve("pending.lrpj");
+        var receipt = directory.resolve("applied.lrpc");
+        var first = receiptAt(plan, 0);
+        var second = receiptAt(plan, 1);
+        var confirmations = new java.util.ArrayList<ShelterPlacementDispatch.Request>();
+        var durable = ShelterPlacementDispatch.Persistence.DURABLE;
+        var uncertain = ShelterPlacementDispatch.Persistence.UNCERTAIN;
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementFiles(pending,
+                directory.resolve("other/../pending.lrpj"), plan, first.intent(), none(), confirmations::add));
+        var files = new ShelterPlacementFiles(pending, receipt, plan, first.intent(), none(), confirmations::add);
+        assertEquals(uncertain, files.write(new ShelterPlacementDispatch.SaveIntent(second.intent())));
+        assertEquals(uncertain, files.write(new ShelterPlacementDispatch.SaveCheckpoint(first)));
+        assertTrue(confirmations.isEmpty());
+        var save = new ShelterPlacementDispatch.SaveIntent(first.intent());
+        var checkpoint = new ShelterPlacementDispatch.SaveCheckpoint(first);
+        var remove = new ShelterPlacementDispatch.RemoveIntent(first.intent());
+        assertEquals(durable, files.write(save));
+        assertEquals(uncertain, files.write(save));
+        assertEquals(first.intent(), ShelterPlacementJournal.load(pending));
+        assertEquals(uncertain, files.write(new ShelterPlacementDispatch.SaveCheckpoint(
+                new ShelterWorkReservations.AppliedCheckpoint(first.intent(), new ShelterConstructionOrder.Progress(
+                        1, first.progress().totalCells() + 1, ShelterConstructionOrder.Status.READY)))));
+        assertEquals(durable, files.write(checkpoint));
+        assertEquals(first, ShelterPlacementJournal.loadCheckpoint(receipt));
+        assertEquals(uncertain, files.write(checkpoint));
+        assertEquals(durable, files.write(remove));
+        assertFalse(Files.exists(pending));
+        assertEquals(java.util.List.of(save, checkpoint, remove), confirmations);
+        var next = new ShelterPlacementFiles(pending, receipt, plan, second.intent(), some(first), confirmations::add);
+        assertEquals(durable, next.write(new ShelterPlacementDispatch.SaveIntent(second.intent())));
+        assertEquals(durable, next.write(new ShelterPlacementDispatch.SaveCheckpoint(second)));
+        assertEquals(second, ShelterPlacementJournal.loadCheckpoint(receipt));
+        assertEquals(second.intent(), ShelterPlacementJournal.load(pending));
+        assertEquals(durable, next.write(new ShelterPlacementDispatch.RemoveIntent(second.intent())));
+        assertFalse(Files.exists(pending));
+    }
+
+    @Test
+    void placementFilesFailClosedOnGapsStaleReceiptsAndFailedDurability() throws IOException {
+        var plan = archivedPlan();
+        var pending = directory.resolve("pending.lrpj");
+        var receipt = directory.resolve("applied.lrpc");
+        var first = receiptAt(plan, 0);
+        var second = receiptAt(plan, 1);
+        var third = receiptAt(plan, 2);
+        var uncertain = ShelterPlacementDispatch.Persistence.UNCERTAIN;
+        ShelterPlacementFiles.Durability never = request -> { throw new AssertionError(); };
+        var gap = new ShelterPlacementFiles(pending, receipt, plan, second.intent(), none(), never);
+        assertEquals(uncertain, gap.write(new ShelterPlacementDispatch.SaveIntent(second.intent())));
+        assertFalse(Files.exists(pending));
+        var files = new ShelterPlacementFiles(pending, receipt, plan, first.intent(), none(),
+                request -> { throw new IOException("fixture durability failure"); });
+        assertEquals(uncertain, files.write(new ShelterPlacementDispatch.SaveIntent(first.intent())));
+        assertEquals(first.intent(), ShelterPlacementJournal.load(pending));
+        assertEquals(uncertain, files.write(new ShelterPlacementDispatch.SaveCheckpoint(first)));
+        assertEquals(first, ShelterPlacementJournal.loadCheckpoint(receipt));
+        assertEquals(uncertain, files.write(new ShelterPlacementDispatch.RemoveIntent(first.intent())));
+        assertFalse(Files.exists(pending));
+        var stale = new ShelterPlacementFiles(pending, receipt, plan, second.intent(), none(), never);
+        assertEquals(uncertain, stale.write(new ShelterPlacementDispatch.SaveIntent(second.intent())));
+        var backwards = new ShelterPlacementFiles(pending, receipt, plan, first.intent(), some(first), never);
+        assertEquals(uncertain, backwards.write(new ShelterPlacementDispatch.SaveIntent(first.intent())));
+        var skip = new ShelterPlacementFiles(pending, receipt, plan, third.intent(), some(first), never);
+        assertEquals(uncertain, skip.write(new ShelterPlacementDispatch.SaveIntent(third.intent())));
+        var unrelated = new ShelterPlacementJournal.SavedPlan(new UUID(9,9), plan.settlement(), plan.worker(),
+                plan.approval(), plan.dimension(), plan.requirements());
+        var wrong = new ShelterPlacementFiles(pending, receipt, unrelated, first.intent(), some(first), never);
+        assertEquals(uncertain, wrong.write(new ShelterPlacementDispatch.SaveIntent(first.intent())));
+        var wrongTotal = new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                new ShelterConstructionOrder.Progress(1, first.progress().totalCells() + 1,
+                        ShelterConstructionOrder.Status.READY));
+        Files.delete(receipt);
+        ShelterPlacementJournal.saveCheckpoint(receipt, wrongTotal);
+        var invalid = new ShelterPlacementFiles(pending, receipt, plan, second.intent(), some(wrongTotal), never);
+        assertEquals(uncertain, invalid.write(new ShelterPlacementDispatch.SaveIntent(second.intent())));
+        assertFalse(Files.exists(pending));
+        assertEquals(wrongTotal, ShelterPlacementJournal.loadCheckpoint(receipt));
+    }
+
+    @Test
     void receiptAdvancementRequiresExactPreviousAndPendingWithoutSkippingPaidCells() throws IOException {
         var plan = archivedPlan();
         var path = directory.resolve("applied.lrpc");
