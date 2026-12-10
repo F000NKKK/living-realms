@@ -368,7 +368,8 @@ final class ShelterPlacementJournalTest {
         try (var work = ShelterWorkReservations.open(budget,
                 io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
             int remaining = req.demand().getFirst().count() - cost.itemsPerCell();
-            assertEquals(checkpoint.progress(), work.restore(checkpoint, saved, item -> some(remaining))
+            assertEquals(checkpoint.progress(), work.restore(checkpoint, saved,
+                    (dimension, expected) -> ShelterPlacementJournal.PrefixObservation.MATCH, item -> some(remaining))
                     .ok().toOptional().orElseThrow());
             assertEquals(remaining, work.reserved(cost.item()));
         }

@@ -33,11 +33,12 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int CAPACITY = 16;
     public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
 
-    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected {}
+    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected {}
     public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
     public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
+    public record PrefixRejected(ShelterPlacementJournal.PrefixCheck check) implements Failure {}
 
     @FunctionalInterface
     public interface Committer {
@@ -143,15 +144,19 @@ public final class ShelterWorkReservations implements AutoCloseable {
     /**
      * Cold restoration only, after independently reconciled durable state.
      * The host must supply the original approved materialized plan and frozen
-     * costs, not a newly selected palette. A receipt is evidence, not proof
-     * of the entire prefix or native authority. Completed orders are not
-     * re-admitted. No native writes or replay are performed here.
+     * costs, not a newly selected palette. Verify the complete acknowledged
+     * prefix before admitting the remaining claim. A matching prefix and
+     * receipt are evidence, not proof of durable inventory or native authority.
+     * The host must exclude competing physical changes throughout both reads.
+     * Completed orders are not re-admitted. No native writes or replay occur.
      */
     public Result<ShelterConstructionOrder.Progress, Failure> restore(AppliedCheckpoint checkpoint,
-            ShelterPlacementJournal.SavedPlan approvedPlan, PlacementMaterialAvailability.Reader stock) {
+            ShelterPlacementJournal.SavedPlan approvedPlan, ShelterPlacementJournal.PrefixReader prefix,
+            PlacementMaterialAvailability.Reader stock) {
         checkOpen();
         requireNonNull(checkpoint);
         requireNonNull(approvedPlan);
+        requireNonNull(prefix);
         requireNonNull(stock);
         if (busy || placement != null) return err(Admission.BUSY);
         var requirements = approvedPlan.requirements();
@@ -165,6 +170,17 @@ public final class ShelterWorkReservations implements AutoCloseable {
         }
         if (!approvedPlan.matches(intent)) {
             return err(Admission.STALE_PREVIEW);
+        }
+        // Block reentrant claim changes during the external prefix reader.
+        // Physical exclusion remains the responsibility of the server host.
+        busy = true;
+        try {
+            var checked = ShelterPlacementJournal.verifyPrefix(approvedPlan, progress.verifiedCells(), prefix);
+            if (checked.observation() != ShelterPlacementJournal.PrefixObservation.MATCH) {
+                return err(new PrefixRejected(checked));
+            }
+        } finally {
+            busy = false;
         }
         return reserveAt(approvedPlan.order(), approvedPlan.settlement(), approvedPlan.worker(),
                 approvedPlan.approval(), requirements, stock, progress.verifiedCells());

@@ -545,6 +545,8 @@ final class ShelterWorkReservationsTest {
     @Test
     void restoreReclaimsOnlyUnverifiedSuffixAndRejectsMismatchedReceipt() {
         var req = requirements();
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> { throw new AssertionError(); };
+        ShelterPlacementJournal.PrefixReader matches = (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         ShelterWorkReservations.AppliedCheckpoint checkpoint;
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
@@ -560,7 +562,7 @@ final class ShelterWorkReservationsTest {
             checkpoint = work.journalCheckpoint(hold).ok().toOptional().orElseThrow();
             var saved = new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), intent.worker(),
                     intent.approval(), intent.dimension(), req);
-            assertTrue(work.restore(checkpoint, saved, item -> { throw new AssertionError(); })
+            assertTrue(work.restore(checkpoint, saved, neverRead, item -> { throw new AssertionError(); })
                     .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
         }
         try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
@@ -574,7 +576,7 @@ final class ShelterWorkReservationsTest {
                     new ShelterConstructionOrder.Progress(1, req.plan().cellCount() + 1, ShelterConstructionOrder.Status.READY),
                     new ShelterConstructionOrder.Progress(2, req.plan().cellCount(), ShelterConstructionOrder.Status.READY))) {
                 assertTrue(work.restore(new ShelterWorkReservations.AppliedCheckpoint(intent, progress),
-                        saved, noStock).isErrAnd(stale::equals));
+                        saved, neverRead, noStock).isErrAnd(stale::equals));
             }
             for (var different : List.of(
                     new ShelterPlacementJournal.SavedPlan(id(99), intent.settlement(), intent.worker(),
@@ -587,7 +589,7 @@ final class ShelterWorkReservationsTest {
                             new Revision(intent.approval().value() + 1), intent.dimension(), req),
                     new ShelterPlacementJournal.SavedPlan(intent.order(), intent.settlement(), intent.worker(),
                             intent.approval(), new NamespacedId("minecraft", "the_nether"), req))) {
-                assertTrue(work.restore(checkpoint, different, noStock).isErrAnd(stale::equals));
+                assertTrue(work.restore(checkpoint, different, neverRead, noStock).isErrAnd(stale::equals));
             }
             int last = req.plan().cellCount() - 1;
             var finalIntent = journalIntent(new ShelterWorkReservations.PendingStep(
@@ -595,13 +597,36 @@ final class ShelterWorkReservationsTest {
                             intent.approval(), last, req.plan().cellAt(last)), req.costAt(last)));
             assertTrue(work.restore(new ShelterWorkReservations.AppliedCheckpoint(finalIntent,
                     new ShelterConstructionOrder.Progress(last + 1, last + 1, ShelterConstructionOrder.Status.READY)),
-                    saved, noStock).isErrAnd(stale::equals));
-            assertTrue(work.restore(checkpoint, saved, item -> some(189))
+                    saved, neverRead, noStock).isErrAnd(stale::equals));
+            assertTrue(work.restore(checkpoint, saved, matches, item -> some(189))
                     .isErrAnd(error -> error.equals(new ShelterWorkReservations.Shortage(
                             new PlacementMaterialAvailability.Line(ITEM, 190, 189, 1)))));
             assertEquals(0, work.reserved(ITEM));
-            assertEquals(checkpoint.progress(), work.restore(checkpoint, saved, item -> some(190))
-                    .ok().toOptional().orElseThrow());
+            for (var observation : List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                    ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+                assertTrue(work.restore(checkpoint, saved, (dimension, cell) -> observation, noStock)
+                        .isErrAnd(error -> error.equals(new ShelterWorkReservations.PrefixRejected(
+                                new ShelterPlacementJournal.PrefixCheck(0, observation)))));
+                assertEquals(0, work.reserved(ITEM));
+                assertTrue(work.progress(id(1)).isNone());
+            }
+            assertThrows(IllegalStateException.class, () -> work.restore(checkpoint, saved, (dimension, cell) -> {
+                throw new IllegalStateException("prefix read failed");
+            }, noStock));
+            assertEquals(0, work.reserved(ITEM));
+            assertEquals(checkpoint.progress(), work.restore(checkpoint, saved, (dimension, cell) -> {
+                assertEquals(intent.dimension(), dimension);
+                assertEquals(req.plan().cellAt(0), cell);
+                assertTrue(work.restore(checkpoint, saved, neverRead, noStock)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, req, noStock)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                return ShelterPlacementJournal.PrefixObservation.MATCH;
+            }, item -> {
+                assertTrue(work.restore(checkpoint, saved, neverRead, noStock)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                return some(190);
+            }).ok().toOptional().orElseThrow());
             assertEquals(190, work.reserved(ITEM));
             var standing = req.plan().cellAt(1).point();
             assertEquals(1, work.preview(id(1), id(11), APPROVAL, standing)
