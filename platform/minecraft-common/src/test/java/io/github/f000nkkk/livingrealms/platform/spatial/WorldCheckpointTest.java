@@ -684,7 +684,7 @@ final class WorldCheckpointTest {
                 () -> { throw new IllegalStateException("Injected capture failure"); }));
         assertEquals(0, budget.reservedBytes());
         var checkpoint = WorldCitizenSession.Checkpoint.capture(path,
-                budget.reserve(64).ok().toOptional().orElseThrow(), Revision.INITIAL, java.util.List::of);
+                budget.reserve(64).ok().toOptional().orElseThrow(), Revision.INITIAL, () -> new io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile.Snapshot(java.util.List.of(), java.util.List.of(), 0));
         checkpoint.close();
         checkpoint.close();
         assertThrows(IllegalStateException.class, checkpoint::write);
