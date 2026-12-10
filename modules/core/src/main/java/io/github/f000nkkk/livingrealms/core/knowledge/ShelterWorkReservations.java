@@ -156,11 +156,28 @@ public final class ShelterWorkReservations implements AutoCloseable {
         return open(budget, backend).<Failure>mapErr(MemoryRejected::new).andThen(domain -> {
             boolean published = false;
             try {
+                // The domain has not been published. Validate every acknowledged
+                // physical prefix before any stock query or provisional claim.
+                // Each prefix is read exactly once under host-owned exclusion.
                 for (var order : input) {
-                    var restored = domain.resumeCleared(order, prefix, stock);
+                    var receipt = order.evidence().receipt().toOptional().orElseThrow();
+                    var checked = ShelterPlacementJournal.verifyPrefix(order.plan(),
+                            receipt.progress().verifiedCells(), prefix);
+                    if (checked.observation() != ShelterPlacementJournal.PrefixObservation.MATCH) {
+                        return err(new RecoveryRejected(order.plan().order(), new PrefixRejected(checked)));
+                    }
+                }
+                // Geometry, exact receipts and physical prefixes have all passed.
+                // The local domain cannot escape until every reservation succeeds.
+                for (var order : input) {
+                    var plan = order.plan();
+                    var receipt = order.evidence().receipt().toOptional().orElseThrow();
+                    var restored = domain.availableSlot(plan.order(), plan.worker(), plan.dimension(), plan.requirements())
+                            .andThen(slot -> domain.reserveInSlot(slot, plan.order(), plan.settlement(), plan.worker(),
+                                    plan.approval(), plan.dimension(), plan.requirements(), stock,
+                                    receipt.progress().verifiedCells()));
                     if (restored.isErr()) {
-                        return err(new RecoveryRejected(order.plan().order(),
-                                restored.err().toOptional().orElseThrow()));
+                        return err(new RecoveryRejected(plan.order(), restored.err().toOptional().orElseThrow()));
                     }
                 }
                 published = true;

@@ -1529,6 +1529,52 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void startupDomainVerifiesAllPrefixesBeforeAnyStockReadWithoutRepeatingThem() {
+        var first = recovery(1, 11, requirements());
+        var second = recovery(2, 12, requirements(planAt(new BlockPoint(8, 64, 5))));
+        var orders = List.of(first, second);
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var firstCell = first.plan().requirements().plan().cellAt(0);
+        var secondCell = second.plan().requirements().plan().cellAt(0);
+        for (var failure : List.of(ShelterPlacementJournal.PrefixObservation.CONFLICT,
+                ShelterPlacementJournal.PrefixObservation.UNAVAILABLE)) {
+            var seen = new java.util.ArrayList<MaterializedShelter.Cell>();
+            var rejected = new ShelterWorkReservations.RecoveryRejected(id(2),
+                    new ShelterWorkReservations.PrefixRejected(new ShelterPlacementJournal.PrefixCheck(0, failure)));
+            assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, orders,
+                    (dimension, cell) -> {
+                        seen.add(cell);
+                        return cell.equals(secondCell) ? failure : ShelterPlacementJournal.PrefixObservation.MATCH;
+                    }, item -> fail("stock queried before all prefixes passed")).isErrAnd(rejected::equals));
+            assertEquals(List.of(firstCell, secondCell), seen);
+            assertEquals(0, budget.reservedBytes());
+        }
+        var seen = new java.util.ArrayList<MaterializedShelter.Cell>();
+        var queries = new java.util.concurrent.atomic.AtomicInteger();
+        try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP, orders,
+                (dimension, cell) -> {
+                    assertEquals(0, queries.get());
+                    seen.add(cell);
+                    return ShelterPlacementJournal.PrefixObservation.MATCH;
+                }, item -> {
+                    assertEquals(List.of(firstCell, secondCell), seen);
+                    queries.incrementAndGet();
+                    return some(380);
+                }).ok().toOptional().orElseThrow()) {
+            assertEquals(380, work.reserved(ITEM));
+            assertEquals(2, queries.get());
+            assertEquals(List.of(firstCell, secondCell), seen);
+        }
+        assertEquals(0, budget.reservedBytes());
+        assertThrows(IllegalStateException.class, () -> ShelterWorkReservations.recoverDomain(
+                budget, MemoryBackend.HEAP, orders, (dimension, cell) -> {
+                    if (cell.equals(secondCell)) throw new IllegalStateException("prefix read failed");
+                    return ShelterPlacementJournal.PrefixObservation.MATCH;
+                }, item -> fail("unexpected stock query")));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);
