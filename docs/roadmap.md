@@ -38,6 +38,10 @@ Picking up a registered founding marker is an explicit owner-only menu action wi
 
 Migration is a separate, deliberately confirmed story: choose new site, preview both territories and the population split, confirm, then relocate approximately 70% of the existing population (preserve UUIDs, professions and knowledge; rounding policy to be finalized). About 30% remain with their homes and local infrastructure. The old settlement becomes an autonomous polity with its own government, economy, diplomacy and eventually military decisions; the new settlement remains player-controlled. Existing buildings and territory do not teleport. No automatic declaration of war on the player. A later transactional migration implementation must validate capacities, ownership, archive consistency, physical arrival, and failure recovery before any irreversible split. No migration from simple marker pickup; no silent state loss, duplication or manual restart. AI economy, autonomous government and military/diplomacy are dependencies, not implemented features.
 
+### Autonomous architectural development
+
+See [autonomous architecture and cultural knowledge](specifications/autonomous-architecture.md): functional procedural building rules work without any examples, optional demonstrations guide style, and migrating polities may evolve independently. Begin with shelter geometry, then plot selection, real materials and autonomous construction. No player commands or restarts in the normal story.
+
 ## Expansion
 
 - 0.2–0.4: virtual citizen LOD, general construction, road network and architectural generation from multiple examples.
