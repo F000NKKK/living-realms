@@ -283,6 +283,102 @@ final class ShelterPlacementJournalTest {
         assertTrue(Files.isDirectory(receiptPath));
     }
 
+    private static ShelterPlacementJournal.SavedPlan archivedPlan() {
+        var origin = new BlockPoint(-17, 70, 29);
+        var plot = new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(origin, new BlockPoint(-9, 80, 39));
+        var geometry = ShelterPlan.create(origin, 6, 7, 4, plot).ok().toOptional().orElseThrow();
+        var family = new NamespacedId("livingrealms", "material/mineral");
+        var pref = new MaterializedShelter.Preference(family, java.util.Set.of());
+        var tags = java.util.Set.of(new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof"));
+        var accent = new NamespacedId("minecraft", "brick");
+        var plan = MaterializedShelter.create(geometry, pref, pref, pref, java.util.List.of(
+                new ConstructionPalette.Candidate(STONE, family, tags, 300, true),
+                new ConstructionPalette.Candidate(accent, family, tags, 100, true)))
+                .ok().toOptional().orElseThrow();
+        var requirements = ShelterMaterialRequirements.resolve(plan, state -> some(
+                new PlacementMaterialDemand.Cost(STONE, state.block().equals(STONE) ? 2 : 3)),
+                new io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget(64)).ok().toOptional().orElseThrow();
+        var value = valid();
+        return new ShelterPlacementJournal.SavedPlan(value.order(), value.settlement(), value.worker(),
+                value.approval(), WORLD, requirements);
+    }
+
+    @Test
+    void approvedPlanArchivePreservesGeometryPalettesAndFrozenCosts() throws IOException {
+        var saved = archivedPlan();
+        var path = directory.resolve("approved.lrps");
+        ShelterPlacementJournal.savePlan(path, saved);
+        var restored = ShelterPlacementJournal.loadPlan(path);
+        assertEquals(saved.order(), restored.order());
+        assertEquals(saved.settlement(), restored.settlement());
+        assertEquals(saved.worker(), restored.worker());
+        assertEquals(saved.approval(), restored.approval());
+        assertEquals(saved.dimension(), restored.dimension());
+        var original = saved.requirements();
+        var decoded = restored.requirements();
+        assertEquals(original.plan().geometry().bounds(), decoded.plan().geometry().bounds());
+        assertEquals(original.plan().palettes(), decoded.plan().palettes());
+        assertEquals(original.demand(), decoded.demand());
+        assertEquals(original.plan().cellCount(), decoded.plan().cellCount());
+        for (int i = 0; i < original.plan().cellCount(); i++) {
+            assertEquals(original.plan().cellAt(i), decoded.plan().cellAt(i));
+            assertEquals(original.costAt(i), decoded.costAt(i));
+        }
+        byte[] intact = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.savePlan(path, saved));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.load(path));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadCheckpoint(path));
+        var copy = directory.resolve("copy.lrps");
+        ShelterPlacementJournal.savePlan(copy, restored);
+        assertArrayEquals(intact, Files.readAllBytes(copy));
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.SavedPlan(
+                saved.order(), saved.settlement(), saved.worker(), saved.approval(),
+                new NamespacedId("a".repeat(257), "b"), original));
+    }
+
+    @Test
+    void approvedPlanArchiveRejectsInvalidGeometryAllocationAndCosts() throws IOException {
+        var saved = archivedPlan();
+        var path = directory.resolve("approved.lrps");
+        ShelterPlacementJournal.savePlan(path, saved);
+        byte[] good = Files.readAllBytes(path);
+        // Header, three UUIDs, revision, then ASCII modified-UTF dimension.
+        int originOffset = 2 * Integer.BYTES + 7 * Long.BYTES + Short.BYTES + WORLD.toString().length();
+        int widthOffset = originOffset + 3 * Integer.BYTES;
+        int paletteOffset = widthOffset + 3 * Integer.BYTES;
+        int blockOffset = paletteOffset + Integer.BYTES;
+        int countOffset = blockOffset + Short.BYTES + STONE.toString().length();
+        int nextBlockOffset = countOffset + Integer.BYTES;
+        for (int[] change : new int[][]{
+                {widthOffset, 0}, {originOffset, Integer.MAX_VALUE},
+                {paletteOffset, 0}, {paletteOffset, ConstructionPalette.MAX_VARIANTS + 1},
+                {countOffset, 0}, {countOffset, 43}, {countOffset, 31},
+                {good.length - 2 * Integer.BYTES, 0}}) {
+            byte[] bad = good.clone();
+            ByteBuffer.wrap(bad).putInt(change[0], change[1]);
+            Files.write(path, seal(bad));
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadPlan(path));
+        }
+        byte[] duplicate = good.clone();
+        System.arraycopy(good, blockOffset, duplicate, nextBlockOffset, Short.BYTES + STONE.toString().length());
+        Files.write(path, seal(duplicate));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadPlan(path));
+        // Replace the first identifier with valid but excessively long metadata.
+        var oversized = new java.io.ByteArrayOutputStream();
+        oversized.write(good, 0, blockOffset);
+        new java.io.DataOutputStream(oversized).writeUTF("minecraft:" + "a".repeat(257));
+        oversized.write(good, countOffset, good.length - countOffset);
+        Files.write(path, seal(oversized.toByteArray()));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadPlan(path));
+        Files.write(path, new byte[ShelterPlacementJournal.MAX_PLAN_BYTES + 1]);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadPlan(path));
+        Files.write(path, good);
+        assertEquals(saved.requirements().demand(), ShelterPlacementJournal.loadPlan(path).requirements().demand());
+    }
+
     @Test
     void atomicRoundTripAndCorruptRecordsRefused() throws IOException {
         var path = directory.resolve("pending.lrpj");

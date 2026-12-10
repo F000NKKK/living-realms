@@ -8,10 +8,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.zip.CRC32C;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
@@ -26,12 +33,119 @@ import static java.util.Objects.requireNonNull;
 public final class ShelterPlacementJournal {
     private static final int MAGIC = 0x4c52504a; // LRPJ
     private static final int CHECKPOINT_MAGIC = 0x4c525043; // LRPC
+    private static final int PLAN_MAGIC = 0x4c525053; // LRPS
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
     public static final int MAX_BYTES = 4096;
+    public static final int MAX_PLAN_BYTES = 32768;
+    private static final List<ShelterPlan.Role> SOLID_ROLES = List.of(
+            ShelterPlan.Role.FLOOR, ShelterPlan.Role.WALL, ShelterPlan.Role.ROOF);
 
     private ShelterPlacementJournal() {}
+
+    /** Exact approved plan and frozen costs, not placement authority. */
+    public record SavedPlan(UUID order, UUID settlement, UUID worker, Revision approval,
+            NamespacedId dimension, ShelterMaterialRequirements requirements) {
+        public SavedPlan {
+            requireNonNull(order);
+            requireNonNull(settlement);
+            requireNonNull(worker);
+            requireNonNull(approval);
+            requireNonNull(requirements);
+            if (!new SampleBlockState(dimension, Map.of()).fitsMetadata()) {
+                throw new IllegalArgumentException("Invalid archived dimension");
+            }
+        }
+    }
+
+    /** Cold immutable archive; the host owns an exclusive path per order/revision. */
+    public static void savePlan(Path path, SavedPlan saved) throws IOException {
+        requireNonNull(saved);
+        writeRecord(path, PLAN_MAGIC, data -> {
+            writeUuid(data, saved.order());
+            writeUuid(data, saved.settlement());
+            writeUuid(data, saved.worker());
+            data.writeLong(saved.approval().value());
+            data.writeUTF(saved.dimension().toString());
+            var plan = saved.requirements().plan();
+            var bounds = plan.geometry().bounds();
+            writePoint(data, bounds.min());
+            data.writeInt(bounds.max().x() - bounds.min().x() + 1);
+            data.writeInt(bounds.max().z() - bounds.min().z() + 1);
+            data.writeInt(bounds.max().y() - bounds.min().y() - 1);
+            for (var role : SOLID_ROLES) {
+                var palette = plan.palettes().get(role);
+                data.writeInt(palette.size());
+                for (var allocation : palette) {
+                    data.writeUTF(allocation.block().toString());
+                    data.writeInt(allocation.count());
+                }
+            }
+            // Sorted unique block IDs define the cost order.
+            for (var row : plan.blockCounts()) {
+                var cost = saved.requirements().costFor(row.block());
+                data.writeUTF(cost.item().toString());
+                data.writeInt(cost.itemsPerCell());
+            }
+        });
+    }
+
+    /** Restore the original palette order and unit costs, without querying stock. */
+    public static SavedPlan loadPlan(Path path) throws IOException {
+        return readRecord(path, PLAN_MAGIC, MAX_PLAN_BYTES, data -> {
+            var order = readUuid(data);
+            var settlement = readUuid(data);
+            var worker = readUuid(data);
+            var approval = new Revision(data.readLong());
+            var dimension = readId(data);
+            var origin = readPoint(data);
+            int width = data.readInt();
+            int depth = data.readInt();
+            int height = data.readInt();
+            var bounds = new Cuboid(origin, new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE));
+            var geometry = ShelterPlan.create(origin, width, depth, height, bounds);
+            if (geometry.isErr()) {
+                throw new IOException("Invalid archived shelter geometry");
+            }
+            var shape = geometry.ok().toOptional().orElseThrow();
+            var counts = new EnumMap<ShelterPlan.Role, Integer>(ShelterPlan.Role.class);
+            for (int i = 0; i < shape.cellCount(); i++) {
+                counts.merge(shape.roleAt(i), 1, Integer::sum);
+            }
+            var palettes = new EnumMap<ShelterPlan.Role, List<ConstructionPalette.Allocation>>(ShelterPlan.Role.class);
+            for (var role : SOLID_ROLES) {
+                int size = data.readInt();
+                if (size <= 0 || size > ConstructionPalette.MAX_VARIANTS) {
+                    throw new IOException("Invalid archived shelter palette size");
+                }
+                var palette = new ArrayList<ConstructionPalette.Allocation>(size);
+                var seen = new HashSet<NamespacedId>();
+                int remaining = counts.get(role);
+                for (int i = 0; i < size; i++) {
+                    var block = readId(data);
+                    int count = data.readInt();
+                    if (!new SampleBlockState(block, Map.of()).fitsMetadata() || !seen.add(block)
+                            || count <= 0 || count > remaining) {
+                        throw new IOException("Invalid archived shelter allocation");
+                    }
+                    remaining -= count;
+                    palette.add(new ConstructionPalette.Allocation(block, count));
+                }
+                if (remaining != 0) {
+                    throw new IOException("Incomplete archived shelter palette");
+                }
+                palettes.put(role, List.copyOf(palette));
+            }
+            var plan = MaterializedShelter.fromArchive(shape, palettes);
+            var costs = new HashMap<NamespacedId, PlacementMaterialDemand.Cost>();
+            for (var row : plan.blockCounts()) {
+                costs.put(row.block(), new PlacementMaterialDemand.Cost(readId(data), data.readInt()));
+            }
+            return new SavedPlan(order, settlement, worker, approval, dimension,
+                    ShelterMaterialRequirements.fromArchive(plan, costs));
+        });
+    }
 
     /** Diagnostic evidence, deliberately not a decision to replay or discard records. */
     public enum RecoveryAssessment {
@@ -104,7 +218,7 @@ public final class ShelterPlacementJournal {
     }
 
     public static ShelterPlacementIntent load(Path path) throws IOException {
-        return readRecord(path, MAGIC, ShelterPlacementJournal::readIntent);
+        return readRecord(path, MAGIC, MAX_BYTES, ShelterPlacementJournal::readIntent);
     }
 
     /**
@@ -127,7 +241,7 @@ public final class ShelterPlacementJournal {
     }
 
     public static ShelterWorkReservations.AppliedCheckpoint loadCheckpoint(Path path) throws IOException {
-        return readRecord(path, CHECKPOINT_MAGIC, data -> {
+        return readRecord(path, CHECKPOINT_MAGIC, MAX_BYTES, data -> {
             var intent = readIntent(data);
             return new ShelterWorkReservations.AppliedCheckpoint(intent, appliedProgress(intent, data.readInt()));
         });
@@ -171,13 +285,13 @@ public final class ShelterPlacementJournal {
         });
     }
 
-    private static <T> T readRecord(Path path, int magic, RecordReader<T> reader) throws IOException {
+    private static <T> T readRecord(Path path, int magic, int maxBytes, RecordReader<T> reader) throws IOException {
         requireNonNull(path);
         byte[] bytes;
         try (var input = Files.newInputStream(path)) {
-            bytes = input.readNBytes(MAX_BYTES + 1);
+            bytes = input.readNBytes(maxBytes + 1);
         }
-        if (bytes.length > MAX_BYTES || bytes.length < 3 * Integer.BYTES) {
+        if (bytes.length > maxBytes || bytes.length < 3 * Integer.BYTES) {
             throw new IOException("Invalid placement record size");
         }
         int length = bytes.length - Integer.BYTES;

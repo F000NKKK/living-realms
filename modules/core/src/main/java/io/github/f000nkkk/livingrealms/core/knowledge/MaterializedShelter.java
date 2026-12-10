@@ -92,6 +92,16 @@ public final class MaterializedShelter {
         return ok(new MaterializedShelter(plan, palettes));
     }
 
+    ShelterPlan geometry() {
+        return plan;
+    }
+
+    /** Package-private reconstruction from validated archive geometry and palettes. */
+    static MaterializedShelter fromArchive(ShelterPlan plan,
+            Map<ShelterPlan.Role, List<ConstructionPalette.Allocation>> palettes) {
+        return new MaterializedShelter(plan, palettes);
+    }
+
     public Map<ShelterPlan.Role, List<ConstructionPalette.Allocation>> palettes() {
         return palettes;
     }

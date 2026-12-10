@@ -46,6 +46,22 @@ public final class ShelterMaterialRequirements {
         }, budget).map(demand -> new ShelterMaterialRequirements(plan, demand, costs));
     }
 
+    /** Rebuild aggregate demand from validated archived costs without a native resolver. */
+    static ShelterMaterialRequirements fromArchive(MaterializedShelter plan,
+            Map<NamespacedId, PlacementMaterialDemand.Cost> costs) {
+        var totals = new java.util.TreeMap<NamespacedId, Integer>();
+        for (var row : plan.blockCounts()) {
+            var cost = requireNonNull(costs.get(row.block()));
+            totals.merge(cost.item(), row.count() * cost.itemsPerCell(), Integer::sum);
+        }
+        return new ShelterMaterialRequirements(plan, totals.entrySet().stream()
+                .map(row -> new PlacementMaterialDemand.ItemCount(row.getKey(), row.getValue())).toList(), costs);
+    }
+
+    PlacementMaterialDemand.Cost costFor(NamespacedId block) {
+        return requireNonNull(costs.get(block));
+    }
+
     public MaterializedShelter plan() {
         return plan;
     }
