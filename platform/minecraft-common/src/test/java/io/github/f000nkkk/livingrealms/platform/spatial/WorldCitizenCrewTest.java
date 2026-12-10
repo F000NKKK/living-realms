@@ -774,6 +774,7 @@ final class WorldCitizenCrewTest {
                 profileRow(father, 3, CitizenLifeProfile.Sex.MALE),
                 new CitizenPosition.State(identity, none(), none(), some(adult), some(new CitizenLineage.Founder())),
                 profileRow(noLineage, 2, CitizenLifeProfile.Sex.FEMALE),
+                profileRow(new UUID(0, 106), 1, CitizenLifeProfile.Sex.FEMALE),
                 new CitizenPosition.State(new CitizenPopulation.Identity(future, FIRST), none(), some(genome),
                         some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 1)), some(new CitizenLineage.Founder())),
                 new CitizenPosition.State(new CitizenPopulation.Identity(orphan, FIRST), none(), some(genome), some(adult),
@@ -782,6 +783,7 @@ final class WorldCitizenCrewTest {
         CitizenArchiveFile.saveSnapshot(path, new CitizenArchiveFile.Snapshot(rows, java.util.List.of(pending), 0));
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.appearance(new UUID(0, 106)).isNone());
             assertTrue(citizens.appearance(future).isNone());
             assertTrue(citizens.appearance(noGenome).isNone());
             assertTrue(citizens.birth(42, 0, new UUID(0, 900), noGenome, father, true)

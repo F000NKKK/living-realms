@@ -298,8 +298,9 @@ public final class WorldCitizenSession implements AutoCloseable {
                         committed = true;
                         return ok(child);
                     } finally {
-                        if (!committed && !storage.destroyLocal(reference.handle())) {
-                            throw new IllegalStateException("Cannot roll back incomplete newborn");
+                        if (!committed) {
+                            // Destruction is idempotent: the rollback postcondition is an absent row.
+                            storage.destroyLocal(reference.handle());
                         }
                     }
                 });
