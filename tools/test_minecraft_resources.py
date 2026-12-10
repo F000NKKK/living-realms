@@ -1,10 +1,22 @@
 import json
+import struct
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from zipfile import ZipFile
 
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, verify
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, verify, verify_layer_png
+
+
+def layer_png(opaque=True):
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+    rows = bytearray(64 * (64 * 4 + 1))
+    if opaque:
+        rows[1:5] = bytes((12, 34, 56, 255))
+    return (SKIN_HEADER + struct.pack(">I", zlib.crc32(SKIN_HEADER[12:]))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def fixture():
@@ -37,8 +49,11 @@ def fixture():
     for lang in ("en_us", "ru_ru"):
         add(ASSETS + f"lang/{lang}.json",
             {("block" if item in MARKERS else "item") + ".livingrealms." + item: item for item in ITEMS})
-    for variant in CITIZEN_SKINS + CITIZEN_LAYERS:
+    for variant in CITIZEN_SKINS:
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = SKIN_HEADER
+    for variant in CITIZEN_LAYERS:
+        files[ASSETS + f"textures/entity/citizen/{variant}.png"] = layer_png(
+            variant not in ("layers/coat/0", "layers/apron/0"))
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
@@ -108,6 +123,24 @@ class ResourceTest(unittest.TestCase):
                 files = fixture()
                 files[name] = bad
                 self.check(files, "invalid 64x64 RGBA citizen skin header")
+
+    def test_generated_layer_payload_and_absent_overlay(self):
+        valid = layer_png()
+        verify_layer_png(valid, "layers/eyes/0")
+        verify_layer_png(layer_png(False), "layers/coat/0")
+        corrupt = bytearray(valid)
+        corrupt[40] ^= 1
+        for data, error in ((valid[:-1], "truncated layer chunk"),
+                            (bytes(corrupt), "invalid layer chunk CRC"),
+                            (layer_png(False), "opaque and transparent")):
+            with self.subTest(error=error):
+                with self.assertRaisesRegex(ValueError, error):
+                    verify_layer_png(data, "layers/eyes/0")
+        with self.assertRaisesRegex(ValueError, "must be transparent"):
+            verify_layer_png(valid, "layers/apron/0")
+        files = fixture()
+        files[ASSETS + "textures/entity/citizen/layers/eyes/0.png"] = bytes(corrupt)
+        self.check(files, "invalid layer chunk CRC")
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()

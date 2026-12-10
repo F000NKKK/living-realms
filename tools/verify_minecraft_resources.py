@@ -5,6 +5,7 @@ from collections import Counter
 import json
 from pathlib import Path
 import struct
+import zlib
 from zipfile import ZipFile
 
 ASSETS = "assets/livingrealms/"
@@ -18,6 +19,64 @@ CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
                        for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron")
                        for variant in range(3))
 SKIN_HEADER = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 64, 64, 8, 6, 0, 0, 0)
+
+
+# Generated bundled layers use noninterlaced RGBA and filter 0. Resource-pack
+# overrides are handled by Minecraft and are not restricted by this build audit.
+LAYER_ROW_BYTES = 64 * 4 + 1
+LAYER_RAW_BYTES = 64 * LAYER_ROW_BYTES
+MAX_LAYER_PNG_BYTES = 64 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def verify_layer_png(data, variant):
+    if not data.startswith(SKIN_HEADER) or len(data) > MAX_LAYER_PNG_BYTES:
+        raise ValueError("invalid 64x64 RGBA citizen layer header or size")
+    cursor = len(PNG_SIGNATURE)
+    chunks = []
+    kinds = []
+    while cursor < len(data):
+        if len(data) - cursor < 12:
+            raise ValueError("truncated layer chunk")
+        length, kind = struct.unpack_from(">I4s", data, cursor)
+        end = cursor + 12 + length
+        if end > len(data):
+            raise ValueError("truncated layer chunk")
+        payload = data[cursor + 8:end - 4]
+        expected = struct.unpack_from(">I", data, end - 4)[0]
+        if zlib.crc32(kind + payload) != expected:
+            raise ValueError("invalid layer chunk CRC")
+        kinds.append(kind)
+        if kind == b"IDAT":
+            chunks.append(payload)
+        if kind == b"IEND" and length != 0:
+            raise ValueError("invalid layer IEND")
+        cursor = end
+    if len(kinds) < 3 or kinds[0] != b"IHDR" or kinds[-1] != b"IEND" or any(
+            kind != b"IDAT" for kind in kinds[1:-1]):
+        raise ValueError("unexpected generated layer chunk ordering")
+    try:
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(b"".join(chunks), LAYER_RAW_BYTES + 1)
+    except zlib.error as error:
+        raise ValueError("invalid layer compressed pixels") from error
+    if (len(raw) != LAYER_RAW_BYTES or not decoder.eof or decoder.unused_data
+            or decoder.unconsumed_tail):
+        raise ValueError("invalid layer decoded size")
+    alpha = []
+    for row in range(64):
+        start = row * LAYER_ROW_BYTES
+        if raw[start] != 0:
+            raise ValueError("unexpected generated layer row filter")
+        alpha.extend(raw[start + 4:start + LAYER_ROW_BYTES:4])
+    if any(value not in (0, 255) for value in alpha):
+        raise ValueError("generated layer must use binary alpha")
+    empty = variant in ("layers/coat/0", "layers/apron/0")
+    if empty:
+        if any(alpha):
+            raise ValueError("absent wardrobe layer must be transparent")
+    elif not any(alpha) or all(alpha):
+        raise ValueError("generated layer must contain opaque and transparent pixels")
 
 
 def unique_object(pairs):
@@ -120,6 +179,14 @@ def verify(path):
             with jar.open(name) as stream:
                 if stream.read(len(SKIN_HEADER)) != SKIN_HEADER:
                     raise ValueError(f"{path}: invalid 64x64 RGBA citizen skin header: {name}")
+        for variant in CITIZEN_LAYERS:
+            name = ASSETS + f"textures/entity/citizen/{variant}.png"
+            if jar.getinfo(name).file_size > MAX_LAYER_PNG_BYTES:
+                raise ValueError(f"{path}: oversized citizen layer {name}")
+            try:
+                verify_layer_png(jar.read(name), variant)
+            except ValueError as error:
+                raise ValueError(f"{path}: {name}: {error}") from error
         for language in ("en_us", "ru_ru"):
             translations = document(ASSETS + "lang/" + language + ".json")
             for item in ITEMS:
