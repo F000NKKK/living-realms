@@ -37,7 +37,7 @@ final class CitizenArchiveFileTest {
     private static final CitizenPopulation.Identity SECOND = new CitizenPopulation.Identity(new UUID(29, 31), SETTLEMENT);
     private static final int ARENA_BYTES = 65536;
     private static final int HEADER_BYTES = 3 * Integer.BYTES;
-    private static final int RECORD_BYTES = 4 * Long.BYTES + Byte.BYTES;
+    private static final int RECORD_BYTES = 4 * Long.BYTES + 2 * Byte.BYTES;
 
     @TempDir
     Path directory;
@@ -101,6 +101,12 @@ final class CitizenArchiveFileTest {
         assertTrue(CitizenArchiveFile.load(path).isEmpty());
         CitizenArchiveFile.save(path, states(List.of(FIRST, SECOND)));
         byte[] valid = Files.readAllBytes(path);
+        assertEquals(3, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
+        byte[] legacy = valid.clone();
+        ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 2);
+        Files.write(path, legacy);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        Files.write(path, valid);
         assertThrows(IOException.class, () -> CitizenArchiveFile.save(path, states(List.of(FIRST, FIRST))));
         assertThrows(IOException.class, () -> CitizenArchiveFile.save(path,
                 states(Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, FIRST))));
@@ -225,7 +231,7 @@ final class CitizenArchiveFileTest {
             assertEquals(0, budget.reservedBytes());
         }
         byte[] invalid = Files.readAllBytes(path);
-        invalid[HEADER_BYTES + RECORD_BYTES] = 2;
+        invalid[HEADER_BYTES + RECORD_BYTES - 1] = 2;
         Files.write(path, invalid);
         assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
     }
