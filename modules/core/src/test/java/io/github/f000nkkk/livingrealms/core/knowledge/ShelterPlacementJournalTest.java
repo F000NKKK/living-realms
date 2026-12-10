@@ -10,6 +10,7 @@ import java.util.zip.CRC32C;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -35,6 +36,44 @@ final class ShelterPlacementJournalTest {
 
     private static ShelterPlacementIntent valid() {
         return intent(0, 3, 5, 2, WORLD, STONE, SOURCE);
+    }
+
+    private static ShelterWorkReservations.PendingStep pending(UUID order, UUID settlement, UUID worker,
+            Revision approval, int index, MaterializedShelter.Cell cell,
+            Option<PlacementMaterialDemand.Cost> cost) {
+        return new ShelterWorkReservations.PendingStep(
+                new ShelterConstructionOrder.Step(order, settlement, worker, approval, index, cell), cost);
+    }
+
+    @Test
+    void journalIntentMatchesOnlyTheExactLogicalReservation() {
+        var value = valid();
+        var cell = new MaterializedShelter.Cell(TARGET, ShelterPlan.Role.FLOOR, some(STONE));
+        var cost = some(new PlacementMaterialDemand.Cost(STONE, 2));
+        var order = value.order();
+        var settlement = value.settlement();
+        var worker = value.worker();
+        var approval = value.approval();
+        var expected = pending(order, settlement, worker, approval, 0, cell, cost);
+        assertTrue(value.matches(expected, WORLD));
+        var other = new UUID(9, 9);
+        assertFalse(value.matches(pending(other, settlement, worker, approval, 0, cell, cost), WORLD));
+        assertFalse(value.matches(pending(order, other, worker, approval, 0, cell, cost), WORLD));
+        assertFalse(value.matches(pending(order, settlement, other, approval, 0, cell, cost), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, new Revision(8), 0, cell, cost), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 1, cell, cost), WORLD));
+        assertFalse(value.matches(expected, new NamespacedId("minecraft", "the_nether")));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 0,
+                new MaterializedShelter.Cell(SOURCE, ShelterPlan.Role.FLOOR, some(STONE)), cost), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 0,
+                new MaterializedShelter.Cell(TARGET, ShelterPlan.Role.FLOOR, some(WOOD)), cost), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 0,
+                new MaterializedShelter.Cell(TARGET, ShelterPlan.Role.FLOOR, none()), cost), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 0, cell, none()), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 0, cell,
+                some(new PlacementMaterialDemand.Cost(WOOD, 2))), WORLD));
+        assertFalse(value.matches(pending(order, settlement, worker, approval, 0, cell,
+                some(new PlacementMaterialDemand.Cost(STONE, 1))), WORLD));
     }
 
     @Test

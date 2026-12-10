@@ -57,6 +57,17 @@ public record ShelterPlacementIntent(UUID order, UUID settlement, UUID worker, R
         return beforeCount - cost;
     }
 
+    /** Match the logical reservation and its exact cost, not native authority or stock. */
+    public boolean matches(ShelterWorkReservations.PendingStep pending, NamespacedId currentDimension) {
+        requireNonNull(pending);
+        requireNonNull(currentDimension);
+        var step = pending.step();
+        return order.equals(step.order()) && settlement.equals(step.settlement()) && worker.equals(step.worker())
+                && approval.equals(step.approval()) && cellIndex == step.index() && dimension.equals(currentDimension)
+                && target.equals(step.cell().point()) && step.cell().block().isSomeAnd(desiredBlock::equals)
+                && pending.cost().isSomeAnd(value -> item.equals(value.item()) && cost == value.itemsPerCell());
+    }
+
     /** Observation equality does not prove authorship or grant replay. */
     public Recovery classify(Option<Observation> observation) {
         requireNonNull(observation);

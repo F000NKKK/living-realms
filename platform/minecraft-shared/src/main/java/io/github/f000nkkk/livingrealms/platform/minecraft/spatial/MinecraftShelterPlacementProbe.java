@@ -30,7 +30,7 @@ import static java.util.Objects.requireNonNull;
  */
 final class MinecraftShelterPlacementProbe {
 
-    enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK }
+    enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK, STALE_INTENT }
     private static final int CHUNK_BLOCKS = 16;
     private static final int BARREL_SLOTS = 27;
 
@@ -67,6 +67,24 @@ final class MinecraftShelterPlacementProbe {
 
     Result<ShelterPlacementIntent, Failure> prepare(ShelterWorkReservations.PendingStep pending,
             BlockPoint standing, BlockPoint source) {
+        return prepareSlots(pending, standing, source, 0, BARREL_SLOTS);
+    }
+
+    /** Recheck the journal's exact slot; never substitute a different eligible stack. */
+    Result<ShelterPlacementIntent, Failure> revalidate(ShelterPlacementIntent expected,
+            ShelterWorkReservations.PendingStep pending, BlockPoint standing) {
+        requireNonNull(expected);
+        if (!level.getServer().isSameThread()) return err(Failure.DENIED);
+        if (expected.slot() >= BARREL_SLOTS || !expected.matches(pending, MinecraftRealmZones.dimension(level))) {
+            return err(Failure.STALE_INTENT);
+        }
+        var fresh = prepareSlots(pending, standing, expected.source(), expected.slot(), expected.slot() + 1);
+        if (fresh.isErr()) return fresh;
+        return fresh.ok().toOptional().orElseThrow().equals(expected) ? fresh : err(Failure.STALE_INTENT);
+    }
+
+    private Result<ShelterPlacementIntent, Failure> prepareSlots(ShelterWorkReservations.PendingStep pending,
+            BlockPoint standing, BlockPoint source, int firstSlot, int endSlot) {
         requireNonNull(pending);
         requireNonNull(standing);
         requireNonNull(source);
@@ -104,7 +122,7 @@ final class MinecraftShelterPlacementProbe {
         if (!(container instanceof BarrelBlockEntity barrel) || barrel.getClass() != BarrelBlockEntity.class
                 || barrel.isRemoved() || barrel.getLevel() != level || barrel.isLocked()
                 || barrel.getLootTable() != null || barrel.getContainerSize() != BARREL_SLOTS) return err(Failure.SOURCE);
-        for (int slot = 0; slot < BARREL_SLOTS; slot++) {
+        for (int slot = firstSlot; slot < endSlot; slot++) {
             var stack = barrel.getItem(slot);
             if (stack.isEmpty() || !stack.getComponentsPatch().isEmpty() || stack.getCount() < cost.itemsPerCell()) continue;
             var id = BuiltInRegistries.ITEM.getKey(stack.getItem());
