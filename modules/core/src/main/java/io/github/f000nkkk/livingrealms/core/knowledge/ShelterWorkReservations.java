@@ -35,7 +35,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
 
     public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected, MemoryRejected, RecoveryRejected {}
-    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT }
+    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT, OVERLAPPING_PLAN }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
     public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
@@ -111,8 +111,9 @@ public final class ShelterWorkReservations implements AutoCloseable {
      * have been independently authenticated and reconciled; the host supplies
      * one stable authorized stock snapshot and excludes native mutations.
      * The input is the complete set of incomplete orders for this domain,
-     * not a directory scan. The host must also exclude overlapping plans and
-     * conflicting domains. A failed admission discards all provisional claims
+     * not a directory scan. Plans in this batch must have disjoint inclusive
+     * bounds within each dimension. The host must exclude conflicting external
+     * domains and any previously completed buildings. A failed admission discards all provisional claims
      * and returns the memory budget. No world writes or disk I/O occur here.
      */
     public static Result<ShelterWorkReservations, Failure> recoverDomain(MemoryBudget budget,
@@ -125,6 +126,24 @@ public final class ShelterWorkReservations implements AutoCloseable {
             return err(Admission.CAPACITY);
         }
         var input = List.copyOf(orders);
+        // Reject inconsistent geometry before memory allocation or foreign reads.
+        for (int i = 0; i < input.size(); i++) {
+            var current = input.get(i).plan();
+            for (int j = 0; j < i; j++) {
+                var previous = input.get(j).plan();
+                if (current.order().equals(previous.order())) {
+                    return err(new RecoveryRejected(current.order(), Admission.DUPLICATE_ORDER));
+                }
+                if (current.worker().equals(previous.worker())) {
+                    return err(new RecoveryRejected(current.order(), Admission.WORKER_BUSY));
+                }
+                if (current.dimension().equals(previous.dimension())
+                        && current.requirements().plan().geometry().bounds()
+                                .intersects(previous.requirements().plan().geometry().bounds())) {
+                    return err(new RecoveryRejected(current.order(), Admission.OVERLAPPING_PLAN));
+                }
+            }
+        }
         return open(budget, backend).<Failure>mapErr(MemoryRejected::new).andThen(domain -> {
             boolean published = false;
             try {

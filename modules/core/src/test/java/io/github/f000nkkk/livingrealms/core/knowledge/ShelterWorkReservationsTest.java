@@ -27,7 +27,12 @@ final class ShelterWorkReservationsTest {
     private static UUID id(int value) { return new UUID(0, value); }
 
     private static MaterializedShelter plan() {
-        var shape = ShelterPlan.create(ORIGIN, 5, 5, 3, new Cuboid(ORIGIN, new BlockPoint(7, 68, 9)))
+        return planAt(ORIGIN);
+    }
+
+    private static MaterializedShelter planAt(BlockPoint origin) {
+        var shape = ShelterPlan.create(origin, 5, 5, 3, new Cuboid(origin,
+                new BlockPoint(origin.x() + 4, origin.y() + 4, origin.z() + 4)))
                 .ok().toOptional().orElseThrow();
         var pref = new MaterializedShelter.Preference(FAMILY, Set.of());
         var candidate = new ConstructionPalette.Candidate(BLOCK, FAMILY, Set.of(
@@ -38,8 +43,12 @@ final class ShelterWorkReservationsTest {
     }
 
     private static ShelterMaterialRequirements requirements() {
+        return requirements(plan());
+    }
+
+    private static ShelterMaterialRequirements requirements(MaterializedShelter plan) {
         var budget = new MemoryBudget(64);
-        var result = ShelterMaterialRequirements.resolve(plan(), state -> {
+        var result = ShelterMaterialRequirements.resolve(plan, state -> {
             assertEquals(new SampleBlockState(BLOCK, java.util.Map.of()), state);
             return some(new PlacementMaterialDemand.Cost(ITEM, 2));
         }, budget).ok().toOptional().orElseThrow();
@@ -642,7 +651,15 @@ final class ShelterWorkReservationsTest {
             ShelterMaterialRequirements req) {
         var pending = new ShelterWorkReservations.PendingStep(new ShelterConstructionOrder.Step(
                 id(order), HOME, id(worker), APPROVAL, 0, req.plan().cellAt(0)), req.costAt(0));
-        var intent = journalIntent(pending);
+        return recovery(pending, req, new NamespacedId("minecraft", "overworld"));
+    }
+
+    private static ShelterPlacementJournal.ApprovedRecovery recovery(ShelterWorkReservations.PendingStep pending,
+            ShelterMaterialRequirements req, NamespacedId dimension) {
+        var base = journalIntent(pending);
+        var intent = new ShelterPlacementIntent(base.order(), base.settlement(), base.worker(), base.approval(),
+                base.cellIndex(), dimension, base.target(), base.beforeBlock(), base.desiredBlock(),
+                base.source(), base.slot(), base.item(), base.beforeCount(), base.cost());
         var plan = new ShelterPlacementJournal.SavedPlan(intent.order(), HOME, intent.worker(),
                 APPROVAL, intent.dimension(), req);
         var receipt = new ShelterWorkReservations.AppliedCheckpoint(intent,
@@ -655,7 +672,8 @@ final class ShelterWorkReservationsTest {
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);
-        var second = recovery(2, 12, req);
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var second = recovery(2, 12, adjacent);
         var orders = List.of(first, second);
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
         ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> { throw new AssertionError(); };
@@ -681,6 +699,25 @@ final class ShelterWorkReservationsTest {
                 ShelterWorkReservations.Admission.DUPLICATE_ORDER);
         assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
                 List.of(first, first), matches, item -> some(380)).isErrAnd(duplicate::equals));
+        assertEquals(0, budget.reservedBytes());
+        var overlap = new ShelterWorkReservations.RecoveryRejected(id(2),
+                ShelterWorkReservations.Admission.OVERLAPPING_PLAN);
+        var touching = requirements(planAt(new BlockPoint(7, 64, 5)));
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(first, recovery(2, 12, touching)), neverRead, neverStock).isErrAnd(overlap::equals));
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(first, recovery(2, 11, adjacent)), neverRead, neverStock)
+                .isErrAnd(new ShelterWorkReservations.RecoveryRejected(id(2),
+                        ShelterWorkReservations.Admission.WORKER_BUSY)::equals));
+        assertEquals(0, budget.reservedBytes());
+        var otherDimension = recovery(new ShelterWorkReservations.PendingStep(new ShelterConstructionOrder.Step(
+                id(2), HOME, id(12), APPROVAL, 0, req.plan().cellAt(0)), req.costAt(0)), req,
+                new NamespacedId("minecraft", "the_nether"));
+        try (var separate = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(first, otherDimension), matches, item -> some(380)).ok().toOptional().orElseThrow()) {
+            assertEquals(380, separate.reserved(ITEM));
+        }
         assertEquals(0, budget.reservedBytes());
         var count = new java.util.concurrent.atomic.AtomicInteger();
         assertThrows(IllegalStateException.class, () -> ShelterWorkReservations.recoverDomain(budget,

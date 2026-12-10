@@ -179,3 +179,7 @@ The public cold resume entry point consumes an independently authenticated Appro
 ### A4u All-or-nothing cold claim-domain publication
 
 A bounded recovery factory creates a new owner-confined stock domain from the host's complete set of independently reconciled incomplete orders, publishing it only after every archive-bound prefix and stock admission succeeds. Competing claims are subtracted from the shared stable stock snapshot. A typed rejection identifies the failed order; budget denial, admission failure, and exceptional reads leave no partially published domain and release all provisional allocation. The host must still authenticate the complete input, exclude overlapping plans and competing physical mutations, and provide trusted paths and lifecycle scheduling. No file discovery, native writes, or replay is enabled.
+
+### A4v Recovery batch geometry admission
+
+Before allocating a claim domain or invoking any external reader, the bounded cold recovery factory rejects duplicate order identities, shared workers and intersecting inclusive shelter bounds within the same dimension. Adjacent non-overlapping plans and equal coordinates in distinct dimensions are admitted subject to ordinary recovery checks. Rejection identifies the later input order. The check is limited to the supplied batch (at most sixteen orders); completed structures, other domains, native protection and physical exclusion remain host responsibilities. No gameplay activation or automatic replay is introduced.
