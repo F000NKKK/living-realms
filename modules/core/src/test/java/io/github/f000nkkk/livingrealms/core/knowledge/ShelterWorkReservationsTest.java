@@ -422,6 +422,106 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void placementIoUsesOneDetachedWorkerAndAcknowledgesOnlyOnOwner() throws Exception {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var durable = ShelterPlacementDispatch.Persistence.DURABLE;
+        var owner = Thread.currentThread();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var requests = new java.util.concurrent.ConcurrentLinkedQueue<ShelterPlacementDispatch.Request>();
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var standing = req.plan().cellAt(0).point();
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                    standing).ok().toOptional().orElseThrow();
+            var io = new ShelterPlacementIo(dispatch, request -> {
+                assertNotSame(owner, Thread.currentThread());
+                requests.add(request);
+                if (request instanceof ShelterPlacementDispatch.SaveIntent) {
+                    entered.countDown();
+                    try {
+                        if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                            throw new AssertionError("Owner never released worker fixture");
+                        }
+                    } catch (InterruptedException failure) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(failure);
+                    }
+                }
+                return durable;
+            });
+            assertTrue(io.awaitPending().ok().toOptional().orElseThrow().isNone());
+            assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+            try {
+                assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                for (int i = 0; i < 10; i++) {
+                    assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                }
+                assertEquals(1, requests.size());
+                assertTrue(dispatch.advance(id(11), APPROVAL, standing, (i, s) -> { throw new AssertionError(); }).isErr());
+            } finally {
+                release.countDown();
+            }
+            assertEquals(some(ShelterPlacementProtocol.Phase.READY), io.awaitPending().ok().toOptional().orElseThrow());
+            assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+            assertTrue(dispatch.advance(id(11), APPROVAL, standing,
+                    (i, s) -> ShelterWorkReservations.NativeOutcome.APPLIED).isOk());
+            assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+            assertEquals(some(ShelterPlacementProtocol.Phase.CLEAR_PENDING),
+                    io.awaitPending().ok().toOptional().orElseThrow());
+            assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+            assertEquals(some(ShelterPlacementProtocol.Phase.RELEASED),
+                    io.awaitPending().ok().toOptional().orElseThrow());
+            assertEquals(3, requests.size());
+            assertEquals(new ShelterPlacementDispatch.SaveIntent(intent), requests.remove());
+            var checkpoint = assertInstanceOf(ShelterPlacementDispatch.SaveCheckpoint.class, requests.remove());
+            assertEquals(intent, checkpoint.checkpoint().intent());
+            assertEquals(new ShelterPlacementDispatch.RemoveIntent(intent), requests.remove());
+            assertEquals(190, work.reserved(ITEM));
+            assertTrue(work.cancel(id(1)).isOk());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void placementIoQuarantinesFailedPersistenceAndUnexpectedWorkerFault() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        for (boolean exceptional : List.of(false, true)) {
+            try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+                var standing = req.plan().cellAt(0).point();
+                assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, item -> some(192)).isOk());
+                var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+                var intent = journalIntent(step);
+                var dispatch = ShelterPlacementDispatch.begin(work, step, intent, intent.dimension(), id(11), APPROVAL,
+                        standing).ok().toOptional().orElseThrow();
+                var failure = new IllegalStateException("worker fixture");
+                var io = new ShelterPlacementIo(dispatch, request -> {
+                    if (exceptional) {
+                        throw failure;
+                    }
+                    return ShelterPlacementDispatch.Persistence.UNCERTAIN;
+                });
+                assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                if (exceptional) {
+                    assertSame(failure, assertThrows(java.util.concurrent.CompletionException.class,
+                            io::awaitPending).getCause());
+                } else {
+                    assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED),
+                            io.awaitPending().ok().toOptional().orElseThrow());
+                }
+                assertTrue(io.tick().ok().toOptional().orElseThrow().isNone());
+                assertTrue(work.cancel(id(1)).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                assertEquals(192, work.reserved(ITEM));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void dispatchCorrelatesEveryPersistenceCompletionAndNeverReissuesAnOutstandingRequest() {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
