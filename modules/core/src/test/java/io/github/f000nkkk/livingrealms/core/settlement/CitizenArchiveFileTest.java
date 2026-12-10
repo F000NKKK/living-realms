@@ -80,7 +80,7 @@ final class CitizenArchiveFileTest {
                 }
                 assertEquals(0, budget.reservedBytes());
                 CitizenArchiveFile.save(path, states(detached));
-                assertEquals(HEADER_BYTES + 2 * RECORD_BYTES + Integer.BYTES, Files.size(path));
+                assertEquals(HEADER_BYTES + 2 * RECORD_BYTES + Long.BYTES + 2 * Integer.BYTES, Files.size(path));
                 assertEquals(states(detached), CitizenArchiveFile.load(path));
                 try (var restored = CitizenArchiveFile.restore(CitizenArchiveFile.load(path), settlements, budget,
                         backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
@@ -101,7 +101,7 @@ final class CitizenArchiveFileTest {
         assertTrue(CitizenArchiveFile.load(path).isEmpty());
         CitizenArchiveFile.save(path, states(List.of(FIRST, SECOND)));
         byte[] valid = Files.readAllBytes(path);
-        assertEquals(5, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
+        assertEquals(6, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
         byte[] legacy = valid.clone();
         ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 2);
         Files.write(path, legacy);
@@ -223,7 +223,7 @@ final class CitizenArchiveFileTest {
                 io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new CitizenLineage.Founder())),
                 new CitizenPosition.State(SECOND, none()));
         CitizenArchiveFile.save(path, states);
-        assertEquals(5, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
+        assertEquals(6, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
         assertEquals(states, CitizenArchiveFile.load(path));
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(ARENA_BYTES);
@@ -238,6 +238,26 @@ final class CitizenArchiveFileTest {
         invalid[HEADER_BYTES + RECORD_BYTES - 3] = 2;
         Files.write(path, invalid);
         assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+    }
+
+    @Test
+    void combinedCheckpointRoundTripRejectsInconsistentPendingBirths() throws IOException {
+        var path = directory.resolve("demography.lrct");
+        var citizens = states(List.of(FIRST, SECOND));
+        var birth = CitizenBirthEvent.schedule(SETTLEMENT, FIRST.citizen(), SECOND.citizen(), 42);
+        var snapshot = new CitizenArchiveFile.Snapshot(citizens, List.of(birth), 42);
+        CitizenArchiveFile.saveSnapshot(path, snapshot);
+        assertEquals(snapshot, CitizenArchiveFile.loadSnapshot(path));
+        byte[] valid = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.saveSnapshot(path,
+                new CitizenArchiveFile.Snapshot(citizens, List.of(birth), 41)));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.saveSnapshot(path,
+                new CitizenArchiveFile.Snapshot(states(List.of(FIRST)), List.of(birth), 42)));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.saveSnapshot(path,
+                new CitizenArchiveFile.Snapshot(citizens, List.of(birth, birth), 42)));
+        assertThrows(IOException.class, () -> CitizenArchiveFile.saveSnapshot(path,
+                new CitizenArchiveFile.Snapshot(citizens, List.of(), -1)));
+        assertArrayEquals(valid, Files.readAllBytes(path));
     }
 
     @Test
