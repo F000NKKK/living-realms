@@ -139,6 +139,9 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     /** Trusted server action; this session is the only structural admission owner. */
     public Result<EntityRef, CitizenPopulation.Failure> admit(UUID citizen, UUID settlement) {
+        requireNonNull(citizen);
+        requireNonNull(settlement);
+        if (availableAdmissionSlots() == 0) return err(CitizenPopulation.Admission.CAPACITY);
         var next = revision.next().ok().toOptional().orElseThrow();
         return population.admit(settlements.registry(), citizen, settlement).map(reference -> {
             revision = next;
@@ -176,7 +179,7 @@ public final class WorldCitizenSession implements AutoCloseable {
                 return err(CitizenPopulation.Admission.DUPLICATE);
             }
         }
-        if (missing.size() > CAPACITY - existing.size()) {
+        if (missing.size() > availableAdmissionSlots()) {
             return err(CitizenPopulation.Admission.CAPACITY);
         }
         for (var id : missing) {
@@ -242,7 +245,10 @@ public final class WorldCitizenSession implements AutoCloseable {
      * No partial child survives a typed rejection; checkpoint revision advances only on success. */
     public Result<CitizenBirthPlanner.Newborn, BirthFailure> birth(long seed, long day, UUID child,
             UUID mother, UUID father, boolean resourcesAvailable) {
-        return planBirth(seed, day, child, mother, father, resourcesAvailable).andThen(this::commitBirth);
+        return planBirth(seed, day, child, mother, father, resourcesAvailable).andThen(newborn ->
+                availableAdmissionSlots() == 0
+                        ? err(new BirthPopulation(CitizenPopulation.Admission.CAPACITY))
+                        : commitBirth(newborn));
     }
 
     private Result<CitizenBirthPlanner.Newborn, BirthFailure> planBirth(long seed, long day, UUID child,
@@ -382,7 +388,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         if (pairs == 0) return new PairingReport(0, 0);
         int inspected = 0;
         int scheduled = 0;
-        while (inspected < Math.min(pairs, budget) && count() + births.size() < CAPACITY) {
+        while (inspected < Math.min(pairs, budget) && availableAdmissionSlots() > 0) {
             long index = Math.floorMod(pairingCursor, pairs);
             pairingCursor = (index + 1) % pairs;
             inspected++;
@@ -467,6 +473,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         var event = CitizenBirthEvent.schedule(identity.settlement(), mother, father, day);
         var planned = planBirth(seed, day, event.id(), mother, father, resourcesAvailable);
         if (planned instanceof Err(var failure)) return err(new SchedulePlanning(failure));
+        if (availableAdmissionSlots() == 0) return err(new ScheduleQueue(CitizenBirthQueue.Rejection.CAPACITY));
         return births.schedule(event).<ScheduleFailure>mapErr(ScheduleQueue::new).map(value -> {
             revision = revision.next().ok().toOptional().orElseThrow();
             return value;
@@ -484,8 +491,8 @@ public final class WorldCitizenSession implements AutoCloseable {
             revision = revision.next().ok().toOptional().orElseThrow();
         }
         var report = births.process(day, budget, event -> {
-            var outcome = birth(seed, day, event.id(), event.mother(), event.father(),
-                    resourcesAvailable.test(event.settlement()));
+            var outcome = planBirth(seed, day, event.id(), event.mother(), event.father(),
+                    resourcesAvailable.test(event.settlement())).andThen(this::commitBirth);
             if (outcome.isOk()) return CitizenBirthQueue.Outcome.COMPLETED;
             var failure = outcome.err().toOptional().orElseThrow();
             if (failure instanceof BirthPlanning(var reason)) {
@@ -688,6 +695,11 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     public int count() {
         return storage.size();
+    }
+
+    /** Pending deliveries reserve logical admission capacity before external recruitment. */
+    public int availableAdmissionSlots() {
+        return Math.max(0, CAPACITY - count() - births.size());
     }
 
     public boolean isDirty() {
