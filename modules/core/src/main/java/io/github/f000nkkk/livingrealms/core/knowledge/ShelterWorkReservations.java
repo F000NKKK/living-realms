@@ -384,7 +384,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         }
     }
 
-    private static Option<Admission> completedRecoveryFailure(ShelterPlacementJournal.ApprovedRecovery recovery) {
+    static Option<Admission> completedRecoveryFailure(ShelterPlacementJournal.ApprovedRecovery recovery) {
         var evidence = recovery.evidence();
         if (evidence.pending().isSome()) return some(Admission.UNRESOLVED_JOURNAL);
         if (evidence.receipt().isNone()) return some(Admission.MISSING_CHECKPOINT);

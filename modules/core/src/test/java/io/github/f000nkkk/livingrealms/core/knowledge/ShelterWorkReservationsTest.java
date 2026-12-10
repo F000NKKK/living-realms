@@ -1817,6 +1817,46 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void completedRegistrationRespectsHeldPlacementAndIndependentGeometry() {
+        var req = requirements();
+        var adjacent = requirements(planAt(new BlockPoint(8, 64, 5)));
+        var finished = completedRecovery(1, 11, req);
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var world = finished.plan().dimension();
+        var nether = new NamespacedId("minecraft", "the_nether");
+        ShelterPlacementJournal.PrefixReader matches =
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH;
+        ShelterPlacementJournal.PrefixReader neverRead = (dimension, cell) -> fail("unexpected world read");
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(2), HOME, id(12), APPROVAL, world, adjacent, item -> some(192)).isOk());
+            var standing = adjacent.plan().cellAt(0).point();
+            var step = work.preview(id(2), id(12), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var hold = work.holdPlacement(step, id(12), APPROVAL, standing).ok().toOptional().orElseThrow();
+            assertTrue(work.registerCompleted(finished, neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+            assertTrue(work.releasePlacement(hold).isOk());
+            assertTrue(work.registerCompleted(finished, matches).isOk());
+            var second = completedRecovery(3, 11, req);
+            var prior = second.plan();
+            var receipt = second.evidence().receipt().toOptional().orElseThrow();
+            var original = receipt.intent();
+            var foreign = new ShelterPlacementIntent(original.order(), original.settlement(), original.worker(),
+                    original.approval(), original.cellIndex(), nether, original.target(), original.beforeBlock(),
+                    original.desiredBlock(), original.source(), original.slot(), original.item(),
+                    original.beforeCount(), original.cost());
+            var foreignPlan = new ShelterPlacementJournal.SavedPlan(prior.order(), prior.settlement(), prior.worker(),
+                    prior.approval(), nether, prior.requirements());
+            var foreignRecovery = new ShelterPlacementJournal.ApprovedRecovery(foreignPlan,
+                    new ShelterPlacementJournal.RecoveryEvidence(none(), some(
+                            new ShelterWorkReservations.AppliedCheckpoint(foreign, receipt.progress()))));
+            assertTrue(work.registerCompleted(foreignRecovery, matches).isOk());
+            assertEquals(2, work.completedSnapshot().size());
+            assertEquals(192, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void startupDomainPublishesAllClaimsOrReleasesEntireBudget() {
         var req = requirements();
         var first = recovery(1, 11, req);

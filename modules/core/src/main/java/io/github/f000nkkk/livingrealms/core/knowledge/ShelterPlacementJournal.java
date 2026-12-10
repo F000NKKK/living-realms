@@ -174,6 +174,35 @@ public final class ShelterPlacementJournal {
         });
     }
 
+    /**
+     * Compare an untrusted catalog with the independently supplied complete set
+     * of authenticated approved terminal records. Order of entries is irrelevant.
+     * This is a structural check only: callers must still verify the world,
+     * establish native/logical durability, and exclude competing mutations.
+     * No inference of completeness from directory contents or from the index.
+     */
+    public static void verifyCompletedCatalog(
+            List<ShelterWorkReservations.CompletedFootprint> catalog,
+            List<ApprovedRecovery> completed) throws IOException {
+        var index = validateCompletedCatalog(catalog);
+        requireNonNull(completed);
+        if (completed.size() != index.size()) throw new IOException("Incomplete completed catalog");
+        var records = List.copyOf(completed);
+        var expected = new ArrayList<ShelterWorkReservations.CompletedFootprint>(records.size());
+        for (var record : records) {
+            if (ShelterWorkReservations.completedRecoveryFailure(record).isSome()) {
+                throw new IOException("Invalid terminal evidence in completed catalog");
+            }
+            var plan = record.plan();
+            expected.add(new ShelterWorkReservations.CompletedFootprint(plan.order(), plan.dimension(),
+                    plan.requirements().plan().geometry().bounds()));
+        }
+        var verified = validateCompletedCatalog(expected);
+        if (!new HashSet<>(index).equals(new HashSet<>(verified))) {
+            throw new IOException("Completed catalog differs from approved records");
+        }
+    }
+
     private static List<ShelterWorkReservations.CompletedFootprint> validateCompletedCatalog(
             List<ShelterWorkReservations.CompletedFootprint> entries) throws IOException {
         requireNonNull(entries);

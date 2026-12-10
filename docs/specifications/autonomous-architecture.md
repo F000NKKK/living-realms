@@ -323,3 +323,6 @@ Explicit completed-footprint registration is available to the owner after indepe
 
 
 The owner may detach the immutable completed-footprint snapshot and persist it as a bounded LRBC catalog using the existing versioned CRC32C atomic-file envelope. New-file publication refuses overwrite; decoding validates count, metadata size, bounded volume, unique order IDs and same-dimension non-overlap. This is only an index, not proof of completion: it is never directly admitted into the work domain. The host must authenticate every original archive and cleared terminal receipt, verify physical state and ensure catalog completeness and durable publication before using it. No automatic discovery or retirement is implied.
+
+
+Before using an LRBC catalog the host can compare it against its independently authenticated complete set of approved terminal archives and cleared receipts. The structural comparison is order-independent and requires exact equality of identities, dimensions and bounds; missing, extra or invalid records fail before physical reads. The host still establishes completeness independently, verifies all relevant cells, and maintains native/logical durability and exclusion. Matching the index is not permission to restore or mutate a world.

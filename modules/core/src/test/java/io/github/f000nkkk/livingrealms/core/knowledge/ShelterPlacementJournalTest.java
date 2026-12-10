@@ -374,6 +374,45 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void completedCatalogMustMatchIndependentTerminalRecordsBeforeWorldVerification() throws IOException {
+        var plan = archivedPlan();
+        int last = plan.requirements().plan().cellCount() - 1;
+        var receipt = receiptAt(plan, last);
+        var terminal = new ShelterPlacementJournal.ApprovedRecovery(plan,
+                new ShelterPlacementJournal.RecoveryEvidence(none(), some(receipt)));
+        var entry = new ShelterWorkReservations.CompletedFootprint(plan.order(), plan.dimension(),
+                plan.requirements().plan().geometry().bounds());
+        var path = directory.resolve("catalog.lrbc");
+        ShelterPlacementJournal.saveCompletedCatalog(path, java.util.List.of(entry));
+        var index = ShelterPlacementJournal.loadCompletedCatalog(path);
+        ShelterPlacementJournal.verifyCompletedCatalog(index, java.util.List.of(terminal));
+        ShelterPlacementJournal.verifyCompletedCatalog(java.util.List.of(), java.util.List.of());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyCompletedCatalog(
+                java.util.List.of(), java.util.List.of(terminal)));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyCompletedCatalog(index, java.util.List.of()));
+        var wrong = new ShelterWorkReservations.CompletedFootprint(new UUID(99, 99), entry.dimension(), entry.bounds());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyCompletedCatalog(
+                java.util.List.of(wrong), java.util.List.of(terminal)));
+        var wrongDimension = new ShelterWorkReservations.CompletedFootprint(entry.order(),
+                new NamespacedId("minecraft", "the_nether"), entry.bounds());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyCompletedCatalog(
+                java.util.List.of(wrongDimension), java.util.List.of(terminal)));
+        var wrongBounds = new ShelterWorkReservations.CompletedFootprint(entry.order(), entry.dimension(),
+                new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(TARGET, TARGET));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyCompletedCatalog(
+                java.util.List.of(wrongBounds), java.util.List.of(terminal)));
+        for (var evidence : java.util.List.of(
+                new ShelterPlacementJournal.RecoveryEvidence(none(), none()),
+                new ShelterPlacementJournal.RecoveryEvidence(some(receipt.intent()), some(receipt)),
+                new ShelterPlacementJournal.RecoveryEvidence(none(), some(receiptAt(plan, 0))))) {
+            var invalid = new ShelterPlacementJournal.ApprovedRecovery(plan, evidence);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyCompletedCatalog(
+                    index, java.util.List.of(invalid)));
+        }
+        assertEquals(index, ShelterPlacementJournal.loadCompletedCatalog(path));
+    }
+
+    @Test
     void terminalVerificationRequiresClearedExactReceiptAndChecksEveryCell() throws IOException {
         var plan = archivedPlan();
         var archive = directory.resolve("approved.lrps");
