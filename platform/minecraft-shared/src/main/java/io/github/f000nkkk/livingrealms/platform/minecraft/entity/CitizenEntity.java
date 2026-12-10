@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -33,6 +34,8 @@ public final class CitizenEntity extends PathfinderMob {
             EntityDataSerializers.INT);
     private static final int UNKNOWN_PROFILE = -1;
     private static final int STAGE_BITS = 3;
+    private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
+    private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
 
     private UUID projectionSettlement;
 
@@ -82,6 +85,15 @@ public final class CitizenEntity extends PathfinderMob {
 
     public CitizenGenetics.Genome visualGenome() {
         return new CitizenGenetics.Genome(entityData.get(GENOME));
+    }
+
+    /** Call only for a projection with an authoritative appearance. */
+    public CitizenLifeProfile.Sex visualSex() {
+        return SEXES[entityData.get(PROFILE) >>> STAGE_BITS];
+    }
+
+    public CitizenLifeProfile.Stage visualStage() {
+        return STAGES[entityData.get(PROFILE) & ((1 << STAGE_BITS) - 1)];
     }
 
     public int visualStyleKey() {

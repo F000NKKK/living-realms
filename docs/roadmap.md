@@ -56,7 +56,7 @@ Performance, cross-loader and Linux/Windows/macOS compatibility, safety and test
 
 ### Alpha 0.1 implementation ordering
 
-The active branch is P1d in the canonical TODO: four-founder demographic lifecycle, verified economic admission and native appearance. Follow with full quality-gate and real-client acceptance, durable permission-aware resource discovery, independent housing and work assignment, and the first visible autonomous shelter/road construction loop. The current experimental 36-texture modular catalog (v2 art pass: coordinated palettes and raised hair shell) and inherited age/height projection are a first visual slice; detailed body meshes, wardrobe and runtime acceptance remain open. Do not mark the alpha complete until the command-free player story works on all three loaders. The later LOD, professions, economy and scale milestones remain open.
+The active branch is P1d in the canonical TODO: four-founder demographic lifecycle, verified economic admission and native appearance. Follow with full quality-gate and real-client acceptance, durable permission-aware resource discovery, independent housing and work assignment, and the first visible autonomous shelter/road construction loop. The current experimental 42-texture modular catalog (v2 art pass: coordinated palettes, raised hair shell, age/sex silhouette and facial aging) and inherited age/height projection are a first visual slice; detailed body meshes, wardrobe and runtime acceptance remain open. Do not mark the alpha complete until the command-free player story works on all three loaders. The later LOD, professions, economy and scale milestones remain open.
 
 ### Citizen visual assets
 

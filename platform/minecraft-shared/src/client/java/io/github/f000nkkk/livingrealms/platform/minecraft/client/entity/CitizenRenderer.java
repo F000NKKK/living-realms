@@ -6,11 +6,13 @@ import java.util.Locale;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.CubeDeformation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.model.player.PlayerModel;
@@ -43,10 +45,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     public static final class State extends HumanoidRenderState {
         private int skinIndex;
         private int visualKey = CitizenVisualStyle.NO_STYLE;
+        private CitizenBodyShape shape = CitizenBodyShape.NEUTRAL;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
-        super(context, new HumanoidModel<>(context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
+        super(context, new CitizenModel(context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
         if (MODULAR_APPEARANCE) {
             for (var layer : LAYERS) {
                 if (layer != CitizenVisualStyle.Layer.SKIN) addLayer(new TextureLayer(this, layer));
@@ -63,12 +66,14 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     public void extractRenderState(CitizenEntity entity, State state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
         state.visualKey = CitizenVisualStyle.NO_STYLE;
+        state.shape = CitizenBodyShape.NEUTRAL;
         state.skinIndex = Math.floorMod(entity.getUUID().hashCode(), SKINS.size());
         if (entity.hasAppearance()) {
             var genome = entity.visualGenome();
             state.skinIndex = genome.phenotype(CitizenGenetics.Locus.HAIR) % SKINS.size();
             if (MODULAR_APPEARANCE) {
                 state.visualKey = entity.visualStyleKey();
+                state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
             }
         }
     }
@@ -111,6 +116,45 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         return Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, SKIN_DIRECTORY + name + ".png");
     }
 
+    /** Both the base and every reusable overlay evaluate the same proportions after
+     * vanilla animation; no per-entity model, skeleton or collision change. */
+    private static final class CitizenModel extends HumanoidModel<State> {
+        private CitizenModel(ModelPart root) {
+            super(root);
+        }
+
+        @Override
+        public void setupAnim(State state) {
+            super.setupAnim(state);
+            var shape = state.shape;
+            float upper = shape.upperBodyOffset();
+            float lower = shape.legOffset();
+            head.xScale = head.yScale = head.zScale = shape.headScale();
+            head.y += upper;
+            body.xScale = shape.shoulderWidth();
+            body.yScale = shape.torsoLength();
+            body.y += upper;
+            proportionArm(rightArm, shape, upper);
+            proportionArm(leftArm, shape, upper);
+            proportionLeg(rightLeg, shape, lower);
+            proportionLeg(leftLeg, shape, lower);
+        }
+
+        private static void proportionArm(ModelPart arm, CitizenBodyShape shape, float upper) {
+            arm.x *= shape.shoulderWidth();
+            arm.y += upper;
+            arm.xScale = arm.zScale = shape.limbWidth();
+            arm.yScale = shape.armLength();
+        }
+
+        private static void proportionLeg(ModelPart leg, CitizenBodyShape shape, float lower) {
+            leg.x *= shape.shoulderWidth();
+            leg.y += lower;
+            leg.xScale = leg.zScale = shape.limbWidth();
+            leg.yScale = shape.legLength();
+        }
+    }
+
     private static final class TextureLayer extends RenderLayer<State, HumanoidModel<State>> {
         private final CitizenVisualStyle.Layer layer;
         private final HumanoidModel<State> model;
@@ -119,7 +163,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             super(parent);
             this.layer = layer;
             var mesh = PlayerModel.createMesh(new CubeDeformation(INFLATION[layer.ordinal()]), false);
-            model = new HumanoidModel<>(LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot());
+            model = new CitizenModel(LayerDefinition.create(mesh, TEXTURE_SIZE, TEXTURE_SIZE).bakeRoot());
         }
 
         @Override
