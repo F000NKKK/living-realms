@@ -338,8 +338,8 @@ public final class ShelterPlacementJournal {
             }
             if (pendingState.isNone()) return RecoveryFinding.INCONSISTENT_EVIDENCE;
             var state = pendingState.toOptional().orElseThrow();
-            if (state == ShelterPlacementIntent.Recovery.UNAVAILABLE) return RecoveryFinding.UNAVAILABLE;
             if (sequence == RecoverySequence.MATCHING_RECEIPT) {
+                if (state == ShelterPlacementIntent.Recovery.UNAVAILABLE) return RecoveryFinding.UNAVAILABLE;
                 return state == ShelterPlacementIntent.Recovery.APPLIED
                         ? RecoveryFinding.APPLIED_WITH_MATCHING_RECEIPT : RecoveryFinding.RECEIPT_DISAGREEMENT;
             }

@@ -372,6 +372,21 @@ final class ShelterPlacementJournalTest {
                         new ShelterWorkReservations.AppliedCheckpoint(first.intent(), terminal.progress()))));
         assertTrue(ShelterWorkReservations.verifyCompleted(forged, neverRead)
                 .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+        var last = terminal.intent();
+        var foreign = new ShelterPlacementIntent(new UUID(99, 99), last.settlement(), last.worker(),
+                last.approval(), last.cellIndex(), last.dimension(), last.target(), last.beforeBlock(),
+                last.desiredBlock(), last.source(), last.slot(), last.item(), last.beforeCount(), last.cost());
+        for (var invalid : java.util.List.of(
+                new ShelterWorkReservations.AppliedCheckpoint(last, new ShelterConstructionOrder.Progress(
+                        total, total + 1, ShelterConstructionOrder.Status.COMPLETE)),
+                new ShelterWorkReservations.AppliedCheckpoint(last, new ShelterConstructionOrder.Progress(
+                        total - 1, total, ShelterConstructionOrder.Status.COMPLETE)),
+                new ShelterWorkReservations.AppliedCheckpoint(foreign, terminal.progress()))) {
+            var rejected = new ShelterPlacementJournal.ApprovedRecovery(plan,
+                    new ShelterPlacementJournal.RecoveryEvidence(none(), some(invalid)));
+            assertTrue(ShelterWorkReservations.verifyCompleted(rejected, neverRead)
+                    .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+        }
         assertArrayEquals(beforeArchive, Files.readAllBytes(archive));
         assertArrayEquals(beforeReceipt, Files.readAllBytes(receipt));
         assertFalse(Files.exists(pending));
@@ -460,6 +475,10 @@ final class ShelterPlacementJournalTest {
             assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
                     new ShelterPlacementJournal.RecoveryInspection(sequence, invalid, none()).finding());
         }
+        var malformedPrefix = some(new ShelterPlacementJournal.PrefixCheck(0, null));
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                new ShelterPlacementJournal.RecoveryInspection(ShelterPlacementJournal.RecoverySequence.FIRST_INTENT,
+                        malformedPrefix, none()).finding());
         var empty = ShelterPlacementJournal.RecoverySequence.EMPTY;
         var sequenceConflict = ShelterPlacementJournal.RecoverySequence.CONFLICT;
         var receiptOnly = ShelterPlacementJournal.RecoverySequence.RECEIPT_ONLY;
@@ -471,6 +490,8 @@ final class ShelterPlacementJournalTest {
                 new ShelterPlacementJournal.RecoveryInspection(receiptOnly, match, none()).finding());
         assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
                 new ShelterPlacementJournal.RecoveryInspection(empty, match, none()).finding());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
+                new ShelterPlacementJournal.RecoveryInspection(sequenceConflict, none(), some(APPLIED)).finding());
         assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
                 new ShelterPlacementJournal.RecoveryInspection(receiptOnly, match, some(APPLIED)).finding());
         assertEquals(ShelterPlacementJournal.RecoveryFinding.INCONSISTENT_EVIDENCE,
@@ -915,6 +936,23 @@ final class ShelterPlacementJournalTest {
         var pending = directory.resolve("pending.lrpj");
         ShelterPlacementJournal.saveCheckpoint(path, before);
         ShelterPlacementJournal.save(pending, after.intent());
+        var archive = directory.resolve("approved.lrps");
+        ShelterPlacementJournal.savePlan(archive, plan);
+        var visited = new java.util.ArrayList<MaterializedShelter.Cell>();
+        var inspected = ShelterPlacementJournal.inspectRecovery(archive, pending, path, (dimension, cell) -> {
+            visited.add(cell);
+            return ShelterPlacementJournal.PrefixObservation.MATCH;
+        }, intent -> {
+            assertEquals(after.intent(), intent);
+            return some(new ShelterPlacementIntent.Observation(intent.desiredBlock(), intent.item(), intent.afterCount()));
+        });
+        assertEquals(ShelterPlacementJournal.RecoverySequence.PREDECESSOR, inspected.sequence());
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.APPLIED_WITHOUT_MATCHING_RECEIPT, inspected.finding());
+        assertEquals(next, visited.size());
+        for (int i = 0; i < next; i++) {
+            assertEquals(req.plan().cellAt(i), visited.get(i));
+        }
+        assertTrue(visited.subList(previous + 1, next).stream().allMatch(cell -> cell.block().isNone()));
         ShelterPlacementJournal.advanceCheckpoint(path, pending, plan, before, after);
         assertEquals(after, ShelterPlacementJournal.loadCheckpoint(path));
         assertEquals(after.intent(), ShelterPlacementJournal.load(pending));

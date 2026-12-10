@@ -1673,6 +1673,19 @@ final class ShelterWorkReservationsTest {
                             ? failure : ShelterPlacementJournal.PrefixObservation.MATCH, neverStock).isErrAnd(rejected::equals));
             assertEquals(0, budget.reservedBytes());
         }
+        // Identical coordinates in distinct dimensions are not an overlap.
+        var req = active.plan().requirements();
+        var otherDimension = recovery(new ShelterWorkReservations.PendingStep(new ShelterConstructionOrder.Step(
+                id(1), HOME, id(11), APPROVAL, 0, req.plan().cellAt(0)), req.costAt(0)), req,
+                new NamespacedId("minecraft", "the_nether"));
+        try (var separate = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
+                List.of(otherDimension), List.of(overlap),
+                (dimension, cell) -> ShelterPlacementJournal.PrefixObservation.MATCH,
+                item -> some(190)).ok().toOptional().orElseThrow()) {
+            assertEquals(190, separate.reserved(ITEM));
+            assertTrue(separate.progress(id(2)).isNone());
+        }
+        assertEquals(0, budget.reservedBytes());
         var visited = new java.util.concurrent.atomic.AtomicInteger();
         try (var work = ShelterWorkReservations.recoverDomain(budget, MemoryBackend.HEAP,
                 List.of(active), List.of(finished), (dimension, cell) -> {
