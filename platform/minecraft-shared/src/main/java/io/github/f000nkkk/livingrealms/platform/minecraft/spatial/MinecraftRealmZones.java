@@ -93,6 +93,8 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMotionReservations;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkDispatch;
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -563,6 +565,8 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> startCitizenRoute(context.getSource().getPlayerOrException(),
                                         IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
+                .then(Commands.literal("settlement_dispatch")
+                        .executes(context -> dispatchCitizen(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("settlement_walk_cancel")
                         .executes(context -> cancelCitizenRoute(context.getSource().getPlayerOrException())))
                 .then(Commands.literal(SettlementDialog.PICKUP)
@@ -1199,12 +1203,46 @@ public final class MinecraftRealmZones {
             if (task.arrived()) {
                 return settlementFeedback(player, "step_arrived");
             }
-            activeCitizenRoutes.put(state.identity().citizen(), new ActiveCitizenRoute(player, settlement, anchor,
-                    state.identity().citizen(), task, uiTick));
-            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
-                    state.identity().citizen().toString(), goal.toString()));
-            return 1;
+            return enqueueCitizenRoute(player, settlement, anchor, state.identity().citizen(), task);
         });
+    }
+
+    /** First work-site staging slice. Selection is explicit; worker choice is automatic.
+     * No invented occupation, material consumption or block writes.
+     */
+    private int dispatchCitizen(ServerPlayer player) {
+        if (!ExperimentalFeatures.enabled()) return settlementFeedback(player, "dispatch_disabled");
+        return withOwnedFoundingMarker(player, (settlement, anchor) -> {
+            if (activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
+                return settlementFeedback(player, "busy");
+            }
+            if (!RealmWandItem.holdingWand(player)
+                    || !(selectionBounds(player) instanceof Some<Cuboid>(var bounds))
+                    || !bounds.min().equals(bounds.max())) {
+                return settlementFeedback(player, "dispatch_selection");
+            }
+            var goal = bounds.min();
+            var proposal = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), goal,
+                    citizens.day(), citizens.positionedCitizens(settlement.id()), citizen ->
+                            activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen));
+            return proposal.match(value -> enqueueCitizenRoute(player, settlement, anchor, value.citizen(), value.route()),
+                    failure -> settlementFeedback(player, "dispatch_" + failure.name().toLowerCase(java.util.Locale.ROOT)));
+        });
+    }
+
+    /** Use one route owner and one reservation rule for both manual and automatic dispatch. */
+    private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, UUID citizen, CitizenRouteTask task) {
+        for (var route : activeCitizenRoutes.values()) {
+            if (route.settlement().dimension().equals(settlement.dimension())
+                    && route.task().goal().equals(task.goal())) {
+                return settlementFeedback(player, "dispatch_reserved");
+            }
+        }
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick));
+        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
+                citizen.toString(), task.goal().toString()));
+        return 1;
     }
 
     private int cancelCitizenRoute(ServerPlayer player) {

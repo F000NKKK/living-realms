@@ -1,0 +1,92 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenWorkDispatchTest {
+    private static final UUID HOME = new UUID(0, 100);
+    private static final UUID OTHER = new UUID(0, 101);
+    private static final BlockPoint GOAL = new BlockPoint(0, 64, 0);
+    private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-8, 63, -8), new BlockPoint(8, 66, 8));
+    private static final long ADULT = -25L * CitizenLifeProfile.DAYS_PER_YEAR;
+
+    private static CitizenPosition.State worker(long id, UUID home, BlockPoint point, long birth) {
+        return new CitizenPosition.State(new CitizenPopulation.Identity(new UUID(0, id), home),
+                some(point), none(), some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, birth)));
+    }
+
+    private static CitizenPosition.State adult(long id, int x, int z) {
+        return worker(id, HOME, new BlockPoint(x, 64, z), ADULT);
+    }
+
+    @Test
+    void closestIdleAdultWinsAndTiesAreStableAcrossSnapshotOrder() {
+        var farther = adult(1, 4, 4);
+        var higher = adult(4, -1, 0);
+        var lower = adult(3, 0, 1);
+        var another = adult(5, 1, 0);
+        for (var rows : List.of(List.of(farther, higher, lower, another), List.of(another, lower, farther, higher))) {
+            var assignment = CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0, rows, id -> false)
+                    .ok().toOptional().orElseThrow();
+            assertEquals(lower.identity().citizen(), assignment.citizen());
+            assertEquals(CitizenRouteTask.start(lower.position().toOptional().orElseThrow(), GOAL), assignment.route());
+        }
+        assertEquals(higher.identity().citizen(), CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0,
+                List.of(lower, higher), lower.identity().citizen()::equals).ok().toOptional().orElseThrow().citizen());
+    }
+
+    @Test
+    void excludesIncompleteForeignUnderageElderBusyAndOutOfWindowRows() {
+        var missingPosition = new CitizenPosition.State(new CitizenPopulation.Identity(new UUID(0, 1), HOME), none());
+        var missingLife = new CitizenPosition.State(new CitizenPopulation.Identity(new UUID(0, 2), HOME),
+                some(new BlockPoint(1, 64, 0)));
+        var rows = List.of(missingPosition, missingLife,
+                worker(3, OTHER, new BlockPoint(1, 64, 0), ADULT),
+                worker(4, HOME, new BlockPoint(9, 64, 0), ADULT),
+                worker(5, HOME, new BlockPoint(1, 65, 0), ADULT),
+                worker(6, HOME, new BlockPoint(1, 64, 0), 1),
+                worker(7, HOME, new BlockPoint(1, 64, 0), 0),
+                worker(8, HOME, new BlockPoint(1, 64, 0), -70L * 365),
+                adult(9, 1, 0), adult(10, 5, 0), adult(11, 0, 5));
+        assertTrue(CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0, rows, new UUID(0, 9)::equals)
+                .isErrAnd(CitizenWorkDispatch.Failure.NO_WORKER::equals));
+        assertTrue(CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0, List.of(), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.NO_WORKER::equals));
+    }
+
+    @Test
+    void rejectsOccupiedAndInvalidGoalsBeforeScheduling() {
+        var occupied = worker(1, OTHER, GOAL, 0);
+        assertTrue(CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0,
+                List.of(adult(2, 1, 0), occupied), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.OCCUPIED::equals));
+        for (var point : List.of(new BlockPoint(9, 64, 0), new BlockPoint(0, 63, 0), new BlockPoint(0, 66, 0))) {
+            assertTrue(CitizenWorkDispatch.select(HOME, TERRITORY, point, 0, List.of(), id -> false)
+                    .isErrAnd(CitizenWorkDispatch.Failure.OUTSIDE_TERRITORY::equals));
+        }
+        assertTrue(CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0,
+                Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, occupied), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.SNAPSHOT_LIMIT::equals));
+        assertThrows(IllegalArgumentException.class, () -> CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, -1,
+                List.of(), id -> false));
+    }
+
+    @Test
+    void extremeCoordinatesCannotWrapIntoTheLocalSearchWindow() {
+        var wide = new Cuboid(new BlockPoint(Integer.MIN_VALUE, 63, Integer.MIN_VALUE),
+                new BlockPoint(Integer.MAX_VALUE, 66, Integer.MAX_VALUE));
+        var target = new BlockPoint(Integer.MAX_VALUE, 64, Integer.MAX_VALUE);
+        var row = worker(1, HOME, new BlockPoint(Integer.MIN_VALUE, 64, Integer.MIN_VALUE), ADULT);
+        assertTrue(CitizenWorkDispatch.select(HOME, wide, target, 0, List.of(row), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.NO_WORKER::equals));
+    }
+}
