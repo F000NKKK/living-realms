@@ -72,7 +72,7 @@ final class CitizenDemographicArchiveTest {
             var budget = new MemoryBudget(ARENA_BYTES);
             try (var settlements = CitizenDemographicStorageTest.settlements();
                     var restored = CitizenArchiveFile.restore(rows, settlements, budget, backend,
-                            ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                            ARENA_BYTES, 32, catalog).ok().toOptional().orElseThrow()) {
                 assertEquals(rows, new CitizenPosition(restored, catalog).snapshot().ok().toOptional().orElseThrow());
             }
             assertEquals(0, budget.reservedBytes());

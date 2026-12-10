@@ -25,7 +25,7 @@ final class CitizenDemographicStorageTest {
     private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
     private static final UUID HOME = new UUID(7, 11), OWNER = new UUID(13, 17), FIRST = new UUID(19, 23),
             SECOND = new UUID(29, 31), MOTHER = new UUID(37, 41), FATHER = new UUID(43, 47);
-    private static final int ARENA_BYTES = 8192;
+    private static final int ARENA_BYTES = 65536;
     private static final CitizenLifeProfile FEMALE = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0);
     private static final CitizenLifeProfile MALE = new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, -100);
     private static final CitizenGenetics.Genome GENOME = new CitizenGenetics.Genome(-1L);
@@ -57,8 +57,8 @@ final class CitizenDemographicStorageTest {
             var catalog = completeCatalog();
             var budget = new MemoryBudget(2L * ARENA_BYTES);
             try (var settlements = settlements();
-                    var store = EcsStorage.open(budget, backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow();
-                    var foreign = EcsStorage.open(budget, backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                    var store = EcsStorage.open(budget, backend, ARENA_BYTES, 32, catalog).ok().toOptional().orElseThrow();
+                    var foreign = EcsStorage.open(budget, backend, ARENA_BYTES, 32, catalog).ok().toOptional().orElseThrow()) {
                 var population = new CitizenPopulation(store, catalog);
                 var positions = new CitizenPosition(store, catalog);
                 var genomes = new CitizenGenomeStorage(store, catalog);
