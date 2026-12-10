@@ -19,7 +19,9 @@ CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
                        for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
                        for variant in range(3)) + ("layers/eyes/half", "layers/eyes/closed") + tuple(
                            f"layers/eyes/{direction}-{variant}"
-                           for direction in ("left", "right") for variant in range(3))
+                           for direction in ("left", "right") for variant in range(3)) + tuple(
+                           f"layers/eyes/dim-{direction}{variant}"
+                           for direction in ("", "left-", "right-") for variant in range(3))
 def png_header(size):
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", size, size, 8, 6, 0, 0, 0)
 
@@ -96,7 +98,7 @@ def decode_layer_png(data, variant):
 
 
 def eye_shift(variant):
-    frame = variant.rsplit("/", 1)[-1]
+    frame = variant.rsplit("/", 1)[-1].removeprefix("dim-")
     return -1 if frame.startswith("left-") else 1 if frame.startswith("right-") else 0
 
 
@@ -116,6 +118,26 @@ def verify_eye_translation(center_data, shifted_data, shifted_path):
             expected[2 + shift:6 + shift] = original[2:6]
             if eye_row(shifted, x, y) != tuple(expected):
                 raise ValueError("gaze must translate iris and pupil without blending or altering the sclera")
+
+
+def verify_eye_dilation(bright_data, dim_data, frame):
+    _, bright = decode_layer_png(bright_data, frame)
+    _, dim = decode_layer_png(dim_data, frame)
+    shift = eye_shift(frame)
+    changed = set()
+    for x, y in OPEN_EYE_PIXELS:
+        offset = (y * OPEN_EYE_SIZE + x) * 4
+        before = bright[offset:offset + 3]
+        after = dim[offset:offset + 3]
+        if before != after:
+            if any(a > b for a, b in zip(after, before)):
+                raise ValueError("dilation cannot lighten the pupil")
+            changed.add((x, y))
+    expected = {(start + 2 + shift + column, 44 + row)
+                for start in (36, 52) for row in range(4) for column in range(4)
+                if (column in (1, 2)) != (row in (1, 2))}
+    if changed != expected:
+        raise ValueError("dilation must only enlarge the same centered pupil in both eyes")
 
 
 def verify_layer_png(data, variant):
@@ -281,9 +303,15 @@ def verify(path):
         eye_path = ASSETS + "textures/entity/citizen/layers/eyes/"
         for variant in range(3):
             center = jar.read(eye_path + f"{variant}.png")
+            dim_center = jar.read(eye_path + f"dim-{variant}.png")
+            verify_eye_dilation(center, dim_center, f"layers/eyes/{variant}")
             for direction in ("left", "right"):
                 frame = f"{direction}-{variant}"
-                verify_eye_translation(center, jar.read(eye_path + f"{frame}.png"), f"layers/eyes/{frame}")
+                shifted = jar.read(eye_path + f"{frame}.png")
+                dim = jar.read(eye_path + f"dim-{frame}.png")
+                verify_eye_translation(center, shifted, f"layers/eyes/{frame}")
+                verify_eye_translation(dim_center, dim, f"layers/eyes/dim-{frame}")
+                verify_eye_dilation(shifted, dim, f"layers/eyes/{frame}")
         for language in ("en_us", "ru_ru"):
             translations = document(ASSETS + "lang/" + language + ".json")
             for item in ITEMS:

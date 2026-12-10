@@ -7,10 +7,10 @@ import unittest
 from zipfile import ZipFile
 
 from preview_citizen_faces import composite_face, renderer_palette, contact_sheet, ORDER
-from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_eye_translation, verify_layer_png
+from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, png_header, texture_size, verify, verify_eye_dilation, verify_eye_translation, verify_layer_png
 
 
-def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False):
+def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False, dilated=False):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
     row_bytes = size * 4 + 1
@@ -30,7 +30,10 @@ def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=
                 for y in range(44, 48):
                     for dx in range(8):
                         iris_x = dx - 2 - shift
-                        value = (35 if iris_x in (1, 2) and y in (45, 46) else 70) if 0 <= iris_x < 4 else 220
+                        center_column = iris_x in (1, 2)
+                        center_row = y in (45, 46)
+                        pupil = center_column or center_row if dilated else center_column and center_row
+                        value = (35 if pupil else 70) if 0 <= iris_x < 4 else 220
                         offset = y * row_bytes + 1 + (x + dx) * 4
                         rows[offset:offset + 4] = bytes((value, value, value, 255))
     elif opaque:
@@ -79,7 +82,8 @@ def fixture():
             variant not in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0"),
             size=texture_size(variant), eyes=variant.startswith("layers/eyes/"),
             lid=variant.rsplit("/", 1)[-1] if variant in ("layers/eyes/half", "layers/eyes/closed") else None,
-            gaze=next((d for d in ("left", "right") if f"eyes/{d}-" in variant), "center"))
+            gaze=next((d for d in ("left", "right") if f"{d}-" in variant), "center"),
+            dilated="eyes/dim-" in variant)
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
@@ -111,6 +115,15 @@ class ResourceTest(unittest.TestCase):
             verify_eye_translation(center, layer_png(size=256, eyes=True, gaze=direction), frame)
             with self.assertRaisesRegex(ValueError, "without blending"):
                 verify_eye_translation(center, center, frame)
+
+    def test_dim_frames_enlarge_only_the_pupil_at_each_gaze_offset(self):
+        for direction in ("center", "left", "right"):
+            frame = "layers/eyes/" + ("0" if direction == "center" else f"{direction}-0")
+            bright = layer_png(size=256, eyes=True, gaze=direction)
+            dim = layer_png(size=256, eyes=True, gaze=direction, dilated=True)
+            verify_eye_dilation(bright, dim, frame)
+            with self.assertRaisesRegex(ValueError, "only enlarge"):
+                verify_eye_dilation(bright, bright, frame)
 
     def test_double_resolution_mouth_uses_the_same_eye_clearance(self):
         verify_layer_png(layer_png(size=128, pixel=(23, 28)), "layers/lips/0")

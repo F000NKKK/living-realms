@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.entity;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.Locale;
 
@@ -12,6 +13,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
 import net.minecraft.client.model.HumanoidModel;
@@ -25,8 +27,10 @@ import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.HumanoidMobRenderer;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.level.Level;
 
 /** Shared renderer. Experimental layers use a fixed resource catalog, never per-citizen textures. */
 public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, CitizenRenderer.State,
@@ -49,9 +53,16 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             skin("layers/eyes/left-0"), skin("layers/eyes/left-1"), skin("layers/eyes/left-2"));
     private static final List<Identifier> RIGHT_EYES = List.of(
             skin("layers/eyes/right-0"), skin("layers/eyes/right-1"), skin("layers/eyes/right-2"));
+    private static final List<Identifier> DIM_EYES = dimEyes("");
+    private static final List<Identifier> DIM_LEFT_EYES = dimEyes("left-");
+    private static final List<Identifier> DIM_RIGHT_EYES = dimEyes("right-");
+    private static final double PUPIL_DISTANCE_SQ = 10 * 10;
     private static final Identifier HALF_EYES = skin("layers/eyes/half");
     private static final Identifier CLOSED_EYES = skin("layers/eyes/closed");
     private static final boolean MODULAR_APPEARANCE = ExperimentalFeatures.enabled();
+
+    private final CitizenEyeLight pupilLight = new CitizenEyeLight();
+    private WeakReference<Level> pupilWorld = new WeakReference<>(null);
 
     public static final class State extends HumanoidRenderState {
         private int skinIndex;
@@ -60,6 +71,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenRenderDetail detail = CitizenRenderDetail.FULL;
         private CitizenBlink blink = CitizenBlink.OPEN;
         private CitizenIdleGaze.Eyes eyes = CitizenIdleGaze.Eyes.CENTER;
+        private boolean dilated;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -84,6 +96,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.detail = CitizenRenderDetail.FULL;
         state.blink = CitizenBlink.OPEN;
         state.eyes = CitizenIdleGaze.Eyes.CENTER;
+        state.dilated = false;
         int identityHash = entity.getUUID().hashCode();
         state.skinIndex = Math.floorMod(identityHash, SKINS.size());
         if (entity.hasAppearance()) {
@@ -94,6 +107,15 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
                 state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
                 state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
+                if (state.distanceToCameraSq <= PUPIL_DISTANCE_SQ) {
+                    var level = entity.level();
+                    if (pupilWorld.get() != level) {
+                        pupilLight.clear();
+                        pupilWorld = new WeakReference<>(level);
+                    }
+                    state.dilated = pupilLight.dilated(entity.getUUID(), entity.tickCount, () ->
+                            level.getMaxLocalRawBrightness(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())));
+                }
                 if (state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater && !state.isUsingItem) {
                     float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
                             state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
@@ -118,6 +140,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         int variant = layer == CitizenVisualStyle.Layer.HAIR ? CitizenVisualStyle.hairStyle(state.visualKey)
                 : CitizenVisualStyle.variant(state.visualKey, layer);
         if (layer == CitizenVisualStyle.Layer.EYES) {
+            if (state.dilated) {
+                return switch (state.eyes) {
+                    case LEFT -> DIM_LEFT_EYES.get(variant);
+                    case RIGHT -> DIM_RIGHT_EYES.get(variant);
+                    case CENTER -> DIM_EYES.get(variant);
+                };
+            }
             return switch (state.eyes) {
                 case LEFT -> LEFT_EYES.get(variant);
                 case RIGHT -> RIGHT_EYES.get(variant);
@@ -125,6 +154,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             };
         }
         return TEXTURES[layer.ordinal()][variant];
+    }
+
+    private static List<Identifier> dimEyes(String direction) {
+        String prefix = "layers/eyes/dim-" + direction;
+        return List.of(skin(prefix + "0"), skin(prefix + "1"), skin(prefix + "2"));
     }
 
     private static int tint(State state, CitizenVisualStyle.Layer layer) {

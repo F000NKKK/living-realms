@@ -30,3 +30,6 @@ In the experimental renderer a stationary nearby resident occasionally turns the
 
 
 On nearby standing citizens, the eye decal switches between centered and one-texel lateral glances at 256×256 without interpolation between positions during idle head turns. Both irises move in the same local face direction, with the original eye apertures preserved. The fallback stays centered; blink frames take priority. Resource packs that replace eye art can also override `eyes/left-0.png` … `left-2.png` and the corresponding `right-0.png` … `right-2.png` frames.
+
+
+Within ten blocks, the renderer samples light at the citizen's eye height and smooths the readings before selecting the standard or dim pupil mask. The two thresholds create a stable deadband around intermediate light. The synchronized change affects only the dark pupils, not the iris position, eye shape, or blink. This local cache is used only for rendering and is not saved. Resource packs may also supply the `eyes/dim-*.png` counterparts.

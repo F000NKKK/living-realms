@@ -9,14 +9,16 @@ const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4
 // Keep the same normalized UV apertures at double resolution. Move the
 // iris and pupil by one integer texel without blending neighboring positions.
 const openEyeSize=256;
-function openEyes(variant, shift=0){
+function openEyes(variant, shift=0, dim=false){
  const pixels=new Uint8Array(openEyeSize*openEyeSize*4), iris=palette.eyes[variant];
  for(const x of [36,52]) for(let dy=0;dy<4;dy++) for(let dx=0;dx<8;dx++){
    const sclera=dy<2?[158,149,137]:[186,174,156];
    const shade=dy<2?-19:-5;
    const irisX=dx-2-shift;
    const onIris=irisX>=0 && irisX<4;
-   const onPupil=onIris && (irisX===1 || irisX===2) && (dy===1 || dy===2);
+   const centerColumn=irisX===1 || irisX===2;
+   const centerRow=dy===1 || dy===2;
+   const onPupil=onIris && (dim ? centerColumn || centerRow : centerColumn && centerRow);
    const offset=((44+dy)*openEyeSize+x+dx)*4;
    for(let channel=0;channel<3;channel++)
      pixels[offset+channel]=onPupil?Math.max(14,iris[channel]-45):onIris?iris[channel]+shade:sclera[channel];
@@ -85,6 +87,11 @@ for (const [direction, offset] of [["left",-1],["right",1]]) {
    result.push({name:`eyes/${direction}-${variant}.png`,pixels:openEyes(variant, offset),size:openEyeSize});
  }
 }
+for (const [direction, offset] of [["",0],["left-",-1],["right-",1]]) {
+ for(let variant=0;variant<3;variant++){
+   result.push({name:`eyes/dim-${direction}${variant}.png`,pixels:openEyes(variant, offset, true),size:openEyeSize});
+ }
+}
 // Both blink frames replace the existing eye decal rather than adding a draw call.
 for (const frame of ["half", "closed"]) {
  const size=128, pixels=new Uint8Array(size*size*4);
@@ -119,6 +126,6 @@ return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...bytes(size),
 for (const asset of generate()) {
     const path = "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen/layers/" + asset.name;
     mkdirSync(dirname(path), {recursive: true});
-    const openEye = /^eyes\/(?:[0-2]|(?:left|right)-[0-2])\.png$/.test(asset.name);
+    const openEye = /^eyes\/(?:dim-)?(?:[0-2]|(?:left|right)-[0-2])\.png$/.test(asset.name);
     writeFileSync(path, png(asset.pixels, openEye));
 }
