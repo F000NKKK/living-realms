@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayers;
@@ -42,6 +43,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final int WHITE = 0xffffffff;
     private static final CitizenVisualStyle.Layer[] LAYERS = CitizenVisualStyle.Layer.values();
     private static final Identifier[][] TEXTURES = catalog();
+    private static final Identifier HALF_EYES = skin("layers/eyes/half");
+    private static final Identifier CLOSED_EYES = skin("layers/eyes/closed");
     private static final boolean MODULAR_APPEARANCE = ExperimentalFeatures.enabled();
 
     public static final class State extends HumanoidRenderState {
@@ -49,6 +52,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private int visualKey = CitizenVisualStyle.NO_STYLE;
         private CitizenBodyShape shape = CitizenBodyShape.NEUTRAL;
         private CitizenRenderDetail detail = CitizenRenderDetail.FULL;
+        private CitizenBlink blink = CitizenBlink.OPEN;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -71,7 +75,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.visualKey = CitizenVisualStyle.NO_STYLE;
         state.shape = CitizenBodyShape.NEUTRAL;
         state.detail = CitizenRenderDetail.FULL;
-        state.skinIndex = Math.floorMod(entity.getUUID().hashCode(), SKINS.size());
+        state.blink = CitizenBlink.OPEN;
+        int identityHash = entity.getUUID().hashCode();
+        state.skinIndex = Math.floorMod(identityHash, SKINS.size());
         if (entity.hasAppearance()) {
             var genome = entity.visualGenome();
             state.skinIndex = genome.phenotype(CitizenGenetics.Locus.HAIR) % SKINS.size();
@@ -79,6 +85,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 state.visualKey = entity.visualStyleKey();
                 state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
                 state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
+                state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
             }
         }
     }
@@ -90,6 +97,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     }
 
     private static Identifier texture(State state, CitizenVisualStyle.Layer layer) {
+        if (layer == CitizenVisualStyle.Layer.EYES && state.blink != CitizenBlink.OPEN) {
+            return state.blink == CitizenBlink.HALF ? HALF_EYES : CLOSED_EYES;
+        }
         int variant = layer == CitizenVisualStyle.Layer.HAIR ? CitizenVisualStyle.hairStyle(state.visualKey)
                 : CitizenVisualStyle.variant(state.visualKey, layer);
         return TEXTURES[layer.ordinal()][variant];
@@ -100,6 +110,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         int hair = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.HAIR);
         return switch (layer) {
             case FACE, NOSE, AGE_MARKS -> SKIN_TINT[skin];
+            case EYES -> state.blink == CitizenBlink.OPEN ? WHITE : SKIN_TINT[skin];
             case LIPS -> LIP_TINT[skin];
             case HAIR, EYEBROWS, BEARD -> CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.AGE_MARKS) != 0
                     ? GREY_HAIR : HAIR_TINT[hair];

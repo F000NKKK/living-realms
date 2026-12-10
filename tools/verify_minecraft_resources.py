@@ -17,7 +17,7 @@ MIXINS = "livingrealms.client.mixins.json"
 CITIZEN_SKINS = ("green", "blue", "ochre")
 CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
                        for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
-                       for variant in range(3))
+                       for variant in range(3)) + ("layers/eyes/half", "layers/eyes/closed")
 def png_header(size):
     return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", size, size, 8, 6, 0, 0, 0)
 
@@ -90,7 +90,18 @@ def verify_layer_png(data, variant):
     size, pixels = decode_layer_png(data, variant)
     alpha = pixels[3::4]
     layer = variant.split("/")[1]
-    if layer == "eyes":
+    is_lid = variant in ("layers/eyes/half", "layers/eyes/closed")
+    if is_lid:
+        expected = EYE_PIXELS if variant.endswith("/half") else {point for point in EYE_PIXELS if point[1] == 23}
+        actual = {(i % size, i // size) for i, opacity in enumerate(alpha) if opacity}
+        if actual != expected:
+            raise ValueError("blink frame must stay inside both eye apertures")
+        for x, y in actual:
+            offset = (y * size + x) * 4
+            red, green, blue = pixels[offset:offset + 3]
+            if not red == green == blue:
+                raise ValueError("blink frame must be a neutral grayscale tint mask")
+    if layer == "eyes" and not is_lid:
         actual = frozenset((i % size, i // size) for i, opacity in enumerate(alpha) if opacity)
         if actual != EYE_PIXELS:
             raise ValueError("eyes must use two symmetric centered apertures")

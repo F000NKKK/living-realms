@@ -69,6 +69,22 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  }
  result.push({name:`${layer}/${variant}.png`,pixels,size});
 }
+// Both blink frames replace the existing eye decal rather than adding a draw call.
+for (const frame of ["half", "closed"]) {
+ const size=128, pixels=new Uint8Array(size*size*4);
+ for (const x of [18,26]) {
+   for (let dx=0;dx<4;dx++) {
+     const lash=(23*size+x+dx)*4;
+     const shade=dx===0 || dx===3 ? 158 : 131;
+     pixels.set([shade,shade,shade,255],lash);
+     if (frame==="half") {
+       const lid=(22*size+x+dx)*4;
+       pixels.set([226,226,226,255],lid);
+     }
+   }
+ }
+ result.push({name:`eyes/${frame}.png`,pixels,size});
+}
 return result;
 }
 function png(pixels){
