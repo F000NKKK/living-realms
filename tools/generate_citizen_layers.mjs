@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 function generate(){
-const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron"],result=[];
+const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
 const head=[0,0,8,8,8],outerHead=[32,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 for(const layer of layers) for(let variant=0;variant<3;variant++){
@@ -39,6 +39,8 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  rect(26,24,2,2,c,-18);rect(26,24,2,1,c,12);
  rect(20,21,1,8,c,-12);rect(27,21,1,8,c,-12);rect(32,20,1,9,c,-15);break;}
  case "trousers": {const c=palette.trousers[variant];for(const l of legs){sides(l,0,10,c);caps(l,c,true,false);const [u,v,w,h,d]=l;rect(u+d,v+d+2,1,7,c,-17);rect(u+d+3,v+d+2,1,7,c,8);rect(u+d+1,v+d+7,2,1,c,-10);}break;}
+ case "age_marks": {if(variant!==0){const c=[194,194,194];rect(9,12,1,1,c);rect(14,12,1,1,c);rect(10,9,4,1,[225,225,225]);if(variant===2){rect(8,14,1,1,c);rect(15,14,1,1,c);}}break;}
+ case "beard": {if(variant!==0){const c=[222,222,222];rect(9,15,6,1,c);if(variant===2){rect(8,13,1,3,c);rect(15,13,1,3,c);rect(9,14,2,1,c);rect(13,14,2,1,c);rect(8,16-1,8,1,c);rect(16,0,8,8,c,-12);} }break;}
  case "coat": {if(variant!==0){const c=variant===1?[100,82,62]:[58,79,103];box(body,c);for(const a of arms){sides(a,0,10,c);caps(a,c,true,false);sides(a,9,1,[178,161,130]);}rect(22,20,4,2,[190,179,146]);rect(23,22,2,9,[70,53,40]);}break;}
  case "apron": {if(variant!==0){const c=variant===1?[119,96,60]:[87,57,38];rect(22,20,4,2,c);rect(21,22,6,9,c);rect(20,25,8,2,[66,51,40]);rect(22,27,4,3,[139,113,80]);}break;}
  case "boots": {const c=palette.boots[variant];for(const l of legs){sides(l,8,4,c);caps(l,c,false,true);sides(l,8,1,c,18);sides(l,11,1,[43,39,34]);const [u,v,w,h,d]=l;rect(u+d+1,v+d+9,2,1,[137,111,77]);}break;}

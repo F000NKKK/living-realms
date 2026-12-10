@@ -30,10 +30,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final int TEXTURE_SIZE = 64;
     // Face decals stay close to the skin; the hair and clothing have outer shells.
     private static final float[] INFLATION = {0, 0.008F, 0.016F, 0.024F, 0.032F, 0.040F,
-            0.16F, 0.07F, 0.08F, 0.13F, 0.23F, 0.28F};
+            0.16F, 0.07F, 0.08F, 0.13F, 0.23F, 0.28F, 0.048F, 0.11F};
     private static final int[] SKIN_TINT = {0xffe6b58c, 0xffb17a55, 0xff6b4835};
     private static final int[] LIP_TINT = {0xffb77d70, 0xff90584b, 0xff633b32};
     private static final int[] HAIR_TINT = {0xff493328, 0xff925c37, 0xffc7a263};
+    private static final int GREY_HAIR = 0xffaaa69c;
     private static final int WHITE = 0xffffffff;
     private static final CitizenVisualStyle.Layer[] LAYERS = CitizenVisualStyle.Layer.values();
     private static final Identifier[][] TEXTURES = catalog();
@@ -88,9 +89,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         int skin = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.SKIN);
         int hair = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.HAIR);
         return switch (layer) {
-            case FACE, NOSE -> SKIN_TINT[skin];
+            case FACE, NOSE, AGE_MARKS -> SKIN_TINT[skin];
             case LIPS -> LIP_TINT[skin];
-            case HAIR, EYEBROWS -> HAIR_TINT[hair];
+            case HAIR, EYEBROWS, BEARD -> CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.AGE_MARKS) != 0
+                    ? GREY_HAIR : HAIR_TINT[hair];
             default -> WHITE;
         };
     }
@@ -124,8 +126,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         public void submit(PoseStack pose, SubmitNodeCollector collector, int light, State state,
                 float yRot, float xRot) {
             if (state.visualKey == CitizenVisualStyle.NO_STYLE || state.isInvisible) return;
-            if ((layer == CitizenVisualStyle.Layer.COAT || layer == CitizenVisualStyle.Layer.APRON)
-                    && CitizenVisualStyle.variant(state.visualKey, layer) == 0) return;
+            if (switch (layer) {
+                case COAT, APRON, AGE_MARKS, BEARD -> CitizenVisualStyle.variant(state.visualKey, layer) == 0;
+                default -> false;
+            }) return;
             coloredCutoutModelCopyLayerRender(model, texture(state, layer), pose, collector, light,
                     state, tint(state, layer), layer.ordinal());
         }

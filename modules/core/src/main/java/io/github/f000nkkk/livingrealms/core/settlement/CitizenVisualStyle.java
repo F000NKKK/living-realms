@@ -10,11 +10,11 @@ public final class CitizenVisualStyle {
     public static final int NO_STYLE = -1;
     private static final int BITS_PER_LAYER = 2;
     private static final int MASK = (1 << BITS_PER_LAYER) - 1;
-    private static final int HAIR_STYLE_SHIFT = 24;
+    private static final int HAIR_STYLE_SHIFT = 28;
 
     private CitizenVisualStyle() {}
 
-    public enum Layer { SKIN, EYES, FACE, NOSE, EYEBROWS, LIPS, HAIR, SHIRT, TROUSERS, BOOTS, COAT, APRON }
+    public enum Layer { SKIN, EYES, FACE, NOSE, EYEBROWS, LIPS, HAIR, SHIRT, TROUSERS, BOOTS, COAT, APRON, AGE_MARKS, BEARD }
 
     public static int derive(CitizenGenetics.Genome genome, UUID citizen,
             CitizenLifeProfile.Sex sex, CitizenLifeProfile.Stage stage) {
@@ -32,6 +32,10 @@ public final class CitizenVisualStyle {
         int family = Math.floorMod(identity + age, VARIANTS);
         int hairStyle = stage == CitizenLifeProfile.Stage.INFANT ? 0
                 : Math.floorMod(identity, 2) + (sex == CitizenLifeProfile.Sex.FEMALE ? 1 : 0);
+        int ageMarks = stage == CitizenLifeProfile.Stage.ELDER ? 1 + Math.floorMod(identity, 2) : 0;
+        int beard = sex == CitizenLifeProfile.Sex.MALE
+                && (stage == CitizenLifeProfile.Stage.ADULT || stage == CitizenLifeProfile.Stage.ELDER)
+                ? Math.floorMod(Integer.rotateRight(identity, 8), VARIANTS) : 0;
         var outfit = CitizenWardrobe.select(wardrobe, stage);
         return pack(Layer.SKIN, genetic(genome, CitizenGenetics.Locus.SKIN))
                 | pack(Layer.EYES, genetic(genome, CitizenGenetics.Locus.EYES))
@@ -44,7 +48,9 @@ public final class CitizenVisualStyle {
                 | pack(Layer.TROUSERS, family)
                 | pack(Layer.BOOTS, family)
                 | pack(Layer.COAT, outfit.coat())
-                | pack(Layer.APRON, outfit.apron()) | (hairStyle << HAIR_STYLE_SHIFT);
+                | pack(Layer.APRON, outfit.apron())
+                | pack(Layer.AGE_MARKS, ageMarks)
+                | pack(Layer.BEARD, beard) | (hairStyle << HAIR_STYLE_SHIFT);
     }
 
     private static int genetic(CitizenGenetics.Genome genome, CitizenGenetics.Locus locus) {

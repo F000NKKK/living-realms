@@ -79,6 +79,30 @@ final class CitizenVisualStyleTest {
     }
 
     @Test
+    void ageMarksAndFacialHairFollowBiologicalStage() {
+        var seen = new java.util.HashSet<Integer>();
+        for (int i = 0; i < 12; i++) {
+            var id = new UUID(0, i * 256L + i % 2);
+            for (var sex : CitizenLifeProfile.Sex.values()) {
+                for (var stage : CitizenLifeProfile.Stage.values()) {
+                    int key = CitizenVisualStyle.derive(EMPTY, id, sex, stage);
+                    assertEquals(stage == CitizenLifeProfile.Stage.ELDER ? 1 + Math.floorMod(id.hashCode(), 2) : 0,
+                            variant(key, CitizenVisualStyle.Layer.AGE_MARKS));
+                    int beard = variant(key, CitizenVisualStyle.Layer.BEARD);
+                    if (sex == CitizenLifeProfile.Sex.MALE
+                            && (stage == CitizenLifeProfile.Stage.ADULT || stage == CitizenLifeProfile.Stage.ELDER)) {
+                        assertEquals(Math.floorMod(Integer.rotateRight(id.hashCode(), 8), 3), beard);
+                        seen.add(beard);
+                    } else {
+                        assertEquals(0, beard);
+                    }
+                }
+            }
+        }
+        assertEquals(java.util.Set.of(0, 1, 2), seen);
+    }
+
+    @Test
     void wardrobeChangesOnlyOuterwearAndApron() {
         int base = CitizenVisualStyle.derive(EMPTY, ID, FEMALE, ADULT);
         var context = new CitizenWardrobe.Context(CitizenWardrobe.Climate.COLD,

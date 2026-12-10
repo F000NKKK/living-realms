@@ -53,7 +53,7 @@ def fixture():
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = SKIN_HEADER
     for variant in CITIZEN_LAYERS:
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = layer_png(
-            variant not in ("layers/coat/0", "layers/apron/0"))
+            variant not in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0"))
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files

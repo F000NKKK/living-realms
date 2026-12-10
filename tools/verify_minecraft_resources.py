@@ -16,7 +16,7 @@ MAX_JSON_BYTES = 1024 * 1024
 MIXINS = "livingrealms.client.mixins.json"
 CITIZEN_SKINS = ("green", "blue", "ochre")
 CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
-                       for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron")
+                       for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
                        for variant in range(3))
 SKIN_HEADER = b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sIIBBBBB", 13, b"IHDR", 64, 64, 8, 6, 0, 0, 0)
 
@@ -71,7 +71,7 @@ def verify_layer_png(data, variant):
         alpha.extend(raw[start + 4:start + LAYER_ROW_BYTES:4])
     if any(value not in (0, 255) for value in alpha):
         raise ValueError("generated layer must use binary alpha")
-    empty = variant in ("layers/coat/0", "layers/apron/0")
+    empty = variant in ("layers/coat/0", "layers/apron/0", "layers/age_marks/0", "layers/beard/0")
     if empty:
         if any(alpha):
             raise ValueError("absent wardrobe layer must be transparent")
