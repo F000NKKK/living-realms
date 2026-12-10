@@ -27,6 +27,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthPlanner;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthQueue;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthEvent;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
@@ -456,6 +457,20 @@ public final class WorldCitizenSession implements AutoCloseable {
                 CitizenResourcePolicy.conception(supply.apply(settlement))
                         == CitizenResourcePolicy.Decision.AVAILABLE);
         return new DemographyReport(deliveries, pairs);
+    }
+
+    /** Read-only projection data. Incomplete profiles are never fabricated. */
+    public Option<CitizenAppearance> appearance(UUID citizen) {
+        requireNonNull(citizen);
+        var reference = population.referenceFor(citizen);
+        if (reference.isNone()) return none();
+        var entity = reference.toOptional().orElseThrow();
+        var genome = genomes.genome(entity);
+        var life = lives.profile(entity);
+        if (genome.isNone() || life.isNone()) return none();
+        var profile = life.toOptional().orElseThrow();
+        if (profile.birthDay() > day) return none();
+        return some(CitizenAppearance.derive(genome.toOptional().orElseThrow(), profile, day));
     }
 
     public long day() { storage.size(); return day; }
