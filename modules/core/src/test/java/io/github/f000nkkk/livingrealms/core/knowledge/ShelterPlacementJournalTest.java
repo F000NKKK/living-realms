@@ -162,6 +162,55 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void appliedReceiptsRoundTripWithoutReplacingPendingIntent() throws IOException {
+        var pendingPath = directory.resolve("pending.lrpj");
+        var checkpointPath = directory.resolve("applied.lrpc");
+        var value = valid();
+        ShelterPlacementJournal.save(pendingPath, value);
+        int maximum = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE * (ShelterPlan.MAX_WALL_HEIGHT + 2);
+        for (int total : new int[]{125, maximum}) {
+            var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(value,
+                    new ShelterConstructionOrder.Progress(1, total, ShelterConstructionOrder.Status.READY));
+            ShelterPlacementJournal.saveCheckpoint(checkpointPath, checkpoint);
+            assertEquals(checkpoint, ShelterPlacementJournal.loadCheckpoint(checkpointPath));
+            assertEquals(value, ShelterPlacementJournal.load(pendingPath));
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadCheckpoint(pendingPath));
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.load(checkpointPath));
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveCheckpoint(checkpointPath, checkpoint));
+            Files.delete(checkpointPath);
+        }
+        var last = intent(124, 3, 5, 2, WORLD, STONE, SOURCE);
+        var finished = new ShelterWorkReservations.AppliedCheckpoint(last,
+                new ShelterConstructionOrder.Progress(125, 125, ShelterConstructionOrder.Status.COMPLETE));
+        ShelterPlacementJournal.saveCheckpoint(checkpointPath, finished);
+        assertEquals(finished, ShelterPlacementJournal.loadCheckpoint(checkpointPath));
+        byte[] good = Files.readAllBytes(checkpointPath);
+        byte[] invalid = good.clone();
+        ByteBuffer.wrap(invalid).putInt(invalid.length - 2 * Integer.BYTES, 124);
+        Files.write(checkpointPath, seal(invalid));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadCheckpoint(checkpointPath));
+        Files.write(checkpointPath, good);
+        assertEquals(finished, ShelterPlacementJournal.loadCheckpoint(checkpointPath));
+    }
+
+    @Test
+    void rejectsImpossibleAppliedProgressBeforeCreatingReceipt() {
+        var path = directory.resolve("applied.lrpc");
+        var value = valid();
+        int maximum = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE * (ShelterPlan.MAX_WALL_HEIGHT + 2);
+        for (var progress : java.util.List.of(
+                new ShelterConstructionOrder.Progress(0, 125, ShelterConstructionOrder.Status.READY),
+                new ShelterConstructionOrder.Progress(1, 0, ShelterConstructionOrder.Status.COMPLETE),
+                new ShelterConstructionOrder.Progress(1, maximum + 1, ShelterConstructionOrder.Status.READY),
+                new ShelterConstructionOrder.Progress(1, 125, ShelterConstructionOrder.Status.BLOCKED),
+                new ShelterConstructionOrder.Progress(1, 125, ShelterConstructionOrder.Status.COMPLETE))) {
+            var checkpoint = new ShelterWorkReservations.AppliedCheckpoint(value, progress);
+            assertThrows(IllegalArgumentException.class, () -> ShelterPlacementJournal.saveCheckpoint(path, checkpoint));
+            assertFalse(Files.exists(path));
+        }
+    }
+
+    @Test
     void atomicRoundTripAndCorruptRecordsRefused() throws IOException {
         var path = directory.resolve("pending.lrpj");
         ShelterPlacementJournal.save(path, valid());
