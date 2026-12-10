@@ -201,6 +201,36 @@ final class CitizenArchiveFileTest {
     }
 
     @Test
+    void geneticArchiveRoundTripPreservesZeroAndMissingGenomes() throws IOException {
+        var builder = new ComponentTypeRegistry.Builder();
+        assertTrue(builder.register(CitizenPopulation.SCHEMA).isOk());
+        assertTrue(builder.register(CitizenPosition.SCHEMA).isOk());
+        assertTrue(builder.register(CitizenGenomeStorage.SCHEMA).isOk());
+        var catalog = builder.build(Revision.INITIAL);
+        var path = directory.resolve("genetics.lrct");
+        var zero = new CitizenGenetics.Genome(0);
+        var states = List.of(new CitizenPosition.State(FIRST, none(),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(zero)),
+                new CitizenPosition.State(SECOND, none()));
+        CitizenArchiveFile.save(path, states);
+        assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
+        assertEquals(states, CitizenArchiveFile.load(path));
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(ARENA_BYTES);
+            try (var settlements = settlements();
+                    var store = CitizenArchiveFile.restore(CitizenArchiveFile.load(path), settlements, budget,
+                            backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                assertEquals(states, new CitizenPosition(store, catalog).snapshot().ok().toOptional().orElseThrow());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+        byte[] invalid = Files.readAllBytes(path);
+        invalid[HEADER_BYTES + RECORD_BYTES] = 2;
+        Files.write(path, invalid);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+    }
+
+    @Test
     void snapshotRejectsExternallyOverfilledPartition() {
         var catalog = catalog();
         var budget = new MemoryBudget(ARENA_BYTES);
