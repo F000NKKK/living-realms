@@ -144,4 +144,66 @@ final class ShelterScaffoldOrderTest {
         assertThrows(NullPointerException.class, () -> bind(approved, REFUGE, null, good));
         assertThrows(NullPointerException.class, () -> bind(approved, REFUGE, SITE, null));
     }
+
+    @Test
+    void confirmsOnlyExactPreparedEffectsAndVersionsIncludingRepair() {
+        var approved = approved();
+        var order = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();
+        var start = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+        var installA = order.prepare(start, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        assertEquals(Kind.INSTALL, installA.decision().kind());
+        assertEquals(Failure.INVALID_CONFIRMATION,
+                order.confirm(start, installA, Confirmation.SUPPORT_ABSENT).err().toOptional().orElseThrow());
+        var other = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();
+        assertEquals(Failure.STALE_CHECKPOINT,
+                other.confirm(start, installA, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
+        var one = order.confirm(start, installA, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
+        assertEquals(new Checkpoint(order.identity(), new Progress(1, false, 0), 1), one);
+        assertEquals(Failure.STALE_CHECKPOINT,
+                order.confirm(one, installA, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
+
+        var installB = order.prepare(one, 1, p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
+                .ok().toOptional().orElseThrow();
+        assertEquals(Kind.INSTALL, installB.decision().kind());
+        var two = order.confirm(one, installB, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
+        var repair = order.prepare(two, 1, p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED)
+                .ok().toOptional().orElseThrow();
+        assertEquals(Kind.REPAIR, repair.decision().kind());
+        assertEquals(Failure.INVALID_CONFIRMATION,
+                order.confirm(two, repair, Confirmation.PERMANENT_VERIFIED).err().toOptional().orElseThrow());
+        var repaired = order.confirm(two, repair, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
+        assertEquals(two.progress(), repaired.progress());
+        assertEquals(3L, repaired.serial());
+        assertEquals(Failure.STALE_CHECKPOINT,
+                order.confirm(repaired, repair, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
+
+        var build = order.prepare(repaired, 0, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        assertEquals(Kind.BUILD, build.decision().kind());
+        assertEquals(Failure.INVALID_CONFIRMATION,
+                order.confirm(repaired, build, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
+        var built = order.confirm(repaired, build, Confirmation.PERMANENT_VERIFIED).ok().toOptional().orElseThrow();
+        assertEquals(new Progress(2, true, 0), built.progress());
+
+        var remove = order.prepare(built, 0, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        assertEquals(new Decision(Kind.REMOVE, some(B)), remove.decision());
+        assertEquals(Failure.INVALID_CONFIRMATION,
+                order.confirm(built, remove, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
+        var removed = order.confirm(built, remove, Confirmation.SUPPORT_ABSENT).ok().toOptional().orElseThrow();
+        var absent = order.prepare(removed, 0, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        assertEquals(new Decision(Kind.ACKNOWLEDGE_ABSENT, some(A)), absent.decision());
+        var finished = order.confirm(removed, absent, Confirmation.SUPPORT_ABSENT).ok().toOptional().orElseThrow();
+        assertEquals(new Checkpoint(order.identity(), new Progress(2, true, 2), 6), finished);
+        var complete = order.prepare(finished, 0, p -> fail("terminal cursor")).ok().toOptional().orElseThrow();
+        assertEquals(Kind.COMPLETE, complete.decision().kind());
+        assertEquals(Failure.INVALID_CONFIRMATION,
+                order.confirm(finished, complete, Confirmation.SUPPORT_ABSENT).err().toOptional().orElseThrow());
+
+        for (long serial : new long[] {-1L, Long.MAX_VALUE}) {
+            assertEquals(Failure.INVALID_PROGRESS, order.prepare(new Checkpoint(order.identity(), start.progress(), serial),
+                    2, p -> fail("invalid serial")).err().toOptional().orElseThrow());
+        }
+        assertEquals(Failure.STOCK_SHORTAGE,
+                order.prepare(start, 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
+    }
+
 }

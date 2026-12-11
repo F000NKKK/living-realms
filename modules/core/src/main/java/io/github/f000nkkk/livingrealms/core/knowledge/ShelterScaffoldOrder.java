@@ -27,7 +27,7 @@ public final class ShelterScaffoldOrder {
     public record Identity(UUID order, UUID settlement, UUID worker, Revision approval, NamespacedId dimension) {}
     public record Progress(int installed, boolean permanentComplete, int removed) {}
     public enum Observation { ABSENT, OWNED, FOREIGN, UNKNOWN }
-    public enum Failure { INVALID_SCHEDULE, STALE_ORDER, INVALID_PROGRESS, UNVERIFIED, STOCK_SHORTAGE }
+    public enum Failure { INVALID_SCHEDULE, STALE_ORDER, INVALID_PROGRESS, UNVERIFIED, STOCK_SHORTAGE, STALE_CHECKPOINT, INVALID_CONFIRMATION }
     public enum Kind { INSTALL, REPAIR, BUILD, REMOVE, ACKNOWLEDGE_ABSENT, COMPLETE }
     public record Decision(Kind kind, Option<ShelterBuildSite.SupportAction> target) {}
 
@@ -129,6 +129,82 @@ public final class ShelterScaffoldOrder {
         // An unacknowledged existing block is not safe to adopt or debit again.
         if (reader.read(action.point()) != Observation.ABSENT) return err(Failure.UNVERIFIED);
         return supplied(Kind.INSTALL, action, available);
+    }
+
+
+    /**
+     * Detached checkpoint for the trusted host to persist atomically with its
+     * recovery evidence. The serial changes even for a repair which leaves
+     * both positional cursors unchanged. This record itself is not evidence.
+     */
+    public record Checkpoint(Identity identity, Progress progress, long serial) {}
+
+    /** Host-attested durable effect, not a native observation or disk receipt. */
+    public enum Confirmation { SUPPORT_PRESENT, SUPPORT_ABSENT, PERMANENT_VERIFIED }
+
+    /** Exact proposal bound to this descriptor instance and prior checkpoint. */
+    public static final class Prepared {
+        private final ShelterScaffoldOrder owner;
+        private final Checkpoint before;
+        private final Decision decision;
+
+        private Prepared(ShelterScaffoldOrder owner, Checkpoint before, Decision decision) {
+            this.owner = owner;
+            this.before = before;
+            this.decision = decision;
+        }
+
+        public Decision decision() { return decision; }
+    }
+
+    /** Prepare without changing state. The host must serialize all native work. */
+    public Result<Prepared, Failure> prepare(Checkpoint current, int available, Reader reader) {
+        requireNonNull(current);
+        if (current.serial() < 0 || current.serial() == Long.MAX_VALUE) {
+            return err(Failure.INVALID_PROGRESS);
+        }
+        return next(current.identity(), current.progress(), available, reader)
+                .map(decision -> new Prepared(this, current, decision));
+    }
+
+    /**
+     * Derive a successor only after the owner has independently verified the
+     * exact effect and its durable native/stock or permanent-order evidence.
+     * The owner must compare and persist against its actual current checkpoint,
+     * retain exclusion until publication, and reconcile uncertain writes.
+     * This pure operation neither mutates the world nor persists a checkpoint.
+     */
+    public Result<Checkpoint, Failure> confirm(Checkpoint current, Prepared prepared, Confirmation evidence) {
+        requireNonNull(current);
+        requireNonNull(prepared);
+        requireNonNull(evidence);
+        if (prepared.owner != this || !prepared.before.equals(current)) {
+            return err(Failure.STALE_CHECKPOINT);
+        }
+        var progress = current.progress();
+        var decision = prepared.decision;
+        Progress after;
+        switch (decision.kind()) {
+            case INSTALL -> {
+                if (evidence != Confirmation.SUPPORT_PRESENT) return err(Failure.INVALID_CONFIRMATION);
+                after = new Progress(progress.installed() + 1, false, 0);
+            }
+            case REPAIR -> {
+                if (evidence != Confirmation.SUPPORT_PRESENT) return err(Failure.INVALID_CONFIRMATION);
+                after = progress;
+            }
+            case BUILD -> {
+                if (evidence != Confirmation.PERMANENT_VERIFIED) return err(Failure.INVALID_CONFIRMATION);
+                after = new Progress(progress.installed(), true, 0);
+            }
+            case REMOVE, ACKNOWLEDGE_ABSENT -> {
+                if (evidence != Confirmation.SUPPORT_ABSENT) return err(Failure.INVALID_CONFIRMATION);
+                after = new Progress(progress.installed(), true, progress.removed() + 1);
+            }
+            case COMPLETE -> { return err(Failure.INVALID_CONFIRMATION); }
+            default -> throw new IllegalStateException("Unknown scaffold action");
+        }
+        return ok(new Checkpoint(identity, after, current.serial() + 1));
     }
 
     private static Result<Decision, Failure> supplied(Kind kind, ShelterBuildSite.SupportAction action, int available) {
