@@ -4,8 +4,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+
+import io.github.f000nkkk.livingrealms.foundation.diagnostics.HostMemoryDiagnostics;
+import io.github.f000nkkk.livingrealms.platform.host.HostPlatforms;
 
 /** Opt-in cross-platform diagnostic child commands at owner-safe checkpoints. */
 final class SpatialNativeProfile {
@@ -19,57 +21,29 @@ final class SpatialNativeProfile {
 
     private final Path directory;
     private final long pid = ProcessHandle.current().pid();
-    private enum Host { LINUX, WINDOWS, MACOS }
-
-    private final Host host;
+    private final HostMemoryDiagnostics host;
     private final Path jcmd;
 
     SpatialNativeProfile(Path directory) throws IOException {
-        String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);
-        if (os.startsWith("linux")) {
-            host = Host.LINUX;
-        } else if (os.startsWith("windows")) {
-            host = Host.WINDOWS;
-        } else if (os.startsWith("mac") || os.startsWith("darwin")) {
-            host = Host.MACOS;
-        } else {
-            throw new IOException("Unsupported native profiling host: " + os);
-        }
-        jcmd = Path.of(System.getProperty("java.home"), "bin", host == Host.WINDOWS ? "jcmd.exe" : "jcmd");
+        host = HostPlatforms.current();
+        jcmd = Path.of(System.getProperty("java.home"), "bin", host.jcmdExecutable());
         if (!Files.isExecutable(jcmd)) {
             throw new IOException("Native profile requires the current JDK jcmd");
         }
-        if (host == Host.LINUX && !Files.isReadable(smaps())) {
-            throw new IOException("Native profile requires readable Linux smaps_rollup");
-        }
+        host.validate(pid);
         // Never overwrite an earlier run or write into an arbitrary existing directory.
         this.directory = Files.createDirectory(directory.toAbsolutePath());
     }
 
     void capture(int cycle, String phase) throws IOException, InterruptedException {
         String prefix = "cycle-" + cycle + "-" + phase;
-        captureResident(prefix);
+        host.captureResident(pid, directory, prefix, this::run);
         if (cycle == 0) {
             command(BASELINE, directory.resolve(prefix + ".baseline.txt"));
         }
         command(SUMMARY, directory.resolve(prefix + ".nmt.txt"));
         if (cycle != 0) {
             command(DIFF, directory.resolve(prefix + ".diff.txt"));
-        }
-    }
-
-    private Path smaps() {
-        return Path.of("/proc", Long.toString(pid), "smaps_rollup");
-    }
-
-    private void captureResident(String prefix) throws IOException, InterruptedException {
-        switch (host) {
-            case LINUX -> Files.copy(smaps(), directory.resolve(prefix + ".smaps.txt"));
-            case MACOS -> run(List.of("/bin/ps", "-o", "rss=", "-p", Long.toString(pid)),
-                    directory.resolve(prefix + ".rss-kib.txt"));
-            case WINDOWS -> run(List.of("powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                    "(Get-Process -Id " + pid + " -ErrorAction Stop).WorkingSet64"),
-                    directory.resolve(prefix + ".working-set-bytes.txt"));
         }
     }
 

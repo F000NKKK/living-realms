@@ -9,6 +9,7 @@ pluginManagement {
 }
 rootProject.name = 'living-realms'
 include 'modules:core', 'modules:api', 'platform:minecraft-common'
+include 'platform:linux', 'platform:windows', 'platform:macos', 'platform:host-common'
 
 def supported = ['fabric', 'neoforge', 'forge']
 def selection = providers.gradleProperty('platforms').orElse('fabric,neoforge,forge').get()

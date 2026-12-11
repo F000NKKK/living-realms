@@ -25,6 +25,7 @@ subprojects {
 def selected = ['fabric', 'neoforge', 'forge'].findAll { findProject(":platform:${it}") != null }
 tasks.named('check') {
     dependsOn ':modules:core:check', ':modules:api:check', ':platform:minecraft-common:check'
+    dependsOn ':platform:linux:check', ':platform:windows:check', ':platform:macos:check', ':platform:host-common:check'
     dependsOn selected.collect { ":platform:${it}:check" }
 }
 tasks.named('assemble') {

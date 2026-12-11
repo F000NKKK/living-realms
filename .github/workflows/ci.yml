@@ -131,7 +131,7 @@ jobs:
         shell: pwsh
         run: |
           $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
-          & $wrapper '-Pplatforms=none' ':modules:core:jar' ':modules:core:test' ':modules:api:build' ':platform:minecraft-common:test' '--no-daemon'
+          & $wrapper '-Pplatforms=none' ':modules:core:jar' ':modules:core:test' ':modules:api:build' ':platform:minecraft-common:test' ':platform:host-common:check' '--no-daemon'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate native profile evidence verifier
         run: python -m unittest discover -s tools -p 'test_native_profile.py'
@@ -160,6 +160,7 @@ jobs:
             platform/minecraft-common/build/jmh/native-profile-smoke*
             modules/core/build/test-results/
             platform/minecraft-common/build/test-results/
+            platform/host-common/build/test-results/
             modules/core/build/libs/*.jar
           if-no-files-found: warn
   platforms:

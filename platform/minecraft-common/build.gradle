@@ -127,6 +127,7 @@ sourceSets {
 }
 dependencies {
     jmhImplementation project(':modules:core')
+    jmhImplementation project(':platform:host-common')
     jmhImplementation 'org.slf4j:slf4j-api:2.0.17'
     jmhImplementation 'org.openjdk.jmh:jmh-core:1.37'
     jmhAnnotationProcessor 'org.openjdk.jmh:jmh-generator-annprocess:1.37'
