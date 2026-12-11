@@ -497,6 +497,24 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void generationCopyReappliesBoundBeforePublishing() throws IOException {
+        var source = directory.resolve("source-record");
+        var destination = directory.resolve("copied-record");
+        byte[] exact = {1, 2, 3};
+        Files.write(source, exact);
+        ShelterPlacementJournal.copyGenerationRecord(source, destination, exact.length);
+        assertArrayEquals(exact, Files.readAllBytes(destination));
+        Files.write(source, new byte[]{1, 2, 3, 4});
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.copyGenerationRecord(
+                source, destination, exact.length));
+        assertArrayEquals(exact, Files.readAllBytes(destination));
+        var absent = directory.resolve("absent-record");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.copyGenerationRecord(
+                source, absent, exact.length));
+        assertFalse(Files.exists(absent));
+    }
+
+    @Test
     void selectionCommitsOnlyValidatedGenerationAndNeverFallsBack() throws IOException {
         var root = Files.createDirectory(directory.resolve("generations"));
         var firstDirectory = Files.createDirectory(root.resolve("1"));
@@ -538,6 +556,15 @@ final class ShelterPlacementJournalTest {
         assertArrayEquals(originalMarker, Files.readAllBytes(marker));
         assertEquals(first, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
         Files.write(secondReceipt, receiptBytes);
+
+        // A valid candidate cannot conceal corruption of the current selection.
+        var firstReceipt = firstRecords.resolve(id + ".lrpc");
+        var firstReceiptBytes = Files.readAllBytes(firstReceipt);
+        Files.delete(firstReceipt);
+        ShelterPlacementJournal.saveCheckpoint(firstReceipt, receiptAt(plan, 1));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 2));
+        assertArrayEquals(originalMarker, Files.readAllBytes(marker));
+        Files.write(firstReceipt, firstReceiptBytes);
         var foreign = new NamespacedId("minecraft", "the_nether");
         assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, foreign));
         ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 2);

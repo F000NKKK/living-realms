@@ -315,8 +315,10 @@ public final class ShelterPlacementJournal {
         var destination = Files.createDirectory(generationDirectory(root, generation));
         var records = Files.createDirectory(destination.resolve("records"));
         for (var id : expected.orders()) {
-            copyGenerationRecord(sourceDirectory, records, id + ".lrps");
-            copyGenerationRecord(sourceDirectory, records, id + ".lrpc");
+            copyGenerationRecord(sourceDirectory.resolve(id + ".lrps"), records.resolve(id + ".lrps"),
+                    MAX_PLAN_BYTES);
+            copyGenerationRecord(sourceDirectory.resolve(id + ".lrpc"), records.resolve(id + ".lrpc"),
+                    MAX_BYTES);
         }
         // The source is bounded and stable by contract. Revalidate the copy,
         // including the exact digest and terminal catalog, before publishing it.
@@ -325,12 +327,15 @@ public final class ShelterPlacementJournal {
         return snapshot;
     }
 
-    private static void copyGenerationRecord(Path source, Path destination, String name) throws IOException {
-        // Source sizes and ordinary-file types were already validated; the
-        // host must keep them unchanged for the entire operation.
-        try (var input = Files.newInputStream(source.resolve(name), LinkOption.NOFOLLOW_LINKS)) {
-            AtomicFile.replace(destination.resolve(name), output -> input.transferTo(output));
+    static void copyGenerationRecord(Path source, Path destination, int limit) throws IOException {
+        // Reapply the codec bound at the copy boundary even though the
+        // exclusively owned source has already passed directory preflight.
+        byte[] bytes;
+        try (var input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)) {
+            bytes = input.readNBytes(limit + 1);
         }
+        if (bytes.length > limit) throw new IOException("Recovery record exceeds copy limit");
+        AtomicFile.replace(destination, output -> output.write(bytes));
     }
 
     /** Detached, validated records from the explicitly selected generation. */
@@ -367,7 +372,8 @@ public final class ShelterPlacementJournal {
      * Select a prepared immutable generation in an exclusively owned root.
      * Each positive decimal generation directory contains generation.lrbg and
      * records/. A previous value of zero means no selection may exist.
-     * Validate the entire candidate before atomically replacing selected.lrbs.
+     * Validate the entire prior selected snapshot (when present) and candidate
+     * before atomically replacing selected.lrbs.
      * The host must authenticate approvals and completeness, establish native
      * durability and exclusion, and synchronize directories as appropriate.
      * This is a logical commit marker, not a crash-durability guarantee.
@@ -383,7 +389,7 @@ public final class ShelterPlacementJournal {
             if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Recovery generation already selected");
             }
-        } else if (readSelection(root, dimension).generation() != previous) {
+        } else if (readSelectedRecovery(root, dimension).generation().generation() != previous) {
             throw new IOException("Stale recovery generation selection");
         }
         var directory = generationDirectory(root, next);
