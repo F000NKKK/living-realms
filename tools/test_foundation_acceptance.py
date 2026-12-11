@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from analyze_vector_jmh import EXPECTED, summarize
 from analyze_platform_spatial_jmh import EXPECTED as SPATIAL_EXPECTED, PARAMETERS, summarize as summarize_spatial
 from analyze_knowledge_jmh import EXPECTED as KNOWLEDGE_EXPECTED, summarize as summarize_knowledge
-from verify_foundation_artifacts import HOST_PACKAGES, INCUBATOR, RUNTIME, SCALAR, VECTOR, verify
+from verify_foundation_artifacts import RUNTIME_HOST_CLASSES, HOST_PACKAGES, INCUBATOR, RUNTIME, SCALAR, VECTOR, verify
 
 
 def rows():
@@ -197,6 +197,23 @@ class ArtifactTest(unittest.TestCase):
                     jar.writestr(resource, b"{}")
                 with self.assertRaisesRegex(ValueError, "Minecraft resources"):
                     verify(path, vector=True)
+
+
+    def test_runtime_host_allowlist_does_not_admit_diagnostics(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.jar"
+            entries = {SCALAR: b"scalar", RUNTIME: b"runtime"}
+            entries.update({name + ".class": name.encode() for name in RUNTIME_HOST_CLASSES})
+            with ZipFile(path, "w") as jar:
+                for name, value in entries.items():
+                    jar.writestr(name, value)
+            verify(path, runtime_host=True)
+            with self.assertRaises(ValueError):
+                verify(path, core=True)
+            with ZipFile(path, "a") as jar:
+                jar.writestr(HOST_PACKAGES[0] + "Diagnostic.class", b"diagnostic")
+            with self.assertRaisesRegex(ValueError, "Unexpected host adapter"):
+                verify(path, runtime_host=True)
 
 
 if __name__ == "__main__":
