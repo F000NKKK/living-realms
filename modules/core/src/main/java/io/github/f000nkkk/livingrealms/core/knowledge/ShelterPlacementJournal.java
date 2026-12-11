@@ -381,6 +381,55 @@ public final class ShelterPlacementJournal {
      */
     public static void selectRecoveryGeneration(Path root, NamespacedId dimension, long previous, long next)
             throws IOException {
+        writeSelection(root, validateSelectionCandidate(root, dimension, previous, next).selection());
+    }
+
+    /**
+     * Host capability for an independently authenticated, quiescent save.
+     * Confirmation must cover every exact archive, physical block and logical
+     * stock effect, not merely a completed save request or a checksum.
+     * Directory forcing must be supported by the actual local filesystem.
+     * Implementations must not mutate the generation or reenter publication.
+     */
+    public interface GenerationSaveAuthority {
+        boolean confirmed(SelectedRecovery candidate) throws IOException;
+        void forceDirectory(Path directory) throws IOException;
+    }
+
+    /**
+     * Blocking explicit publication boundary, not a tick operation.
+     * The owner retains exclusive root/source/native access throughout.
+     * Validate before invoking the host, require independently confirmed
+     * native/logical persistence, then force directories bottom-up before
+     * changing LRBS. Revalidate exact candidate identity after callbacks.
+     * A failure before replacement leaves LRBS unchanged; a failure during
+     * replacement or the final root force has uncertain durability. The
+     * owner must reconcile, never blindly retry or select an older snapshot.
+     * No loader activation or portable filesystem guarantee is implied.
+     */
+    public static void publishRecoveryGeneration(Path root, NamespacedId dimension, long previous, long next,
+            GenerationSaveAuthority authority) throws IOException {
+        requireNonNull(authority);
+        var candidate = validateSelectionCandidate(root, dimension, previous, next);
+        if (!authority.confirmed(candidate.recovery())) {
+            throw new IOException("Native and logical recovery generation is not confirmed");
+        }
+        var directory = generationDirectory(root, next);
+        authority.forceDirectory(directory.resolve("records"));
+        authority.forceDirectory(directory);
+        authority.forceDirectory(root);
+        var verified = validateSelectionCandidate(root, dimension, previous, next);
+        if (!candidate.selection().equals(verified.selection())) {
+            throw new IOException("Recovery generation changed during publication");
+        }
+        writeSelection(root, verified.selection());
+        authority.forceDirectory(root);
+    }
+
+    private record SelectionCandidate(Selection selection, SelectedRecovery recovery) {}
+
+    private static SelectionCandidate validateSelectionCandidate(Path root, NamespacedId dimension,
+            long previous, long next) throws IOException {
         requireNonNull(root);
         requireNonNull(dimension);
         if (previous < 0 || next <= previous) throw new IOException("Non-increasing recovery generation");
@@ -395,9 +444,13 @@ public final class ShelterPlacementJournal {
         var directory = generationDirectory(root, next);
         var path = directory.resolve("generation.lrbg");
         var generation = loadRecoveryGeneration(path, next, dimension);
-        ShelterRecoveryDirectory.readGeneration(directory.resolve("records"), generation);
+        var records = ShelterRecoveryDirectory.readGeneration(directory.resolve("records"), generation);
         var selected = new Selection(next, dimension, generationDigest(path));
-        replaceRecord(marker, SELECTION_MAGIC, data -> {
+        return new SelectionCandidate(selected, new SelectedRecovery(generation, records));
+    }
+
+    private static void writeSelection(Path root, Selection selected) throws IOException {
+        replaceRecord(root.resolve("selected.lrbs"), SELECTION_MAGIC, data -> {
             data.writeLong(selected.generation());
             data.writeUTF(selected.dimension().toString());
             data.writeUTF(selected.digest());

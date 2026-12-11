@@ -515,6 +515,117 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void publicationRequiresSaveProofAndOrderedDirectoryBarriers() throws IOException {
+        var root = Files.createDirectory(directory.resolve("publication"));
+        var source = Files.createDirectory(directory.resolve("empty-source"));
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of());
+        var first = ShelterPlacementJournal.prepareRecoveryGeneration(root, 1, expected, java.util.List.of(), source);
+        var second = ShelterPlacementJournal.prepareRecoveryGeneration(root, 2, expected, java.util.List.of(), source);
+        var marker = root.resolve("selected.lrbs");
+        var calls = new java.util.ArrayList<Path>();
+        var confirmations = new java.util.ArrayList<ShelterPlacementJournal.SelectedRecovery>();
+        var authority = new ShelterPlacementJournal.GenerationSaveAuthority() {
+            @Override
+            public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) {
+                confirmations.add(candidate);
+                return true;
+            }
+
+            @Override
+            public void forceDirectory(Path path) {
+                calls.add(path);
+                if (calls.size() == 4) assertTrue(Files.exists(marker));
+                else assertFalse(Files.exists(marker));
+            }
+        };
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(
+                root, WORLD, 0, 3, authority));
+        assertTrue(calls.isEmpty());
+        assertTrue(confirmations.isEmpty());
+        ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 0, 1, authority);
+        assertEquals(java.util.List.of(root.resolve("1/records"), root.resolve("1"), root, root), calls);
+        assertEquals(1, confirmations.size());
+        assertEquals(first, confirmations.getFirst().generation());
+        assertEquals(first, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+        var original = Files.readAllBytes(marker);
+
+        var refused = new ShelterPlacementJournal.GenerationSaveAuthority() {
+            @Override
+            public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) {
+                assertEquals(second, candidate.generation());
+                return false;
+            }
+
+            @Override
+            public void forceDirectory(Path path) {
+                fail("Unconfirmed save requested a directory barrier");
+            }
+        };
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(
+                root, WORLD, 1, 2, refused));
+        assertArrayEquals(original, Files.readAllBytes(marker));
+
+        for (int failureAt = 1; failureAt <= 4; failureAt++) {
+            int failingBarrier = failureAt;
+            var count = new java.util.concurrent.atomic.AtomicInteger();
+            var failing = new ShelterPlacementJournal.GenerationSaveAuthority() {
+                @Override
+                public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) {
+                    return true;
+                }
+
+                @Override
+                public void forceDirectory(Path path) throws IOException {
+                    if (count.incrementAndGet() == failingBarrier) throw new IOException("fixture barrier failure");
+                }
+            };
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(
+                    root, WORLD, 1, 2, failing));
+            assertEquals(failureAt, count.get());
+            if (failureAt < 4) {
+                assertArrayEquals(original, Files.readAllBytes(marker));
+                assertEquals(first, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+            } else {
+                // A failed post-publication barrier is not a rollback.
+                assertEquals(second, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+            }
+        }
+    }
+
+    @Test
+    void publicationRejectsEvenValidCandidateReplacementAfterSaveConfirmation() throws IOException {
+        var root = Files.createDirectory(directory.resolve("publication"));
+        var source = Files.createDirectory(directory.resolve("source"));
+        var blank = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of());
+        var first = ShelterPlacementJournal.prepareRecoveryGeneration(root, 1, blank, java.util.List.of(), source);
+        var plan = archivedPlan();
+        var id = plan.order();
+        var recordDirectory = root.resolve("1/records");
+        var generationPath = root.resolve("1/generation.lrbg");
+        var authority = new ShelterPlacementJournal.GenerationSaveAuthority() {
+            @Override
+            public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) throws IOException {
+                assertEquals(first, candidate.generation());
+                // Simulate a host violating the exclusive immutable-source contract.
+                ShelterPlacementJournal.savePlan(recordDirectory.resolve(id + ".lrps"), plan);
+                ShelterPlacementJournal.saveCheckpoint(recordDirectory.resolve(id + ".lrpc"), receiptAt(plan, 0));
+                var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(id));
+                Files.delete(generationPath);
+                ShelterPlacementJournal.saveRecoveryGeneration(generationPath,
+                        new ShelterPlacementJournal.RecoveryGeneration(1, expected, java.util.List.of(),
+                                ShelterRecoveryDirectory.fingerprint(recordDirectory, expected)));
+                return true;
+            }
+
+            @Override
+            public void forceDirectory(Path path) {}
+        };
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(
+                root, WORLD, 0, 1, authority));
+        assertFalse(Files.exists(root.resolve("selected.lrbs")));
+    }
+
+    @Test
     void selectionCommitsOnlyValidatedGenerationAndNeverFallsBack() throws IOException {
         var root = Files.createDirectory(directory.resolve("generations"));
         var firstDirectory = Files.createDirectory(root.resolve("1"));
