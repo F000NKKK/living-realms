@@ -21,9 +21,9 @@ final class ClothedCitizenTorsoTest {
                 var shape = torso.getChild(build.name());
                 List<ModelPart.Cube> cubes = new ArrayList<>();
                 shape.visit(new PoseStack(), (pose, path, i, cube) -> cubes.add(cube));
-                assertEquals(62, cubes.size());
+                assertEquals(200, cubes.size());
                 for (int shell = 0; shell < 2; shell++) {
-                    checkShell(cubes.subList(shell * 31, (shell + 1) * 31),
+                    checkShell(cubes.subList(shell * 100, (shell + 1) * 100),
                             layerGrow + shell * 0.25F, 16 + shell * 16, build);
                 }
             }
@@ -31,19 +31,22 @@ final class ClothedCitizenTorsoTest {
     }
 
     private static void checkShell(List<ModelPart.Cube> cubes, float grow, int v, CitizenClothedBuild build) {
-        float[] rows = {-grow, 1.5F, 3, 4.5F, 6, 9, 12 + grow};
-        float[] cols = {-4 - grow, -(4 + grow) / 2, 0, (4 + grow) / 2, 4 + grow};
-        for (int row = 0; row < 6; row++) {
-            int strip = 1 + row * 5;
+        float[] rows = {-grow, 0.75F, 1.5F, 2.25F, 3, 3.75F, 4.5F, 5.25F, 6, 7.5F, 9, 12 + grow};
+        float[] cols = new float[9];
+        for (int col = 0; col < cols.length; col++) {
+            cols[col] = (4 + grow) * (col / 4F - 1);
+        }
+        for (int row = 0; row < rows.length - 1; row++) {
+            int strip = 1 + row * cols.length;
             for (var side : cubes.get(strip).polygons) {
                 for (var p : side.vertices()) {
                     if (p.z() > 0) assertEquals(2 + grow, p.z(), 1e-6F);
                 }
             }
-            for (int col = 0; col < 4; col++) {
+            for (int col = 0; col < cols.length - 1; col++) {
                 int i = strip + col + 1;
                 var face = cubes.get(i).polygons[0];
-                assertTrue(face.normal().z() < -0.95F);
+                assertTrue(face.normal().z() < -0.93F);
                 assertEquals(1, face.normal().length(), 1e-6F);
                 for (var p : face.vertices()) {
                     float y = Math.max(0, Math.min(12, p.y()));
@@ -55,18 +58,18 @@ final class ClothedCitizenTorsoTest {
                     assertEquals((v + 4 + y) / 64, p.v(), 1e-6F);
                     assertTrue(p.x() == cols[col] || p.x() == cols[col + 1]);
                 }
-                if (col < 3) {
+                if (col < cols.length - 2) {
                     float x = cols[col + 1];
                     assertEquals(edge(face, p -> p.x() == x),
                             edge(cubes.get(i + 1).polygons[0], p -> p.x() == x));
                 }
-                if (row < 5) {
+                if (row < rows.length - 2) {
                     float y = rows[row + 1];
                     assertEquals(edge(face, p -> p.y() == y),
-                            edge(cubes.get(i + 5).polygons[0], p -> p.y() == y));
+                            edge(cubes.get(i + cols.length).polygons[0], p -> p.y() == y));
                 }
-                if (col == 0 || col == 3) {
-                    float x = cols[col == 0 ? 0 : 4];
+                if (col == 0 || col == cols.length - 2) {
+                    float x = cols[col == 0 ? 0 : cols.length - 1];
                     var side = java.util.Arrays.stream(cubes.get(strip).polygons)
                             .filter(q -> Math.abs(q.normal().x()) > .99F
                                     && java.util.Arrays.stream(q.vertices()).allMatch(p -> p.x() == x))
@@ -76,7 +79,7 @@ final class ClothedCitizenTorsoTest {
                 }
             }
         }
-        var edge = edge(cubes.get(12).polygons[0], p -> p.y() == 3);
+        var edge = edge(cubes.get(29).polygons[0], p -> p.y() == 3);
         assertTrue(edge.get(1).z() < edge.get(0).z());
     }
 

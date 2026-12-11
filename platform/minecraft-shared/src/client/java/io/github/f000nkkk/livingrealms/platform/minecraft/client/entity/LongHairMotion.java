@@ -19,9 +19,14 @@ final class LongHairMotion {
 
     private int tick = Integer.MIN_VALUE;
     private double x, y, z;
+    private float heading;
     private float pitch, roll, pitchSpeed, rollSpeed, previousPitch, previousRoll;
 
     Pose sample(int time, double px, double py, double pz, float yaw, float partialTick) {
+        if (!Double.isFinite(px) || !Double.isFinite(py) || !Double.isFinite(pz) || !Float.isFinite(yaw)) {
+            tick = Integer.MIN_VALUE;
+            return Pose.REST;
+        }
         if (time != tick) {
             double dx = px - x, dy = py - y, dz = pz - z;
             if ((long) time - tick != 1L || dx * dx + dy * dy + dz * dz > 1) {
@@ -34,7 +39,8 @@ final class LongHairMotion {
                 double forward = -sin * dx + cos * dz;
                 double lateral = cos * dx + sin * dz;
                 float goalPitch = clamp((float) (0.32 * forward + 0.13 * dy), -0.035F, 0.12F);
-                float goalRoll = clamp((float) (-0.38 * lateral), -0.075F, 0.075F);
+                double turn = Math.IEEEremainder((double) yaw - heading, 360);
+                float goalRoll = clamp((float) (-0.38 * lateral - 0.003 * turn), -0.075F, 0.075F);
                 pitchSpeed = (pitchSpeed + (goalPitch - pitch) * 0.35F) * 0.64F;
                 rollSpeed = (rollSpeed + (goalRoll - roll) * 0.35F) * 0.64F;
                 pitch = clamp(pitch + pitchSpeed, -0.035F, 0.12F);
@@ -46,8 +52,9 @@ final class LongHairMotion {
             x = px;
             y = py;
             z = pz;
+            heading = yaw;
         }
-        float blend = clamp(partialTick, 0, 1);
+        float blend = Float.isFinite(partialTick) ? clamp(partialTick, 0, 1) : 0;
         return new Pose(previousPitch + (pitch - previousPitch) * blend,
                 previousRoll + (roll - previousRoll) * blend);
     }

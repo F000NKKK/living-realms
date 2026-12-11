@@ -20,9 +20,9 @@ final class ClothedCitizenTorso {
     private static final Set<Direction> CAPS = Set.of(Direction.UP, Direction.DOWN);
     private static final Set<Direction> SIDES = Set.of(Direction.SOUTH, Direction.EAST, Direction.WEST);
     private static final Set<Direction> FRONT = Set.of(Direction.NORTH);
-    private static final float[] ROWS = {0, 1.5F, 3, 4.5F, 6, 9, 12};
+    private static final float[] ROWS = {0, 0.75F, 1.5F, 2.25F, 3, 3.75F, 4.5F, 5.25F, 6, 7.5F, 9, 12};
     // A single, rounded garment front, not two separately shaped forms.
-    private static final float[] ACROSS_DEPTH = {0.20F, 0.82F, 1, 0.82F, 0.20F};
+    private static final float[] ACROSS_DEPTH = {0.20F, 0.54F, 0.82F, 0.955F, 1, 0.955F, 0.82F, 0.54F, 0.20F};
 
     private ClothedCitizenTorso() {}
 
@@ -46,6 +46,12 @@ final class ClothedCitizenTorso {
         wrapped.setInitialPose(originalPose);
         wrapped.loadPose(originalPose);
         return wrapped;
+    }
+
+    static void applyDepth(ModelPart contour, float deflection) {
+        // Keep the rear attachment centered on the neutral back plane.
+        contour.zScale = 1 + deflection;
+        contour.z = -2 * deflection;
     }
 
     private static void shell(List<ModelPart.Cube> cubes, int v, float grow, CitizenClothedBuild build) {

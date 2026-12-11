@@ -34,6 +34,20 @@ public final class CitizenAscentRehearsal {
             requireNonNull(grasp);
         }
 
+        /**
+         * Candidate sole centers for a walking step. Progress belongs to the caller.
+         * The lead foot transfers first, then the trailing foot. Targets must
+         * still be checked separately against the real tread and each other.
+         */
+        public Option<StepFeet> stepFeet(double progress) {
+            if (mode != Mode.STEP || !(progress >= 0 && progress <= 1)) return none();
+            var source = sweeps.getFirst().from();
+            var target = sweeps.getLast().to();
+            var lead = swing(source, target, Math.min(1, progress * 2));
+            var trail = swing(source, target, Math.max(0, progress * 2 - 1));
+            return some(new StepFeet(lead, trail));
+        }
+
         /** Reverse the same phases for rollback clearance, not for admitting a forward descent. */
         public boolean clears(Predicate<Sweep> body, Predicate<Grasp> ledge) {
             requireNonNull(body);
@@ -48,6 +62,24 @@ public final class CitizenAscentRehearsal {
             }
             return true;
         }
+    }
+
+    /** Sagittal sole centers before applying left/right spacing. */
+    public record StepFeet(Feet lead, Feet trail) {}
+
+    private static Feet swing(Feet source, Feet target, double progress) {
+        if (progress == 0) return source;
+        if (progress == 1) return target;
+        // Lift before advancing on an ascent. On a descent, advance before lowering.
+        double along = smooth(Math.clamp(progress * 2 - (target.y() > source.y() ? 1 : 0), 0, 1));
+        double height = smooth(Math.clamp(progress * 2 - (target.y() > source.y() ? 0 : 1), 0, 1));
+        return new Feet(source.x() + along * (target.x() - source.x()),
+                source.y() + height * (target.y() - source.y()) + Math.sin(Math.PI * progress) / 16,
+                source.z() + along * (target.z() - source.z()));
+    }
+
+    private static double smooth(double value) {
+        return value * value * (3 - 2 * value);
     }
 
     private CitizenAscentRehearsal() {}

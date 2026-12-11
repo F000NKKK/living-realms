@@ -32,6 +32,16 @@ class LongHairMotionTest {
     }
 
     @Test
+    void headTurnDrivesInertiaAcrossTheAngleBoundaryAndInvalidSamplesReset() {
+        var clock = new LongHairMotion();
+        clock.sample(0, 0, 0, 0, 179, 1);
+        float roll = clock.sample(1, 0, 0, 0, -179, 1).roll();
+        assertTrue(roll < 0 && roll > -.005F);
+        assertEquals(LongHairMotion.Pose.REST, clock.sample(2, 0, 0, 0, Float.NaN, 1));
+        assertEquals(LongHairMotion.Pose.REST, clock.sample(3, 0, 0, 0, -179, 1));
+    }
+
+    @Test
     void headingIsLocalAndAbruptPositionJumpsDoNotFlingTheLocks() {
         var clock = new LongHairMotion();
         clock.sample(0, 0, 0, 0, 90, 1);

@@ -41,3 +41,10 @@ Haircut masks are authored separately in `tools/citizen_hair_masks.mjs`: a close
 The short side part keeps an open forehead and short temple coverage. A tiny high crest breaks the flat cap without borrowing the fuller sweep's low fringe; the swept and longer textures are unchanged.
 
 The adult female visual slots 1 and 2 now select a defined bob and longer stepped locks respectively. Both reuse the single tinted hair pass, including the inherited hair pigment; all previously bundled skins, facial features, and hair PNGs stay byte-identical. The outer blocks around the bob terminate near the jaw/nape, while the longer style uses separate short front sections and rear/side tips which hang below the head. This render-only change does not add fields to sync or saves, and does not change hitboxes. The native comparison covers standing frontal and side views; test strong head turns, arm raises and mixed coats before extending the motion claim.
+
+
+### Terrain contact and secondary motion
+
+The read-only elevation rehearsal returns consecutive lead and trailing sole targets. At halfway, the lead sole is on the destination and the trailing sole still occupies the source. These sagittal targets need native per-foot contact checks and a body/leg solver before any live traversal. Use consecutive stair treads, slabs and closed horizontal trapdoors for client acceptance, filming both side and three-quarter views at normal speed.
+
+The adult shaped garment front uses 88 quads per shell (previously 24) and shares the same depth spring across visible torso layers. The spring samples movement once per tick, including airborne vertical displacement, interpolates for rendering, and resets after discontinuities. Long-hair inertia also samples heading changes using the shortest yaw delta. Check both effects during motion, stopping and landing.

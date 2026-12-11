@@ -80,6 +80,36 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void passingTheFirstTreadKeepsOneSoleInContactThroughEachTransfer() {
+        for (double rise : new double[]{0, 3.0 / 16, 0.5}) {
+            var upper = surface(1, 64, 0, rise);
+            checkFootTransfer(BASE, upper);
+            checkFootTransfer(upper, BASE);
+        }
+        var climb = CitizenAscentRehearsal.plan(BASE, surface(1, 65, 0, 0), 1.8, .6, .6)
+                .toOptional().orElseThrow();
+        assertTrue(climb.stepFeet(.5).isNone());
+    }
+
+    private static void checkFootTransfer(CitizenFootSupport start, CitizenFootSupport end) {
+        var plan = CitizenAscentRehearsal.plan(start, end, 1.8, .6, .6).toOptional().orElseThrow();
+        for (double invalid : new double[]{Double.NaN, -.01, 1.01}) {
+            assertTrue(plan.stepFeet(invalid).isNone());
+        }
+        for (int i = 0; i <= 16; i++) {
+            var feet = plan.stepFeet(i / 16.0).toOptional().orElseThrow();
+            if (i <= 8) assertEquals(start.feet(), feet.trail());
+            if (i >= 8) assertEquals(end.feet(), feet.lead());
+            if (i == 0) assertEquals(start.feet(), feet.lead());
+            if (i == 16) assertEquals(end.feet(), feet.trail());
+            var moving = i < 8 ? feet.lead() : feet.trail();
+            if (i % 8 != 0 && moving.x() > 1 && end.feet().y() != start.feet().y()) {
+                assertTrue(moving.y() >= Math.max(start.feet().y(), end.feet().y()));
+            }
+        }
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {

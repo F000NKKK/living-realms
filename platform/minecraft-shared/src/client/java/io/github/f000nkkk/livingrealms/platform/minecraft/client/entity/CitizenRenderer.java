@@ -74,6 +74,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final class GaitState {
         private final CitizenGait stride = new CitizenGait();
         private final LongHairMotion hairMotion = new LongHairMotion();
+        private final CitizenGarmentMotion garmentMotion = new CitizenGarmentMotion();
         private int floorTick = Integer.MIN_VALUE;
         private boolean supported;
 
@@ -105,6 +106,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenClothedBuild clothedBuild = CitizenClothedBuild.ORIGINAL;
         private CitizenHairSilhouette hair = CitizenHairSilhouette.ORIGINAL;
         private LongHairMotion.Pose hairMotion = LongHairMotion.Pose.REST;
+        private float garmentDepth;
         private float leftKnee;
         private float rightKnee;
         private float leftElbow;
@@ -138,6 +140,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.clothedBuild = CitizenClothedBuild.ORIGINAL;
         state.hair = CitizenHairSilhouette.ORIGINAL;
         state.hairMotion = LongHairMotion.Pose.REST;
+        state.garmentDepth = 0;
         state.leftKnee = state.rightKnee = 0;
         state.leftElbow = state.rightElbow = 0;
         int identityHash = entity.getUUID().hashCode();
@@ -184,6 +187,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             // both secondary joint bends must use that same distance clock.
             state.walkAnimationPos = stride.position();
             state.walkAnimationSpeed = stride.strength();
+        }
+        if (state.clothedBuild != CitizenClothedBuild.ORIGINAL && standing) {
+            state.garmentDepth = clock.garmentMotion.sample(entity.tickCount,
+                    entity.getX(), entity.getY(), entity.getZ(), partialTicks);
         }
         if (state.hair == CitizenHairSilhouette.LONG && standing
                 && state.distanceToCameraSq < LongHairMotion.SAMPLE_LIMIT_SQ) {
@@ -325,7 +332,13 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             head.y += upper;
             boolean slim = state.clothedBuild != CitizenClothedBuild.ORIGINAL;
             if (torsoVariants != null) {
-                for (int i=0; i<torsoVariants.length; i++) torsoVariants[i].visible = i == state.clothedBuild.ordinal();
+                for (var build : BUILDS) {
+                    var contour = torsoVariants[build.ordinal()];
+                    contour.visible = build == state.clothedBuild;
+                    if (build != CitizenClothedBuild.ORIGINAL) {
+                        ClothedCitizenTorso.applyDepth(contour, contour.visible ? state.garmentDepth : 0);
+                    }
+                }
             }
             body.xScale = slim ? CitizenClothedBuild.TORSO_WIDTH : shape.shoulderWidth();
             body.yScale = shape.torsoLength();
