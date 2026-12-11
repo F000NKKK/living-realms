@@ -22,6 +22,11 @@ abstract class RealmDialogMixin {
     @Inject(method = "showDialog(Lnet/minecraft/core/Holder;Lnet/minecraft/client/gui/screens/dialog/DialogConnectionAccess;"
             + "Lnet/minecraft/client/gui/screens/Screen;)V", at = @At("HEAD"), cancellable = true)
     private void livingrealms$show(Holder<Dialog> packet, DialogConnectionAccess access, Screen previous, CallbackInfo callback) {
+        if (RealmDialogScreen.isNameReceipt(packet.value())) {
+            if (minecraft.gui.screen() instanceof RealmDialogScreen realm) realm.acceptNameReceipt(packet.value());
+            callback.cancel();
+            return;
+        }
         if (packet.value() instanceof MultiActionDialog dialog && RealmDialogScreen.handles(dialog)) {
             minecraft.gui.setScreen(previous instanceof RealmDialogScreen realm
                     ? realm.follow(dialog, access) : new RealmDialogScreen(dialog, previous, access));
@@ -32,7 +37,7 @@ abstract class RealmDialogMixin {
     @Inject(method = "clearDialog", at = @At("HEAD"), cancellable = true)
     private void livingrealms$clear(CallbackInfo callback) {
         if (minecraft.gui.screen() instanceof RealmDialogScreen dialog) {
-            dialog.onClose();
+            minecraft.gui.setScreen(dialog.previousScreen());
             callback.cancel();
         }
     }

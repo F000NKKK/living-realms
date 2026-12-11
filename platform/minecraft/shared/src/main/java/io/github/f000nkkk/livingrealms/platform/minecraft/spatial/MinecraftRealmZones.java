@@ -129,6 +129,7 @@ public final class MinecraftRealmZones {
     private static final String PAGE_ARGUMENT = "page";
     private static final String TARGET_ID = "zone";
     private static final String TARGET_REVISION = "revision";
+    private static final String AUTOSAVE_REQUEST = "request";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -618,6 +619,8 @@ public final class MinecraftRealmZones {
                                 .executes(context -> finishMarkerPickup(context, false))))
                 .then(nameEditCommand(SettlementDialog.RENAME_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                 .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
+                .then(autosaveNameCommand(SettlementDialog.AUTOSAVE_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
+                .then(autosaveNameCommand(SettlementDialog.AUTOSAVE_POLITY, SettlementRegistry.NameTarget.POLITY))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
@@ -2074,6 +2077,31 @@ public final class MinecraftRealmZones {
                                 .executes(context -> applyNameEdit(context, target)))));
     }
 
+    private LiteralArgumentBuilder<CommandSourceStack> autosaveNameCommand(
+            String literal, SettlementRegistry.NameTarget target) {
+        return Commands.literal(literal).then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
+                        .then(Commands.argument(AUTOSAVE_REQUEST, StringArgumentType.word())
+                                .then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
+                                        .executes(context -> applyAutosaveName(context, target))))));
+    }
+
+    private int applyAutosaveName(CommandContext<CommandSourceStack> context, SettlementRegistry.NameTarget target)
+            throws CommandSyntaxException {
+        var player = context.getSource().getPlayerOrException();
+        UUID request;
+        UUID id;
+        try {
+            request = UUID.fromString(StringArgumentType.getString(context, AUTOSAVE_REQUEST));
+            id = UUID.fromString(StringArgumentType.getString(context, TARGET_ID));
+        } catch (IllegalArgumentException invalid) {
+            return 0;
+        }
+        var expected = new NameEditTarget(id, new Revision(LongArgumentType.getLong(context, TARGET_REVISION)));
+        return renameSettlement(player, target, StringArgumentType.getString(context, NAME_ARGUMENT), some(expected),
+                (result, revision) -> SettlementDialog.nameReceipt(player, request, result, revision));
+    }
+
     private int applyNameEdit(CommandContext<CommandSourceStack> context, SettlementRegistry.NameTarget target)
             throws CommandSyntaxException {
         var player = context.getSource().getPlayerOrException();
@@ -2089,28 +2117,47 @@ public final class MinecraftRealmZones {
 
     private int renameSettlement(ServerPlayer player, SettlementRegistry.NameTarget target, String name,
             Option<NameEditTarget> expected) {
+        return renameSettlement(player, target, name, expected, null);
+    }
+
+    private int renameSettlement(ServerPlayer player, SettlementRegistry.NameTarget target, String name,
+            Option<NameEditTarget> expected, java.util.function.ObjLongConsumer<String> receipt) {
         if (!isAvailable() || settlements == null || !activeServer.isSameThread()
                 || !currentUiPlayer(player) || player.isSpectator()) {
-            return settlementFeedback(player, "unavailable");
+            return nameFeedback(player, receipt, "unavailable");
         }
         if (!uiIngress.admit(player.getUUID())) {
-            return settlementFeedback(player, "busy");
+            return nameFeedback(player, receipt, "busy");
         }
         var position = player.blockPosition();
         return settlements.at(dimension(player.level()), new BlockPoint(position.getX(), position.getY(), position.getZ()))
                 .match(value -> {
                     if (expected.isSomeAnd(snapshot -> !snapshot.id().equals(value.id()))) {
-                        return settlementFeedback(player, "name_target_changed");
+                        return nameFeedback(player, receipt, "name_target_changed");
                     }
                     var revision = expected.map(NameEditTarget::revision).unwrapOr(value.revision());
                     return settlements.rename(player.getUUID(), value.id(), revision, target, name).match(updated -> {
                         requestSave();
-                        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "name_changed", name));
+                        if (receipt == null) {
+                            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "name_changed", name));
+                        } else {
+                            long current = settlements.at(dimension(player.level()), new BlockPoint(position.getX(), position.getY(), position.getZ()))
+                                    .map(found -> found.revision().value())
+                                    .unwrapOr(revision.value());
+                            receipt.accept("saved", current);
+                        }
                         return 1;
                     }, error -> error == SettlementRegistry.NameFailure.STALE_REVISION
-                            ? settlementFeedback(player, "name_target_changed")
-                            : settlementFeedback(player, "name_rejected", error.toString()));
-                }, () -> settlementFeedback(player, "unavailable"));
+                            ? nameFeedback(player, receipt, "name_target_changed")
+                            : nameFeedback(player, receipt, "name_rejected", error.toString()));
+                }, () -> nameFeedback(player, receipt, "unavailable"));
+    }
+
+    private static int nameFeedback(ServerPlayer player, java.util.function.ObjLongConsumer<String> receipt,
+            String failure, Object... args) {
+        if (receipt == null) return settlementFeedback(player, failure, args);
+        receipt.accept(failure, -1);
+        return 0;
     }
 
     /** Owner-only lookup; no inventory permission or world protection is implied. */
