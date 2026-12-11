@@ -6,6 +6,7 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
@@ -67,41 +68,22 @@ public final class ShelterPlacementSession {
     /**
      * File-backed admission with a fresh, private save proof per transaction.
      * The owner must authenticate the plan, predecessor, paths and physical
-     * exclusion. No checkpoint I/O is submitted until confirmSaved succeeds.
+     * exclusion and select a directory-sync provider. Unsupported metadata
+     * durability does not acknowledge the journal. No checkpoint I/O is
+     * submitted until confirmSaved succeeds.
      */
     public Result<Boolean, ShelterWorkReservations.Failure> beginFileBacked(
             ShelterWorkReservations.PendingStep expected, ShelterPlacementIntent intent,
             NamespacedId dimension, UUID actor, Revision approval, BlockPoint standing,
             Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
-            Option<ShelterWorkReservations.AppliedCheckpoint> previous) {
-        checkOwner();
-        return beginFileBacked(expected, intent, dimension, actor, approval, standing,
-                pendingPath, receiptPath, approved, previous, ShelterPlacementSession::directoryDurability);
-    }
-
-    @FunctionalInterface
-    interface DurabilityFactory {
-        ShelterPlacementFiles.Durability create(Path pending, Path receipt,
-                ShelterPlacementDurability.CheckpointProof proof);
-    }
-
-    private static ShelterPlacementFiles.Durability directoryDurability(Path pending, Path receipt,
-            ShelterPlacementDurability.CheckpointProof proof) {
-        return new ShelterPlacementDurability(pending, receipt, proof);
-    }
-
-    Result<Boolean, ShelterWorkReservations.Failure> beginFileBacked(
-            ShelterWorkReservations.PendingStep expected, ShelterPlacementIntent intent,
-            NamespacedId dimension, UUID actor, Revision approval, BlockPoint standing,
-            Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
-            Option<ShelterWorkReservations.AppliedCheckpoint> previous, DurabilityFactory factory) {
+            Option<ShelterWorkReservations.AppliedCheckpoint> previous, DirectorySync directorySync) {
         checkOwner();
         if (stopping || active != null) {
             return err(ShelterWorkReservations.Admission.BUSY);
         }
         var proof = new SaveProof();
         var writer = new ShelterPlacementFiles(pendingPath, receiptPath, approved, intent, previous,
-                factory.create(pendingPath, receiptPath, proof));
+                new ShelterPlacementDurability(pendingPath, receiptPath, proof, directorySync));
         return ShelterPlacementDispatch.begin(work, expected, intent, dimension, actor, approval, standing,
                 proof::confirmed).map(dispatch -> {
                     active = new Active(dispatch, new ShelterPlacementIo(dispatch, writer), some(proof));

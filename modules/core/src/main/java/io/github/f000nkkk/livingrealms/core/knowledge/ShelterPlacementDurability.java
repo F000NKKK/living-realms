@@ -1,9 +1,9 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
+
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 
 import static java.util.Objects.requireNonNull;
 
@@ -20,25 +20,17 @@ public final class ShelterPlacementDurability implements ShelterPlacementFiles.D
         boolean confirmed(ShelterWorkReservations.AppliedCheckpoint checkpoint);
     }
 
-    @FunctionalInterface
-    interface DirectoryBarrier {
-        void force(Path directory) throws IOException;
-    }
-
     private final Path pendingDirectory;
     private final Path receiptDirectory;
     private final CheckpointProof proof;
-    private final DirectoryBarrier barrier;
+    private final DirectorySync directorySync;
 
-    public ShelterPlacementDurability(Path pendingPath, Path receiptPath, CheckpointProof proof) {
-        this(pendingPath, receiptPath, proof, ShelterPlacementDurability::forceDirectory);
-    }
-
-    ShelterPlacementDurability(Path pendingPath, Path receiptPath, CheckpointProof proof, DirectoryBarrier barrier) {
+    public ShelterPlacementDurability(Path pendingPath, Path receiptPath, CheckpointProof proof,
+            DirectorySync directorySync) {
         pendingDirectory = parent(pendingPath);
         receiptDirectory = parent(receiptPath);
         this.proof = requireNonNull(proof);
-        this.barrier = requireNonNull(barrier);
+        this.directorySync = requireNonNull(directorySync);
     }
 
     private static Path parent(Path path) {
@@ -63,20 +55,11 @@ public final class ShelterPlacementDurability implements ShelterPlacementFiles.D
         }
     }
 
-    /**
-     * Java providers may reject opening directories or forcing metadata.
-     * Propagate failure; never fall back to a normal file or a no-op barrier.
-     * Host must establish that its local provider and storage honor force.
-     */
-    private static void forceDirectory(Path directory) throws IOException {
-        try (var channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-            channel.force(true);
-        }
-    }
-
     private void force(Path directory) throws IOException {
         try {
-            barrier.force(directory);
+            if (directorySync.force(directory) != DirectorySync.Outcome.FORCED) {
+                throw new IOException("Placement directory durability is unsupported");
+            }
         } catch (UnsupportedOperationException failure) {
             throw new IOException("Placement directory durability is unsupported", failure);
         }

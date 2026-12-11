@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -552,7 +553,7 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
-    void defaultFileBackedAdmissionRejectsWrongActorAndStoppedSession(
+    void fileBackedAdmissionRejectsWrongActorAndStoppedSession(
             @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
@@ -568,10 +569,10 @@ final class ShelterWorkReservationsTest {
             var session = new ShelterPlacementSession(work);
             // Real factory construction without relying on OS directory-channel support.
             assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(12), APPROVAL, standing,
-                    pending, receipt, plan, none()).isErr());
+                    pending, receipt, plan, none(), DirectorySync::forceNio).isErr());
             assertTrue(session.beginStop().isOk());
             assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(11), APPROVAL, standing,
-                    pending, receipt, plan, none()).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                    pending, receipt, plan, none(), DirectorySync::forceNio).isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
             assertTrue(session.stopped());
             assertFalse(java.nio.file.Files.exists(pending));
             assertFalse(java.nio.file.Files.exists(receipt));
@@ -601,12 +602,14 @@ final class ShelterWorkReservationsTest {
                     new ShelterConstructionOrder.Progress(1, req.plan().cellCount(), ShelterConstructionOrder.Status.READY));
             var session = new ShelterPlacementSession(work);
             assertTrue(session.confirmSaved(expected, none(), fullCoverage(expected)).isErrAnd(stale::equals));
-            ShelterPlacementSession.DurabilityFactory factory = (pending, receipt, proof) ->
-                    new ShelterPlacementDurability(pending, receipt, proof, barriers::add);
+            DirectorySync sync = path -> {
+                barriers.add(path);
+                return DirectorySync.Outcome.FORCED;
+            };
             assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(11), APPROVAL, standing,
-                    pendingPath, receiptPath, plan, none(), factory).isOk());
+                    pendingPath, receiptPath, plan, none(), sync).isOk());
             assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(11), APPROVAL, standing,
-                    pendingPath, receiptPath, plan, none()).isErrAnd(busy::equals));
+                    pendingPath, receiptPath, plan, none(), sync).isErrAnd(busy::equals));
             assertTrue(session.confirmSaved(expected, none(), fullCoverage(expected)).isErr());
             assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
@@ -696,8 +699,10 @@ final class ShelterWorkReservationsTest {
             var session = new ShelterPlacementSession(work);
             assertTrue(session.failSaved(expected).isErrAnd(stale::equals));
             assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(11), APPROVAL, standing,
-                    pendingPath, receiptPath, plan, none(), (pending, receipt, proof) ->
-                            new ShelterPlacementDurability(pending, receipt, proof, barriers::add)).isOk());
+                    pendingPath, receiptPath, plan, none(), path -> {
+                        barriers.add(path);
+                        return DirectorySync.Outcome.FORCED;
+                    }).isOk());
             assertTrue(session.failSaved(expected).isErr());
             assertTrue(session.tick().ok().toOptional().orElseThrow().isNone());
             long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
@@ -2227,5 +2232,45 @@ final class ShelterWorkReservationsTest {
         }
         assertEquals(0, budget.reservedBytes());
         assertThrows(IllegalStateException.class, () -> work.reserved(ITEM));
+    }
+
+    @Test
+    void unsupportedHostDirectorySyncQuarantinesBeforeNativePlacement(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var pending = directory.resolve("pending.lrpj");
+        var receipt = directory.resolve("applied.lrpc");
+        var plan = new ShelterPlacementJournal.SavedPlan(id(1), HOME, id(11), APPROVAL,
+                dimensionFor(id(1)), req);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, plan.dimension(), req, item -> some(192)).isOk());
+            var standing = req.plan().cellAt(0).point();
+            var step = work.preview(id(1), id(11), APPROVAL, standing).ok().toOptional().orElseThrow();
+            var intent = journalIntent(step);
+            var session = new ShelterPlacementSession(work);
+            var attempts = new java.util.concurrent.atomic.AtomicInteger();
+            assertTrue(session.beginFileBacked(step, intent, plan.dimension(), id(11), APPROVAL, standing,
+                    pending, receipt, plan, none(), path -> {
+                        assertEquals(directory, path);
+                        attempts.incrementAndGet();
+                        return DirectorySync.Outcome.UNSUPPORTED;
+                    }).isOk());
+            assertEquals(none(), session.tick().ok().toOptional().orElseThrow());
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            var phase = session.tick().ok().toOptional().orElseThrow();
+            while (phase.isNone() && System.nanoTime() < deadline) {
+                Thread.yield();
+                phase = session.tick().ok().toOptional().orElseThrow();
+            }
+            assertEquals(some(ShelterPlacementProtocol.Phase.QUARANTINED), phase);
+            assertTrue(session.advance(id(11), APPROVAL, standing,
+                    (value, current) -> fail("unsupported host must not start native placement")).isErr());
+            assertEquals(192, work.reserved(ITEM));
+            assertEquals(intent, ShelterPlacementJournal.load(pending));
+            assertFalse(java.nio.file.Files.exists(receipt));
+            assertEquals(1, attempts.get());
+        }
+        assertEquals(0, budget.reservedBytes());
     }
 }
