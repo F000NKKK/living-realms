@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -18,6 +19,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.phys.AABB;
 
 import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite.Sample.*;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
@@ -25,6 +29,8 @@ import static java.util.Objects.requireNonNull;
 
 /** Read-only diagnostic adapter. It neither places blocks nor creates an order or loads a chunk. */
 final class MinecraftShelterBuildSnapshot {
+    private static final int MAX_OCCUPANTS = 64;
+
     private MinecraftShelterBuildSnapshot() {}
 
     static Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> inspect(
@@ -64,7 +70,7 @@ final class MinecraftShelterBuildSnapshot {
         if (!canInspect(level, player, ownedTerritory, site)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         return ShelterBuildSite.planAutomatically(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
-                terrainReader(level, player, point -> true, occupied), possibleSupports, true);
+                terrainReader(level, player, site, point -> true, occupied), possibleSupports, true);
     }
 
     private static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectSchedule(
@@ -81,7 +87,7 @@ final class MinecraftShelterBuildSnapshot {
         // does not grant authorization or replace live revalidation.
         return ShelterBuildSite.planWithSupports(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
-                terrainReader(level, player, authorized, occupied), supportCandidates, availableSupports);
+                terrainReader(level, player, site, authorized, occupied), supportCandidates, availableSupports);
     }
 
     private static boolean canInspect(ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site) {
@@ -90,8 +96,9 @@ final class MinecraftShelterBuildSnapshot {
                 && ownedTerritory.contains(site.min()) && ownedTerritory.contains(site.max());
     }
 
-    private static ShelterBuildSite.Reader terrainReader(ServerLevel level, ServerPlayer player,
+    private static ShelterBuildSite.Reader terrainReader(ServerLevel level, ServerPlayer player, Cuboid site,
             Predicate<BlockPoint> authorized, Set<BlockPoint> occupied) {
+        var nativeOccupancy = new NativeOccupancy();
         return point -> {
             var pos = new BlockPos(point.x(), point.y(), point.z());
             if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
@@ -100,13 +107,50 @@ final class MinecraftShelterBuildSnapshot {
             var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
                     Math.floorDiv(point.z(), 16));
             if (chunk == null) return UNKNOWN;
-            if (occupied.contains(point)) return OBSTRUCTION;
+            if (!nativeOccupancy.capture(level, player, site)) return UNKNOWN;
+            if (occupied.contains(point) || nativeOccupancy.intersects(pos)) return OBSTRUCTION;
             var state = chunk.getBlockState(pos);
             if (!state.getFluidState().isEmpty()) return OBSTRUCTION;
             var block = state.getBlock();
             if (MinecraftCitizenSpawnProbe.isClear(block)) return OPEN;
             return MinecraftCitizenSpawnProbe.isSupport(block) ? SOLID_SUPPORT : OBSTRUCTION;
         };
+    }
+
+    /**
+     * Capture loaded native bodies once, after the planner validates the bounds.
+     * The owner stands at the diagnostic refuge and is excluded from that forecast,
+     * not from placement's independent live obstruction check.
+     */
+    private static final class NativeOccupancy {
+        private boolean sampled;
+        private List<AABB> bodies = List.of();
+
+        boolean capture(ServerLevel level, ServerPlayer player, Cuboid site) {
+            if (sampled) return bodies != null;
+            sampled = true;
+            var min = site.min();
+            var max = site.max();
+            var area = new AABB(min.x(), min.y(), min.z(), max.x() + 1.0, max.y() + 1.0, max.z() + 1.0);
+            var occupants = new ArrayList<Entity>();
+            level.getEntities(EntityTypeTest.forClass(Entity.class), area,
+                    entity -> entity != player && !entity.isRemoved(), occupants, MAX_OCCUPANTS + 1);
+            if (occupants.size() > MAX_OCCUPANTS) {
+                bodies = null;
+                return false;
+            }
+            bodies = occupants.stream().map(Entity::getBoundingBox).toList();
+            return true;
+        }
+
+        boolean intersects(BlockPos pos) {
+            if (bodies.isEmpty()) return false;
+            var cell = new AABB(pos);
+            for (AABB body : bodies) {
+                if (body.intersects(cell)) return true;
+            }
+            return false;
+        }
     }
 
     private static boolean ordinarySupport(NamespacedId id) {
