@@ -273,10 +273,29 @@ final class MinecraftSavedShelterObservationTest {
                 new ShelterConstructionOrder.Progress(2, plan.cellCount(), ShelterConstructionOrder.Status.READY));
         write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
                 list(barrel(seed.source(), list(stack(3, 30))))));
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.BLOCK_ONLY,
+                MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt)
+                        .finding());
         assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
-                archive, pending, receipt, live).isNone()); // block-only persistence
+                archive, pending, receipt, live).isNone());
         var sourceRegion = write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
                 list(barrel(seed.source(), list(stack(3, 28))))));
+
+        // The inverse torn save retains the settled prefix but not the pending block.
+        var oldTarget = chunk(-1, 0, StringTag.valueOf("stone"), StringTag.valueOf("air"), list());
+        var states = oldTarget.getList("sections").orElseThrow().getCompound(0).orElseThrow()
+                .getCompound("block_states").orElseThrow();
+        long[] data = new long[256];
+        int offset = Math.floorMod(second.target().z(), 16) * 16 + Math.floorMod(second.target().x(), 16);
+        data[offset / 16] = 1L << (4 * (offset % 16));
+        states.putLongArray("data", data);
+        write(-1, 0, oldTarget);
+        assertEquals(ShelterPlacementJournal.RecoveryFinding.ITEM_ONLY,
+                MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt)
+                        .finding());
+        assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
+                archive, pending, receipt, live).isNone());
+        write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));
         var targetBytes = Files.readAllBytes(targetRegion);
         var sourceBytes = Files.readAllBytes(sourceRegion);
         var applied = MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt);
