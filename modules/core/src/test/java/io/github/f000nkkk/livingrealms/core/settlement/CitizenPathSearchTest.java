@@ -268,4 +268,29 @@ final class CitizenPathSearchTest {
         assertThrows(NullPointerException.class, () -> CitizenPathSearch.find(TERRITORY, START, goal, budget, reader));
         assertEquals(0, budget.reservedBytes());
     }
+    @Test
+    void routeCanUseRungsOnlyThroughAnExplicitShaftProbe() {
+        var foot = new BlockPoint(1, 64, 0);
+        var middle = new BlockPoint(1, 65, 0);
+        var top = new BlockPoint(1, 66, 0);
+        var deck = new BlockPoint(2, 66, 0);
+        var budget = memory();
+        CitizenPathSearch.Reader ground = (from, to) ->
+                from.equals(START) && to.equals(foot) || from.equals(top) && to.equals(deck)
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        assertTrue(CitizenPathSearch.find(TERRITORY, START, deck, budget, ground)
+                .isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
+        var route = CitizenPathSearch.findWithScaffolding(TERRITORY, START, deck, budget, ground, (from, to) -> {
+            assertEquals(from.x(), to.x());
+            assertEquals(from.z(), to.z());
+            assertEquals(1, Math.abs(to.y() - from.y()));
+            return from.equals(foot) && to.equals(middle) || from.equals(middle) && to.equals(top)
+                    ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        }).ok().toOptional().orElseThrow();
+        assertEquals(new CitizenPathSearch.Route(foot, 4), route);
+        var unavailable = CitizenPathSearch.findWithScaffolding(TERRITORY, START, deck, budget, ground,
+                (from, to) -> CitizenPathSearch.Edge.UNAVAILABLE);
+        assertTrue(unavailable.isErrAnd(CitizenPathSearch.Failure.INCOMPLETE::equals));
+        assertEquals(0, budget.reservedBytes());
+    }
 }

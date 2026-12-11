@@ -37,6 +37,16 @@ public record CitizenRouteTask(BlockPoint expected, BlockPoint goal, int remaini
     public Result<CitizenRouteTask, Failure> advance(BlockPoint from, BlockPoint to) {
         requireNonNull(from);
         requireNonNull(to);
+        return advance(from, to, CitizenStepMotion.between(from, to).isOk());
+    }
+
+    /** Called with the actual motion only after both native movement and the saved rest commit. */
+    public Result<CitizenRouteTask, Failure> advance(CitizenStepMotion motion) {
+        requireNonNull(motion);
+        return advance(motion.start(), motion.end(), !motion.terrain());
+    }
+
+    private Result<CitizenRouteTask, Failure> advance(BlockPoint from, BlockPoint to, boolean valid) {
         if (arrived()) {
             return err(Failure.ARRIVED);
         }
@@ -46,7 +56,7 @@ public record CitizenRouteTask(BlockPoint expected, BlockPoint goal, int remaini
         if (!expected.equals(from)) {
             return err(Failure.STALE_POSITION);
         }
-        if (CitizenStepMotion.between(from, to).isErr()) {
+        if (!valid) {
             return err(Failure.INVALID_STEP);
         }
         return ok(new CitizenRouteTask(to, goal, remaining - 1));

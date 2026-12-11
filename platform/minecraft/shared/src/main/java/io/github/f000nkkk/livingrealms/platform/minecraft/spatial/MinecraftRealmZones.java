@@ -1373,10 +1373,8 @@ public final class MinecraftRealmZones {
             var position = player.blockPosition();
             var goal = new BlockPoint(position.getX(), position.getY(), position.getZ());
             var start = state.position().toOptional().orElseThrow();
-            var level = player.level();
-            return CitizenPathSearch.find(value.territory(), start, goal,
-                    activeWorldBudget, new MinecraftCitizenPathProbe(level, player,
-                            occupiedRouteCells(snapshot, state.identity().citizen(), start))).match(route -> {
+            return findCitizenRoute(player, value, anchor, state, goal,
+                    occupiedRouteCells(snapshot, state.identity().citizen(), start)).match(route -> {
                 if (move) {
                     interruptIdleStep(state.identity().citizen());
                     return moveCitizenStep(player, value, anchor, state, start, route);
@@ -1557,9 +1555,8 @@ public final class MinecraftRealmZones {
             activeCitizenRoutes.remove(route.citizen(), route);
             activeCitizenRoutes.put(route.citizen(), route);
             lastCitizenPathTick = uiTick;
-            var result = CitizenPathSearch.find(route.settlement().territory(), route.task().expected(),
-                    route.task().goal(), activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player,
-                            occupiedRouteCells(snapshot, route.citizen(), route.task().expected())));
+            var result = findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
+                    route.task().goal(), occupiedRouteCells(snapshot, route.citizen(), route.task().expected()));
             if (result.isErr()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
@@ -1570,6 +1567,18 @@ public final class MinecraftRealmZones {
                 activeCitizenRoutes.remove(route.citizen(), route);
             }
         }
+    }
+
+    private Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> findCitizenRoute(ServerPlayer player,
+            SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State state, BlockPoint goal,
+            Set<BlockPoint> occupied) {
+        var rest = state.rest().toOptional().orElseThrow();
+        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        return CitizenPathSearch.findWithScaffolding(settlement.territory(), rest.point(), goal,
+                activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player, occupied),
+                (from, to) -> occupied.contains(to) ? CitizenPathSearch.Edge.BLOCKED
+                        : adapter.scaffoldEdge(state.identity().citizen(), settlement.id(), rest, from, to));
     }
 
     /** Explicit single terrain step, using the same reservations, tick lifecycle and rollback as flat steps. */
@@ -1602,14 +1611,13 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "step_arrived");
         }
         var citizen = state.identity().citizen();
-        // Search is elevation-capable, but native samples and collision checks are still level-only.
-        var plannedMotion = CitizenStepMotion.between(start, route.next());
-        if (plannedMotion.isErr()) {
-            return settlementFeedback(player, "step_blocked");
-        }
-        var motion = plannedMotion.ok().toOptional().orElseThrow();
-        return startCitizenMotion(player, settlement, anchor, citizen,
-                citizenProjectionAdapter(player, settlement, anchor), motion);
+        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        var next = route.next();
+        var planned = start.x() == next.x() && start.z() == next.z()
+                ? adapter.scaffoldMotion(state.rest().toOptional().orElseThrow(), next)
+                : CitizenStepMotion.between(start, next).ok();
+        return planned.match(motion -> startCitizenMotion(player, settlement, anchor, citizen, adapter, motion),
+                () -> settlementFeedback(player, "step_blocked"));
     }
 
     private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
@@ -1718,7 +1726,7 @@ public final class MinecraftRealmZones {
         if (route == null) {
             return;
         }
-        var advanced = route.task().advance(active.motion().start(), active.motion().end());
+        var advanced = route.task().advance(active.motion());
         if (advanced.isOk()) {
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
                     route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt()));

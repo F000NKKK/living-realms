@@ -21,6 +21,7 @@ public final class CitizenPathSearch {
     public static final int MAX_CELLS = (2 * HORIZONTAL_RADIUS + 1)
             * (2 * HORIZONTAL_RADIUS + 1) * (2 * VERTICAL_RADIUS + 1);
     public static final int MAX_PROBES = MAX_CELLS * 12;
+    public static final int MAX_SCAFFOLD_PROBES = MAX_PROBES + MAX_CELLS * 2;
     public static final long SCRATCH_BYTES = (long) MAX_CELLS * 2 * Integer.BYTES;
 
     private static final int UNVISITED = -1;
@@ -52,6 +53,17 @@ public final class CitizenPathSearch {
      */
     public static Result<Route, Failure> find(Cuboid territory, BlockPoint start, BlockPoint goal,
             MemoryBudget budget, Reader reader) {
+        return find(territory, start, goal, budget, reader, null);
+    }
+
+    /** Also admit one-rung, same-column edges only when the separate shaft check accepts them. */
+    public static Result<Route, Failure> findWithScaffolding(Cuboid territory, BlockPoint start, BlockPoint goal,
+            MemoryBudget budget, Reader reader, Reader shaft) {
+        return find(territory, start, goal, budget, reader, requireNonNull(shaft));
+    }
+
+    private static Result<Route, Failure> find(Cuboid territory, BlockPoint start, BlockPoint goal,
+            MemoryBudget budget, Reader reader, Reader shaft) {
         requireNonNull(territory);
         requireNonNull(start);
         requireNonNull(goal);
@@ -61,7 +73,7 @@ public final class CitizenPathSearch {
         if (!window.contains(start) || !window.contains(goal)) {
             return err(Failure.OUTSIDE_WINDOW);
         }
-        return search(window, start, goal::equals, budget, reader).map(GoalRoute::route);
+        return search(window, start, goal::equals, budget, reader, shaft).map(GoalRoute::route);
     }
 
     /** Find the first reachable goal for the same bounded breadth-first search. */
@@ -76,11 +88,11 @@ public final class CitizenPathSearch {
         if (!window.contains(start) || goals.stream().noneMatch(window::contains)) {
             return err(Failure.OUTSIDE_WINDOW);
         }
-        return search(window, start, goals::contains, budget, reader);
+        return search(window, start, goals::contains, budget, reader, null);
     }
 
     private static Result<GoalRoute, Failure> search(Window window, BlockPoint start, Predicate<BlockPoint> goal,
-            MemoryBudget budget, Reader reader) {
+            MemoryBudget budget, Reader reader, Reader shaft) {
         if (goal.test(start)) {
             return ok(new GoalRoute(start, new Route(start, 0)));
         }
@@ -106,10 +118,12 @@ public final class CitizenPathSearch {
                 while (head < layerEnd) {
                     int current = queue[head++];
                     var from = window.point(current);
-                    for (int direction = 0; direction < DX.length; direction++) {
-                        long x = (long) from.x() + DX[direction];
-                        long z = (long) from.z() + DZ[direction];
-                        for (int elevation = -1; elevation <= 1; elevation++) {
+                    int directions = DX.length + (shaft == null ? 0 : 1);
+                    for (int direction = 0; direction < directions; direction++) {
+                        boolean vertical = direction == DX.length;
+                        long x = (long) from.x() + (vertical ? 0 : DX[direction]);
+                        long z = (long) from.z() + (vertical ? 0 : DZ[direction]);
+                        for (int elevation = -1; elevation <= 1; elevation += vertical ? 2 : 1) {
                             long y = (long) from.y() + elevation;
                             if (!window.contains(x, y, z)) {
                                 continue;
@@ -119,7 +133,7 @@ public final class CitizenPathSearch {
                             if (first[index] != UNVISITED) {
                                 continue;
                             }
-                            var edge = requireNonNull(reader.read(from, to));
+                            var edge = requireNonNull((vertical ? shaft : reader).read(from, to));
                             if (edge == Edge.UNAVAILABLE) {
                                 incomplete = true;
                             }

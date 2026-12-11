@@ -334,6 +334,22 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                         && dryScaffold(from.point()) && dryScaffold(destination));
     }
 
+    CitizenPathSearch.Edge scaffoldEdge(UUID citizen, UUID settlement, Rest origin,
+            BlockPoint from, BlockPoint to) {
+        if (!current() || !loadedNeighborhood(from) || !loadedNeighborhood(to)) {
+            return CitizenPathSearch.Edge.UNAVAILABLE;
+        }
+        var rear = from.equals(origin.point()) ? origin : new Rest(from, 0);
+        var motion = scaffoldMotion(rear, to).toOptional().orElse(null);
+        if (motion == null) return CitizenPathSearch.Edge.BLOCKED;
+        if (!authorized.test(citizen, origin)
+                || !(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
+                || !projection.isAlive() || projection.level() != level || !projection.belongsToProjection(settlement)
+                || !atFeet(projection, origin.feet())) return CitizenPathSearch.Edge.UNAVAILABLE;
+        return clearsScaffoldMotion(settlement, projection, motion, origin.feet())
+                ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+    }
+
     private boolean dryScaffold(BlockPoint point) {
         return permittedCell(territory, point)
                 && MinecraftCitizenSpawnProbe.isUsableScaffolding(level.getBlockState(block(point)));
@@ -341,11 +357,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
 
     /** The verified column is passable when climbing; all other solid, wet or occupied cells refuse. */
     private boolean clearsScaffoldMotion(UUID settlement, CitizenEntity projection, CitizenStepMotion motion,
-            CitizenStepMotion.Sample sample) {
+            CitizenFootSupport.Feet current) {
         if (scaffoldMotion(motion.startRest(), motion.end()).isNone()
                 || site(settlement, motion.startRest()) != CitizenProjectionBatch.Site.READY
                 || site(settlement, motion.endRest()) != CitizenProjectionBatch.Site.READY) return false;
-        var current = new CitizenFootSupport.Feet(sample.x(), sample.y(), sample.z());
         var box = projection.getBoundingBox();
         var swept = relative(box, current, motion.startRest().feet())
                 .minmax(relative(box, current, motion.endRest().feet()));
@@ -408,7 +423,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 || !atSample(projection, expected)) {
             return null;
         }
-        boolean clear = motion.scaffold() ? clearsScaffoldMotion(settlement, projection, motion, expected)
+        boolean clear = motion.scaffold() ? clearsScaffoldMotion(settlement, projection, motion,
+                new CitizenFootSupport.Feet(expected.x(), expected.y(), expected.z()))
                 : motion.terrain() ? clearsTerrainMotion(projection, motion, expected)
                 : clearsFlatMotion(settlement, projection, motion, expected);
         if (!clear) return null;
