@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -112,11 +114,58 @@ public final class CitizenPartitionDirectory {
         if (registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)) return err(Admission.DRAINING);
         if (binding.index().size() == binding.index().capacity()) return err(Admission.CAPACITY);
         if (referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        return admitLocal(binding, settlements, citizen, settlement);
+    }
+
+    private Result<EntityRef, Failure> admitLocal(Binding binding, SettlementRegistry settlements,
+            UUID citizen, UUID settlement) {
         return binding.population().admit(settlements, citizen, settlement)
                 .<Failure>mapErr(PopulationRejected::new).map(ref -> {
                     binding.index().publish(citizen, ref.handle());
                     return ref;
                 });
+    }
+
+    /**
+     * Deterministic owner-local admission. Prefer the least populated active
+     * attached partition (registry name order breaks ties). Retry only resource
+     * refusal, never an identity or settlement rejection. Each candidate is
+     * attempted at most once; no new partition or unbounded retry is implicit.
+     */
+    public Result<EntityRef, Failure> admitBalanced(SettlementRegistry settlements,
+            UUID citizen, UUID settlement) {
+        requireNonNull(settlements);
+        requireNonNull(citizen);
+        requireNonNull(settlement);
+        if (settlements.find(settlement).isNone()) {
+            return err(new PopulationRejected(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT));
+        }
+        if (referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        var candidates = new ArrayList<PartitionRef>();
+        for (var partition : registry.snapshot()) {
+            var binding = binding(partition);
+            if (binding == null) continue;
+            if (!registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+            if (binding.index().size() == binding.index().capacity()) continue;
+            candidates.add(partition);
+        }
+        // List.sort is stable: the registry snapshot already has name order.
+        candidates.sort(Comparator.comparingInt(partition -> bindings.get(partition).index().size()));
+        Result<EntityRef, Failure> last = err(Admission.CAPACITY);
+        for (var partition : candidates) {
+            var result = admitLocal(bindings.get(partition), settlements, citizen, settlement);
+            if (!result.isErrAnd(CitizenPartitionDirectory::retryableAdmission)) return result;
+            last = result;
+        }
+        return last;
+    }
+
+    private static boolean retryableAdmission(Failure failure) {
+        if (failure instanceof PopulationRejected(var cause)) {
+            return cause == CitizenPopulation.Admission.CAPACITY
+                    || cause instanceof CitizenPopulation.AllocationRejected;
+        }
+        return false;
     }
 
     /** Owner-confined preflight, ECS transfer, then nonallocating index commit. */

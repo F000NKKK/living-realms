@@ -36,7 +36,7 @@ final class CitizenPartitionDirectoryTest {
 
     private static EcsStorage store(PartitionRegistry registry, PartitionRef partition, MemoryBudget budget,
             MemoryBackend backend, ComponentTypeRegistry catalog, int bytes) {
-        return registry.openStorage(partition, budget, backend, 512, 4, catalog, bytes)
+        return registry.openStorage(partition, budget, backend, 512, 8, catalog, bytes)
                 .ok().toOptional().orElseThrow();
     }
 
@@ -115,6 +115,66 @@ final class CitizenPartitionDirectoryTest {
                 assertTrue(source.destroyLocal(back.handle()));
                 assertTrue(source.destroyLocal(otherMoved.handle()));
                 assertTrue(registry.closeStorage(a));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void balancedAdmissionSkipsUnavailablePartitionsAndRetriesResourceRefusal() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            var catalog = catalog();
+            try (var scope = new MemoryScope(budget, backend);
+                    var settlements = SettlementRegistry.create(Map.of(WORLD,
+                            new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                            1, budget).ok().toOptional().orElseThrow()) {
+                settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+                var registry = PartitionRegistry.allocate(scope.allocateArena(512).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                var limited = partition(registry, "a_limited");
+                var a = partition(registry, "b");
+                var b = partition(registry, "c");
+                partition(registry, "d_unattached");
+                store(registry, limited, budget, backend, catalog, 512);
+                var first = store(registry, a, budget, backend, catalog, 8192);
+                var second = store(registry, b, budget, backend, catalog, 8192);
+                var directory = new CitizenPartitionDirectory(registry);
+                assertTrue(directory.admitBalanced(settlements, CITIZEN, HOME)
+                        .isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                var arena = scope.allocateArena(512).ok().toOptional().orElseThrow();
+                assertTrue(directory.attach(limited, catalog, arena, 2).isOk());
+                assertTrue(directory.admitBalanced(settlements, CITIZEN, HOME)
+                        .isErrAnd(e -> e instanceof CitizenPartitionDirectory.PopulationRejected rejected
+                                && rejected.cause() instanceof CitizenPopulation.AllocationRejected));
+                assertTrue(directory.referenceFor(CITIZEN).isNone());
+                assertTrue(directory.attach(a, catalog, arena, 2).isOk());
+                assertTrue(directory.attach(b, catalog, arena, 4).isOk());
+                assertTrue(directory.admitBalanced(settlements, CITIZEN, new UUID(99, 99))
+                        .isErrAnd(e -> e.equals(new CitizenPartitionDirectory.PopulationRejected(
+                                CitizenPopulation.Admission.UNKNOWN_SETTLEMENT))));
+                var one = directory.admitBalanced(settlements, CITIZEN, HOME).ok().toOptional().orElseThrow();
+                assertEquals(a, registry.route(one).toOptional().orElseThrow());
+                assertTrue(directory.admitBalanced(settlements, CITIZEN, HOME)
+                        .isErrAnd(CitizenPartitionDirectory.Admission.DUPLICATE::equals));
+                var two = directory.admitBalanced(settlements, OTHER, HOME).ok().toOptional().orElseThrow();
+                assertEquals(b, registry.route(two).toOptional().orElseThrow());
+                assertTrue(registry.beginDrain(a));
+                var threeId = new UUID(8, 8);
+                var three = directory.admitBalanced(settlements, threeId, HOME).ok().toOptional().orElseThrow();
+                assertEquals(b, registry.route(three).toOptional().orElseThrow());
+                assertTrue(registry.beginDrain(limited));
+                assertTrue(directory.admitBalanced(settlements, new UUID(9, 9), HOME)
+                        .isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                assertEquals(1, first.size());
+                assertEquals(2, second.size());
+                assertEquals(three, directory.referenceFor(threeId).toOptional().orElseThrow());
+                assertTrue(first.destroyLocal(one.handle()));
+                assertTrue(second.destroyLocal(two.handle()));
+                assertTrue(second.destroyLocal(three.handle()));
+                assertTrue(registry.closeStorage(a));
+                assertTrue(registry.closeStorage(b));
+                assertTrue(registry.closeStorage(limited));
             }
             assertEquals(0, budget.reservedBytes());
         }
