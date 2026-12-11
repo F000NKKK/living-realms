@@ -223,6 +223,24 @@ final class ShelterWorkStandTest {
     }
 
     @Test
+    void retreatObstructionOnlyCountsTheExactBodyColumnAndHeight() {
+        var start = new BlockPoint(5, 64, 5);
+        var refuge = new BlockPoint(7, 64, 5);
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        CitizenPathSearch.Reader corridor = (from, to) ->
+                to.y() == 64 && to.z() == 5 ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        for (var harmless : java.util.List.of(new BlockPoint(5, 63, 5), new BlockPoint(5, 66, 5),
+                new BlockPoint(5, 64, 6), new BlockPoint(6, 66, 5), new BlockPoint(7, 66, 5))) {
+            assertTrue(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, start, refuge, harmless, budget, corridor));
+        }
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, start, refuge,
+                new BlockPoint(5, 65, 5), budget, corridor));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, start, refuge,
+                new BlockPoint(7, 65, 5), budget, corridor));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void acceptsADetourWithoutRequiringNewSupportAndRejectsAnUnverifiedExit() {
         var stand = new BlockPoint(5, 64, 5);
         var refuge = new BlockPoint(7, 64, 5);
