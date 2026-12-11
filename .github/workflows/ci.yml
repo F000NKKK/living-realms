@@ -6,6 +6,8 @@ permissions:
   contents: read
 jobs:
   core:
+    name: Core / shared quality gates
+    # The runner is an execution environment, not a Linux-specific Core target.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,13 +38,6 @@ jobs:
           mkdir -p platform/minecraft-common/build/jmh
           ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=128 -PspatialProfileCycles=3 | tee platform/minecraft-common/build/jmh/spatial-profile-smoke.log
           python3 tools/analyze_spatial_profile.py platform/minecraft-common/build/jmh/spatial-profile-smoke.log --zones 128 --cycles 3
-      - name: Exercise phase-aligned native memory capture (Linux smoke)
-        run: |
-          set -o pipefail
-          profile_dir="$PWD/platform/minecraft-common/build/jmh/native-profile-smoke"
-          ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=16 -PspatialProfileCycles=1 -PspatialProfileNative="$profile_dir" | tee platform/minecraft-common/build/jmh/native-profile-smoke.log
-          python3 tools/analyze_spatial_profile.py platform/minecraft-common/build/jmh/native-profile-smoke.log --zones 16 --cycles 1
-          python3 tools/verify_native_profile.py "$profile_dir" --cycles 1
       - name: Validate native profile evidence verifier
         run: python3 -m unittest discover -s tools -p 'test_native_profile.py'
       - name: Summarize SIMD benchmark smoke metrics
@@ -106,15 +101,21 @@ jobs:
             platform/minecraft-common/build/jmh/
             platform/minecraft-common/build/test-results/
           if-no-files-found: warn
-  native-profile:
+  host-platforms:
+    name: ${{ matrix.label }} / Core integration
     strategy:
       fail-fast: false
       matrix:
         include:
+          - os: ubuntu-latest
+            host: linux
+            label: Linux
           - os: windows-latest
             host: windows
+            label: Windows
           - os: macos-latest
             host: macos
+            label: macOS
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -126,11 +127,18 @@ jobs:
         with:
           python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test shared Core on this host
+        shell: pwsh
+        run: |
+          $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
+          & $wrapper '-Pplatforms=none' ':modules:core:jar' ':modules:core:test' ':modules:api:build' ':platform:minecraft-common:test' '--no-daemon'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate native profile evidence verifier
         run: python -m unittest discover -s tools -p 'test_native_profile.py'
       - name: Validate isolated server smoke harness
         run: python -m unittest discover -s tools -p 'test_server_smoke.py'
       - name: Exercise phase-aligned native memory capture
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
@@ -147,10 +155,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-profile-${{ matrix.host }}
-          path: platform/minecraft-common/build/jmh/native-profile-smoke*
+          name: host-${{ matrix.host }}-core-reports
+          path: |
+            platform/minecraft-common/build/jmh/native-profile-smoke*
+            modules/core/build/test-results/
+            platform/minecraft-common/build/test-results/
+            modules/core/build/libs/*.jar
           if-no-files-found: warn
   platforms:
+    name: Minecraft loader / ${{ matrix.loader }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
