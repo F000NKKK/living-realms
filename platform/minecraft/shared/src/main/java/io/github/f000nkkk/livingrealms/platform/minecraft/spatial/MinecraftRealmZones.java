@@ -300,8 +300,8 @@ public final class MinecraftRealmZones {
                 + VanillaRailRouteSearch.SCRATCH_BYTES);
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
-            LOGGER.error("Cannot initialize Living Realms UI admission: {}", failure.error().descriptor().code().value());
-            return;
+            throw new IllegalStateException("Cannot initialize Living Realms UI admission: "
+                    + failure.error().descriptor().code().value());
         }
         uiIngress = ((Ok<UiIngress, UiError>) admission).value();
         boolean started = false;

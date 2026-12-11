@@ -14,7 +14,8 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePay
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
-import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
+import io.github.f000nkkk.livingrealms.platform.runtime.ServerWorldLifecycle;
+import net.minecraft.server.MinecraftServer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
@@ -45,7 +46,6 @@ public final class LivingRealmsMod {
     private static final String PLAY_PROTOCOL_VERSION = "1";
 
     public LivingRealmsMod(IEventBus modBus) {
-        var lifecycle = new ServerSimulationLifecycle();
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (!player.connection.hasChannel(RealmOverlayPayload.TYPE)) {
                 return false;
@@ -104,21 +104,21 @@ public final class LivingRealmsMod {
             }
         });
         NeoForge.EVENT_BUS.addListener((RegisterCommandsEvent event) -> zones.register(event.getDispatcher()));
+        var lifecycle = new ServerWorldLifecycle<MinecraftServer>(
+                zones::start, zones::tick, zones::requestSave, zones::stop);
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> {
-            zones.start(event.getServer());
-            lifecycle.start();
+            lifecycle.start(event.getServer());
         });
         NeoForge.EVENT_BUS.addListener((ServerTickEvent.Post event) -> {
-            lifecycle.tick();
-            zones.tick(event.getServer());
+            lifecycle.tick(event.getServer());
         });
         NeoForge.EVENT_BUS.addListener((LevelEvent.Save event) -> {
             if (event.getLevel() instanceof ServerLevel) {
-                zones.requestSave();
+                lifecycle.requestSave();
             }
         });
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> {
-            lifecycle.stop(zones::stop);
+            lifecycle.stop(event.getServer());
         });
         LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
                 "Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);

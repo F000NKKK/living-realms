@@ -212,9 +212,15 @@ public final class ServerSimulationLifecycle {
         }
         try {
             closeWorld.run();
-        } finally {
-            stopSimulation();
+        } catch (RuntimeException | Error failure) {
+            try {
+                stopSimulation();
+            } catch (RuntimeException | Error cleanup) {
+                if (cleanup != failure) failure.addSuppressed(cleanup);
+            }
+            throw failure;
         }
+        stopSimulation();
     }
 
     private void stopSimulation() {

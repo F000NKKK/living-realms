@@ -12,7 +12,8 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiStatePay
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
-import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
+import io.github.f000nkkk.livingrealms.platform.runtime.ServerWorldLifecycle;
+import net.minecraft.server.MinecraftServer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
@@ -41,7 +42,6 @@ public final class LivingRealmsMod implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        var lifecycle = new ServerSimulationLifecycle();
         Registry.register(BuiltInRegistries.ENTITY_TYPE, CitizenEntities.KEY, CitizenEntities.create());
         FabricDefaultAttributeRegistry.register(CitizenEntities.type(), CitizenEntity.attributes());
         PayloadTypeRegistry.clientboundPlay().register(RealmOverlayPayload.TYPE, RealmOverlayPayload.CODEC);
@@ -86,17 +86,17 @@ public final class LivingRealmsMod implements ModInitializer {
         PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, blockEntity) ->
                 zones.allowFoundingBlockBreak(world, player, pos, state));
         CommandRegistrationCallback.EVENT.register((dispatcher, context, environment) -> zones.register(dispatcher));
+        var lifecycle = new ServerWorldLifecycle<MinecraftServer>(
+                zones::start, zones::tick, zones::requestSave, zones::stop);
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
-            zones.start(server);
-            lifecycle.start();
+            lifecycle.start(server);
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
-            lifecycle.tick();
-            zones.tick(server);
+            lifecycle.tick(server);
         });
-        ServerLifecycleEvents.AFTER_SAVE.register((server, flush, force) -> zones.requestSave());
+        ServerLifecycleEvents.AFTER_SAVE.register((server, flush, force) -> lifecycle.requestSave());
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
-            lifecycle.stop(zones::stop);
+            lifecycle.stop(server);
         });
         LOGGER.info("Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
     }

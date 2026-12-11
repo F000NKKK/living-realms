@@ -10,7 +10,8 @@ import io.github.f000nkkk.livingrealms.forge.network.ForgeWandUiNetwork;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntities;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
-import io.github.f000nkkk.livingrealms.platform.runtime.ServerSimulationLifecycle;
+import io.github.f000nkkk.livingrealms.platform.runtime.ServerWorldLifecycle;
+import net.minecraft.server.MinecraftServer;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
@@ -40,7 +41,6 @@ import org.slf4j.LoggerFactory;
 @Mod(LivingRealmsCore.MOD_ID)
 public final class LivingRealmsMod {
     public LivingRealmsMod(FMLJavaModLoadingContext context) {
-        var lifecycle = new ServerSimulationLifecycle();
         var network = new ForgeOverlayNetwork(FMLEnvironment.dist == Dist.CLIENT
                 ? LivingRealmsClient.register() : (frame, connection) -> {});
         var wandNetwork = new ForgeWandUiNetwork(FMLEnvironment.dist == Dist.CLIENT
@@ -86,21 +86,21 @@ public final class LivingRealmsMod {
             }
         });
         RegisterCommandsEvent.BUS.addListener(event -> zones.register(event.getDispatcher()));
+        var lifecycle = new ServerWorldLifecycle<MinecraftServer>(
+                zones::start, zones::tick, zones::requestSave, zones::stop);
         ServerStartedEvent.BUS.addListener(event -> {
-            zones.start(event.getServer());
-            lifecycle.start();
+            lifecycle.start(event.getServer());
         });
         TickEvent.ServerTickEvent.Post.BUS.addListener(event -> {
-            lifecycle.tick();
-            zones.tick(event.server());
+            lifecycle.tick(event.server());
         });
         LevelEvent.Save.BUS.addListener(event -> {
             if (event.getLevel() instanceof ServerLevel) {
-                zones.requestSave();
+                lifecycle.requestSave();
             }
         });
         ServerStoppingEvent.BUS.addListener(event -> {
-            lifecycle.stop(zones::stop);
+            lifecycle.stop(event.getServer());
         });
         LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
                 "Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
