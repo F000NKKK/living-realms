@@ -143,13 +143,40 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
             var b = relative(box, start, sweep.to());
             return clearExtent(territory, projection, a.minmax(b));
         }, grasp -> MinecraftCitizenFootProbe.supportsGrasp(level, target, grasp)
-                && clearHand(territory, projection, grasp.left(), grasp.halfWidth())
-                && clearHand(territory, projection, grasp.right(), grasp.halfWidth())));
+                && clearContact(territory, projection, grasp.left(), grasp.halfWidth())
+                && clearContact(territory, projection, grasp.right(), grasp.halfWidth())));
+        if (clear && plan.isSomeAnd(value -> value.mode() == CitizenAscentRehearsal.Mode.STEP)) {
+            clear = clearsWalkingStance(territory, projection, source, target, plan.toOptional().orElseThrow(), box);
+        }
         return some(new FootStepRehearsal(target.feet().y(), box.getYsize(),
                 plan.map(CitizenAscentRehearsal.Plan::mode), clear));
     }
 
-    private boolean clearHand(Cuboid territory, CitizenEntity projection, CitizenFootSupport.Feet contact,
+    private boolean clearsWalkingStance(Cuboid territory, CitizenEntity projection, CitizenFootSupport source,
+            CitizenFootSupport target, CitizenAscentRehearsal.Plan plan, AABB box) {
+        // Approximate the humanoid leg length from the realized standing box.
+        double legLength = box.getYsize() * 0.42;
+        for (int i = 0; i <= 4; i++) {
+            if (plan.walkingPose(i / 4.0, legLength).isNone()) return false;
+        }
+        var rear = plan.walkingPose(0, legLength).toOptional().orElseThrow().feet().trail();
+        var front = plan.walkingPose(1, legLength).toOptional().orElseThrow().feet().lead();
+        double lateralX = (target.feet().z() - source.feet().z()) * box.getXsize() * 0.2;
+        double lateralZ = (source.feet().x() - target.feet().x()) * box.getZsize() * 0.2;
+        return clearsSoles(territory, projection, source, rear, lateralX, lateralZ)
+                && clearsSoles(territory, projection, target, front, lateralX, lateralZ);
+    }
+
+    private boolean clearsSoles(Cuboid territory, CitizenEntity projection, CitizenFootSupport support,
+            CitizenFootSupport.Feet center, double lateralX, double lateralZ) {
+        var left = new CitizenFootSupport.Feet(center.x() + lateralX, center.y(), center.z() + lateralZ);
+        var right = new CitizenFootSupport.Feet(center.x() - lateralX, center.y(), center.z() - lateralZ);
+        return MinecraftCitizenFootProbe.supportsSoles(level, support, left, right)
+                && clearContact(territory, projection, left, MinecraftCitizenFootProbe.SOLE_RADIUS)
+                && clearContact(territory, projection, right, MinecraftCitizenFootProbe.SOLE_RADIUS);
+    }
+
+    private boolean clearContact(Cuboid territory, CitizenEntity projection, CitizenFootSupport.Feet contact,
             double halfWidth) {
         return clearExtent(territory, projection, new AABB(contact.x() - halfWidth, contact.y(),
                 contact.z() - halfWidth, contact.x() + halfWidth, contact.y() + 2 * halfWidth,

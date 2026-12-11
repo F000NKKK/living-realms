@@ -114,7 +114,12 @@ final class CitizenAscentRehearsalTest {
         var upper = surface(1, 64, 0, 0.5);
         var plan = CitizenAscentRehearsal.plan(BASE, upper, 1.8, .6, .6).toOptional().orElseThrow();
         assertTrue(plan.walkingPose(-.01, .7).isNone());
+        assertTrue(plan.walkingPose(1.01, .7).isNone());
         assertTrue(plan.walkingPose(.5, Double.NaN).isNone());
+        assertTrue(plan.walkingPose(.5, 1.01).isNone());
+        var climb = CitizenAscentRehearsal.plan(BASE, surface(1, 65, 0, 0), 1.8, .6, .6)
+                .toOptional().orElseThrow();
+        assertTrue(climb.walkingPose(.5, .7).isNone());
         assertTrue(plan.walkingPose(.5, .2).isNone());
         var start = plan.walkingPose(0, .7).toOptional().orElseThrow();
         var end = plan.walkingPose(1, .7).toOptional().orElseThrow();

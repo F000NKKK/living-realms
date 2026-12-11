@@ -30,7 +30,7 @@ final class MinecraftCitizenFootProbe {
     private static final int CHUNK_BLOCKS = 16;
     private static final int MAX_STATE_READS = 24;
     private static final int MAX_SHAPE_COORDINATES = 17;
-    private static final double SOLE_RADIUS = 1.0 / 16;
+    static final double SOLE_RADIUS = 1.0 / 16;
     private static final double CONTACT_DEPTH = 1.0 / 1024;
 
     private MinecraftCitizenFootProbe() {}
@@ -61,21 +61,31 @@ final class MinecraftCitizenFootProbe {
         return best == null ? none() : some(best);
     }
 
+    static boolean supportsSoles(ServerLevel level, CitizenFootSupport support,
+            CitizenFootSupport.Feet first, CitizenFootSupport.Feet second) {
+        return supportsContacts(level, support, first, second, SOLE_RADIUS);
+    }
+
     static boolean supportsGrasp(ServerLevel level, CitizenFootSupport target, CitizenAscentRehearsal.Grasp grasp) {
+        return supportsContacts(level, target, grasp.left(), grasp.right(), grasp.halfWidth());
+    }
+
+    private static boolean supportsContacts(ServerLevel level, CitizenFootSupport support,
+            CitizenFootSupport.Feet first, CitizenFootSupport.Feet second, double halfWidth) {
         if (!level.getServer().isSameThread()) return false;
-        var block = target.support();
+        var block = support.support();
         var pos = new BlockPos(block.x(), block.y(), block.z());
         var view = new LoadedShapeView(level, pos);
         var state = view.getBlockState(pos);
         if (!state.getFluidState().isEmpty()) return false;
         var shape = state.getCollisionShape(view, pos);
-        return view.available && boundedShape(shape) && coversHand(shape, block, grasp.left(), grasp.halfWidth())
-                && coversHand(shape, block, grasp.right(), grasp.halfWidth());
+        return view.available && boundedShape(shape) && coversContact(shape, block, first, halfWidth)
+                && coversContact(shape, block, second, halfWidth);
     }
 
-    private static boolean coversHand(VoxelShape shape, BlockPoint support, CitizenFootSupport.Feet hand,
+    static boolean coversContact(VoxelShape shape, BlockPoint support, CitizenFootSupport.Feet center,
             double halfWidth) {
-        double x = hand.x() - support.x(), y = hand.y() - support.y(), z = hand.z() - support.z();
+        double x = center.x() - support.x(), y = center.y() - support.y(), z = center.z() - support.z();
         var contact = Shapes.box(x - halfWidth, y - CONTACT_DEPTH, z - halfWidth,
                 x + halfWidth, y, z + halfWidth);
         return !Shapes.joinIsNotEmpty(contact, shape, BooleanOp.ONLY_FIRST);
