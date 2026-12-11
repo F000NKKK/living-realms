@@ -1587,7 +1587,9 @@ public final class MinecraftRealmZones {
             var adapter = citizenProjectionAdapter(player, settlement, anchor);
             var from = state.rest().toOptional().orElseThrow();
             var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
-            return adapter.terrainMotion(from, target).match(
+            var planned = from.point().x() == target.x() && from.point().z() == target.z()
+                    ? adapter.scaffoldMotion(from, target) : adapter.terrainMotion(from, target);
+            return planned.match(
                     motion -> startCitizenMotion(player, settlement, anchor, citizen, adapter, motion),
                     () -> settlementFeedback(player, "step_blocked"));
         });
@@ -1662,8 +1664,11 @@ public final class MinecraftRealmZones {
             if (sample.arrived()) {
                 // Commit only at the final sample. Failed or interrupted motion
                 // leaves the saved starting cell intact.
-                var result = citizens.stepRest(active.citizen(), active.settlement().dimension(),
-                        active.motion().startRest(), active.motion().endRest());
+                var result = active.motion().scaffold()
+                        ? citizens.climbScaffold(active.citizen(), active.settlement().dimension(),
+                                active.motion().startRest(), active.motion().endRest())
+                        : citizens.stepRest(active.citizen(), active.settlement().dimension(),
+                                active.motion().startRest(), active.motion().endRest());
                 if (result.isErr()) {
                     if (!active.idle()) settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
                     return;

@@ -328,6 +328,41 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         return true;
     }
 
+    Option<CitizenStepMotion> scaffoldMotion(Rest from, BlockPoint destination) {
+        return CitizenStepMotion.onScaffold(from, new Rest(destination, 0)).ok()
+                .filter(motion -> current() && loadedNeighborhood(from.point()) && loadedNeighborhood(destination)
+                        && dryScaffold(from.point()) && dryScaffold(destination));
+    }
+
+    private boolean dryScaffold(BlockPoint point) {
+        return permittedCell(territory, point)
+                && MinecraftCitizenSpawnProbe.isUsableScaffolding(level.getBlockState(block(point)));
+    }
+
+    /** The verified column is passable when climbing; all other solid, wet or occupied cells refuse. */
+    private boolean clearsScaffoldMotion(UUID settlement, CitizenEntity projection, CitizenStepMotion motion,
+            CitizenStepMotion.Sample sample) {
+        if (scaffoldMotion(motion.startRest(), motion.end()).isNone()
+                || site(settlement, motion.startRest()) != CitizenProjectionBatch.Site.READY
+                || site(settlement, motion.endRest()) != CitizenProjectionBatch.Site.READY) return false;
+        var current = new CitizenFootSupport.Feet(sample.x(), sample.y(), sample.z());
+        var box = projection.getBoundingBox();
+        var swept = relative(box, current, motion.startRest().feet())
+                .minmax(relative(box, current, motion.endRest().feet()));
+        if (!permittedExtent(territory, swept) || !level.getEntities(projection, swept, candidate -> true).isEmpty()) return false;
+        // A body wider than this fixed shaft cannot use a vertical transfer.
+        int x = motion.start().x(), z = motion.start().z();
+        if (swept.minX < x || swept.maxX > x + 1.0 || swept.minZ < z || swept.maxZ > z + 1.0) return false;
+        int bottom = (int) Math.floor(swept.minY);
+        int top = (int) Math.floor(Math.nextDown(swept.maxY));
+        for (int y = bottom; y <= top; y++) {
+            var state = level.getBlockState(new BlockPos(x, y, z));
+            if (!MinecraftCitizenSpawnProbe.isClear(state.getBlock())
+                    && !MinecraftCitizenSpawnProbe.isUsableScaffolding(state)) return false;
+        }
+        return true;
+    }
+
     Option<CitizenStepMotion> terrainMotion(Rest from, BlockPoint destination) {
         if (!ExperimentalFeatures.enabled() || !current()
                 || Math.abs((long) destination.x() - from.point().x())
@@ -373,7 +408,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 || !atSample(projection, expected)) {
             return null;
         }
-        boolean clear = motion.terrain() ? clearsTerrainMotion(projection, motion, expected)
+        boolean clear = motion.scaffold() ? clearsScaffoldMotion(settlement, projection, motion, expected)
+                : motion.terrain() ? clearsTerrainMotion(projection, motion, expected)
                 : clearsFlatMotion(settlement, projection, motion, expected);
         if (!clear) return null;
         return current() && authorized.test(citizen, from)

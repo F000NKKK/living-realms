@@ -692,13 +692,19 @@ public final class WorldCitizenSession implements AutoCloseable {
         return commitStep(citizen, dimension, expected, destination, RestChange.TERRAIN_STEP);
     }
 
+    /** Trusted native scaffold transfer; ordinary walking and recovery remain separate. */
+    public Result<CitizenPosition.Rest, StepFailure> climbScaffold(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination) {
+        return commitStep(citizen, dimension, expected, destination, RestChange.SCAFFOLD);
+    }
+
     /** Trusted correction after the native adapter confirms that a saved support changed. */
     public Result<CitizenPosition.Rest, StepFailure> recoverRest(UUID citizen, NamespacedId dimension,
             CitizenPosition.Rest expected, CitizenPosition.Rest destination) {
         return commitStep(citizen, dimension, expected, destination, RestChange.RECOVERY);
     }
 
-    private enum RestChange { BLOCK_STEP, TERRAIN_STEP, RECOVERY }
+    private enum RestChange { BLOCK_STEP, TERRAIN_STEP, SCAFFOLD, RECOVERY }
 
     private Result<CitizenPosition.Rest, StepFailure> commitStep(UUID citizen, NamespacedId dimension,
             CitizenPosition.Rest expected, CitizenPosition.Rest destination, RestChange change) {
@@ -721,6 +727,8 @@ public final class WorldCitizenSession implements AutoCloseable {
         boolean allowed = switch (change) {
             case BLOCK_STEP -> horizontal == 1 && rise <= 1;
             case TERRAIN_STEP -> horizontal == 1 && rise <= .5;
+            case SCAFFOLD -> io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion
+                    .onScaffold(expected, destination).isOk();
             case RECOVERY -> !destination.equals(expected) && CitizenSpawnSearch.withinRecovery(from, to);
         };
         if (!allowed) return err(StepFailure.INVALID_STEP);

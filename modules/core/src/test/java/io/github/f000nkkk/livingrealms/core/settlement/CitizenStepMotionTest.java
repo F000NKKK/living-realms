@@ -81,6 +81,34 @@ final class CitizenStepMotionTest {
     }
 
     @Test
+    void scaffoldRungIsReversibleAndNeverTurnsIntoAnOrdinaryStep() {
+        var low = new CitizenPosition.Rest(new BlockPoint(3, 70, -5), 0);
+        var high = new CitizenPosition.Rest(new BlockPoint(3, 71, -5), 0);
+        var up = CitizenStepMotion.onScaffold(low, high).ok().toOptional().orElseThrow();
+        var down = CitizenStepMotion.onScaffold(high, low).ok().toOptional().orElseThrow();
+        assertTrue(up.scaffold());
+        assertFalse(up.terrain());
+        assertTrue(CitizenStepMotion.between(low.point(), high.point()).isErr());
+        assertTrue(CitizenStepMotion.onTerrain(low, high).isErr());
+        int duration = CitizenStepMotion.TERRAIN_TICKS;
+        assertEquals(new CitizenStepMotion.Sample(3.5, 70.5, -4.5, false),
+                up.sample(duration / 2).ok().toOptional().orElseThrow());
+        for (int tick = 0; tick <= duration; tick++) {
+            var a = up.sample(tick).ok().toOptional().orElseThrow();
+            var b = down.sample(duration - tick).ok().toOptional().orElseThrow();
+            assertEquals(a.y(), b.y());
+            assertEquals(a.x(), b.x());
+            assertEquals(a.z(), b.z());
+        }
+        assertTrue(up.sample(duration).ok().toOptional().orElseThrow().arrived());
+        assertTrue(CitizenStepMotion.onScaffold(low, new CitizenPosition.Rest(high.point(), 1)).isErr());
+        assertTrue(CitizenStepMotion.onScaffold(low,
+                new CitizenPosition.Rest(new BlockPoint(3, 72, -5), 0)).isErr());
+        assertTrue(CitizenStepMotion.onScaffold(low,
+                new CitizenPosition.Rest(new BlockPoint(4, 71, -5), 0)).isErr());
+    }
+
+    @Test
     void rejectsUnsupportedStepsAndDoesNotWrapIntegerCoordinates() {
         var start = new BlockPoint(Integer.MAX_VALUE, 64, Integer.MIN_VALUE);
         var end = new BlockPoint(Integer.MAX_VALUE - 1, 64, Integer.MIN_VALUE);

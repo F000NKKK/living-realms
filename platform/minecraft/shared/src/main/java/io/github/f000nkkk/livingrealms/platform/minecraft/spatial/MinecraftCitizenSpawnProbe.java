@@ -60,7 +60,7 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
                 ? CitizenSpawnSearch.Observation.CANDIDATE : CitizenSpawnSearch.Observation.BLOCKED;
     }
 
-    private static boolean isUsableScaffolding(BlockState state) {
+    static boolean isUsableScaffolding(BlockState state) {
         return (state.is(Blocks.SCAFFOLDING) || state.getBlock() instanceof RealmScaffolding)
                 && state.getFluidState().isEmpty()
                 && state.getValue(ScaffoldingBlock.DISTANCE) < ScaffoldingBlock.STABILITY_MAX_DISTANCE;
