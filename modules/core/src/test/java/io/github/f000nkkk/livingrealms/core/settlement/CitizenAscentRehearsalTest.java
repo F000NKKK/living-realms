@@ -139,6 +139,43 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void checksEveryMonotoneSwingIntervalAndStopsAtTheFirstBlockedBoot() {
+        for (double rise : new double[]{0, 3.0 / 16, 0.5}) {
+            var upper = surface(1, 64, 0, rise);
+            checkSwing(BASE, upper);
+            checkSwing(upper, BASE);
+        }
+        var plan = CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, 0.5), 1.8, .6, .6)
+                .toOptional().orElseThrow();
+        assertFalse(plan.clearsWalkingSwing(0, sweep -> fail("invalid leg length")));
+        assertFalse(plan.clearsWalkingSwing(.2, sweep -> true));
+        var visits = new AtomicInteger();
+        assertFalse(plan.clearsWalkingSwing(.7, sweep -> visits.incrementAndGet() != 3));
+        assertEquals(3, visits.get());
+    }
+
+    private static void checkSwing(CitizenFootSupport source, CitizenFootSupport target) {
+        var plan = CitizenAscentRehearsal.plan(source, target, 1.8, .6, .6).toOptional().orElseThrow();
+        var sweeps = new ArrayList<CitizenFootSupport.Sweep>();
+        assertTrue(plan.clearsWalkingSwing(.7, sweeps::add));
+        assertEquals(8, sweeps.size());
+        for (int i = 0; i < sweeps.size(); i++) {
+            var sweep = sweeps.get(i);
+            for (int j = 0; j <= 10; j++) {
+                var pose = plan.walkingPose((i + j / 10.0) / sweeps.size(), .7).toOptional().orElseThrow();
+                var sole = i < 4 ? pose.feet().lead() : pose.feet().trail();
+                assertBetween(sole.x(), sweep.from().x(), sweep.to().x());
+                assertBetween(sole.y(), sweep.from().y(), sweep.to().y());
+                assertBetween(sole.z(), sweep.from().z(), sweep.to().z());
+            }
+        }
+    }
+
+    private static void assertBetween(double value, double a, double b) {
+        assertTrue(value >= Math.min(a, b) - 1e-10 && value <= Math.max(a, b) + 1e-10);
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {

@@ -156,15 +156,21 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
             CitizenFootSupport target, CitizenAscentRehearsal.Plan plan, AABB box) {
         // Approximate the humanoid leg length from the realized standing box.
         double legLength = box.getYsize() * 0.42;
-        for (int i = 0; i <= 4; i++) {
-            if (plan.walkingPose(i / 4.0, legLength).isNone()) return false;
-        }
-        var rear = plan.walkingPose(0, legLength).toOptional().orElseThrow().feet().trail();
-        var front = plan.walkingPose(1, legLength).toOptional().orElseThrow().feet().lead();
+        var initial = plan.walkingPose(0, legLength).toOptional();
+        var terminal = plan.walkingPose(1, legLength).toOptional();
+        if (initial.isEmpty() || terminal.isEmpty()) return false;
+        var rear = initial.orElseThrow().feet().trail();
+        var front = terminal.orElseThrow().feet().lead();
         double lateralX = (target.feet().z() - source.feet().z()) * box.getXsize() * 0.2;
         double lateralZ = (source.feet().x() - target.feet().x()) * box.getZsize() * 0.2;
         return clearsSoles(territory, projection, source, rear, lateralX, lateralZ)
-                && clearsSoles(territory, projection, target, front, lateralX, lateralZ);
+                && clearsSoles(territory, projection, target, front, lateralX, lateralZ)
+                && plan.clearsWalkingSwing(legLength, sweep -> {
+                    double radius = MinecraftCitizenFootProbe.SOLE_RADIUS;
+                    var envelope = contactBox(sweep.from(), radius).minmax(contactBox(sweep.to(), radius));
+                    return clearExtent(territory, projection, envelope.move(lateralX, 0, lateralZ))
+                            && clearExtent(territory, projection, envelope.move(-lateralX, 0, -lateralZ));
+                });
     }
 
     private boolean clearsSoles(Cuboid territory, CitizenEntity projection, CitizenFootSupport support,
@@ -178,9 +184,12 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
 
     private boolean clearContact(Cuboid territory, CitizenEntity projection, CitizenFootSupport.Feet contact,
             double halfWidth) {
-        return clearExtent(territory, projection, new AABB(contact.x() - halfWidth, contact.y(),
-                contact.z() - halfWidth, contact.x() + halfWidth, contact.y() + 2 * halfWidth,
-                contact.z() + halfWidth));
+        return clearExtent(territory, projection, contactBox(contact, halfWidth));
+    }
+
+    private static AABB contactBox(CitizenFootSupport.Feet contact, double halfWidth) {
+        return new AABB(contact.x() - halfWidth, contact.y(), contact.z() - halfWidth,
+                contact.x() + halfWidth, contact.y() + 2 * halfWidth, contact.z() + halfWidth);
     }
 
     private boolean clearExtent(Cuboid territory, CitizenEntity projection, AABB extent) {

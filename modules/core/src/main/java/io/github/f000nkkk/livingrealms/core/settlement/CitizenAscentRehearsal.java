@@ -22,6 +22,9 @@ public final class CitizenAscentRehearsal {
     private static final double HAND_SPREAD_PER_WIDTH = 0.32;
     private static final double HAND_HALF_WIDTH = 1.0 / 32;
 
+    // Each interval stays within a monotone part of the swing on every axis.
+    private static final int SWING_INTERVALS = 8;
+
     public enum Mode { STEP, CLIMB }
 
     /** Inward grasp points on a shared ledge, one for each arm. */
@@ -75,6 +78,28 @@ public final class CitizenAscentRehearsal {
             var hip = new Feet(x, hipY, z);
             return some(new StepPose(hip, new StepFeet(lead, trail),
                     knee(hip, lead, dx, dz, legLength), knee(hip, trail, dx, dz, legLength)));
+        }
+
+        /**
+         * Visit conservative sagittal boot sweeps from the first lift to the last landing.
+         * The observer supplies lateral placement and the actual boot envelope.
+         */
+        public boolean clearsWalkingSwing(double legLength, Predicate<Sweep> boot) {
+            requireNonNull(boot);
+            var initial = walkingPose(0, legLength).toOptional();
+            if (initial.isEmpty()) return false;
+            var previous = initial.orElseThrow().feet();
+            for (int i = 1; i <= SWING_INTERVALS; i++) {
+                var sample = walkingPose((double) i / SWING_INTERVALS, legLength).toOptional();
+                if (sample.isEmpty()) return false;
+                var next = sample.orElseThrow().feet();
+                boolean lead = i <= SWING_INTERVALS / 2;
+                var sweep = new Sweep(lead ? previous.lead() : previous.trail(),
+                        lead ? next.lead() : next.trail());
+                if (!boot.test(sweep)) return false;
+                previous = next;
+            }
+            return true;
         }
 
         /** Reverse the same phases for rollback clearance, not for admitting a forward descent. */
