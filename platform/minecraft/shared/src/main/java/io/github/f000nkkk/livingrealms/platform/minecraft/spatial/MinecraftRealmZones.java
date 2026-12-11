@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionPalette;
+import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
@@ -261,6 +263,7 @@ public final class MinecraftRealmZones {
             BlockPoint anchor, UUID citizen, CitizenEntity projection, CitizenStepMotion motion, int tick,
             CitizenMotionReservations.Lease lease, boolean idle) {}
     private long uiDeliverySequence;
+    private long lastShelterRouteCheck = Long.MIN_VALUE;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
     private final ServerDebugConfig debug;
@@ -353,6 +356,7 @@ public final class MinecraftRealmZones {
             lastCitizenPathTick = -1;
             lastRailSurveyTick = -1;
             uiDeliverySequence = 0;
+            lastShelterRouteCheck = Long.MIN_VALUE;
             selectedTypes = new RealmZoneTypes(MAX_SELECTIONS, TYPES.keySet(), DEFAULT_TYPE);
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
@@ -530,6 +534,7 @@ public final class MinecraftRealmZones {
             layers = null;
             uiTick = 0;
             uiDeliverySequence = 0;
+            lastShelterRouteCheck = Long.MIN_VALUE;
         }
     }
 
@@ -610,7 +615,9 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal(SettlementDialog.PREVIEW_SHELTER)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
-                                        .executes(this::previewStarterShelter))))
+                                        .executes(context -> previewStarterShelter(context, false))
+                                        .then(Commands.literal("route")
+                                                .executes(context -> previewStarterShelter(context, true))))))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
@@ -2017,7 +2024,7 @@ public final class MinecraftRealmZones {
     }
 
     /** A player-facing site check only. No order, stock claim, or block write is issued. */
-    private int previewStarterShelter(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+    private int previewStarterShelter(CommandContext<CommandSourceStack> context, boolean route) throws CommandSyntaxException {
         var player = context.getSource().getPlayerOrException();
         UUID id;
         try {
@@ -2054,9 +2061,59 @@ public final class MinecraftRealmZones {
                     case ENTRANCE, CLEARANCE -> { }
                 }
             }
+            if (route) return previewShelterAccess(player, settlement, plan, solids);
             settlementFeedback(player, "shelter_ready", solids);
             return 1;
         });
+    }
+
+    /** A geometric proposal, not proof of available stock or a native route permission. */
+    private int previewShelterAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            ShelterPlan plan, int solids) {
+        if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
+        lastShelterRouteCheck = uiTick;
+        var bounds = plan.bounds();
+        var pos = player.blockPosition();
+        var refuge = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        if (bounds.contains(refuge)
+                || Math.abs((long) refuge.x() - bounds.min().x()) > 10
+                || Math.abs((long) refuge.z() - bounds.min().z()) > 10
+                || Math.abs((long) refuge.y() - bounds.min().y()) > 2) {
+            return settlementFeedback(player, "shelter_route_refuge");
+        }
+        var allowed = settlement.territory();
+        var min = new BlockPoint((int) Math.max(allowed.min().x(), Math.min((long) bounds.min().x() - 2, refuge.x())),
+                (int) Math.max(allowed.min().y(), Math.min((long) bounds.min().y() - 2, (long) refuge.y() - 1)),
+                (int) Math.max(allowed.min().z(), Math.min((long) bounds.min().z() - 2, refuge.z())));
+        var max = new BlockPoint((int) Math.min(allowed.max().x(), Math.max((long) bounds.max().x() + 2, refuge.x())),
+                (int) Math.min(allowed.max().y(), Math.max((long) bounds.max().y() + 2, (long) refuge.y() + 1)),
+                (int) Math.min(allowed.max().z(), Math.max((long) bounds.max().z() + 2, refuge.z())));
+        var site = new Cuboid(min, max);
+        var family = id("starter_shelter_preview");
+        var preference = new MaterializedShelter.Preference(family, java.util.Set.of());
+        // A hypothetical all-cobblestone shell establishes only geometric feasibility.
+        var block = new NamespacedId("minecraft", "cobblestone");
+        var tags = java.util.Set.of(id("construction/floor"), id("construction/wall"), id("construction/roof"));
+        var model = MaterializedShelter.create(plan, preference, preference, preference,
+                List.of(new ConstructionPalette.Candidate(block, family, tags, solids, true)));
+        if (model.isErr()) return settlementFeedback(player, "shelter_route_unknown");
+        var occupying = new java.util.HashSet<BlockPoint>();
+        for (var state : citizens.positionedCitizens(settlement.id())) {
+            state.position().filter(site::contains).inspect(point -> {
+                occupying.add(point);
+                if (point.y() < site.max().y()) {
+                    occupying.add(new BlockPoint(point.x(), point.y() + 1, point.z()));
+                }
+            });
+        }
+        var route = MinecraftShelterBuildSnapshot.inspectAutomaticAccess(player.level(), player, allowed, site,
+                refuge, model.ok().toOptional().orElseThrow(), 512,
+                activeWorldBudget.child(512_000), occupying, 4);
+        if (route.isErr()) return settlementFeedback(player, "shelter_route_unknown");
+        var schedule = route.ok().toOptional().orElseThrow();
+        settlementFeedback(player, schedule.install().isEmpty() ? "shelter_route_open" : "shelter_route_supports",
+                schedule.permanent().size(), schedule.install().size());
+        return 1;
     }
 
     private static ShelterSiteSearch.Observation shelterSiteCell(ServerPlayer player, BlockPoint cell) {

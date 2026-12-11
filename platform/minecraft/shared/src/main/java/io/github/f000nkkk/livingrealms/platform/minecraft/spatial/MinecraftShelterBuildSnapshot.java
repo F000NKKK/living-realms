@@ -56,6 +56,17 @@ final class MinecraftShelterBuildSnapshot {
                 authorized, occupied, List.copyOf(supportCandidates), availableSupports);
     }
 
+    /** Bounded read-only route proposal, including access and reverse scaffold cleanup. */
+    static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectAutomaticAccess(
+            ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
+            BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
+            Set<BlockPoint> occupied, int possibleSupports) {
+        if (!canInspect(level, player, ownedTerritory, site)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        return ShelterBuildSite.planAutomatically(blueprint, site, refuge, attempts, budget,
+                MinecraftShelterBuildSnapshot::ordinarySupport,
+                terrainReader(level, player, point -> true, occupied), possibleSupports, true);
+    }
+
     private static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectSchedule(
             ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
@@ -63,27 +74,39 @@ final class MinecraftShelterBuildSnapshot {
             List<BlockPoint> supportCandidates, int availableSupports) {
         requireNonNull(authorized);
         requireNonNull(occupied);
-        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
-                || player.level() != level || player.isSpectator() || !player.mayBuild()
-                || !ownedTerritory.contains(site.min()) || !ownedTerritory.contains(site.max())) {
+        if (!canInspect(level, player, ownedTerritory, site)) {
             return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         }
         // The trusted host supplies occupancy and its protection policy. This
         // does not grant authorization or replace live revalidation.
         return ShelterBuildSite.planWithSupports(blueprint, site, refuge, attempts, budget,
-                MinecraftShelterBuildSnapshot::ordinarySupport, point -> {
-                    var pos = new BlockPos(point.x(), point.y(), point.z());
-                    if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
-                            || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)
-                            || !authorized.test(point)) return UNKNOWN;
-                    var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
-                            Math.floorDiv(point.z(), 16));
-                    if (chunk == null) return UNKNOWN;
-                    if (occupied.contains(point)) return OBSTRUCTION;
-                    var block = chunk.getBlockState(pos).getBlock();
-                    if (MinecraftCitizenSpawnProbe.isClear(block)) return OPEN;
-                    return MinecraftCitizenSpawnProbe.isSupport(block) ? SOLID_SUPPORT : OBSTRUCTION;
-                }, supportCandidates, availableSupports);
+                MinecraftShelterBuildSnapshot::ordinarySupport,
+                terrainReader(level, player, authorized, occupied), supportCandidates, availableSupports);
+    }
+
+    private static boolean canInspect(ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site) {
+        return ExperimentalFeatures.enabled() && level.getServer().isSameThread()
+                && player.level() == level && !player.isSpectator() && player.mayBuild()
+                && ownedTerritory.contains(site.min()) && ownedTerritory.contains(site.max());
+    }
+
+    private static ShelterBuildSite.Reader terrainReader(ServerLevel level, ServerPlayer player,
+            Predicate<BlockPoint> authorized, Set<BlockPoint> occupied) {
+        return point -> {
+            var pos = new BlockPos(point.x(), point.y(), point.z());
+            if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
+                    || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)
+                    || !authorized.test(point)) return UNKNOWN;
+            var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
+                    Math.floorDiv(point.z(), 16));
+            if (chunk == null) return UNKNOWN;
+            if (occupied.contains(point)) return OBSTRUCTION;
+            var state = chunk.getBlockState(pos);
+            if (!state.getFluidState().isEmpty()) return OBSTRUCTION;
+            var block = state.getBlock();
+            if (MinecraftCitizenSpawnProbe.isClear(block)) return OPEN;
+            return MinecraftCitizenSpawnProbe.isSupport(block) ? SOLID_SUPPORT : OBSTRUCTION;
+        };
     }
 
     private static boolean ordinarySupport(NamespacedId id) {

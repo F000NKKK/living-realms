@@ -92,6 +92,8 @@ public final class SettlementDialog {
         }
         actions.add(action("shelter_preview", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value()));
+        actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " route"));
         actions.add(action("pickup", "/" + commandRoot + " " + PICKUP + " "
                 + settlement.id() + " " + settlement.revision().value()));
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,

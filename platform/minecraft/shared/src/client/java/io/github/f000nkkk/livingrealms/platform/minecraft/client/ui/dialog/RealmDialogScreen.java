@@ -270,7 +270,7 @@ public final class RealmDialogScreen extends Screen {
         if (key.equals(SETTLEMENT_KEY + "roster_previous") || key.equals(SETTLEMENT_KEY + "roster_next")) {
             return Tab.SETTLEMENTS;
         }
-        if (key.equals(SETTLEMENT_KEY + "shelter_preview")) return Tab.CONSTRUCTION;
+        if (key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")) return Tab.CONSTRUCTION;
         if (key.startsWith(SETTLEMENT_KEY)) return Tab.MANAGEMENT;
         return Tab.OVERVIEW;
     }
