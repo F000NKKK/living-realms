@@ -2,9 +2,11 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.ToIntFunction;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -62,6 +64,11 @@ public final class ShelterBuildPlan {
 
     public static Result<List<Placement>, Failure> search(MaterializedShelter blueprint, BlockPoint refuge,
             int attemptLimit, MemoryBudget budget, Checks checks) {
+        return search(blueprint, refuge, attemptLimit, budget, checks, cell -> 0);
+    }
+
+    static Result<List<Placement>, Failure> search(MaterializedShelter blueprint, BlockPoint refuge,
+            int attemptLimit, MemoryBudget budget, Checks checks, ToIntFunction<MaterializedShelter.Cell> priority) {
         requireNonNull(blueprint);
         requireNonNull(refuge);
         requireNonNull(budget);
@@ -75,14 +82,14 @@ public final class ShelterBuildPlan {
         if (admission.isErr()) return err(Failure.MEMORY_REFUSED);
         var scratch = admission.ok().toOptional().orElseThrow();
         try {
-            return find(blueprint, refuge, attemptLimit, checks);
+            return find(blueprint, refuge, attemptLimit, checks, priority);
         } finally {
             scratch.close();
         }
     }
 
     private static Result<List<Placement>, Failure> find(MaterializedShelter blueprint, BlockPoint refuge,
-            int attemptLimit, Checks checks) {
+            int attemptLimit, Checks checks, ToIntFunction<MaterializedShelter.Cell> priority) {
         int count = blueprint.cellCount();
         var solids = new ArrayList<Integer>();
         var indexed = new HashMap<BlockPoint, Integer>();
@@ -97,6 +104,7 @@ public final class ShelterBuildPlan {
                 solids.add(i);
             }
         }
+        solids.sort(Comparator.comparingInt(index -> priority.applyAsInt(blueprint.cellAt(index))));
         var indices = Map.copyOf(indexed);
         var placed = new BitSet(count);
         int[] next = new int[solids.size()];

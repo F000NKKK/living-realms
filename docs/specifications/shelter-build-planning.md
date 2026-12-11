@@ -42,3 +42,23 @@ needed, safe and stocked. Cleanup cannot delete a support or route in use. No
 such temporary blocks or vertical behavior are enabled by this implementation.
 
 The canonical preflight and the separate alternative-order search remain cold primitives. Both are included in mutation-test selection along with work-stand checks. Full synthetic route success does not establish physical support or native climb behavior. The alternative search still delegates actual swept-body and support admission to a trusted detached terrain adapter and has no persisted execution identity.
+
+## Bounded flat-site adapter
+
+A diagnostic adapter detaches a footprint and its local surroundings before
+searching. Only known open cells and a small set of full-cube supports are
+admitted; protected, unloaded, occupied or unsupported shapes cannot become
+walkable by inference. The snapshot is indexed once. A single reusable
+cardinal connected-component search tests approach and return on the current
+virtual state. Previously scheduled full cubes can support work at the same
+height; virtual body obstruction applies after every action. A short
+face-connected approach to the placement cell must also remain open.
+
+On the flat-site pass, the plan tries floor, then roof, then walls
+(canonical geometry order within a group) so low walls do not close off
+work below the roof. This is placement from an existing walking level, not
+navigation onto the roof. It leaves canonical save cursors untouched. The
+Minecraft adapter is opt-in and read-only; it is not installed as a gameplay
+command, and the trusted host still supplies permission and occupancy. No
+support assumptions about hatches, arbitrary modded blocks, steps or
+temporary scaffolding are added here.
