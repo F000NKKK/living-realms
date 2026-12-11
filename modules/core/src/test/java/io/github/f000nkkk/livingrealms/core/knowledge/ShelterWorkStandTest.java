@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 import java.util.ArrayList;
 import java.util.HashSet;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import org.junit.jupiter.api.Test;
@@ -202,5 +204,42 @@ final class ShelterWorkStandTest {
                 new BlockPoint(Integer.MAX_VALUE, 68, Integer.MAX_VALUE));
         assertTrue(ShelterWorkStand.find(corner, new BlockPoint(Integer.MAX_VALUE - 5, 64, Integer.MAX_VALUE - 5),
                 footprint, area, p -> fail("no point outside the plan can be reached from this corner")).isNone());
+    }
+
+    @Test
+    void refusesToSealTheOnlyExitAtFeetOrHeadHeight() {
+        var stand = new BlockPoint(5, 64, 5);
+        var mouth = new BlockPoint(6, 64, 5);
+        var refuge = new BlockPoint(7, 64, 5);
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        CitizenPathSearch.Reader corridor = (from, to) ->
+                to.y() == 64 && to.z() == 5 ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, mouth, budget, corridor));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge,
+                new BlockPoint(6, 65, 5), budget, corridor));
+        assertTrue(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge,
+                new BlockPoint(6, 63, 5), budget, corridor));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void acceptsADetourWithoutRequiringNewSupportAndRejectsAnUnverifiedExit() {
+        var stand = new BlockPoint(5, 64, 5);
+        var refuge = new BlockPoint(7, 64, 5);
+        var closing = new BlockPoint(6, 64, 5);
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        assertTrue(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, closing, budget,
+                (from, to) -> CitizenPathSearch.Edge.PASSABLE));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, closing, budget,
+                (from, to) -> CitizenPathSearch.Edge.UNAVAILABLE));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, closing,
+                new MemoryBudget(0), (from, to) -> fail("refused route budget must not read terrain")));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, stand, closing, budget,
+                (from, to) -> fail("refuge must be a distinct cell")));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, stand, budget,
+                (from, to) -> fail("the worker's occupied cell must stay clear")));
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, refuge, budget,
+                (from, to) -> fail("the refuge must stay clear")));
+        assertEquals(0, budget.reservedBytes());
     }
 }

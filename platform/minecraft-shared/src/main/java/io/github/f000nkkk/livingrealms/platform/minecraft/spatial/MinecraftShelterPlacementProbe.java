@@ -242,6 +242,31 @@ final class MinecraftShelterPlacementProbe {
         return fresh.ok().toOptional().orElseThrow().equals(expected) ? fresh : err(Failure.STALE_INTENT);
     }
 
+    /** The host supplies a known refuge outside the work area and current logical occupancy. */
+    record Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget) {
+        Retreat {
+            requireNonNull(refuge);
+            requireNonNull(occupied);
+            requireNonNull(budget);
+        }
+    }
+
+    boolean canRetreat(UUID worker, BlockPoint standing, BlockPoint placing, Retreat retreat) {
+        if (!level.getServer().isSameThread() || retreat.occupied().contains(standing)
+                || !(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive()
+                || !citizen.blockPosition().equals(position(standing))) return false;
+        var path = new MinecraftCitizenPathProbe(level, player, retreat.occupied());
+        return ShelterWorkStand.canRetreatAfterPlacement(territory, standing, retreat.refuge(), placing,
+                retreat.budget(), (from, to) -> {
+                    var edge = path.read(from, to);
+                    if (edge != CitizenPathSearch.Edge.PASSABLE) return edge;
+                    var body = new AABB(to.x(), to.y(), to.z(), to.x() + 1.0, to.y() + 2.0, to.z() + 1.0);
+                    return level.getEntities(citizen, body, entity -> !entity.isRemoved()).isEmpty()
+                            ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+                });
+    }
+
     /**
      * Experimental native callback for a journal-bound placement. The host
      * must exclude competing physical mutations and provide a platform-specific
@@ -252,7 +277,8 @@ final class MinecraftShelterPlacementProbe {
      */
     ShelterWorkReservations.NativeOutcome apply(ShelterPlacementIntent intent,
             ShelterWorkReservations.PendingStep pending, BlockPoint standing,
-            Predicate<ShelterPlacementIntent> protectionAdmission) {
+            Retreat retreat, Predicate<ShelterPlacementIntent> protectionAdmission) {
+        requireNonNull(retreat);
         requireNonNull(protectionAdmission);
         if (!level.getServer().isSameThread() || !protectionAdmission.test(intent)
                 || revalidate(intent, pending, standing).isErr()) {
@@ -271,6 +297,11 @@ final class MinecraftShelterPlacementProbe {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         if (intent.classify(observe(intent)) != ShelterPlacementIntent.Recovery.UNCHANGED) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        // Treat the new block as solid without writing it. A blocked or unknown
+        // retreat defers placement without consuming an item or touching the site.
+        if (!canRetreat(intent.worker(), standing, intent.target(), retreat)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         // Do not call arbitrary admission callbacks between final occupancy

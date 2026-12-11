@@ -6,6 +6,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -104,5 +105,26 @@ public final class ShelterWorkStand {
                 candidates.add(point);
             }
         }
+    }
+
+    /**
+     * Verify a retreat to a distinct host-admitted refuge after adding one solid
+     * cell. The new block can obstruct a body column, but is never credited as
+     * support. The reader admits existing movement edges only; no world edit,
+     * hypothetical jump, or chunk load is needed to discover a trapped worker.
+     */
+    public static boolean canRetreatAfterPlacement(Cuboid territory, BlockPoint standing,
+            BlockPoint refuge, BlockPoint placing, MemoryBudget budget, CitizenPathSearch.Reader reader) {
+        if (standing.equals(refuge) || obstructs(placing, standing) || obstructs(placing, refuge)) {
+            return false;
+        }
+        return CitizenPathSearch.find(territory, standing, refuge, budget, (from, to) ->
+                obstructs(placing, from) || obstructs(placing, to)
+                        ? CitizenPathSearch.Edge.BLOCKED : reader.read(from, to)).isOk();
+    }
+
+    private static boolean obstructs(BlockPoint placing, BlockPoint feet) {
+        long offset = (long) placing.y() - feet.y();
+        return placing.x() == feet.x() && placing.z() == feet.z() && offset >= 0 && offset <= 1;
     }
 }
