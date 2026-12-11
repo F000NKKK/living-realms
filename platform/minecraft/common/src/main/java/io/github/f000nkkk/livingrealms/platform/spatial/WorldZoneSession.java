@@ -41,6 +41,8 @@ public final class WorldZoneSession implements AutoCloseable {
     private static final long CHECKPOINT_RECORD_BYTES = 256;
 
     private final Path path;
+
+    Path archiveDirectory() { return path.toAbsolutePath().normalize().getParent(); }
     private final SpatialZoneRegistry registry;
     private Revision savedRevision;
 

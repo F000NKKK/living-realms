@@ -338,10 +338,12 @@ public final class MinecraftRealmZones {
             layers = new RealmLayerVisibility(MAX_SELECTIONS, TYPES.values().stream()
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
+            var host = io.github.f000nkkk.livingrealms.platform.host.RuntimeHost.current();
+            LOGGER.info("Living Realms persistence host: {} (Windows directory force unavailable)", host.name());
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES + SETTLEMENT_CHECKPOINT_BYTES
                             + WorldCitizenSession.checkpointMemoryBytes()),
-                    fromNullable(settlements), fromNullable(citizens));
+                    fromNullable(settlements), fromNullable(citizens), some(host.directorySync()));
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
             activeServer = server;
