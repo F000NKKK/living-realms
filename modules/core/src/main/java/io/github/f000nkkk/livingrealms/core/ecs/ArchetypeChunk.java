@@ -132,6 +132,10 @@ public final class ArchetypeChunk {
         if (!registry.isLiveLocal(handle)) {
             throw new IllegalStateException("Chunk contains a destroyed entity");
         }
+        return typedColumn(component, field, expected);
+    }
+
+    private int typedColumn(int component, int field, ArenaColumnType expected) {
         int column = layout.fieldColumn(component, field);
         if (layout.columnTypes().get(column) != expected) {
             throw new IllegalArgumentException("Component field type mismatch");
@@ -177,6 +181,25 @@ public final class ArchetypeChunk {
 
     public void setFloat(int row, int component, int field, float value) {
         columns.floats(fieldColumn(row, component, field, ArenaColumnType.FLOAT)).set(row, value);
+    }
+
+    // Only the frozen query traversal calls these bulk paths. The ECS owns
+    // the dense live prefix and no column or segment is returned to a caller.
+    void addFloats(int component, int field, float delta) {
+        int count = size();
+        columns.addFloats(typedColumn(component, field, ArenaColumnType.FLOAT), count, delta);
+    }
+
+    void addScaledFloats(int targetComponent, int targetField, int sourceComponent, int sourceField, float scale) {
+        int count = size();
+        int target = typedColumn(targetComponent, targetField, ArenaColumnType.FLOAT);
+        int source = typedColumn(sourceComponent, sourceField, ArenaColumnType.FLOAT);
+        columns.addScaledFloats(target, source, count, scale);
+    }
+
+    double sumFloats(int component, int field) {
+        int count = size();
+        return columns.sumFloats(typedColumn(component, field, ArenaColumnType.FLOAT), count);
     }
 
     public double getDouble(int row, int component, int field) {

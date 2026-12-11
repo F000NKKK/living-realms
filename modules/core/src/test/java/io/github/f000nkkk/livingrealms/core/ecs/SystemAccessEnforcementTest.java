@@ -147,6 +147,17 @@ final class SystemAccessEnforcementTest {
                                 read(chunk, 0);
                                 denyReads(chunk, 1);
                                 denyWrites(chunk, 1);
+                                assertThrows(IllegalStateException.class, () -> chunk.addFloats(1, FLOAT_FIELD, 1));
+                                assertThrows(IllegalStateException.class, () -> chunk.sumFloats(1, FLOAT_FIELD));
+                                assertThrows(IllegalStateException.class, () -> chunk.addScaledFloats(
+                                        0, FLOAT_FIELD, 1, FLOAT_FIELD, 1));
+                                assertThrows(IllegalStateException.class, () -> chunk.addScaledFloats(
+                                        1, FLOAT_FIELD, 0, FLOAT_FIELD, 1));
+                                assertEquals(55.0, chunk.sumFloats(0, FLOAT_FIELD));
+                                chunk.addFloats(0, FLOAT_FIELD, 5);
+                                chunk.addScaledFloats(0, FLOAT_FIELD, 0, FLOAT_FIELD, -0.5f);
+                                chunk.addFloats(0, FLOAT_FIELD, 25);
+                                assertEquals(55.0, chunk.sumFloats(0, FLOAT_FIELD));
                             });
                         },
                         B, (tick, current) -> {
@@ -155,6 +166,10 @@ final class SystemAccessEnforcementTest {
                             query.forEachChunk(chunk -> {
                                 read(chunk, 0);
                                 denyWrites(chunk, 0);
+                                assertEquals(55.0, chunk.sumFloats(0, FLOAT_FIELD));
+                                assertThrows(IllegalStateException.class, () -> chunk.addFloats(0, FLOAT_FIELD, 1));
+                                assertThrows(IllegalStateException.class, () -> chunk.addScaledFloats(
+                                        0, FLOAT_FIELD, 0, FLOAT_FIELD, 1));
                             });
                         },
                         C, (tick, current) -> {
@@ -171,6 +186,9 @@ final class SystemAccessEnforcementTest {
                 query.forEachChunk(chunk -> {
                     read(chunk, 0);
                     read(chunk, 1);
+                    chunk.addScaledFloats(0, FLOAT_FIELD, 1, FLOAT_FIELD, 1);
+                    assertEquals(110.0, chunk.sumFloats(0, FLOAT_FIELD));
+                    chunk.addFloats(0, FLOAT_FIELD, -55);
                 });
                 var failure = new IllegalArgumentException("Injected failure");
                 var failed = new SequentialSystemExecutor(store,

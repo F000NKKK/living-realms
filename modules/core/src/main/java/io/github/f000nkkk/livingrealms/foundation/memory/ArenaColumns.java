@@ -31,6 +31,26 @@ public final class ArenaColumns {
         rowColumn(sourceColumn).copyTo(sourceRow, target.rowColumn(targetColumn), targetRow);
     }
 
+    // Bulk operations validate both prefixes before mutating either column.
+    // The owner supplies the live row count; unused capacity is not touched.
+    public void addFloats(int column, int count, float delta) {
+        DenseFloatOperations.add(floatPrefix(column, count), 0, count, delta);
+    }
+
+    public void addScaledFloats(int targetColumn, int sourceColumn, int count, float scale) {
+        var target = floatPrefix(targetColumn, count);
+        var source = floatPrefix(sourceColumn, count);
+        DenseFloatOperations.addScaled(target, source, 0, count, scale);
+    }
+
+    public double sumFloats(int column, int count) {
+        return DenseFloatOperations.sum(floatPrefix(column, count), count);
+    }
+
+    private java.lang.foreign.MemorySegment floatPrefix(int column, int count) {
+        return ((ArenaFloatColumn) floats(column)).prefix(count);
+    }
+
     public int size() {
         return columns.size();
     }

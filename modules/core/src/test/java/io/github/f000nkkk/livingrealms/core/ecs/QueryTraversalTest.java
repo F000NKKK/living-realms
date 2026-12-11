@@ -81,6 +81,16 @@ final class QueryTraversalTest {
                         assertEquals(55f, chunk.getFloat(row, 0, 4));
                         assertEquals(66d, chunk.getDouble(row, 0, 5));
                     }
+                    assertEquals(55.0 * chunk.size(), chunk.sumFloats(0, 4));
+                    chunk.addFloats(0, 4, 5);
+                    chunk.addScaledFloats(0, 4, 0, 4, -0.5f);
+                    assertEquals(30.0 * chunk.size(), chunk.sumFloats(0, 4));
+                    assertThrows(IllegalArgumentException.class, () -> chunk.addFloats(0, 2, 1));
+                    assertThrows(IllegalArgumentException.class, () -> chunk.addScaledFloats(0, 4, 0, 2, 1));
+                    assertThrows(IllegalArgumentException.class, () -> chunk.addScaledFloats(0, 2, 0, 4, 1));
+                    assertThrows(IllegalArgumentException.class, () -> chunk.sumFloats(0, 2));
+                    assertEquals(30.0 * chunk.size(), chunk.sumFloats(0, 4));
+                    chunk.addFloats(0, 4, 25);
                     assertThrows(IllegalStateException.class, () -> store.addChunk(layout, 1));
                     assertThrows(IllegalStateException.class, () -> store.reclaimEmptyChunk(unused));
                     assertThrows(IllegalStateException.class, () -> store.maintainEmptyChunks(1, null));
@@ -100,6 +110,9 @@ final class QueryTraversalTest {
                 assertEquals(before, budget.reservedBytes());
                 for (var view : views) {
                     assertThrows(IllegalStateException.class, view::size);
+                    assertThrows(IllegalStateException.class, () -> view.addFloats(0, 4, 1));
+                    assertThrows(IllegalStateException.class, () -> view.addScaledFloats(0, 4, 0, 4, 1));
+                    assertThrows(IllegalStateException.class, () -> view.sumFloats(0, 4));
                 }
                 for (long handle : seen) {
                     assertEquals((byte) 11, store.getByte(handle, 0, 0));

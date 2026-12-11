@@ -98,6 +98,29 @@ public final class QueryChunk {
         current.setFloat(row, component, field, value);
     }
 
+    /** Adds a constant to the current live float rows without per-row handle lookup. */
+    public void addFloats(int component, int field, float delta) {
+        var current = active();
+        SystemAccess.requireWrite(access, component);
+        current.addFloats(component, field, delta);
+    }
+
+    /** Updates a float field from another field; both may refer to the same column. */
+    public void addScaledFloats(int targetComponent, int targetField,
+            int sourceComponent, int sourceField, float scale) {
+        var current = active();
+        SystemAccess.requireWrite(access, targetComponent);
+        SystemAccess.requireRead(access, sourceComponent);
+        current.addScaledFloats(targetComponent, targetField, sourceComponent, sourceField, scale);
+    }
+
+    /** Deterministic double accumulation in current dense row order. */
+    public double sumFloats(int component, int field) {
+        var current = active();
+        SystemAccess.requireRead(access, component);
+        return current.sumFloats(component, field);
+    }
+
     public double getDouble(int row, int component, int field) {
         var current = active();
         SystemAccess.requireRead(access, component);
