@@ -115,6 +115,13 @@ final class PolityFoundingTest {
                     registry.previewFounding(OWNER, WORLD, new BlockPoint(32, 64, 0), false).err().toOptional().orElseThrow());
             assertEquals(ZoneMutationError.OVERLAP,
                     registry.previewFounding(GUEST, WORLD, CENTER, true).err().toOptional().orElseThrow());
+            var overlapping = new BlockPoint(32, 64, 0);
+            var candidate = registry.foundingBounds(WORLD, overlapping).ok().toOptional().orElseThrow();
+            assertEquals(new BlockPoint(16, -64, -16), candidate.min());
+            assertEquals(new BlockPoint(48, 319, 16), candidate.max());
+            var adjacent = new BlockPoint(33, 64, 0);
+            assertEquals(registry.foundingBounds(WORLD, adjacent),
+                    registry.previewFounding(OWNER, WORLD, adjacent, false));
             assertTrue(registry.previewFounding(OWNER, WORLD, NEXT, false).isOk());
             assertTrue(registry.previewFounding(GUEST, OTHER, CENTER, true).isOk());
             assertEquals(ZoneMutationError.OUT_OF_BOUNDS,

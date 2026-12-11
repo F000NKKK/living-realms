@@ -43,6 +43,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerRemoval;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.core.spatial.ZoneType;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
@@ -171,7 +172,7 @@ public final class MinecraftRealmZones {
             NamespacedId dimension, BlockPoint anchor, boolean capital, long expires) {}
 
     private record FoundingPreview(ServerPlayer player, NamespacedId dimension, BlockPoint anchor,
-            boolean capital, Cuboid territory, long expires) {}
+            boolean capital, Cuboid territory, boolean overlaps, long expires) {}
 
     private record ActiveWandSurvey(ServerPlayer player, RealmZoneTargets.Target source) {}
 
@@ -860,8 +861,7 @@ public final class MinecraftRealmZones {
             if (settlements.markerPlacementAllowed(world, anchor, player.getUUID(), capital)) {
                 return true; // Restoring an existing registered marker is not new founding.
             }
-            settlementFeedback(player, "marker_restore_denied");
-            return false;
+            return rejectFoundingPreview(player, "marker_restore_denied");
         }
         if (!serverLevel.mayInteract(player, position)) {
             return rejectFoundingPreview(player, "preview_protected");
@@ -876,9 +876,9 @@ public final class MinecraftRealmZones {
             return rejectFoundingPreview(player, "preview_population_capacity");
         }
         var result = settlements.previewFounding(player.getUUID(), world, anchor, capital);
-        if (result.isErr()) {
+        boolean overlaps = result.isErrAnd(error -> error == ZoneMutationError.OVERLAP);
+        if (result.isErr() && !overlaps) {
             return rejectFoundingPreview(player, switch (result.err().toOptional().orElseThrow()) {
-                case OVERLAP -> "preview_overlap";
                 case FORBIDDEN -> "preview_existing_capital";
                 case NOT_FOUND -> "preview_needs_capital";
                 case OUT_OF_BOUNDS -> "preview_bounds";
@@ -886,7 +886,8 @@ public final class MinecraftRealmZones {
                 default -> "preview_unavailable";
             });
         }
-        var bounds = result.ok().toOptional().orElseThrow();
+        var bounds = (overlaps ? settlements.foundingBounds(world, anchor) : result)
+                .ok().toOptional().orElseThrow();
         var min = bounds.min();
         var max = bounds.max();
         if (!serverLevel.getWorldBorder().isWithinBounds(new BlockPos(min.x(), anchor.y(), min.z()))
@@ -894,7 +895,8 @@ public final class MinecraftRealmZones {
             return rejectFoundingPreview(player, "preview_bounds");
         }
         var previous = foundingPreviews.get(player.getUUID());
-        if (player.isShiftKeyDown() && previous != null && previous.player() == player
+        if (!overlaps && player.isShiftKeyDown() && previous != null && !previous.overlaps()
+                && previous.player() == player
                 && previous.dimension().equals(world) && previous.anchor().equals(anchor)
                 && previous.capital() == capital && previous.territory().equals(bounds)
                 && uiTick < previous.expires()) {
@@ -909,7 +911,8 @@ public final class MinecraftRealmZones {
             settlementFeedback(player, "busy");
             return false;
         }
-        var preview = new FoundingPreview(player, world, anchor, capital, bounds, uiTick + FOUNDING_PREVIEW_TICKS);
+        var preview = new FoundingPreview(player, world, anchor, capital, bounds, overlaps,
+                uiTick + FOUNDING_PREVIEW_TICKS);
         var outline = foundingOutline(preview);
         if (!overlay.sendFounding(player, outline)) {
             foundingPreviews.remove(player.getUUID());
@@ -917,7 +920,11 @@ public final class MinecraftRealmZones {
             return false;
         }
         foundingPreviews.put(player.getUUID(), preview);
-        settlementFeedback(player, "preview_ready", max.x() - min.x() + 1, max.z() - min.z() + 1);
+        if (overlaps) {
+            settlementFeedback(player, "preview_overlap");
+        } else {
+            settlementFeedback(player, "preview_ready", max.x() - min.x() + 1, max.z() - min.z() + 1);
+        }
         return false;
     }
 
@@ -927,18 +934,20 @@ public final class MinecraftRealmZones {
         return false;
     }
 
-    Option<Cuboid> foundingPreview(ServerPlayer player) {
+    Option<ZoneOverlay.Outline> foundingPreview(ServerPlayer player) {
         var preview = foundingPreviews.get(player.getUUID());
         return preview != null && preview.player() == player && uiTick < preview.expires()
                 && dimension(player.level()).equals(preview.dimension()) && FoundingBlocks.holdingMarker(player)
                 ? some(foundingOutline(preview)) : none();
     }
 
-    private static Cuboid foundingOutline(FoundingPreview preview) {
+    private static ZoneOverlay.Outline foundingOutline(FoundingPreview preview) {
         var min = preview.territory().min();
         var max = preview.territory().max();
         int y = preview.anchor().y();
-        return new Cuboid(new BlockPoint(min.x(), y, min.z()), new BlockPoint(max.x(), y, max.z()));
+        var footprint = new Cuboid(new BlockPoint(min.x(), y, min.z()), new BlockPoint(max.x(), y, max.z()));
+        return new ZoneOverlay.Outline(footprint,
+                preview.overlaps() ? ZoneOverlay.CONFLICT_COLOR : ZoneOverlay.PLACEMENT_COLOR);
     }
 
     /** Receives the vanilla result only after this player was authorized to attempt placement. */
@@ -951,7 +960,8 @@ public final class MinecraftRealmZones {
             return;
         }
         var preview = foundingPreviews.get(player.getUUID());
-        boolean matchesPreview = preview != null && preview.player() == player && preview.capital() == capital
+        boolean matchesPreview = preview != null && !preview.overlaps() && preview.player() == player
+                && preview.capital() == capital
                 && preview.dimension().equals(dimension(serverLevel)) && uiTick < preview.expires()
                 && preview.anchor().equals(new BlockPoint(position.getX(), position.getY(), position.getZ()));
         if (!placed) {

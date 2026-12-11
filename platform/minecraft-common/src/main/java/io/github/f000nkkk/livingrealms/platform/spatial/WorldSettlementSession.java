@@ -72,6 +72,10 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.previewFounding(founder, dimension, anchor, capital);
     }
 
+    public Result<Cuboid, ZoneMutationError> foundingBounds(NamespacedId dimension, BlockPoint anchor) {
+        return registry.foundingBounds(dimension, anchor);
+    }
+
     public Option<SettlementRegistry.Settlement> markerAt(NamespacedId dimension, BlockPoint point) {
         return registry.markerAt(dimension, point);
     }

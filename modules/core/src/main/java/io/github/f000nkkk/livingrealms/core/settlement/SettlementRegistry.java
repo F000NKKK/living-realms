@@ -361,7 +361,11 @@ public final class SettlementRegistry implements AutoCloseable {
                         ? ok(bounds) : err(ZoneMutationError.OVERLAP));
     }
 
-    private Result<Cuboid, ZoneMutationError> foundingBounds(NamespacedId dimension, BlockPoint anchor) {
+    /** Candidate geometry within dimension bounds. Performs no permission or occupancy checks. */
+    public Result<Cuboid, ZoneMutationError> foundingBounds(NamespacedId dimension, BlockPoint anchor) {
+        territories.revision();
+        requireNonNull(dimension);
+        requireNonNull(anchor);
         var world = dimensions.get(dimension);
         if (world == null) {
             return err(ZoneMutationError.UNKNOWN_DIMENSION);

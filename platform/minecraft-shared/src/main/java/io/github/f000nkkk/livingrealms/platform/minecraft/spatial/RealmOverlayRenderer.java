@@ -34,7 +34,7 @@ final class RealmOverlayRenderer {
         var player = players.get(index);
         if (FoundingBlocks.holdingMarker(player)) {
             var preview = zones.foundingPreview(player);
-            preview.match(bounds -> sendFounding(player, bounds), () ->
+            preview.match(outline -> sendFounding(player, outline), () ->
                     transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()),
                             new ZoneOverlay(List.of()), ++sequence)));
             return;
@@ -45,9 +45,9 @@ final class RealmOverlayRenderer {
         }
     }
 
-    boolean sendFounding(ServerPlayer player, Cuboid bounds) {
+    boolean sendFounding(ServerPlayer player, ZoneOverlay.Outline outline) {
         return transport.send(player, new ZoneOverlayFrame(MinecraftRealmZones.dimension(player.level()),
-                new ZoneOverlay(List.of(new ZoneOverlay.Outline(bounds, ZoneOverlay.PLACEMENT_COLOR))), ++sequence));
+                new ZoneOverlay(List.of(outline)), ++sequence));
     }
 
     private void render(ServerPlayer player, MinecraftRealmZones zones) {
