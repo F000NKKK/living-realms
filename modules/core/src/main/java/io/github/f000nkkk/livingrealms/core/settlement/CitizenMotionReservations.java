@@ -56,6 +56,17 @@ public final class CitizenMotionReservations {
         return ok(lease);
     }
 
+    /** A rest candidate must not land in another in-flight corridor. */
+    public boolean covers(NamespacedId dimension, BlockPoint point) {
+        requireNonNull(dimension);
+        requireNonNull(point);
+        for (var lease : slots) {
+            if (lease != null && lease.dimension().equals(dimension)
+                    && (overlaps(lease.motion().start(), point) || overlaps(lease.motion().end(), point))) return true;
+        }
+        return false;
+    }
+
     /** Stale, forged and already released leases cannot release a newer reservation. */
     public boolean release(Lease lease) {
         requireNonNull(lease);

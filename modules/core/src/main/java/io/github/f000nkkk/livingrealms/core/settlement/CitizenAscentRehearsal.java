@@ -83,6 +83,16 @@ public final class CitizenAscentRehearsal {
                     SWING_INTERVALS / 2, boot);
         }
 
+        /** Check the last flat transfer from the riser to fully centered destination soles. */
+        public boolean clearsWalkingDeparture(double legLength, Predicate<Sweep> boot) {
+            requireNonNull(boot);
+            if (mode != Mode.STEP) return false;
+            var source = sweeps.getFirst().from();
+            var target = sweeps.getLast().to();
+            return clearsSwing(progress -> departurePose(source, target, progress, legLength),
+                    SWING_INTERVALS / 2, boot);
+        }
+
         /** Reverse the same phases for rollback clearance, not for admitting a forward descent. */
         public boolean clears(Predicate<Sweep> body, Predicate<Grasp> ledge) {
             requireNonNull(body);
@@ -114,6 +124,17 @@ public final class CitizenAscentRehearsal {
                 : walkingPose(source, target, (scaled - 1) / 2, legLength);
     }
 
+    /** A complete center-to-center transfer for the live step renderer. */
+    public static Option<StepPose> terrainVisualPose(double rise, double progress, double legLength) {
+        if (!(Math.abs(rise) <= 0.5) || !(progress >= 0 && progress <= 1)) return none();
+        var source = new Feet(0, 0, 0);
+        var target = new Feet(1, rise, 0);
+        double scaled = progress * 4;
+        if (scaled <= 1) return approachPose(source, target, scaled, legLength);
+        if (scaled >= 3) return departurePose(source, target, scaled - 3, legLength);
+        return walkingPose(source, target, (scaled - 1) / 2, legLength);
+    }
+
     private static boolean clearsSwing(DoubleFunction<Option<StepPose>> pose, int intervals, Predicate<Sweep> boot) {
         requireNonNull(boot);
         var initial = pose.apply(0).toOptional();
@@ -137,6 +158,13 @@ public final class CitizenAscentRehearsal {
         double dz = target.z() - source.z();
         var edge = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
         return transferPose(source, edge, dx, dz, progress, legLength, 1 - 0.01 * smooth(progress));
+    }
+
+    private static Option<StepPose> departurePose(Feet source, Feet target, double progress, double legLength) {
+        double dx = target.x() - source.x();
+        double dz = target.z() - source.z();
+        var edge = new Feet(source.x() + dx * 0.66, target.y(), source.z() + dz * 0.66);
+        return transferPose(edge, target, dx, dz, progress, legLength, .99 + .01 * smooth(progress));
     }
 
     private static Option<StepPose> walkingPose(Feet source, Feet target, double progress, double legLength) {

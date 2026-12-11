@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
@@ -41,6 +43,10 @@ public final class CitizenEntity extends PathfinderMob {
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
     private static final int REHEARSAL_HEIGHT_BITS = 11;
     private static final int REHEARSAL_DIRECTION_SHIFT = 32 + REHEARSAL_HEIGHT_BITS;
+
+    private static final int TERRAIN_SOURCE_SHIFT = REHEARSAL_DIRECTION_SHIFT + 2;
+    private static final long TERRAIN_VISUAL = (long) CitizenPosition.REST_UNITS_PER_BLOCK << TERRAIN_SOURCE_SHIFT;
+    private static final int VISUAL_SETTLE_TICKS = 3;
 
     private static final int UNKNOWN_PROFILE = -1;
     private static final int STAGE_BITS = 3;
@@ -114,6 +120,25 @@ public final class CitizenEntity extends PathfinderMob {
 
     /** Transient render-only rehearsal of a previously checked step from an integer rest height. */
     public boolean showStepRehearsal(BlockPos source, int dx, int dz, double rise) {
+        return publishStepPose(source, dx, dz, rise, 0);
+    }
+
+    /** Publish the visual reference frame of a motion after its corridor is reserved. */
+    public void beginStepVisual(CitizenStepMotion motion) {
+        if (!motion.terrain()) {
+            entityData.set(REHEARSAL, 0L);
+            return;
+        }
+        var from = motion.startRest();
+        var to = motion.endRest();
+        var cell = from.point();
+        var source = new BlockPos(cell.x(), cell.y(), cell.z());
+        long metadata = TERRAIN_VISUAL | ((long) from.offset() << TERRAIN_SOURCE_SHIFT);
+        publishStepPose(source, to.point().x() - cell.x(), to.point().z() - cell.z(),
+                to.feet().y() - from.feet().y(), metadata);
+    }
+
+    private boolean publishStepPose(BlockPos source, int dx, int dz, double rise, long metadata) {
         double units = rise * REHEARSAL_HEIGHT_SCALE;
         if (projectionSettlement == null || Math.abs(dx) + Math.abs(dz) != 1
                 || !(Math.abs(rise) <= 0.5) || units != Math.rint(units)) return false;
@@ -122,7 +147,7 @@ public final class CitizenEntity extends PathfinderMob {
         long start = Integer.toUnsignedLong((int) level().getGameTime());
         entityData.set(REHEARSAL_ORIGIN, source.asLong());
         entityData.set(REHEARSAL, Long.MIN_VALUE | start | (height << 32)
-                | ((long) direction << REHEARSAL_DIRECTION_SHIFT));
+                | ((long) direction << REHEARSAL_DIRECTION_SHIFT) | metadata);
         return true;
     }
 
@@ -131,14 +156,37 @@ public final class CitizenEntity extends PathfinderMob {
     public StepRehearsal visualStepRehearsal() {
         long packed = entityData.get(REHEARSAL);
         int age = (int) level().getGameTime() - (int) packed;
-        if (packed == 0 || age < 0 || age >= CitizenAscentRehearsal.VISUAL_REHEARSAL_TICKS) return null;
+        if (packed == 0 || (packed & TERRAIN_VISUAL) != 0
+                || age < 0 || age >= CitizenAscentRehearsal.VISUAL_REHEARSAL_TICKS) return null;
         var source = BlockPos.of(entityData.get(REHEARSAL_ORIGIN));
         if (getX() != source.getX() + 0.5 || getY() != source.getY() || getZ() != source.getZ() + 0.5) {
             return null;
         }
+        return new StepRehearsal(stepDirection(packed) * 90F, stepRise(packed), age);
+    }
+
+    public record TerrainVisual(int direction, double rise, int age, double originX, double originY, double originZ) {}
+
+    public TerrainVisual visualTerrainStep() {
+        long packed = entityData.get(REHEARSAL);
+        int age = (int) level().getGameTime() - (int) packed;
+        if ((packed & TERRAIN_VISUAL) == 0 || age < 0 || age >= CitizenStepMotion.TERRAIN_TICKS + VISUAL_SETTLE_TICKS) {
+            return null;
+        }
+        var source = BlockPos.of(entityData.get(REHEARSAL_ORIGIN));
+        int offset = (int) ((packed >>> TERRAIN_SOURCE_SHIFT) & (CitizenPosition.REST_UNITS_PER_BLOCK - 1));
+        return new TerrainVisual(stepDirection(packed), stepRise(packed), age,
+                source.getX() + .5, source.getY() + (double) offset / CitizenPosition.REST_UNITS_PER_BLOCK,
+                source.getZ() + .5);
+    }
+
+    private static int stepDirection(long packed) {
+        return (int) ((packed >>> REHEARSAL_DIRECTION_SHIFT) & 3);
+    }
+
+    private static double stepRise(long packed) {
         int height = (int) ((packed >>> 32) & ((1 << REHEARSAL_HEIGHT_BITS) - 1));
-        int direction = (int) ((packed >>> REHEARSAL_DIRECTION_SHIFT) & 3);
-        return new StepRehearsal(direction * 90F, (double) height / REHEARSAL_HEIGHT_SCALE - 0.5, age);
+        return (double) height / REHEARSAL_HEIGHT_SCALE - 0.5;
     }
 
     public static AttributeSupplier.Builder attributes() {

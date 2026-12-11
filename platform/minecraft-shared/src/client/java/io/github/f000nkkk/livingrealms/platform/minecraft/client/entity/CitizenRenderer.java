@@ -171,16 +171,38 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         }
         applyWalking(entity, state, partialTicks, identityHash);
         if (MODULAR_APPEARANCE && state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater) {
+            applyStepPose(entity, state, partialTicks);
+        }
+    }
+
+    private static void applyStepPose(CitizenEntity entity, State state, float partialTicks) {
+        var terrain = entity.visualTerrainStep();
+        float yaw;
+        if (terrain != null) {
+            double x = state.x - terrain.originX();
+            double z = state.z - terrain.originZ();
+            double forward = switch (terrain.direction()) {
+                case 0 -> z;
+                case 1 -> -x;
+                case 2 -> -z;
+                default -> x;
+            };
+            double lateral = (terrain.direction() & 1) == 0 ? x : z;
+            if (Math.abs(lateral) > .125) return;
+            state.rehearsal = CitizenRehearsalModelPose.terrain(terrain.rise(), terrain.age() - 1 + partialTicks,
+                    entity.getScale(), state.shape.legLength(), forward, state.y - terrain.originY());
+            yaw = terrain.direction() * 90F;
+        } else {
             var rehearsal = entity.visualStepRehearsal();
-            if (rehearsal != null) {
-                state.rehearsal = CitizenRehearsalModelPose.sample(rehearsal.rise(),
-                        rehearsal.age() + partialTicks, entity.getScale(), state.shape.legLength());
-                if (state.rehearsal != null) {
-                    state.bodyRot = rehearsal.yaw();
-                    state.yRot = 0;
-                    state.walkAnimationSpeed = 0;
-                }
-            }
+            if (rehearsal == null) return;
+            state.rehearsal = CitizenRehearsalModelPose.sample(rehearsal.rise(),
+                    rehearsal.age() + partialTicks, entity.getScale(), state.shape.legLength());
+            yaw = rehearsal.yaw();
+        }
+        if (state.rehearsal != null) {
+            state.bodyRot = yaw;
+            state.yRot = 0;
+            state.walkAnimationSpeed = 0;
         }
     }
 

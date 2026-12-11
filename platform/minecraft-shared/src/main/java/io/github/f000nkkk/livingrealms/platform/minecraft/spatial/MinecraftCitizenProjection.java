@@ -101,10 +101,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         }
         if (rest.offset() != 0) {
             if (!ExperimentalFeatures.enabled()) return CitizenProjectionBatch.Site.UNAVAILABLE;
-            var measured = MinecraftCitizenFootProbe.sample(level, point).toOptional();
-            if (measured.isEmpty()) return CitizenProjectionBatch.Site.UNAVAILABLE;
-            var support = measured.orElseThrow();
-            return support.feet().equals(rest.feet()) && permittedSupport(territory, support)
+            var measured = MinecraftCitizenFootProbe.observe(level, point);
+            if (!measured.available()) return CitizenProjectionBatch.Site.UNAVAILABLE;
+            return measured.support().isSomeAnd(support ->
+                    support.feet().equals(rest.feet()) && permittedSupport(territory, support))
                     ? CitizenProjectionBatch.Site.READY : CitizenProjectionBatch.Site.BLOCKED;
         }
         var observation = probe.read(point);
@@ -246,8 +246,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         return clearsSoles(territory, projection, source, source.feet(), lateralX, lateralZ)
                 && clearsSoles(territory, projection, source, rear, lateralX, lateralZ)
                 && clearsSoles(territory, projection, target, front, lateralX, lateralZ)
+                && clearsSoles(territory, projection, target, target.feet(), lateralX, lateralZ)
                 && plan.clearsWalkingApproach(legLength, boot)
-                && plan.clearsWalkingSwing(legLength, boot);
+                && plan.clearsWalkingSwing(legLength, boot)
+                && plan.clearsWalkingDeparture(legLength, boot);
     }
 
     private boolean clearsSoles(Cuboid territory, CitizenEntity projection, CitizenFootSupport support,
@@ -412,6 +414,41 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 CitizenWardrobe.Occupation.UNASSIGNED, CitizenWardrobe.Means.UNKNOWN);
     }
 
+    /** Propose a loaded replacement only after the recorded pose is confirmed to be blocked. */
+    Option<Rest> recoveryRest(UUID citizen, UUID settlement, Rest expected, CitizenEntity existing,
+            Predicate<BlockPoint> occupied) {
+        if (!ExperimentalFeatures.enabled() || !current() || !authorized.test(citizen, expected)) return none();
+        var originalSite = site(settlement, expected);
+        if (originalSite == CitizenProjectionBatch.Site.UNAVAILABLE) return none();
+        var body = existing == null ? prepareProjection(citizen, settlement, expected.point()) : existing;
+        if (originalSite == CitizenProjectionBatch.Site.READY && clearsRestBox(body, expected)) return none();
+
+        return CitizenSpawnSearch.nearestRest(territory, expected, cell -> {
+            if (occupied.test(cell)) return none();
+            return routeSupport(territory, cell).andThen(support -> {
+                double offset = support.offset() * CitizenPosition.REST_UNITS_PER_BLOCK;
+                if (offset != Math.rint(offset)) return none();
+                var rest = new Rest(cell, (int) offset);
+                return site(settlement, rest) == CitizenProjectionBatch.Site.READY && clearsRestBox(body, rest)
+                        ? some(rest) : none();
+            });
+        });
+    }
+
+    private boolean clearsRestBox(CitizenEntity entity, Rest rest) {
+        var current = new CitizenFootSupport.Feet(entity.getX(), entity.getY(), entity.getZ());
+        return clearExtent(territory, entity, relative(entity.getBoundingBox(), current, rest.feet()));
+    }
+
+    private CitizenEntity prepareProjection(UUID citizen, UUID settlement, BlockPoint point) {
+        var entity = new CitizenEntity(CitizenEntities.type(), level);
+        entity.setUUID(citizen);
+        entity.bindProjection(settlement);
+        appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
+        entity.setNoGravity(true);
+        return entity;
+    }
+
     @Override
     public boolean createIfAbsent(UUID citizen, UUID settlement, Rest rest) {
         var point = rest.point();
@@ -420,11 +457,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 || site(settlement, rest) != CitizenProjectionBatch.Site.READY) {
             return false;
         }
-        var entity = new CitizenEntity(CitizenEntities.type(), level);
-        entity.setUUID(citizen);
-        entity.bindProjection(settlement);
-        appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
-        entity.setNoGravity(true);
+        var entity = prepareProjection(citizen, settlement, point);
         float yaw = arrivals.yawAt(citizen, settlement, point);
         var feet = rest.feet();
         entity.snapTo(feet.x(), feet.y(), feet.z(), yaw, 0.0F);

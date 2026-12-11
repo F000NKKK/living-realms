@@ -3,9 +3,13 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+
+import java.util.function.Function;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static java.util.Objects.requireNonNull;
 
 /** Bounded terrain candidate search, independent of physical entity creation. */
@@ -23,6 +27,46 @@ public final class CitizenSpawnSearch {
     @FunctionalInterface
     public interface Reader {
         Observation read(BlockPoint feet);
+    }
+
+    /** True for the recovery neighborhood, including a changed height in the original cell. */
+    public static boolean withinRecovery(BlockPoint origin, BlockPoint candidate) {
+        return Math.abs((long) candidate.x() - origin.x()) <= HORIZONTAL_RADIUS
+                && Math.abs((long) candidate.y() - origin.y()) <= VERTICAL_RADIUS
+                && Math.abs((long) candidate.z() - origin.z()) <= HORIZONTAL_RADIUS;
+    }
+
+    /** Closest loaded, admitted rest by squared 3D distance; ties follow Y, Z, X order. */
+    public static Option<CitizenPosition.Rest> nearestRest(
+            Cuboid territory, CitizenPosition.Rest origin,
+            Function<BlockPoint, Option<CitizenPosition.Rest>> reader) {
+        requireNonNull(territory);
+        requireNonNull(origin);
+        requireNonNull(reader);
+        var anchor = origin.point();
+        var feet = origin.feet();
+        CitizenPosition.Rest best = null;
+        double bestDistance = Double.POSITIVE_INFINITY;
+        for (long y = Math.max(territory.min().y(), (long) anchor.y() - VERTICAL_RADIUS);
+                y <= Math.min(territory.max().y(), (long) anchor.y() + VERTICAL_RADIUS); y++) {
+            for (long z = Math.max(territory.min().z(), (long) anchor.z() - HORIZONTAL_RADIUS);
+                    z <= Math.min(territory.max().z(), (long) anchor.z() + HORIZONTAL_RADIUS); z++) {
+                for (long x = Math.max(territory.min().x(), (long) anchor.x() - HORIZONTAL_RADIUS);
+                        x <= Math.min(territory.max().x(), (long) anchor.x() + HORIZONTAL_RADIUS); x++) {
+                    var point = new BlockPoint((int) x, (int) y, (int) z);
+                    var candidate = reader.apply(point).toOptional().orElse(null);
+                    if (candidate == null || candidate.equals(origin) || !candidate.point().equals(point)) continue;
+                    var at = candidate.feet();
+                    double dx = at.x() - feet.x(), dy = at.y() - feet.y(), dz = at.z() - feet.z();
+                    double distance = dx * dx + dy * dy + dz * dz;
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = candidate;
+                    }
+                }
+            }
+        }
+        return fromNullable(best);
     }
 
     private CitizenSpawnSearch() {}

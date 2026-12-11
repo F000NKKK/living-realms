@@ -206,6 +206,32 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void liveVisualTransferContinuesToTheDestinationAndChecksTheDeparture() {
+        var upper = surface(1, 64, 0, .5);
+        var plan = CitizenAscentRehearsal.plan(BASE, upper, 1.8, .6, .6).toOptional().orElseThrow();
+        var seen = new ArrayList<CitizenFootSupport.Sweep>();
+        assertTrue(plan.clearsWalkingDeparture(.75, seen::add));
+        assertEquals(4, seen.size());
+        assertEquals(upper.feet(), seen.getLast().to());
+        var atRiser = CitizenAscentRehearsal.terrainVisualPose(.5, .5, .75).toOptional().orElseThrow();
+        assertEquals(.5, atRiser.feet().lead().y());
+        assertEquals(0, atRiser.feet().trail().y());
+        var start = CitizenAscentRehearsal.terrainVisualPose(.5, 0, .75).toOptional().orElseThrow();
+        var end = CitizenAscentRehearsal.terrainVisualPose(.5, 1, .75).toOptional().orElseThrow();
+        assertEquals(start.feet().lead(), start.feet().trail());
+        assertEquals(new CitizenFootSupport.Feet(0, 0, 0), start.feet().lead());
+        assertEquals(end.feet().lead(), end.feet().trail());
+        assertEquals(new CitizenFootSupport.Feet(1, .5, 0), end.feet().lead());
+        for (double invalid : new double[]{-.01, 1.01, Double.NaN}) {
+            assertTrue(CitizenAscentRehearsal.terrainVisualPose(.5, invalid, .75).isNone());
+        }
+        assertTrue(CitizenAscentRehearsal.terrainVisualPose(.51, .5, .75).isNone());
+        var climb = CitizenAscentRehearsal.plan(BASE, surface(1, 65, 0, 0), 1.8, .6, .6)
+                .toOptional().orElseThrow();
+        assertFalse(climb.clearsWalkingDeparture(.75, sweep -> fail("climb requested a walking departure")));
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {

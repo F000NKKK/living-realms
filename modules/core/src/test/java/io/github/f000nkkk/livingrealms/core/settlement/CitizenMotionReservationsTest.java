@@ -23,6 +23,19 @@ final class CitizenMotionReservationsTest {
     }
 
     @Test
+    void recoveryRespectsBothCorridorEndsAndAdjacentHeights() {
+        var table = new CitizenMotionReservations();
+        var step = motion(0, 64, 0, 1, 0);
+        var lease = table.acquire(citizen(1), WORLD, step).ok().toOptional().orElseThrow();
+        assertTrue(table.covers(WORLD, step.start()));
+        assertTrue(table.covers(WORLD, new BlockPoint(1, 65, 0)));
+        assertFalse(table.covers(WORLD, new BlockPoint(1, 66, 0)));
+        assertFalse(table.covers(OTHER, step.start()));
+        assertTrue(table.release(lease));
+        assertFalse(table.covers(WORLD, step.end()));
+    }
+
+    @Test
     void rejectsAllSharedEndpointsAndOppositeDirectionButAllowsSeparateCorridors() {
         var table = new CitizenMotionReservations();
         var original = motion(0, 64, 0, 1, 0);

@@ -666,16 +666,24 @@ public final class WorldCitizenSession implements AutoCloseable {
     public Result<BlockPoint, StepFailure> step(UUID citizen, NamespacedId dimension,
             BlockPoint expected, BlockPoint destination) {
         return commitStep(citizen, dimension, new CitizenPosition.Rest(expected, 0),
-                new CitizenPosition.Rest(destination, 0), false).map(CitizenPosition.Rest::point);
+                new CitizenPosition.Rest(destination, 0), RestChange.BLOCK_STEP).map(CitizenPosition.Rest::point);
     }
 
     public Result<CitizenPosition.Rest, StepFailure> stepRest(UUID citizen, NamespacedId dimension,
             CitizenPosition.Rest expected, CitizenPosition.Rest destination) {
-        return commitStep(citizen, dimension, expected, destination, true);
+        return commitStep(citizen, dimension, expected, destination, RestChange.TERRAIN_STEP);
     }
 
+    /** Trusted correction after the native adapter confirms that a saved support changed. */
+    public Result<CitizenPosition.Rest, StepFailure> recoverRest(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination) {
+        return commitStep(citizen, dimension, expected, destination, RestChange.RECOVERY);
+    }
+
+    private enum RestChange { BLOCK_STEP, TERRAIN_STEP, RECOVERY }
+
     private Result<CitizenPosition.Rest, StepFailure> commitStep(UUID citizen, NamespacedId dimension,
-            CitizenPosition.Rest expected, CitizenPosition.Rest destination, boolean terrain) {
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination, RestChange change) {
         requireNonNull(citizen);
         requireNonNull(dimension);
         requireNonNull(expected);
@@ -691,10 +699,13 @@ public final class WorldCitizenSession implements AutoCloseable {
         var from = expected.point();
         var to = destination.point();
         long horizontal = Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z());
-        double maxRise = terrain ? 0.5 : 1;
-        if (horizontal != 1 || Math.abs(destination.feet().y() - expected.feet().y()) > maxRise) {
-            return err(StepFailure.INVALID_STEP);
-        }
+        double rise = Math.abs(destination.feet().y() - expected.feet().y());
+        boolean allowed = switch (change) {
+            case BLOCK_STEP -> horizontal == 1 && rise <= 1;
+            case TERRAIN_STEP -> horizontal == 1 && rise <= .5;
+            case RECOVERY -> !destination.equals(expected) && CitizenSpawnSearch.withinRecovery(from, to);
+        };
+        if (!allowed) return err(StepFailure.INVALID_STEP);
         var identity = population.identity(handle).toOptional().orElseThrow();
         var settlement = settlements.registry().find(identity.settlement()).toOptional().orElseThrow();
         if (!settlement.dimension().equals(dimension) || !settlement.territory().contains(to)) {

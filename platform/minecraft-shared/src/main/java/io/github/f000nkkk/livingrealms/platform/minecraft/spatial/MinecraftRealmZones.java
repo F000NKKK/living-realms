@@ -1510,6 +1510,7 @@ public final class MinecraftRealmZones {
         }
         activeCitizenSteps.put(citizen, new ActiveCitizenStep(player, settlement, anchor, citizen,
                 projection, motion, 0, reservation.ok().toOptional().orElseThrow()));
+        projection.beginStepVisual(motion);
         player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
                 citizen.toString(), motion.end().toString()));
         return 1;
@@ -1768,16 +1769,42 @@ public final class MinecraftRealmZones {
                         return; // Projection waits for the logical placement checkpoint.
                     }
                     var adapter = citizenProjectionAdapter(player, value, member.anchor());
+                    var rest = candidate.state().rest().toOptional().orElseThrow();
                     if (existing instanceof CitizenEntity projection) {
-                        adapter.refreshAppearance(projection, value.id(),
-                                candidate.state().rest().toOptional().orElseThrow());
+                        if (adapter.site(value.id(), rest) == CitizenProjectionBatch.Site.BLOCKED) {
+                            recoverCitizenRest(candidate, adapter, projection);
+                        } else {
+                            adapter.refreshAppearance(projection, value.id(), rest);
+                        }
                     } else {
-                        CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter);
+                        var report = CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter)
+                                .ok().toOptional().orElseThrow();
+                        if (report.blocked() != 0 || report.rejected() != 0) recoverCitizenRest(candidate, adapter, null);
                     }
                     return;
                 }
             }
         });
+    }
+
+    private void recoverCitizenRest(WorldCitizenSession.ProjectionCandidate candidate,
+            MinecraftCitizenProjection adapter, CitizenEntity existing) {
+        var settlement = candidate.settlement();
+        var citizen = candidate.state().identity().citizen();
+        if (!ExperimentalFeatures.enabled() || activeCitizenRoutes.containsKey(citizen)) return;
+        var expected = candidate.state().rest().toOptional().orElseThrow();
+        var occupied = new java.util.HashSet<BlockPoint>();
+        for (var state : citizens.positionedCitizens(settlement.id())) {
+            if (!state.identity().citizen().equals(citizen)) state.position().inspect(occupied::add);
+        }
+        adapter.recoveryRest(citizen, settlement.id(), expected, existing,
+                cell -> occupied.contains(cell) || citizenMotionReservations.covers(settlement.dimension(), cell))
+                .inspect(rest -> {
+                    var recovered = citizens.recoverRest(citizen, settlement.dimension(), expected, rest);
+                    if (recovered.isErr()) return;
+                    if (existing != null) existing.discard();
+                    requestSave(); // Reconciliation waits for this checkpoint before recreating the projection.
+                });
     }
 
     private int reportCrewPlacement(ServerPlayer player, UUID settlement, BlockPoint anchor) {

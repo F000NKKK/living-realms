@@ -19,6 +19,34 @@ final class CitizenSpawnSearchTest {
             new BlockPoint(16, 319, 16));
 
     @Test
+    void recoveryRanksMeasuredHeightAndDistanceWithStableTies() {
+        var original = new CitizenPosition.Rest(ANCHOR, 512);
+        var sameCell = new CitizenPosition.Rest(ANCHOR, 0);
+        var east = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 512);
+        var west = new CitizenPosition.Rest(new BlockPoint(-1, 64, 0), 512);
+        var far = new CitizenPosition.Rest(new BlockPoint(-2, 63, -2), 0);
+        var map = java.util.Map.of(ANCHOR, sameCell, east.point(), east, west.point(), west, far.point(), far);
+        assertEquals(sameCell, CitizenSpawnSearch.nearestRest(TERRITORY, original,
+                point -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable(map.get(point)))
+                .toOptional().orElseThrow());
+        assertEquals(west, CitizenSpawnSearch.nearestRest(TERRITORY, original, point ->
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable(
+                        point.equals(ANCHOR) ? original : map.get(point))).toOptional().orElseThrow());
+        assertTrue(CitizenSpawnSearch.nearestRest(TERRITORY, original,
+                point -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(original)).isNone());
+        var visits = new ArrayList<BlockPoint>();
+        assertEquals(east, CitizenSpawnSearch.nearestRest(TERRITORY, original, point -> {
+            visits.add(point);
+            return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(east);
+        }).toOptional().orElseThrow());
+        assertEquals(CitizenSpawnSearch.MAX_PROBES, visits.size());
+        assertTrue(CitizenSpawnSearch.withinRecovery(ANCHOR, far.point()));
+        assertFalse(CitizenSpawnSearch.withinRecovery(ANCHOR, new BlockPoint(3, 64, 0)));
+        assertFalse(CitizenSpawnSearch.withinRecovery(ANCHOR, new BlockPoint(0, 62, 0)));
+        assertFalse(CitizenSpawnSearch.withinRecovery(ANCHOR, new BlockPoint(0, 64, 3)));
+    }
+
+    @Test
     void deterministicFullSearchAndEarlySuccess() {
         var seen = new ArrayList<BlockPoint>();
         assertTrue(CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> {

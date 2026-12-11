@@ -36,17 +36,26 @@ final class MinecraftCitizenFootProbe {
     private MinecraftCitizenFootProbe() {}
 
     static Option<CitizenFootSupport> sample(ServerLevel level, BlockPoint cell) {
+        return observe(level, cell).support();
+    }
+
+    record Observation(boolean available, Option<CitizenFootSupport> support) {}
+
+    static Observation observe(ServerLevel level, BlockPoint cell) {
         if (!level.getServer().isSameThread() || (long) cell.y() - 1 < level.getMinY()
-                || (long) cell.y() >= (long) level.getMinY() + level.getHeight()) return none();
+                || (long) cell.y() >= (long) level.getMinY() + level.getHeight()) return new Observation(false, none());
         var feet = new BlockPos(cell.x(), cell.y(), cell.z());
         var view = new LoadedShapeView(level, feet);
-        if (!view.getFluidState(feet).isEmpty()) return none();
+        var fluid = view.getFluidState(feet);
+        if (!view.available) return new Observation(false, none());
+        if (!fluid.isEmpty()) return new Observation(true, none());
         CitizenFootSupport best = null;
         for (var supportingBlock : new BlockPos[]{feet.below(), feet}) {
             var state = view.getBlockState(supportingBlock);
-            if (!state.getFluidState().isEmpty()) return none();
+            if (!view.available) return new Observation(false, none());
+            if (!state.getFluidState().isEmpty()) return new Observation(true, none());
             var shape = state.getCollisionShape(view, supportingBlock);
-            if (!view.available || !boundedShape(shape)) return none();
+            if (!view.available || !boundedShape(shape)) return new Observation(false, none());
             double top = shape.max(Axis.Y, 0.5, 0.5);
             double offset = ((long) supportingBlock.getY() - cell.y()) + top;
             if (!(offset >= 0 && offset < 1) || (best != null && offset <= best.offset())) continue;
@@ -58,7 +67,7 @@ final class MinecraftCitizenFootProbe {
                 best = new CitizenFootSupport(cell, point, offset);
             }
         }
-        return best == null ? none() : some(best);
+        return new Observation(true, best == null ? none() : some(best));
     }
 
     static boolean supportsSoles(ServerLevel level, CitizenFootSupport support,

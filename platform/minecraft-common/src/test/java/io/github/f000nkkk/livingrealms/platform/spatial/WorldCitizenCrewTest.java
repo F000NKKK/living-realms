@@ -650,6 +650,34 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void recoveryChangesHeightInPlaceOrMovesNearbyWithoutOverwritingOccupiedRest() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+             var citizens = WorldCitizenSession.open(directory.resolve("recover-rest.lrct"), settlements,
+                     memory, MemoryBackend.HEAP)) {
+            var id = new UUID(0, 1);
+            var ref = citizens.admit(id, FIRST).ok().toOptional().orElseThrow();
+            var other = citizens.admit(new UUID(0, 2), FIRST).ok().toOptional().orElseThrow();
+            var original = new CitizenPosition.Rest(new BlockPoint(0, 64, 0), 512);
+            var lowered = new CitizenPosition.Rest(original.point(), 0);
+            var nearby = new CitizenPosition.Rest(new BlockPoint(1, 64, 1), 192);
+            assertTrue(citizens.placeRest(ref, WORLD, original).isOk());
+            assertTrue(citizens.placeRest(other, WORLD, nearby).isOk());
+            assertTrue(citizens.recoverRest(id, WORLD, original, nearby)
+                    .isErrAnd(WorldCitizenSession.StepFailure.OCCUPIED::equals));
+            assertTrue(citizens.recoverRest(id, WORLD, original, original)
+                    .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
+            assertEquals(lowered, citizens.recoverRest(id, WORLD, original, lowered).ok().toOptional().orElseThrow());
+            assertTrue(citizens.recoverRest(id, WORLD, original, nearby)
+                    .isErrAnd(WorldCitizenSession.StepFailure.STALE_POSITION::equals));
+            assertTrue(citizens.unplace(other).isOk());
+            assertEquals(nearby, citizens.recoverRest(id, WORLD, lowered, nearby).ok().toOptional().orElseThrow());
+            assertEquals(nearby, citizens.positionedCitizens(FIRST).getFirst().rest().toOptional().orElseThrow());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void stepRejectsTerritoryBoundaryAndIgnoresForeignAndUnplacedRows() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());

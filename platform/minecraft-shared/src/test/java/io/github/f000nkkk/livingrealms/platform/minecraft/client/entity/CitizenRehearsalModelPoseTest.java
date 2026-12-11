@@ -31,6 +31,19 @@ final class CitizenRehearsalModelPoseTest {
         assertSole(edge, edge.trailHip(), edge.trailKnee(), .34, 0);
     }
 
+    @Test
+    void livePoseCancelsServerRootTranslationWithoutMovingEitherPlantedFoot() {
+        var pose = CitizenRehearsalModelPose.terrain(.5, 8, 1, 1, 0, .5);
+        assertNotNull(pose);
+        assertSole(pose, pose.leadHip(), pose.leadKnee(), .66, 0);
+        assertSole(pose, pose.trailHip(), pose.trailKnee(), .34, -.5);
+        var arrived = CitizenRehearsalModelPose.terrain(.5, 16, 1, 1, 1, .5);
+        assertNotNull(arrived);
+        assertSole(arrived, arrived.leadHip(), arrived.leadKnee(), 0, 0);
+        assertSole(arrived, arrived.trailHip(), arrived.trailKnee(), 0, 0);
+        assertNull(CitizenRehearsalModelPose.terrain(.5, 8, 1, 1, 3, 0));
+    }
+
     private static void assertSole(CitizenRehearsalModelPose pose, double hip, double knee, double x, double y) {
         double lower = hip + knee;
         double forward = -(pose.back() + 6 * (Math.sin(hip) + Math.sin(lower))) / 16;
