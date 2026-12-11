@@ -60,4 +60,4 @@ Shared loader-independent infrastructure supplies typed Result/Option, identity,
 
 ## Physical platform layout
 
-`platform/os/` owns Linux, Windows, macOS and host-common adapters; `platform/launchers/` owns Fabric, Forge, NeoForge, minecraft-common and minecraft-shared. OS modules implement Core contracts; loader modules integrate Minecraft. Gradle projectDir maps these real directories to the existing logical task names; no old directories or duplicate source trees are retained.
+`platform/os/` owns Linux, Windows, macOS and host-common adapters; `platform/launchers/` owns Fabric, Forge and NeoForge; `platform/minecraft/` owns common and shared Minecraft integration. OS modules implement Core contracts; loader modules integrate Minecraft. Gradle projectDir maps these real directories to the existing logical task names; no old directories or duplicate source trees are retained.

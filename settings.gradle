@@ -23,6 +23,7 @@ selected.each { include "platform:${it}" }
 ['linux', 'windows', 'macos', 'host-common'].each {
     project(":platform:${it}").projectDir = file("platform/os/${it}")
 }
-(['minecraft-common'] + selected).each {
+project(':platform:minecraft-common').projectDir = file('platform/minecraft/common')
+selected.each {
     project(":platform:${it}").projectDir = file("platform/launchers/${it}")
 }
