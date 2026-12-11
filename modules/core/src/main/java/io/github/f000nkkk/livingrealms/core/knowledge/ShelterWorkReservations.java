@@ -35,7 +35,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public static final int CAPACITY = 16;
     public static final int MEMORY_BYTES = CAPACITY * (ShelterMaterialRequirements.MAX_ITEMS + 1) * Integer.BYTES;
 
-    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected, MemoryRejected, RecoveryRejected {}
+    public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected, MemoryRejected, RecoveryRejected, SiteRejected {}
     public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT, OVERLAPPING_PLAN, INVALID_SCAFFOLD, SCAFFOLD_NO_EFFECT }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
@@ -43,6 +43,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     public record PrefixRejected(ShelterPlacementJournal.PrefixCheck check) implements Failure {}
     public record MemoryRejected(MemoryError cause) implements Failure {}
     public record RecoveryRejected(UUID order, Failure cause) implements Failure {}
+    public record SiteRejected(ShelterSiteClaims.Failure cause) implements Failure {}
 
     @FunctionalInterface
     public interface Committer {
@@ -491,6 +492,108 @@ public final class ShelterWorkReservations implements AutoCloseable {
         remaining.set(scaffoldOffset(slot), 0);
         scaffoldStocks[slot] = null;
         return ok(true);
+    }
+
+
+    /** One admitted site and permanent order, with an optional temporary material allowance. */
+    public record SiteAdmission(ShelterSiteClaims.Lease site, ShelterConstructionOrder.Progress permanent,
+            Option<ScaffoldStock> scaffold) {}
+
+    /**
+     * All-or-nothing initial logical admission on the shared owner thread.
+     * The owner supplies the exact authenticated planning grid and sequence,
+     * one stable authorized stock snapshot and a single shared site domain.
+     * All stock reads precede publication, and no callbacks occur between
+     * the site lease and the stock claims. The combined demand is checked
+     * once per item even when permanent and temporary costs use the same item.
+     * No disk I/O, native stock lock or physical work is performed here.
+     */
+    public Result<SiteAdmission, Failure> reserveSiteOrder(ShelterSiteClaims sites,
+            ShelterPlacementJournal.SavedPlan approved, Cuboid site, BlockPoint refuge,
+            ShelterBuildSite.Schedule schedule, Option<PlacementMaterialDemand.Cost> scaffoldCost,
+            PlacementMaterialAvailability.Reader stock) {
+        checkOpen();
+        requireNonNull(sites);
+        requireNonNull(approved);
+        requireNonNull(site);
+        requireNonNull(refuge);
+        requireNonNull(schedule);
+        requireNonNull(scaffoldCost);
+        requireNonNull(stock);
+        if (busy || placement != null) return err(Admission.BUSY);
+        if (schedule.install().isEmpty() != scaffoldCost.isNone()) return err(Admission.INVALID_SCAFFOLD);
+        ScaffoldStock temporary = null;
+        int temporarySlot = -1;
+        int temporaryCount = 0;
+        if (scaffoldCost.isSome()) {
+            var bound = ShelterScaffoldOrder.bind(approved, refuge, site, schedule);
+            if (bound.isErr()) return err(Admission.INVALID_SCAFFOLD);
+            var cost = scaffoldCost.toOptional().orElseThrow();
+            temporary = new ScaffoldStock(bound.ok().toOptional().orElseThrow(), cost);
+            temporaryCount = temporary.order.supportCount() * cost.itemsPerCell();
+            for (int i = 0; i < CAPACITY; i++) {
+                if (scaffoldStocks[i] == null) {
+                    temporarySlot = i;
+                    break;
+                }
+            }
+            if (temporarySlot < 0) return err(Admission.CAPACITY);
+        }
+        var available = availableSlot(approved.order(), approved.worker(), approved.dimension(), approved.requirements());
+        if (available.isErr()) return err(available.err().toOptional().orElseThrow());
+        int slot = available.ok().toOptional().orElseThrow();
+        // Full planning grid (not just the permanent blueprint) must avoid
+        // protected completed structures already known to this stock domain.
+        for (var building : completedFootprints) {
+            if (building.dimension().equals(approved.dimension()) && building.bounds().intersects(site)) {
+                return err(Admission.OVERLAPPING_PLAN);
+            }
+        }
+        var demand = approved.requirements().demand();
+        var totals = new TreeMap<NamespacedId, Integer>();
+        for (var entry : demand) totals.put(entry.item(), entry.count());
+        if (temporary != null) totals.merge(temporary.cost.item(), temporaryCount, Integer::sum);
+        var combined = totals.entrySet().stream()
+                .map(entry -> new PlacementMaterialDemand.ItemCount(entry.getKey(), entry.getValue())).toList();
+        var construction = new ShelterConstructionOrder(approved.order(), approved.settlement(),
+                approved.worker(), approved.approval(), approved.requirements().plan(), 0);
+        var claim = new Claim(approved.order(), approved.worker(), approved.dimension(),
+                approved.requirements(), construction);
+        busy = true;
+        try {
+            var availability = PlacementMaterialAvailability.compare(combined, item ->
+                    requireNonNull(stock.available(item)).map(count -> count < 0 ? count
+                            : Math.max(0, count - reserved(item))));
+            if (availability.isErr()) return err(new StockRejected(availability.err().toOptional().orElseThrow()));
+            for (var line : availability.ok().toOptional().orElseThrow()) {
+                if (line.missing() != 0) return err(new Shortage(line));
+            }
+            // All foreign reads are finished. Site admission is itself a
+            // callback-free owner operation. No claims are installed on refusal.
+            var spatial = sites.reserve(approved, site, refuge, schedule);
+            if (spatial.isErr()) return err(new SiteRejected(spatial.err().toOptional().orElseThrow()));
+            var lease = spatial.ok().toOptional().orElseThrow();
+            for (int i = 0; i < demand.size(); i++) {
+                remaining.set(offset(slot, i), demand.get(i).count());
+            }
+            if (temporary != null) {
+                remaining.set(scaffoldOffset(temporarySlot), temporaryCount);
+                scaffoldStocks[temporarySlot] = temporary;
+            }
+            claims[slot] = claim;
+            return ok(new SiteAdmission(lease, construction.progress(),
+                    temporary == null ? none() : some(temporary)));
+        } finally {
+            busy = false;
+        }
+    }
+
+    /** Access the exact immutable scaffold descriptor admitted with this lease. */
+    public Result<ShelterScaffoldOrder, Failure> scaffoldOrder(ScaffoldStock lease) {
+        checkOpen();
+        requireNonNull(lease);
+        if (scaffoldSlot(lease) < 0) return err(Admission.STALE_PREVIEW);
+        return ok(lease.order);
     }
 
     public Result<ShelterConstructionOrder.Progress, Failure> reserve(UUID order, UUID settlement,

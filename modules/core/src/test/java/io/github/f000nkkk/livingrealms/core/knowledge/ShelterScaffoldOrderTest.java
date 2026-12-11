@@ -542,4 +542,93 @@ final class ShelterScaffoldOrderTest {
         }
     }
 
+
+    @Test
+    void combinedSiteAdmissionPublishesOnlyAfterWholeStockAndSiteChecks() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var cost = new PlacementMaterialDemand.Cost(COBBLE, 2);
+        int permanent = approved.requirements().demand().getFirst().count();
+        var sites = new ShelterSiteClaims();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            var shortStock = work.reserveSiteOrder(sites, approved, SITE, REFUGE, schedule, some(cost), item -> {
+                assertEquals(COBBLE, item);
+                reads.incrementAndGet();
+                assertEquals(0, work.reserved(COBBLE));
+                assertTrue(work.progress(approved.order()).isNone());
+                return some(permanent + 3);
+            });
+            assertEquals(new ShelterWorkReservations.Shortage(new PlacementMaterialAvailability.Line(
+                    COBBLE, permanent + 4, permanent + 3, 1)), shortStock.err().toOptional().orElseThrow());
+            assertEquals(1, reads.get());
+            assertEquals(0, work.reserved(COBBLE));
+            var blocker = sites.reserve(approved, SITE, REFUGE, schedule).ok().toOptional().orElseThrow();
+            assertEquals(new ShelterWorkReservations.SiteRejected(ShelterSiteClaims.Failure.DUPLICATE_ORDER),
+                    work.reserveSiteOrder(sites, approved, SITE, REFUGE, schedule, some(cost),
+                            item -> some(permanent + 4)).err().toOptional().orElseThrow());
+            assertTrue(work.progress(approved.order()).isNone());
+            assertEquals(0, work.reserved(COBBLE));
+            assertTrue(sites.release(blocker, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).isOk());
+
+            reads.set(0);
+            var admitted = work.reserveSiteOrder(sites, approved, SITE, REFUGE, schedule, some(cost), item -> {
+                reads.incrementAndGet();
+                assertEquals(ShelterWorkReservations.Admission.BUSY,
+                        work.reserveSiteOrder(sites, approved, SITE, REFUGE, schedule, some(cost),
+                                ignored -> fail("nested stock read")).err().toOptional().orElseThrow());
+                return some(permanent + 4);
+            }).ok().toOptional().orElseThrow();
+            assertEquals(1, reads.get());
+            assertEquals(permanent + 4, work.reserved(COBBLE));
+            assertEquals(0, admitted.permanent().verifiedCells());
+            assertTrue(sites.owns(admitted.site(), WORLD, A.point()));
+            var lease = admitted.scaffold().toOptional().orElseThrow();
+            var order = work.scaffoldOrder(lease).ok().toOptional().orElseThrow();
+            var start = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+            var action = order.prepare(start, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+            assertTrue(work.spendScaffoldStock(lease, start, action, (a, c, n) ->
+                    ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            assertEquals(permanent + 2, work.reserved(COBBLE));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void combinedSiteAdmissionSupportsOrdinaryOrdersAndLeavesNoClaimOnUnknownStock() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var plain = new ShelterBuildSite.Schedule(List.of(), schedule.permanent(), List.of());
+        var cost = new PlacementMaterialDemand.Cost(COBBLE, 1);
+        var sites = new ShelterSiteClaims();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertEquals(ShelterWorkReservations.Admission.INVALID_SCAFFOLD,
+                    work.reserveSiteOrder(sites, approved, SITE, REFUGE, schedule,
+                            io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                            item -> fail("missing scaffold cost")).err().toOptional().orElseThrow());
+            assertEquals(ShelterWorkReservations.Admission.INVALID_SCAFFOLD,
+                    work.reserveSiteOrder(sites, approved, SITE, REFUGE, plain, some(cost),
+                            item -> fail("unexpected scaffold cost")).err().toOptional().orElseThrow());
+            assertTrue(work.reserveSiteOrder(sites, approved, SITE, REFUGE, plain,
+                    io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                    item -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()).isErr());
+            assertThrows(IllegalStateException.class, () -> work.reserveSiteOrder(sites, approved, SITE,
+                    REFUGE, plain, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                    item -> { throw new IllegalStateException("stock unavailable"); }));
+            assertEquals(0, work.reserved(COBBLE));
+            var admitted = work.reserveSiteOrder(sites, approved, SITE, REFUGE, plain,
+                    io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(), item -> some(1000))
+                    .ok().toOptional().orElseThrow();
+            assertTrue(admitted.scaffold().isNone());
+            assertEquals(approved.requirements().demand().getFirst().count(), work.reserved(COBBLE));
+            assertEquals(ShelterWorkReservations.Admission.DUPLICATE_ORDER,
+                    work.reserveSiteOrder(sites, approved, SITE, REFUGE, plain,
+                            io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                            item -> fail("duplicate")).err().toOptional().orElseThrow());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
 }
