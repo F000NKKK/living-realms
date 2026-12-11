@@ -57,19 +57,11 @@ public final class SettlementDialog {
                         line("state_name", displayName(polityName)),
                         line("population", local.total()),
                         line("placement_status", local.placed(), local.waiting()),
-                        line("dimension", settlement.dimension().toString()),
-                        line("anchor", anchor.x(), anchor.y(), anchor.z()),
-                        line("bounds_min", settlement.territory().min().x(), settlement.territory().min().y(),
-                                settlement.territory().min().z()),
-                        line("bounds_max", settlement.territory().max().x(), settlement.territory().max().y(),
-                                settlement.territory().max().z()),
-                        line("polity", view.polity().toString()),
-                        line("identity", settlement.id().toString()),
-                        line("revision", settlement.revision().value())));
+                        line("anchor", anchor.x(), anchor.y(), anchor.z())));
+        if (local.waiting() > 0) body.add(line("waiting_hint"));
         var statePopulation = members.stream().map(member -> population.getOrDefault(member.id(), PopulationStatus.EMPTY))
                 .reduce(PopulationStatus.EMPTY, PopulationStatus::plus);
         body.add(line("polity_summary", members.size(), statePopulation.total()));
-        body.add(line("placement_status", statePopulation.placed(), statePopulation.waiting()));
         var page = SettlementRosterPage.of(members, requestedPage);
         body.add(line("roster_page", page.index() + 1, page.pageCount()));
         for (var member : page.rows()) {
