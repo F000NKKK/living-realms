@@ -17,6 +17,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkStand;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
@@ -71,14 +72,23 @@ final class MinecraftShelterPlacementProbe {
     private final Cuboid territory;
     private final Predicate<ShelterConstructionOrder.Step> approved;
     private final Predicate<BlockPoint> extractionAuthorized;
+    private final Option<MinecraftCitizenProjection> projection;
 
     MinecraftShelterPlacementProbe(ServerLevel level, ServerPlayer player, Cuboid territory,
             Predicate<ShelterConstructionOrder.Step> approved, Predicate<BlockPoint> extractionAuthorized) {
+        this(level, player, territory, approved, extractionAuthorized, none());
+    }
+
+    /** Borrow the same currently authorized resident projection as the movement owner. */
+    MinecraftShelterPlacementProbe(ServerLevel level, ServerPlayer player, Cuboid territory,
+            Predicate<ShelterConstructionOrder.Step> approved, Predicate<BlockPoint> extractionAuthorized,
+            Option<MinecraftCitizenProjection> projection) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         this.territory = requireNonNull(territory);
         this.approved = requireNonNull(approved);
         this.extractionAuthorized = requireNonNull(extractionAuthorized);
+        this.projection = requireNonNull(projection);
     }
 
     private static BlockPos position(BlockPoint point) {
@@ -207,9 +217,14 @@ final class MinecraftShelterPlacementProbe {
         }
         var p = citizen.blockPosition();
         var feet = new BlockPoint(p.getX(), p.getY(), p.getZ());
-        return CitizenPathSearch.find(territory, feet, stance, routeBudget,
-                new MinecraftCitizenPathProbe(level, player, occupied)).ok()
-                .map(route -> new SelectedWorkRoute(selected, ordinal, approach, CitizenRouteTask.start(feet, stance)));
+        var walk = new MinecraftCitizenPathProbe(level, player, occupied);
+        var shaft = projection.map(adapter -> shaftReader(adapter, step.worker(), step.settlement(),
+                feet, occupied, none()));
+        var route = shaft.match(
+                reader -> CitizenPathSearch.findWithScaffolding(territory, feet, stance, routeBudget, walk, reader),
+                () -> CitizenPathSearch.find(territory, feet, stance, routeBudget, walk));
+        return route.ok()
+                .map(found -> new SelectedWorkRoute(selected, ordinal, approach, CitizenRouteTask.start(feet, stance)));
     }
 
     /** Recheck selected identity, the live cursor, exact committed feet and current escape path. */
@@ -232,7 +247,7 @@ final class MinecraftShelterPlacementProbe {
                 || !citizen.blockPosition().equals(position(committedFeet)) || !approved.test(step)
                 || !permitted(step.cell().point())
                 || !usableWorkStand(citizen, committedFeet, new MinecraftCitizenSpawnProbe(level))
-                || !canRetreat(step.worker(), committedFeet, step.cell().point(),
+                || !canRetreat(step.worker(), step.settlement(), committedFeet, step.cell().point(),
                         new Retreat(approach.refuge(), occupied, routeBudget))) return none();
         return work.arrivedAtWork(approach.target(), step.worker(), step.approval(),
                 MinecraftRealmZones.dimension(level), committedFeet).ok();
@@ -342,19 +357,40 @@ final class MinecraftShelterPlacementProbe {
     }
 
     boolean canRetreat(UUID worker, BlockPoint standing, BlockPoint placing, Retreat retreat) {
+        return canRetreat(worker, none(), standing, placing, retreat);
+    }
+
+    boolean canRetreat(UUID worker, UUID settlement, BlockPoint standing, BlockPoint placing, Retreat retreat) {
+        return canRetreat(worker, some(settlement), standing, placing, retreat);
+    }
+
+    private boolean canRetreat(UUID worker, Option<UUID> settlement, BlockPoint standing,
+            BlockPoint placing, Retreat retreat) {
         if (!level.getServer().isSameThread() || retreat.occupied().contains(standing)
                 || !(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
                 || citizen.level() != level || !citizen.isAlive()
                 || !citizen.blockPosition().equals(position(standing))) return false;
         var path = new MinecraftCitizenPathProbe(level, player, retreat.occupied());
-        return ShelterWorkStand.canRetreatAfterPlacement(territory, standing, retreat.refuge(), placing,
-                retreat.budget(), (from, to) -> {
-                    var edge = path.read(from, to);
-                    if (edge != CitizenPathSearch.Edge.PASSABLE) return edge;
-                    var body = new AABB(to.x(), to.y(), to.z(), to.x() + 1.0, to.y() + 2.0, to.z() + 1.0);
-                    return level.getEntities(citizen, body, entity -> !entity.isRemoved()).isEmpty()
-                            ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
-                });
+        CitizenPathSearch.Reader walk = (from, to) -> {
+            var edge = path.read(from, to);
+            if (edge != CitizenPathSearch.Edge.PASSABLE) return edge;
+            var body = new AABB(to.x(), to.y(), to.z(), to.x() + 1.0, to.y() + 2.0, to.z() + 1.0);
+            return level.getEntities(citizen, body, entity -> !entity.isRemoved()).isEmpty()
+                    ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        };
+        var shaft = settlement.andThen(id -> projection.map(adapter ->
+                shaftReader(adapter, worker, id, standing, retreat.occupied(), some(placing))));
+        return shaft.match(reader -> ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                        territory, standing, retreat.refuge(), placing, retreat.budget(), walk, reader),
+                () -> ShelterWorkStand.canRetreatAfterPlacement(
+                        territory, standing, retreat.refuge(), placing, retreat.budget(), walk));
+    }
+
+    private static CitizenPathSearch.Reader shaftReader(MinecraftCitizenProjection adapter, UUID worker,
+            UUID settlement, BlockPoint standing, Set<BlockPoint> occupied, Option<BlockPoint> proposedSolid) {
+        var origin = new Rest(standing, 0);
+        return (from, to) -> occupied.contains(to) ? CitizenPathSearch.Edge.BLOCKED
+                : adapter.scaffoldEdge(worker, settlement, origin, from, to, proposedSolid);
     }
 
     /**
@@ -391,7 +427,7 @@ final class MinecraftShelterPlacementProbe {
         }
         // Treat the new block as solid without writing it. A blocked or unknown
         // retreat defers placement without consuming an item or touching the site.
-        if (!canRetreat(intent.worker(), standing, intent.target(), retreat)) {
+        if (!canRetreat(intent.worker(), intent.settlement(), standing, intent.target(), retreat)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         // Do not call arbitrary admission callbacks between final occupancy

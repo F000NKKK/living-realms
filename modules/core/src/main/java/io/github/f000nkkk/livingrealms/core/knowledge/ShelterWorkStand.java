@@ -125,6 +125,24 @@ public final class ShelterWorkStand {
                         ? CitizenPathSearch.Edge.BLOCKED : reader.read(from, to)).isOk();
     }
 
+    /**
+     * As above, allowing verified one-rung transfers on existing scaffolding.
+     * The shaft reader still validates the full native sweep, including bodies
+     * that extend beyond the two-cell planning column.
+     */
+    public static boolean canRetreatViaScaffoldingAfterPlacement(Cuboid territory, BlockPoint standing,
+            BlockPoint refuge, BlockPoint placing, MemoryBudget budget, CitizenPathSearch.Reader walk,
+            CitizenPathSearch.Reader shaft) {
+        requireNonNull(walk);
+        requireNonNull(shaft);
+        if (standing.equals(refuge) || obstructs(placing, standing) || obstructs(placing, refuge)) {
+            return false;
+        }
+        return CitizenPathSearch.findWithScaffolding(territory, standing, refuge, budget,
+                (from, to) -> obstructs(placing, to) ? CitizenPathSearch.Edge.BLOCKED : walk.read(from, to),
+                (from, to) -> obstructs(placing, to) ? CitizenPathSearch.Edge.BLOCKED : shaft.read(from, to)).isOk();
+    }
+
     private static boolean obstructs(BlockPoint placing, BlockPoint feet) {
         long offset = (long) placing.y() - feet.y();
         return placing.x() == feet.x() && placing.z() == feet.z() && offset >= 0 && offset <= 1;

@@ -132,3 +132,7 @@ The shared stock domain exposes reserveSiteOrder for ordinary and scaffold work.
 ### Existing work decks
 
 The Minecraft approach and placement checks accept a dry, stable vanilla or Living Realms scaffold immediately under a construction stance. Both body and head cells must be clear. Passing through a scaffold shaft remains a movement rule, not permission to stop and work inside it. Permanent founding and spawn rules are unchanged. The ordinary deck route and retreat still require the existing loaded-path, occupancy, reach, territory and protection checks. This does not install or remove scaffolding, authorize climbing for construction, or enable autonomous orders.
+
+### Retreat through existing scaffolding
+
+A trusted construction host may lend the same authorized native citizen projection used for ordinary movement. Selected approaches can then reuse loaded shaft edges. Before the native write the retained retreat search must still connect to the distinct refuge using only existing terrain and scaffold edges. Its two-cell mask rejects a planned block in any route body column; the native shaft reader also checks the actual swept bounding box against the hypothetical block. Missing, unstable, wet or occupied scaffolding is not traversable. If the projection is not supplied, the previous level-walking policy remains. This does not activate the construction host, install temporary blocks, or permit a write without the existing journal, stock and protection checks.

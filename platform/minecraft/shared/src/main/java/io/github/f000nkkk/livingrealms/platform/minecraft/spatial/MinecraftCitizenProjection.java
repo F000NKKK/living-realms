@@ -336,6 +336,12 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
 
     CitizenPathSearch.Edge scaffoldEdge(UUID citizen, UUID settlement, Rest origin,
             BlockPoint from, BlockPoint to) {
+        return scaffoldEdge(citizen, settlement, origin, from, to, none());
+    }
+
+    /** Test one live shaft edge against a proposed solid block without a world write. */
+    CitizenPathSearch.Edge scaffoldEdge(UUID citizen, UUID settlement, Rest origin,
+            BlockPoint from, BlockPoint to, Option<BlockPoint> proposedSolid) {
         if (!current() || !loadedNeighborhood(from) || !loadedNeighborhood(to)) {
             return CitizenPathSearch.Edge.UNAVAILABLE;
         }
@@ -346,6 +352,9 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 || !(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
                 || !projection.isAlive() || projection.level() != level || !projection.belongsToProjection(settlement)
                 || !atFeet(projection, origin.feet())) return CitizenPathSearch.Edge.UNAVAILABLE;
+        if (proposedSolid.isSomeAnd(solid -> scaffoldSweep(projection, motion, origin.feet()).intersects(new AABB(block(solid))))) {
+            return CitizenPathSearch.Edge.BLOCKED;
+        }
         return clearsScaffoldMotion(settlement, projection, motion, origin.feet())
                 ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
     }
@@ -361,9 +370,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         if (scaffoldMotion(motion.startRest(), motion.end()).isNone()
                 || site(settlement, motion.startRest()) != CitizenProjectionBatch.Site.READY
                 || site(settlement, motion.endRest()) != CitizenProjectionBatch.Site.READY) return false;
-        var box = projection.getBoundingBox();
-        var swept = relative(box, current, motion.startRest().feet())
-                .minmax(relative(box, current, motion.endRest().feet()));
+        var swept = scaffoldSweep(projection, motion, current);
         if (!permittedExtent(territory, swept) || !level.getEntities(projection, swept, candidate -> true).isEmpty()) return false;
         // A body wider than this fixed shaft cannot use a vertical transfer.
         int x = motion.start().x(), z = motion.start().z();
@@ -376,6 +383,13 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                     && !MinecraftCitizenSpawnProbe.isUsableScaffolding(state)) return false;
         }
         return true;
+    }
+
+    private static AABB scaffoldSweep(CitizenEntity projection, CitizenStepMotion motion,
+            CitizenFootSupport.Feet current) {
+        var box = projection.getBoundingBox();
+        return relative(box, current, motion.startRest().feet())
+                .minmax(relative(box, current, motion.endRest().feet()));
     }
 
     Option<CitizenStepMotion> terrainMotion(Rest from, BlockPoint destination) {

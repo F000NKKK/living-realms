@@ -282,4 +282,32 @@ final class ShelterWorkStandTest {
                 (from, to) -> fail("the refuge must stay clear")));
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void admitsARealShaftButRejectsSealingItsLandingOrSteps() {
+        var stand = new BlockPoint(5, 65, 5);
+        var landing = new BlockPoint(6, 65, 5);
+        var base = new BlockPoint(6, 64, 5);
+        var refuge = new BlockPoint(7, 64, 5);
+        var build = new BlockPoint(5, 64, 6);
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        CitizenPathSearch.Reader walk = (from, to) ->
+                from.equals(stand) && to.equals(landing) || from.equals(base) && to.equals(refuge)
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        CitizenPathSearch.Reader shaft = (from, to) -> from.equals(landing) && to.equals(base)
+                ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+
+        assertFalse(ShelterWorkStand.canRetreatAfterPlacement(TERRITORY, stand, refuge, build, budget, walk));
+        assertTrue(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, stand, refuge, build, budget, walk, shaft));
+        for (var blocked : java.util.List.of(stand, landing, base, refuge, new BlockPoint(6, 66, 5))) {
+            assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                    TERRITORY, stand, refuge, blocked, budget, walk, shaft));
+        }
+        assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, stand, stand, build, budget, walk, shaft));
+        assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, stand, refuge, build, budget, walk, (from, to) -> CitizenPathSearch.Edge.UNAVAILABLE));
+        assertEquals(0, budget.reservedBytes());
+    }
 }
