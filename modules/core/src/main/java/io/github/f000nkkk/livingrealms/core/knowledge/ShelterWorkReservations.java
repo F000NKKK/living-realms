@@ -33,10 +33,10 @@ import static java.util.Objects.requireNonNull;
  */
 public final class ShelterWorkReservations implements AutoCloseable {
     public static final int CAPACITY = 16;
-    public static final int MEMORY_BYTES = CAPACITY * ShelterMaterialRequirements.MAX_ITEMS * Integer.BYTES;
+    public static final int MEMORY_BYTES = CAPACITY * (ShelterMaterialRequirements.MAX_ITEMS + 1) * Integer.BYTES;
 
     public sealed interface Failure permits Admission, StockRejected, Shortage, StepRejected, JournalRejected, PrefixRejected, MemoryRejected, RecoveryRejected {}
-    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT, OVERLAPPING_PLAN }
+    public enum Admission implements Failure { CAPACITY, DUPLICATE_ORDER, WORKER_BUSY, UNKNOWN_ORDER, BUSY, UNCERTAIN, STALE_PREVIEW, UNRESOLVED_JOURNAL, MISSING_CHECKPOINT, OVERLAPPING_PLAN, INVALID_SCAFFOLD, SCAFFOLD_NO_EFFECT }
     public record StockRejected(PlacementMaterialAvailability.Failure cause) implements Failure {}
     public record Shortage(PlacementMaterialAvailability.Line line) implements Failure {}
     public record StepRejected(ShelterConstructionOrder.Failure cause) implements Failure {}
@@ -71,6 +71,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
     private final IntColumn remaining;
     // Fixed bounded reference metadata, not a population or second ECS.
     private final Claim[] claims = new Claim[CAPACITY];
+    private final ScaffoldStock[] scaffoldStocks = new ScaffoldStock[CAPACITY];
     // At most CAPACITY authenticated restored footprints. No material plans,
     // workers or stock claims are retained for these completed buildings.
     /** Detached index metadata only; never proof of completion or placement authority. */
@@ -292,6 +293,10 @@ public final class ShelterWorkReservations implements AutoCloseable {
         requireNonNull(item);
         int total = 0;
         for (int slot = 0; slot < CAPACITY; slot++) {
+            var scaffold = scaffoldStocks[slot];
+            if (scaffold != null && scaffold.cost.item().equals(item)) {
+                total += remaining.get(scaffoldOffset(slot));
+            }
             var claim = claims[slot];
             if (claim == null) continue;
             var demand = claim.requirements().demand();
@@ -300,6 +305,192 @@ public final class ShelterWorkReservations implements AutoCloseable {
             }
         }
         return total;
+    }
+
+
+    /** Fixed cold lease metadata; outstanding item counters share LRMS storage. */
+    public static final class ScaffoldStock {
+        private final ShelterScaffoldOrder order;
+        private final PlacementMaterialDemand.Cost cost;
+        private long lastSerial = -1;
+        private boolean uncertain;
+
+        private ScaffoldStock(ShelterScaffoldOrder order, PlacementMaterialDemand.Cost cost) {
+            this.order = order;
+            this.cost = cost;
+        }
+    }
+
+    @FunctionalInterface
+    public interface ScaffoldCommitter {
+        /**
+         * Execute only the exact prepared install/repair and frozen cost.
+         * COMMITTED requires independently durable block, inventory and
+         * checkpoint effects; BLOCKED proves no effects; otherwise UNCERTAIN.
+         * This synchronous boundary is not the eventual native journal.
+         */
+        ShelterConstructionOrder.Outcome commit(ShelterBuildSite.SupportAction action,
+                PlacementMaterialDemand.Cost cost, ShelterScaffoldOrder.Checkpoint successor);
+    }
+
+    private static int scaffoldOffset(int slot) {
+        return CAPACITY * ShelterMaterialRequirements.MAX_ITEMS + slot;
+    }
+
+    private int scaffoldSlot(ScaffoldStock lease) {
+        for (int i = 0; i < CAPACITY; i++) {
+            if (scaffoldStocks[i] == lease) return i;
+        }
+        return -1;
+    }
+
+    /**
+     * Add the initial temporary-block allowance to an already admitted exact
+     * permanent order. The owner must acquire both before work begins and
+     * roll back the untouched permanent admission if this admission fails.
+     * The material is a trusted ordinary-item cost, not a scaffold block item.
+     */
+    public Result<ScaffoldStock, Failure> reserveScaffoldStock(ShelterPlacementJournal.SavedPlan approved,
+            ShelterScaffoldOrder order, PlacementMaterialDemand.Cost cost,
+            PlacementMaterialAvailability.Reader stock) {
+        checkOpen();
+        requireNonNull(approved);
+        requireNonNull(order);
+        requireNonNull(cost);
+        requireNonNull(stock);
+        if (busy || placement != null) return err(Admission.BUSY);
+        var identity = order.identity();
+        if (!identity.equals(new ShelterScaffoldOrder.Identity(approved.order(), approved.settlement(),
+                approved.worker(), approved.approval(), approved.dimension()))) return err(Admission.INVALID_SCAFFOLD);
+        var target = routingTarget(approved);
+        if (target.isErr()) return err(target.err().toOptional().orElseThrow());
+        int free = -1;
+        for (int i = 0; i < CAPACITY; i++) {
+            var existing = scaffoldStocks[i];
+            if (existing == null) {
+                if (free < 0) free = i;
+            } else if (existing.order.identity().order().equals(identity.order())) {
+                return err(Admission.DUPLICATE_ORDER);
+            }
+        }
+        if (free < 0) return err(Admission.CAPACITY);
+        int quantity = order.supportCount() * cost.itemsPerCell();
+        busy = true;
+        try {
+            var admission = checkScaffoldStock(cost.item(), quantity, stock);
+            if (admission.isErr()) return err(admission.err().toOptional().orElseThrow());
+            var lease = new ScaffoldStock(order, cost);
+            remaining.set(scaffoldOffset(free), quantity);
+            scaffoldStocks[free] = lease;
+            return ok(lease);
+        } finally {
+            busy = false;
+        }
+    }
+
+    private Result<Boolean, Failure> checkScaffoldStock(NamespacedId item, int quantity,
+            PlacementMaterialAvailability.Reader stock) {
+        var availability = PlacementMaterialAvailability.compare(
+                List.of(new PlacementMaterialDemand.ItemCount(item, quantity)), key ->
+                        requireNonNull(stock.available(key)).map(count -> count < 0 ? count
+                                : Math.max(0, count - reserved(key))));
+        if (availability.isErr()) return err(new StockRejected(availability.err().toOptional().orElseThrow()));
+        var line = availability.ok().toOptional().orElseThrow().getFirst();
+        return line.missing() == 0 ? ok(true) : err(new Shortage(line));
+    }
+
+    /** Replenish an allowance after breakage, without taking another order's stock. */
+    public Result<Boolean, Failure> replenishScaffoldStock(ScaffoldStock lease,
+            PlacementMaterialAvailability.Reader stock) {
+        checkOpen();
+        requireNonNull(lease);
+        requireNonNull(stock);
+        if (busy || placement != null) return err(Admission.BUSY);
+        int slot = scaffoldSlot(lease);
+        if (slot < 0) return err(Admission.STALE_PREVIEW);
+        if (lease.uncertain) return err(Admission.UNCERTAIN);
+        int index = scaffoldOffset(slot);
+        int count = remaining.get(index);
+        int cost = lease.cost.itemsPerCell();
+        if (count >= lease.order.supportCount() * cost) return err(Admission.INVALID_SCAFFOLD);
+        busy = true;
+        try {
+            return checkScaffoldStock(lease.cost.item(), cost, stock).inspect(ignored ->
+                    remaining.set(index, count + cost));
+        } finally {
+            busy = false;
+        }
+    }
+
+    /**
+     * Synchronous durable debit only for an exact order-bound install or
+     * repair proposal. The host owns the authoritative current checkpoint,
+     * native inventory and world exclusion. A reused proposal is refused.
+     * On unknown effects keep the allowance quarantined; no automatic retry.
+     */
+    public Result<ShelterScaffoldOrder.Checkpoint, Failure> spendScaffoldStock(ScaffoldStock lease,
+            ShelterScaffoldOrder.Checkpoint current, ShelterScaffoldOrder.Prepared prepared,
+            ScaffoldCommitter committer) {
+        checkOpen();
+        requireNonNull(lease);
+        requireNonNull(current);
+        requireNonNull(prepared);
+        requireNonNull(committer);
+        if (busy || placement != null) return err(Admission.BUSY);
+        int slot = scaffoldSlot(lease);
+        if (slot < 0) return err(Admission.STALE_PREVIEW);
+        if (lease.uncertain) return err(Admission.UNCERTAIN);
+        var kind = prepared.decision().kind();
+        if (kind != ShelterScaffoldOrder.Kind.INSTALL && kind != ShelterScaffoldOrder.Kind.REPAIR) {
+            return err(Admission.INVALID_SCAFFOLD);
+        }
+        if (current.serial() <= lease.lastSerial) return err(Admission.STALE_PREVIEW);
+        var confirmed = lease.order.confirm(current, prepared, ShelterScaffoldOrder.Confirmation.SUPPORT_PRESENT);
+        if (confirmed.isErr()) return err(Admission.STALE_PREVIEW);
+        int index = scaffoldOffset(slot);
+        int count = remaining.get(index);
+        if (count < lease.cost.itemsPerCell()) {
+            return err(new Shortage(new PlacementMaterialAvailability.Line(lease.cost.item(),
+                    lease.cost.itemsPerCell(), count, lease.cost.itemsPerCell() - count)));
+        }
+        var successor = confirmed.ok().toOptional().orElseThrow();
+        busy = true;
+        try {
+            var outcome = requireNonNull(committer.commit(prepared.decision().target().toOptional().orElseThrow(),
+                    lease.cost, successor));
+            return switch (outcome) {
+                case COMMITTED -> {
+                    remaining.set(index, subtractClaim(count, lease.cost.itemsPerCell()));
+                    lease.lastSerial = current.serial();
+                    yield ok(successor);
+                }
+                case BLOCKED -> err(Admission.SCAFFOLD_NO_EFFECT);
+                case UNCERTAIN -> {
+                    lease.uncertain = true;
+                    yield err(Admission.UNCERTAIN);
+                }
+            };
+        } catch (RuntimeException | Error failure) {
+            lease.uncertain = true;
+            throw failure;
+        } finally {
+            busy = false;
+        }
+    }
+
+    /** Release only unused logical stock after durable site handoff, never refund consumed items. */
+    public Result<Boolean, Failure> releaseScaffoldStock(ScaffoldStock lease, ShelterSiteClaims.Release evidence) {
+        checkOpen();
+        requireNonNull(lease);
+        requireNonNull(evidence);
+        if (busy || placement != null) return err(Admission.BUSY);
+        int slot = scaffoldSlot(lease);
+        if (slot < 0) return err(Admission.STALE_PREVIEW);
+        if (lease.uncertain) return err(Admission.UNCERTAIN);
+        if (evidence != ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF) return err(Admission.INVALID_SCAFFOLD);
+        remaining.set(scaffoldOffset(slot), 0);
+        scaffoldStocks[slot] = null;
+        return ok(true);
     }
 
     public Result<ShelterConstructionOrder.Progress, Failure> reserve(UUID order, UUID settlement,
@@ -493,6 +684,11 @@ public final class ShelterWorkReservations implements AutoCloseable {
     private Result<Integer, Failure> availableSlot(UUID order, UUID worker, NamespacedId dimension,
             ShelterMaterialRequirements requirements) {
         if (find(order) >= 0) return err(Admission.DUPLICATE_ORDER);
+        for (var scaffold : scaffoldStocks) {
+            if (scaffold == null) continue;
+            if (scaffold.order.identity().order().equals(order)) return err(Admission.DUPLICATE_ORDER);
+            if (scaffold.order.identity().worker().equals(worker)) return err(Admission.WORKER_BUSY);
+        }
         for (var building : completedFootprints) {
             if (building.order().equals(order)) return err(Admission.DUPLICATE_ORDER);
             if (building.dimension().equals(dimension)
@@ -959,6 +1155,7 @@ public final class ShelterWorkReservations implements AutoCloseable {
         scope.close();
         placement = null;
         java.util.Arrays.fill(claims, null);
+        java.util.Arrays.fill(scaffoldStocks, null);
         completedFootprints = List.of();
     }
 }

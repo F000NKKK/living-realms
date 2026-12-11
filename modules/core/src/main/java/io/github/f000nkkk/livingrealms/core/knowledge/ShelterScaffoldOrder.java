@@ -89,6 +89,7 @@ public final class ShelterScaffoldOrder {
     }
 
     public Identity identity() { return identity; }
+    public int supportCount() { return schedule.install().size(); }
 
     /**
      * Read-only next-action proposal. Recheck the whole small support set
