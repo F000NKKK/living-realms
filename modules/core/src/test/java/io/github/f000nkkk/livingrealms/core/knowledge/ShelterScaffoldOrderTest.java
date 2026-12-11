@@ -278,4 +278,98 @@ final class ShelterScaffoldOrderTest {
         }
     }
 
+
+    @Test
+    void excludesCompetingSitesUntilVerifiedHandoffEvenAcrossOrdinaryAndScaffoldOrders() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var plain = new ShelterBuildSite.Schedule(List.of(), schedule.permanent(), List.of());
+        var claims = new ShelterSiteClaims();
+        var lease = claims.reserve(approved, SITE, REFUGE, schedule).ok().toOptional().orElseThrow();
+        assertEquals(SITE, lease.site());
+        assertEquals(approved.order(), lease.identity().order());
+        assertTrue(claims.owns(lease, WORLD, A.point()));
+        assertFalse(claims.owns(lease, WORLD, new BlockPoint(15, 64, 9)));
+        var otherWorld = new NamespacedId("minecraft", "the_nether");
+        assertFalse(claims.owns(lease, otherWorld, A.point()));
+        assertEquals(ShelterSiteClaims.Failure.DUPLICATE_ORDER,
+                claims.reserve(approved, SITE, REFUGE, plain).err().toOptional().orElseThrow());
+        var sameWorker = new ShelterPlacementJournal.SavedPlan(new UUID(10, 1), approved.settlement(),
+                approved.worker(), approved.approval(), WORLD, approved.requirements());
+        assertEquals(ShelterSiteClaims.Failure.WORKER_BUSY,
+                claims.reserve(sameWorker, SITE, REFUGE, plain).err().toOptional().orElseThrow());
+        var other = new ShelterPlacementJournal.SavedPlan(new UUID(10, 2), approved.settlement(),
+                new UUID(10, 3), approved.approval(), WORLD, approved.requirements());
+        assertEquals(ShelterSiteClaims.Failure.OVERLAP,
+                claims.reserve(other, SITE, REFUGE, plain).err().toOptional().orElseThrow());
+        var dimensionSeparated = new ShelterPlacementJournal.SavedPlan(other.order(), other.settlement(),
+                other.worker(), other.approval(), otherWorld, other.requirements());
+        var second = claims.reserve(dimensionSeparated, SITE, REFUGE, plain).ok().toOptional().orElseThrow();
+        assertTrue(claims.owns(second, otherWorld, ORIGIN));
+        assertEquals(ShelterSiteClaims.Failure.UNVERIFIED_RELEASE,
+                claims.release(lease, ShelterSiteClaims.Release.UNVERIFIED).err().toOptional().orElseThrow());
+        assertEquals(ShelterSiteClaims.Failure.OVERLAP,
+                claims.reserve(other, SITE, REFUGE, plain).err().toOptional().orElseThrow());
+        assertTrue(claims.release(second, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF)
+                .ok().toOptional().orElseThrow());
+        assertTrue(claims.release(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF)
+                .ok().toOptional().orElseThrow());
+        var next = claims.reserve(other, SITE, REFUGE, plain).ok().toOptional().orElseThrow();
+        assertFalse(claims.owns(lease, WORLD, A.point()));
+        assertTrue(claims.owns(next, WORLD, A.point()));
+        assertEquals(ShelterSiteClaims.Failure.STALE_LEASE,
+                claims.release(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).err().toOptional().orElseThrow());
+        var separate = new ShelterSiteClaims();
+        assertFalse(separate.owns(next, WORLD, ORIGIN));
+        assertEquals(ShelterSiteClaims.Failure.STALE_LEASE,
+                separate.release(next, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).err().toOptional().orElseThrow());
+    }
+
+    @Test
+    void rejectsMalformedSitesAndBoundsClaimCapacity() throws InterruptedException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var claims = new ShelterSiteClaims();
+        for (var site : List.of(
+                new Cuboid(new BlockPoint(Integer.MIN_VALUE, 63, 6), SITE.max()),
+                new Cuboid(new BlockPoint(6, Integer.MIN_VALUE, 6), SITE.max()),
+                new Cuboid(new BlockPoint(6, 63, Integer.MIN_VALUE), SITE.max()),
+                new Cuboid(new BlockPoint(9, 63, 6), SITE.max()),
+                new Cuboid(SITE.min(), new BlockPoint(11, 69, 14)))) {
+            assertEquals(ShelterSiteClaims.Failure.INVALID_SITE,
+                    claims.reserve(approved, site, REFUGE, schedule).err().toOptional().orElseThrow());
+        }
+        for (var refuge : List.of(new BlockPoint(5, 65, 10), new BlockPoint(7, 63, 10),
+                new BlockPoint(7, 69, 10))) {
+            assertEquals(ShelterSiteClaims.Failure.INVALID_SITE,
+                    claims.reserve(approved, SITE, refuge, schedule).err().toOptional().orElseThrow());
+        }
+        for (var invalid : List.of(new ShelterBuildSite.Schedule(List.of(), List.of(), List.of()),
+                new ShelterBuildSite.Schedule(List.of(), schedule.permanent(), List.of(A)),
+                new ShelterBuildSite.Schedule(List.of(A), schedule.permanent(), List.of(B)))) {
+            assertEquals(ShelterSiteClaims.Failure.INVALID_SCHEDULE,
+                    claims.reserve(approved, SITE, REFUGE, invalid).err().toOptional().orElseThrow());
+        }
+        var leases = new ArrayList<ShelterSiteClaims.Lease>();
+        for (int i = 0; i < ShelterSiteClaims.CAPACITY; i++) {
+            var order = new ShelterPlacementJournal.SavedPlan(new UUID(20, i), approved.settlement(),
+                    new UUID(21, i), approved.approval(), new NamespacedId("test", "world_" + i),
+                    approved.requirements());
+            leases.add(claims.reserve(order, SITE, REFUGE, schedule).ok().toOptional().orElseThrow());
+        }
+        assertEquals(ShelterSiteClaims.Failure.CAPACITY,
+                claims.reserve(approved, SITE, REFUGE, schedule).err().toOptional().orElseThrow());
+        var rejected = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var thread = new Thread(() -> {
+            try { claims.reserve(approved, SITE, REFUGE, schedule); }
+            catch (Throwable failure) { rejected.set(failure); }
+        });
+        thread.start();
+        thread.join();
+        assertInstanceOf(IllegalStateException.class, rejected.get());
+        assertTrue(claims.release(leases.getFirst(), ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF)
+                .ok().toOptional().orElseThrow());
+        assertTrue(claims.reserve(approved, SITE, REFUGE, schedule).isOk());
+    }
+
 }
