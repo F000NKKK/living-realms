@@ -82,6 +82,35 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void temporaryWalkwayIsOnlyUsedAfterOrdinaryRefusalAndHasSafeReverseCleanup() {
+        var model = model();
+        var budget = new MemoryBudget(512_000);
+        var refuge = new BlockPoint(6, 65, 10);
+        var bridge = new BlockPoint(7, 64, 10);
+        ShelterBuildSite.Reader trench = p -> p.x() == 7 && p.y() == 64 ? OPEN : terrain(p);
+        var ordinary = ShelterBuildSite.plan(model, SITE, refuge, 1024, budget, COBBLE::equals, trench);
+        assertTrue(ordinary.isErr());
+        var result = ShelterBuildSite.planWithSupports(model, SITE, refuge, 1024, budget,
+                COBBLE::equals, trench, List.of(bridge), 1);
+        assertTrue(result.isOk(), result.toString());
+        var schedule = result.ok().toOptional().orElseThrow();
+        assertEquals(96, schedule.permanent().size());
+        assertEquals(List.of(bridge), schedule.install().stream().map(ShelterBuildSite.SupportAction::point).toList());
+        assertEquals(List.of(bridge), schedule.remove().stream().map(ShelterBuildSite.SupportAction::point).toList());
+        assertNotEquals(new BlockPoint(7, 65, 10), schedule.remove().getFirst().stance());
+        assertThrows(UnsupportedOperationException.class, () -> schedule.install().clear());
+        assertTrue(ShelterBuildSite.planWithSupports(model, SITE, refuge, 1024, budget,
+                COBBLE::equals, trench, List.of(bridge), 0).isErr());
+        var ordinaryWithFallback = ShelterBuildSite.planWithSupports(model, SITE, REFUGE, 1024, budget,
+                COBBLE::equals, ShelterBuildSiteTest::terrain, List.of(bridge), 1)
+                .ok().toOptional().orElseThrow();
+        assertTrue(ordinaryWithFallback.install().isEmpty());
+        assertTrue(ordinaryWithFallback.remove().isEmpty());
+        assertEquals(96, ordinaryWithFallback.permanent().size());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void refusesUnknownOrBlockedFootprintAndDoesNotSearchAnUnverifiedSite() {
         var model = model();
         var budget = new MemoryBudget(512_000);

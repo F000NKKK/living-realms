@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
 /** One detached bounded site, with no simulation writes and no world reads during the search. */
@@ -21,6 +22,20 @@ public final class ShelterBuildSite {
     private static final int[] DZ = {0, 0, 1, -1};
 
     public enum Sample { UNKNOWN, OPEN, SOLID_SUPPORT, OBSTRUCTION }
+    public static final int MAX_TEMPORARY_SUPPORTS = 16;
+
+    /** One temporary support action, with a working stance at the refuge walking level. */
+    public record SupportAction(BlockPoint point, BlockPoint stance) {}
+
+    /** Complete detached sequence: install, build, remove. No executable partial prefix. */
+    public record Schedule(List<SupportAction> install, List<ShelterBuildPlan.Placement> permanent,
+            List<SupportAction> remove) {
+        public Schedule {
+            install = List.copyOf(install);
+            permanent = List.copyOf(permanent);
+            remove = List.copyOf(remove);
+        }
+    }
     @FunctionalInterface
     public interface Reader {
         /** Return UNKNOWN for unloaded, unauthorized, or unverified coordinates. */
@@ -37,6 +52,23 @@ public final class ShelterBuildSite {
     public static Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> plan(
             MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain) {
+        return planWithSupports(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
+                List.of(), 0).map(Schedule::permanent);
+    }
+
+    /**
+     * Try the no-support schedule first. Only after a bounded search refusal
+     * evaluate a host-ordered list of temporary full-cube walkway supports.
+     * Each must be an authorized initially open cell outside the blueprint,
+     * one below the refuge walking plane, with a separate material allowance.
+     * The same detached grid models installation and reverse cleanup; it is
+     * discarded on any refusal. Neither branch writes to the actual world.
+     */
+    public static Result<Schedule, ShelterBuildPlan.Failure> planWithSupports(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
+            List<BlockPoint> supports, int availableSupports) {
+        requireNonNull(supports);
         requireNonNull(blueprint);
         requireNonNull(site);
         requireNonNull(refuge);
@@ -51,7 +83,9 @@ public final class ShelterBuildSite {
                 || !site.contains(refuge) || blueprint.bounds().contains(refuge)
                 || refuge.y() <= site.min().y() || refuge.y() >= site.max().y()
                 || attempts <= 0 || attempts > ShelterBuildPlan.MAX_ATTEMPTS
-                || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))) {
+                || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))
+                || supports.size() > MAX_TEMPORARY_SUPPORTS || availableSupports < 0
+                || availableSupports > MAX_TEMPORARY_SUPPORTS) {
             return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         }
         // One byte per site sample, plus the single reusable connected-component scratch.
@@ -63,15 +97,63 @@ public final class ShelterBuildSite {
             if (!grid.safe(null, refuge)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
             // Keep lower walls open while the roof is still being reached. Floor
             // first means known solid cells can support later same-level stances.
-            return ShelterBuildPlan.search(blueprint, refuge, attempts, budget, grid,
-                    cell -> switch (cell.role()) {
-                        case FLOOR -> 0;
-                        case ROOF -> 1;
-                        default -> 2;
-                    });
+            var ordinary = search(blueprint, refuge, attempts, budget, grid);
+            if (ordinary.isOk()) return ordinary.map(order -> new Schedule(List.of(), order, List.of()));
+            var refusal = ordinary.err().toOptional().orElseThrow();
+            if (refusal != ShelterBuildPlan.Failure.NO_SCHEDULE && refusal != ShelterBuildPlan.Failure.SEARCH_LIMIT) {
+                return err(refusal);
+            }
+            if (supports.isEmpty() || supports.size() > availableSupports) return err(refusal);
+            var install = new ArrayList<SupportAction>();
+            for (var point : supports) {
+                requireNonNull(point);
+                if (blueprint.bounds().contains(point) || point.y() != refuge.y() - 1 || !grid.clear(point)) {
+                    return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+                }
+                var stances = grid.stances(point, null);
+                if (stances.isEmpty()) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
+                grid.set(point, Sample.SOLID_SUPPORT);
+                install.add(new SupportAction(point, stances.getFirst()));
+            }
+            var planned = search(blueprint, refuge, attempts, budget, grid);
+            if (planned.isErr()) return err(planned.err().toOptional().orElseThrow());
+            var permanent = planned.ok().toOptional().orElseThrow();
+            for (var placement : permanent) {
+                grid.set(blueprint.cellAt(placement.cellIndex()).point(), Sample.SOLID_SUPPORT);
+            }
+            var remove = new ArrayList<SupportAction>();
+            for (var action : install.reversed()) {
+                // Reach the support while it is still present. After removing
+                // it, the same working stance must remain connected to refuge.
+                var candidates = grid.stances(action.point(), null);
+                grid.set(action.point(), Sample.OPEN);
+                int reached = grid.component(null);
+                BlockPoint safe = null;
+                if (reached > 0) {
+                    for (var stance : candidates) {
+                        if (grid.seen[grid.horizontal(stance)]) {
+                            safe = stance;
+                            break;
+                        }
+                    }
+                }
+                if (safe == null) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
+                remove.add(new SupportAction(action.point(), safe));
+            }
+            return ok(new Schedule(install, permanent, remove));
         } finally {
             scratch.close();
         }
+    }
+
+    private static Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> search(
+            MaterializedShelter blueprint, BlockPoint refuge, int attempts, MemoryBudget budget, Grid grid) {
+        return ShelterBuildPlan.search(blueprint, refuge, attempts, budget, grid,
+                cell -> switch (cell.role()) {
+                    case FLOOR -> 0;
+                    case ROOF -> 1;
+                    default -> 2;
+                });
     }
 
     private static final class Grid implements ShelterBuildPlan.Checks {
@@ -102,7 +184,10 @@ public final class ShelterBuildSite {
         @Override
         public List<BlockPoint> reachableStands(BlockPoint start, MaterializedShelter.Cell cell,
                 ShelterBuildPlan.Overlay before) {
-            var target = cell.point();
+            return stances(cell.point(), before);
+        }
+
+        private List<BlockPoint> stances(BlockPoint target, ShelterBuildPlan.Overlay before) {
             int reached = component(before);
             var result = new ArrayList<BlockPoint>();
             for (int i = 0; i < reached; i++) {
@@ -153,8 +238,11 @@ public final class ShelterBuildSite {
         }
 
         private boolean access(ShelterBuildPlan.Overlay overlay, BlockPoint p, BlockPoint target) {
-            if (!open(overlay, p)) return false;
+            // The final face may be a solid support during removal. All
+            // intermediate cells must still be open. Callers independently
+            // authorize the target and its expected state.
             if (p.equals(target)) return true;
+            if (!open(overlay, p)) return false;
             int x = Integer.compare(target.x(), p.x());
             int y = Integer.compare(target.y(), p.y());
             int z = Integer.compare(target.z(), p.z());
@@ -178,8 +266,12 @@ public final class ShelterBuildSite {
                     + horizontal(p)] == state.ordinal();
         }
 
+        private void set(BlockPoint p, Sample state) {
+            blocks[(p.y() - site.min().y()) * (width * depth) + horizontal(p)] = (byte) state.ordinal();
+        }
+
         private int horizontal(BlockPoint p) {
-            return (p.z() - site.min().z()) * width + p.x() - site.min().x();
+            return (p.z() - site.min().z()) * width + (p.x() - site.min().x());
         }
 
         private BlockPoint point(int index, int y) {

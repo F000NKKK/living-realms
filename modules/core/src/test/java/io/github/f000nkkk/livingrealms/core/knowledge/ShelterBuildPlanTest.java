@@ -202,6 +202,31 @@ final class ShelterBuildPlanTest {
     }
 
     @Test
+    void invalidStandingHeightAndExistingSolidBodyAreNotPassedToReturnReader() {
+        var model = blueprint();
+        var budget = new MemoryBudget(ShelterBuildPlan.SCRATCH_BYTES);
+        var checks = new Checks() {
+            @Override
+            public List<BlockPoint> reachableStands(BlockPoint refuge, MaterializedShelter.Cell cell,
+                    ShelterBuildPlan.Overlay before) {
+                // Only invalid body positions; the valid near-cell candidate
+                // is used solely to advance the first cell.
+                if (cell.point().equals(CLOSURE)) return List.of(new BlockPoint(7, 64, 8));
+                if (!before.placedAt(CLOSURE)) return List.of();
+                return List.of(new BlockPoint(8, 63, 8), CLOSURE, cell.point(),
+                        new BlockPoint(8, Integer.MAX_VALUE, 8));
+            }
+            @Override
+            public boolean canReturn(BlockPoint stand, BlockPoint refuge, ShelterBuildPlan.Overlay after) {
+                assertEquals(new BlockPoint(7, 64, 8), stand);
+                return true;
+            }
+        };
+        assertTrue(ShelterBuildPlan.search(model, REFUGE, 512, budget, checks).isErr());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsMalformedStanceListsAndBoundsBothKindsOfRouteProbe() {
         var model = blueprint();
         var budget = new MemoryBudget(ShelterBuildPlan.SCRATCH_BYTES);

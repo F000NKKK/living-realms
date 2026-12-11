@@ -119,7 +119,9 @@ public final class ShelterWorkStand {
             return false;
         }
         return CitizenPathSearch.find(territory, standing, refuge, budget, (from, to) ->
-                obstructs(placing, from) || obstructs(placing, to)
+                // The start was checked above; every later source was an
+                // admitted destination. An obstructed column never enters BFS.
+                obstructs(placing, to)
                         ? CitizenPathSearch.Edge.BLOCKED : reader.read(from, to)).isOk();
     }
 
