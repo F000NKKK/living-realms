@@ -26,8 +26,8 @@ final class FloatKernelsTest {
                 FloatKernels.select(FloatKernels.Mode.VECTOR, resolved, some(scalar)).err().toOptional().orElseThrow());
         var fixture = new FloatKernels() {
             @Override public Mode mode() { return Mode.VECTOR; }
-            @Override public void add(GenerationalComponentStorage s, int f, float d) { fail("selection mutated storage"); }
-            @Override public void addScaled(GenerationalComponentStorage s, int t, int f, float v) { fail("selection mutated storage"); }
+            @Override void addRegion(java.lang.foreign.MemorySegment s, int count, float d) { fail("selection mutated storage"); }
+            @Override void addScaledRegion(java.lang.foreign.MemorySegment t, java.lang.foreign.MemorySegment s, int count, float v) { fail("selection mutated storage"); }
         };
         assertSame(fixture, FloatKernels.select(FloatKernels.Mode.VECTOR, resolved, some(fixture))
                 .ok().toOptional().orElseThrow());

@@ -1,15 +1,19 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
+import io.github.f000nkkk.livingrealms.foundation.memory.FloatKernels;
+
 /** Callback-scoped owner-local view of the current dense rows of one chunk. */
 public final class QueryChunk {
 
     private final Thread owner = Thread.currentThread();
     private ArchetypeChunk chunk;
     private final SystemAccess access;
+    private final FloatKernels kernels;
 
-    QueryChunk(ArchetypeChunk chunk, SystemAccess access) {
+    QueryChunk(ArchetypeChunk chunk, SystemAccess access, FloatKernels kernels) {
         this.chunk = chunk;
         this.access = access;
+        this.kernels = kernels;
     }
 
     void invalidate() {
@@ -102,7 +106,7 @@ public final class QueryChunk {
     public void addFloats(int component, int field, float delta) {
         var current = active();
         SystemAccess.requireWrite(access, component);
-        current.addFloats(component, field, delta);
+        current.addFloats(kernels, component, field, delta);
     }
 
     /** Updates a float field from another field; both may refer to the same column. */
@@ -111,7 +115,7 @@ public final class QueryChunk {
         var current = active();
         SystemAccess.requireWrite(access, targetComponent);
         SystemAccess.requireRead(access, sourceComponent);
-        current.addScaledFloats(targetComponent, targetField, sourceComponent, sourceField, scale);
+        current.addScaledFloats(kernels, targetComponent, targetField, sourceComponent, sourceField, scale);
     }
 
     /** Deterministic double accumulation in current dense row order. */

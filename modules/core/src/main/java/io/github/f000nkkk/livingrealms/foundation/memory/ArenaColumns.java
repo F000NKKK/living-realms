@@ -33,14 +33,14 @@ public final class ArenaColumns {
 
     // Bulk operations validate both prefixes before mutating either column.
     // The owner supplies the live row count; unused capacity is not touched.
-    public void addFloats(int column, int count, float delta) {
-        DenseFloatOperations.add(floatPrefix(column, count), 0, count, delta);
+    public void addFloats(FloatKernels kernels, int column, int count, float delta) {
+        kernels.addRegion(floatPrefix(column, count), count, delta);
     }
 
-    public void addScaledFloats(int targetColumn, int sourceColumn, int count, float scale) {
+    public void addScaledFloats(FloatKernels kernels, int targetColumn, int sourceColumn, int count, float scale) {
         var target = floatPrefix(targetColumn, count);
         var source = floatPrefix(sourceColumn, count);
-        DenseFloatOperations.addScaled(target, source, 0, count, scale);
+        kernels.addScaledRegion(target, source, count, scale);
     }
 
     public double sumFloats(int column, int count) {

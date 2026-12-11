@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
+import java.lang.foreign.MemorySegment;
+
 import io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -13,22 +15,37 @@ import static java.util.Objects.requireNonNull;
  * existing owner-confined storage and never export raw memory segments.
  * Mutations are not retried through another implementation after failure.
  */
-public interface FloatKernels {
-    enum Mode { SCALAR, VECTOR }
-    enum Unavailable { VECTOR_MODULE_NOT_RESOLVED, VECTOR_PROVIDER_MISSING, WRONG_PROVIDER }
+public abstract class FloatKernels {
+    FloatKernels() {}
 
-    Mode mode();
+    public enum Mode { SCALAR, VECTOR }
+    public enum Unavailable { VECTOR_MODULE_NOT_RESOLVED, VECTOR_PROVIDER_MISSING, WRONG_PROVIDER }
 
-    void add(GenerationalComponentStorage storage, int field, float delta);
+    public abstract Mode mode();
 
-    void addScaled(GenerationalComponentStorage storage, int targetField, int sourceField, float scale);
+    // Only the trusted LRMS package and its optional companion implement these hooks.
+    abstract void addRegion(MemorySegment target, int count, float delta);
+
+    abstract void addScaledRegion(MemorySegment target, MemorySegment source, int count, float scale);
+
+    public final void add(GenerationalComponentStorage storage, int field, float delta) {
+        int count = storage.size();
+        addRegion(storage.floatPrefix(field, count), count, delta);
+    }
+
+    public final void addScaled(GenerationalComponentStorage storage, int targetField, int sourceField, float scale) {
+        int count = storage.size();
+        var target = storage.floatPrefix(targetField, count);
+        var source = storage.floatPrefix(sourceField, count);
+        addScaledRegion(target, source, count, scale);
+    }
 
     /** Ordered double accumulation is deliberately scalar for both implementations. */
-    default double sum(GenerationalComponentStorage storage, int field) {
+    public final double sum(GenerationalComponentStorage storage, int field) {
         return storage.sumFloat(field);
     }
 
-    static FloatKernels scalar() {
+    public static FloatKernels scalar() {
         return Scalar.INSTANCE;
     }
 
@@ -36,7 +53,7 @@ public interface FloatKernels {
      * Explicit selection using a trusted, already installed companion.
      * No reflection, auto-loading, CPU instruction guessing or silent fallback.
      */
-    static Result<FloatKernels, Unavailable> select(Mode requested, JvmCapabilities capabilities,
+    public static Result<FloatKernels, Unavailable> select(Mode requested, JvmCapabilities capabilities,
             Option<FloatKernels> vector) {
         requireNonNull(requested);
         requireNonNull(capabilities);
@@ -49,19 +66,19 @@ public interface FloatKernels {
         return ok(provider);
     }
 
-    enum Scalar implements FloatKernels {
-        INSTANCE;
+    private static final class Scalar extends FloatKernels {
+        private static final Scalar INSTANCE = new Scalar();
 
         @Override public Mode mode() { return Mode.SCALAR; }
 
         @Override
-        public void add(GenerationalComponentStorage storage, int field, float delta) {
-            storage.addFloat(field, delta);
+        void addRegion(MemorySegment target, int count, float delta) {
+            DenseFloatOperations.add(target, 0, count, delta);
         }
 
         @Override
-        public void addScaled(GenerationalComponentStorage storage, int targetField, int sourceField, float scale) {
-            storage.addScaledFloat(targetField, sourceField, scale);
+        void addScaledRegion(MemorySegment target, MemorySegment source, int count, float scale) {
+            DenseFloatOperations.addScaled(target, source, 0, count, scale);
         }
     }
 }

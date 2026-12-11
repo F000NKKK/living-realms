@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.foundation.memory;
 
 import java.nio.ByteOrder;
+import java.lang.foreign.MemorySegment;
 
 import jdk.incubator.vector.FloatVector;
 import jdk.incubator.vector.VectorSpecies;
@@ -21,19 +22,19 @@ public final class VectorFloatKernels {
         return Provider.INSTANCE;
     }
 
-    private enum Provider implements FloatKernels {
-        INSTANCE;
+    private static final class Provider extends FloatKernels {
+        private static final Provider INSTANCE = new Provider();
 
         @Override public Mode mode() { return Mode.VECTOR; }
 
         @Override
-        public void add(GenerationalComponentStorage storage, int field, float delta) {
-            addFloat(storage, field, delta);
+        void addRegion(MemorySegment target, int count, float delta) {
+            vectorAdd(target, count, delta);
         }
 
         @Override
-        public void addScaled(GenerationalComponentStorage storage, int targetField, int sourceField, float scale) {
-            addScaledFloat(storage, targetField, sourceField, scale);
+        void addScaledRegion(MemorySegment target, MemorySegment source, int count, float scale) {
+            vectorAddScaled(target, source, count, scale);
         }
     }
 
@@ -42,8 +43,10 @@ public final class VectorFloatKernels {
     }
 
     public static void addFloat(GenerationalComponentStorage storage, int field, float delta) {
-        int count = storage.size();
-        var target = storage.floatPrefix(field, count);
+        provider().add(storage, field, delta);
+    }
+
+    private static void vectorAdd(MemorySegment target, int count, float delta) {
         int limit = SPECIES.loopBound(count);
         for (int row = 0; row < limit; row += SPECIES.length()) {
             long offset = (long) row * Float.BYTES;
@@ -55,9 +58,10 @@ public final class VectorFloatKernels {
 
     public static void addScaledFloat(GenerationalComponentStorage storage, int targetField,
             int sourceField, float scale) {
-        int count = storage.size();
-        var target = storage.floatPrefix(targetField, count);
-        var source = storage.floatPrefix(sourceField, count);
+        provider().addScaled(storage, targetField, sourceField, scale);
+    }
+
+    private static void vectorAddScaled(MemorySegment target, MemorySegment source, int count, float scale) {
         int limit = SPECIES.loopBound(count);
         for (int row = 0; row < limit; row += SPECIES.length()) {
             long offset = (long) row * Float.BYTES;

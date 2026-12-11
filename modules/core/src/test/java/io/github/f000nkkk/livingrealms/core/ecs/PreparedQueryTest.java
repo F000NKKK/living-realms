@@ -109,6 +109,7 @@ final class PreparedQueryTest {
             assertEquals(0, other.count());
             assertThrows(IllegalArgumentException.class, () -> first.prepareQuery(wrong));
             assertThrows(NullPointerException.class, () -> first.prepareQuery(null));
+            assertThrows(NullPointerException.class, () -> first.prepareQuery(spec, null));
             var failure = new AtomicReference<Throwable>();
             Thread thread = new Thread(() -> {
                 try {

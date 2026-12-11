@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.ecs;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumns;
+import io.github.f000nkkk.livingrealms.foundation.memory.FloatKernels;
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumnType;
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.LongColumn;
@@ -185,16 +186,16 @@ public final class ArchetypeChunk {
 
     // Only the frozen query traversal calls these bulk paths. The ECS owns
     // the dense live prefix and no column or segment is returned to a caller.
-    void addFloats(int component, int field, float delta) {
+    void addFloats(FloatKernels kernels, int component, int field, float delta) {
         int count = size();
-        columns.addFloats(typedColumn(component, field, ArenaColumnType.FLOAT), count, delta);
+        columns.addFloats(kernels, typedColumn(component, field, ArenaColumnType.FLOAT), count, delta);
     }
 
-    void addScaledFloats(int targetComponent, int targetField, int sourceComponent, int sourceField, float scale) {
+    void addScaledFloats(FloatKernels kernels, int targetComponent, int targetField, int sourceComponent, int sourceField, float scale) {
         int count = size();
         int target = typedColumn(targetComponent, targetField, ArenaColumnType.FLOAT);
         int source = typedColumn(sourceComponent, sourceField, ArenaColumnType.FLOAT);
-        columns.addScaledFloats(target, source, count, scale);
+        columns.addScaledFloats(kernels, target, source, count, scale);
     }
 
     double sumFloats(int component, int field) {

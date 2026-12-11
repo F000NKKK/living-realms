@@ -7,6 +7,7 @@ import java.util.function.Consumer;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
+import io.github.f000nkkk.livingrealms.foundation.memory.FloatKernels;
 import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -189,8 +190,13 @@ public final class EcsStorage implements AutoCloseable {
 
     /** Caller-owned reusable plan; the storage does not retain registered queries. */
     public PreparedQuery prepareQuery(QuerySpecification query) {
+        return prepareQuery(query, FloatKernels.scalar());
+    }
+
+    /** Binds an explicitly selected trusted provider for this query's lifetime. */
+    public PreparedQuery prepareQuery(QuerySpecification query, FloatKernels kernels) {
         checkQuery(query);
-        return new PreparedQuery(this, query);
+        return new PreparedQuery(this, query, requireNonNull(kernels));
     }
 
     private void checkQuery(QuerySpecification query) {
@@ -241,7 +247,7 @@ public final class EcsStorage implements AutoCloseable {
         }
     }
 
-    void visitMatchingChunks(int[] ids, Consumer<QueryChunk> visitor) {
+    void visitMatchingChunks(int[] ids, FloatKernels kernels, Consumer<QueryChunk> visitor) {
         registry.size();
         requireNonNull(visitor);
         if (traversing) {
@@ -254,7 +260,7 @@ public final class EcsStorage implements AutoCloseable {
                 if (chunk.size() == 0) {
                     continue;
                 }
-                var view = new QueryChunk(chunk, activeAccess);
+                var view = new QueryChunk(chunk, activeAccess, kernels);
                 try {
                     visitor.accept(view);
                 } finally {
