@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import org.junit.jupiter.api.Test;
 
 import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch.Observation.*;
@@ -100,5 +102,52 @@ final class ShelterSiteSearchTest {
         assertThrows(NullPointerException.class, () -> ShelterSiteSearch.find(List.of(FIRST),5,5,3,null,never));
         assertThrows(NullPointerException.class, () -> ShelterSiteSearch.find(List.of(FIRST),5,5,3,PLOT,null));
         assertThrows(NullPointerException.class, () -> ShelterSiteSearch.find(List.of(FIRST),5,5,3,PLOT,p -> null));
+    }
+    @Test
+    void reservationRecheckNeverAcceptsUnsupportedOrUnloadedFoundation() {
+        var shape = ShelterPlan.create(FIRST, 5, 5, 3, PLOT).ok().toOptional().orElseThrow();
+        var shelter = materialized(shape);
+        var cells = new HashSet<BlockPoint>();
+        assertTrue(ShelterSiteSearch.checkFoundation(shelter, PLOT, cell -> {
+            assertEquals(63, cell.y());
+            assertTrue(cells.add(cell));
+            return SUPPORT;
+        }).isOk());
+        assertEquals(25, cells.size());
+        var corner = new BlockPoint(4, 63, 4);
+        for (var observation : List.of(CLEAR, CLEARABLE, BLOCKED, UNAVAILABLE)) {
+            var refusal = ShelterSiteSearch.checkFoundation(shelter, PLOT, modified(Map.of(corner, observation)));
+            assertTrue(refusal.isErrAnd((observation == UNAVAILABLE ? ShelterSiteSearch.Failure.INCOMPLETE
+                    : ShelterSiteSearch.Failure.NO_SITE)::equals));
+        }
+        assertTrue(ShelterSiteSearch.checkFoundation(shelter, shape.bounds(),
+                point -> fail("support outside the authorized plot must not be read")).isErr());
+    }
+
+    @Test
+    void reservationRecheckHandlesTheMaximumHorizontalCoordinateWithoutOverflow() {
+        var floor = new BlockPoint(Integer.MAX_VALUE - 4, 64, Integer.MAX_VALUE - 4);
+        var plot = new Cuboid(new BlockPoint(floor.x(), 63, floor.z()),
+                new BlockPoint(Integer.MAX_VALUE, 68, Integer.MAX_VALUE));
+        var shape = ShelterPlan.create(floor, 5, 5, 3, plot).ok().toOptional().orElseThrow();
+        var visits = new AtomicInteger();
+        assertTrue(ShelterSiteSearch.checkFoundation(materialized(shape), plot, cell -> {
+            assertTrue(plot.contains(cell));
+            assertTrue(visits.incrementAndGet() <= 25);
+            return SUPPORT;
+        }).isOk());
+        assertEquals(25, visits.get());
+    }
+
+    private static MaterializedShelter materialized(ShelterPlan shape) {
+        var family = new NamespacedId("livingrealms", "test/foundation");
+        var pref = new MaterializedShelter.Preference(family, Set.of());
+        var tags = Set.of(
+                new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof"));
+        var stone = new NamespacedId("minecraft", "cobblestone");
+        return MaterializedShelter.create(shape, pref, pref, pref,
+                List.of(new ConstructionPalette.Candidate(stone, family, tags, 96, true))).ok().toOptional().orElseThrow();
     }
 }

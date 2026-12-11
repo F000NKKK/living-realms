@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -49,9 +50,10 @@ import static java.util.Objects.requireNonNull;
 final class MinecraftShelterPlacementProbe {
 
     enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK, STALE_INTENT }
-    sealed interface ReservationFailure permits StockAdmission, CostAdmissionRejected, StockCaptureRejected, WorkRejected {}
+    sealed interface ReservationFailure permits StockAdmission, CostAdmissionRejected, FoundationRejected, StockCaptureRejected, WorkRejected {}
     enum StockAdmission implements ReservationFailure { DENIED, UNAVAILABLE, SOURCE, WORKER, SITE }
     record CostAdmissionRejected(PlacementMaterialDemand.Failure cause) implements ReservationFailure {}
+    record FoundationRejected(ShelterSiteSearch.Failure cause) implements ReservationFailure {}
     record StockCaptureRejected(MinecraftStorageSnapshots.Failure cause) implements ReservationFailure {}
     record WorkRejected(ShelterWorkReservations.Failure cause) implements ReservationFailure {}
 
@@ -122,11 +124,27 @@ final class MinecraftShelterPlacementProbe {
             return err(StockAdmission.WORKER);
         }
         return captureStock(source, budget).andThen(stock ->
-                ShelterMaterialRequirements.resolve(plan, MinecraftPlacementMaterials::resolve, budget)
-                        .<ReservationFailure>mapErr(CostAdmissionRejected::new)
+                ShelterSiteSearch.checkFoundation(plan, territory, this::foundationCell)
+                        .<ReservationFailure>mapErr(FoundationRejected::new)
+                        .andThen(ignored -> ShelterMaterialRequirements
+                                .resolve(plan, MinecraftPlacementMaterials::resolve, budget)
+                                .<ReservationFailure>mapErr(CostAdmissionRejected::new))
                         .andThen(requirements -> work.reserve(order, settlement, worker, approval,
                                 MinecraftRealmZones.dimension(level), requirements, stock)
                                 .<ReservationFailure>mapErr(WorkRejected::new)));
+    }
+
+    private ShelterSiteSearch.Observation foundationCell(BlockPoint point) {
+        if (!permitted(point)) {
+            return ShelterSiteSearch.Observation.BLOCKED;
+        }
+        var chunk = loaded(point);
+        if (chunk == null) {
+            return ShelterSiteSearch.Observation.UNAVAILABLE;
+        }
+        var state = chunk.getBlockState(position(point));
+        return MinecraftCitizenSpawnProbe.isSupport(state.getBlock()) && state.getFluidState().isEmpty()
+                ? ShelterSiteSearch.Observation.SUPPORT : ShelterSiteSearch.Observation.BLOCKED;
     }
 
     /**

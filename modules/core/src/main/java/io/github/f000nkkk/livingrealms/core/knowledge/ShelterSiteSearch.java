@@ -70,6 +70,30 @@ public final class ShelterSiteSearch {
         return err(incomplete ? Failure.INCOMPLETE : Failure.NO_SITE);
     }
 
+    /**
+     * Recheck the approved floor's immediate support before reserving any materials.
+     * Reserve-time terrain can differ from the earlier site survey. Missing chunks
+     * never count as support, and this pass neither approves building cells nor a path.
+     */
+    public static Result<Boolean, Failure> checkFoundation(MaterializedShelter shelter, Cuboid plot, Reader reader) {
+        var floor = requireNonNull(shelter).bounds();
+        requireNonNull(plot);
+        requireNonNull(reader);
+        if (!plot.contains(floor.min()) || !plot.contains(floor.max())
+                || floor.min().y() <= plot.min().y()) {
+            return err(Failure.NO_SITE);
+        }
+        int y = floor.min().y() - 1;
+        for (long z = floor.min().z(); z <= floor.max().z(); z++) {
+            for (long x = floor.min().x(); x <= floor.max().x(); x++) {
+                var cell = check(reader, new BlockPoint((int) x, y, (int) z), Observation.SUPPORT);
+                if (cell == Site.UNAVAILABLE) return err(Failure.INCOMPLETE);
+                if (cell == Site.BLOCKED) return err(Failure.NO_SITE);
+            }
+        }
+        return ok(true);
+    }
+
     private static Site inspect(ShelterPlan plan, BlockPoint origin, int width, Reader reader) {
         for (int i = 0; i < plan.cellCount(); i++) {
             var point = plan.positionAt(i);
