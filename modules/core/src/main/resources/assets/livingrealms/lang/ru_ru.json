@@ -1,5 +1,6 @@
 {
   "block.livingrealms.capital_block": "Блок столицы",
+  "block.livingrealms.construction_scaffold": "Строительные леса",
   "block.livingrealms.settlement_block": "Блок поселения",
   "entity.livingrealms.citizen": "Поселенец",
   "gui.livingrealms.realm.begin": "Начать редактирование",

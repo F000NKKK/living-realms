@@ -1,5 +1,6 @@
 {
   "block.livingrealms.capital_block": "Capital Block",
+  "block.livingrealms.construction_scaffold": "Construction Scaffold",
   "block.livingrealms.settlement_block": "Settlement Block",
   "entity.livingrealms.citizen": "Settler",
   "gui.livingrealms.realm.begin": "Begin editing",

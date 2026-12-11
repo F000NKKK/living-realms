@@ -17,6 +17,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealm
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -71,6 +72,7 @@ public final class LivingRealmsMod implements ModInitializer {
                     (packet, context) -> surveyRequests.accept(context.player(), listener, packet.request()));
         });
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
+        Registry.register(BuiltInRegistries.BLOCK, ConstructionScaffold.KEY, ConstructionScaffold.create());
         var capital = Registry.register(BuiltInRegistries.BLOCK, FoundingBlocks.CAPITAL.blockKey(),
                 FoundingBlocks.CAPITAL.create(zones));
         var capitalItem = Registry.register(BuiltInRegistries.ITEM, FoundingBlocks.CAPITAL.itemKey(),

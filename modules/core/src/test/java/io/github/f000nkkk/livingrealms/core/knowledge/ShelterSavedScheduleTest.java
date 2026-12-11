@@ -58,6 +58,24 @@ final class ShelterSavedScheduleTest {
     }
 
     @Test
+    void savedScheduleRejectsEmptyOversizedAndNullInputsAndDetachesTheList() {
+        var entry = new ShelterBuildPlan.Placement(0, REFUGE);
+        assertThrows(IllegalArgumentException.class,
+                () -> new ShelterPlacementJournal.SavedSchedule(REFUGE, List.of()));
+        int maximum = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE * (ShelterPlan.MAX_WALL_HEIGHT + 2);
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.SavedSchedule(
+                REFUGE, Collections.nCopies(maximum + 1, entry)));
+        assertThrows(NullPointerException.class, () -> new ShelterPlacementJournal.SavedSchedule(null, List.of(entry)));
+        assertThrows(NullPointerException.class, () -> new ShelterPlacementJournal.SavedSchedule(REFUGE, null));
+        var input = new ArrayList<>(List.of(entry));
+        var schedule = new ShelterPlacementJournal.SavedSchedule(REFUGE, input);
+        input.clear();
+        assertEquals(List.of(entry), schedule.placements());
+        assertEquals(maximum, new ShelterPlacementJournal.SavedSchedule(
+                REFUGE, Collections.nCopies(maximum, entry)).placements().size());
+    }
+
+    @Test
     void reloadsIndependentScheduleWithoutChangingTheLegacyArchiveOrCanonicalCursor() throws IOException {
         var archive = approval(7, 1);
         var schedule = plan(archive);

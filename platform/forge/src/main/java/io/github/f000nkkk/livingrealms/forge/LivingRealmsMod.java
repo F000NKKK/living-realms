@@ -15,6 +15,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealm
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
 import io.github.f000nkkk.livingrealms.forge.client.LivingRealmsClient;
 import io.github.f000nkkk.livingrealms.forge.network.ForgeOverlayNetwork;
 import net.minecraftforge.api.distmarker.Dist;
@@ -65,6 +66,7 @@ public final class LivingRealmsMod {
             LivingRealmsClient.registerCitizenRenderer();
         }
         var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
+        blocks.register(ConstructionScaffold.PATH, ConstructionScaffold::create);
         var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));
         var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), () -> FoundingBlocks.SETTLEMENT.create(zones));
         blocks.register(context.getModBusGroup());

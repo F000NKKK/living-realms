@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealm
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -82,6 +83,7 @@ public final class LivingRealmsMod {
         modBus.addListener((EntityAttributeCreationEvent event) ->
                 event.put(CitizenEntities.type(), CitizenEntity.attributes().build()));
         var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
+        blocks.register(ConstructionScaffold.PATH, ConstructionScaffold::create);
         var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));
         var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), () -> FoundingBlocks.SETTLEMENT.create(zones));
         blocks.register(modBus);
