@@ -287,6 +287,52 @@ public final class ShelterPlacementJournal {
         return snapshot;
     }
 
+    /**
+     * Prepare an immutable numbered generation from independently authenticated,
+     * cleared source records and the owner's completed-footprint snapshot.
+     * The owner excludes all changes to source, root and native state throughout
+     * preparation and selection. Validate the complete source before creating
+     * any destination. Each copied file is forced and atomically published;
+     * compare the destination to the original digest before publishing LRBG.
+     * Never overwrite an existing generation or change selected.lrbs here.
+     * An interrupted/failed preparation may leave an unselected directory;
+     * only the owner may reconcile or remove it. No directory fsync guarantee,
+     * native save, automatic selection or approval authority is implied.
+     */
+    public static RecoveryGeneration prepareRecoveryGeneration(Path root, long generation,
+            ExpectedOrders expected, List<ShelterWorkReservations.CompletedFootprint> completed,
+            Path sourceDirectory) throws IOException {
+        requireNonNull(root);
+        requireNonNull(expected);
+        if (generation <= 0) throw new IOException("Invalid recovery generation");
+        var catalog = validateCompletedCatalog(completed);
+        var source = ShelterRecoveryDirectory.read(sourceDirectory, expected.dimension(), expected.orders());
+        verifyCompletedCatalog(catalog, source.completed());
+        var fingerprint = ShelterRecoveryDirectory.fingerprint(sourceDirectory, expected);
+        var snapshot = new RecoveryGeneration(generation, expected, catalog, fingerprint);
+        verifyGeneration(snapshot);
+
+        var destination = Files.createDirectory(generationDirectory(root, generation));
+        var records = Files.createDirectory(destination.resolve("records"));
+        for (var id : expected.orders()) {
+            copyGenerationRecord(sourceDirectory, records, id + ".lrps");
+            copyGenerationRecord(sourceDirectory, records, id + ".lrpc");
+        }
+        // The source is bounded and stable by contract. Revalidate the copy,
+        // including the exact digest and terminal catalog, before publishing it.
+        ShelterRecoveryDirectory.readGeneration(records, snapshot);
+        saveRecoveryGeneration(destination.resolve("generation.lrbg"), snapshot);
+        return snapshot;
+    }
+
+    private static void copyGenerationRecord(Path source, Path destination, String name) throws IOException {
+        // Source sizes and ordinary-file types were already validated; the
+        // host must keep them unchanged for the entire operation.
+        try (var input = Files.newInputStream(source.resolve(name), LinkOption.NOFOLLOW_LINKS)) {
+            AtomicFile.replace(destination.resolve(name), output -> input.transferTo(output));
+        }
+    }
+
     /** Detached, validated records from the explicitly selected generation. */
     public record SelectedRecovery(RecoveryGeneration generation, ShelterRecoveryDirectory.Records records) {}
 

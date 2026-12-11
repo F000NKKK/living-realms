@@ -426,6 +426,77 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void preparationCopiesExactRecordsWithoutSelectingOrOverwriting() throws IOException {
+        var root = Files.createDirectory(directory.resolve("generations"));
+        var source = Files.createDirectory(directory.resolve("source"));
+        var plan = archivedPlan();
+        var id = plan.order();
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(id));
+        var archive = source.resolve(id + ".lrps");
+        var receipt = source.resolve(id + ".lrpc");
+        var pending = source.resolve(id + ".lrpj");
+        var marker = root.resolve("selected.lrbs");
+        var firstDir = root.resolve("1");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 0, expected, java.util.List.of(), source));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 1, expected, java.util.List.of(), source));
+        assertFalse(Files.exists(firstDir));
+        ShelterPlacementJournal.savePlan(archive, plan);
+        var firstReceipt = receiptAt(plan, 0);
+        ShelterPlacementJournal.saveCheckpoint(receipt, firstReceipt);
+        var footprint = new ShelterWorkReservations.CompletedFootprint(id, WORLD,
+                plan.requirements().plan().geometry().bounds());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 1, expected, java.util.List.of(footprint), source));
+        assertFalse(Files.exists(firstDir));
+        ShelterPlacementJournal.save(pending, firstReceipt.intent());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 1, expected, java.util.List.of(), source));
+        assertFalse(Files.exists(firstDir));
+        ShelterPlacementJournal.remove(pending, firstReceipt.intent());
+
+        var first = ShelterPlacementJournal.prepareRecoveryGeneration(root, 1, expected, java.util.List.of(), source);
+        assertFalse(Files.exists(marker));
+        assertEquals(first, ShelterPlacementJournal.loadRecoveryGeneration(firstDir.resolve("generation.lrbg"), 1, WORLD));
+        var firstArchive = firstDir.resolve("records").resolve(id + ".lrps");
+        var firstSavedReceipt = firstDir.resolve("records").resolve(id + ".lrpc");
+        assertArrayEquals(Files.readAllBytes(archive), Files.readAllBytes(firstArchive));
+        assertArrayEquals(Files.readAllBytes(receipt), Files.readAllBytes(firstSavedReceipt));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 1, expected, java.util.List.of(), source));
+        ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 0, 1);
+        var originalMarker = Files.readAllBytes(marker);
+        var originalReceipt = Files.readAllBytes(firstSavedReceipt);
+
+        // Independent source advances; the already selected snapshot remains intact.
+        Files.delete(receipt);
+        var terminal = receiptAt(plan, plan.requirements().plan().cellCount() - 1);
+        ShelterPlacementJournal.saveCheckpoint(receipt, terminal);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 2, expected, java.util.List.of(), source));
+        assertFalse(Files.exists(root.resolve("2")));
+        var second = ShelterPlacementJournal.prepareRecoveryGeneration(
+                root, 2, expected, java.util.List.of(footprint), source);
+        assertArrayEquals(originalMarker, Files.readAllBytes(marker));
+        assertEquals(first, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+        assertArrayEquals(originalReceipt, Files.readAllBytes(firstSavedReceipt));
+        assertNotEquals(first.archiveDigest(), second.archiveDigest());
+        ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 2);
+        var selected = ShelterPlacementJournal.readSelectedRecovery(root, WORLD);
+        assertEquals(second, selected.generation());
+        assertTrue(selected.records().incomplete().isEmpty());
+        assertEquals(terminal, selected.records().completed().getFirst().evidence().receipt().toOptional().orElseThrow());
+
+        var empty = Files.createDirectory(directory.resolve("empty"));
+        var blank = ShelterPlacementJournal.prepareRecoveryGeneration(root, 3,
+                new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of()), java.util.List.of(), empty);
+        assertEquals(2L, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation().generation());
+        ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 2, 3);
+        assertEquals(blank, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+    }
+
+    @Test
     void selectionCommitsOnlyValidatedGenerationAndNeverFallsBack() throws IOException {
         var root = Files.createDirectory(directory.resolve("generations"));
         var firstDirectory = Files.createDirectory(root.resolve("1"));
