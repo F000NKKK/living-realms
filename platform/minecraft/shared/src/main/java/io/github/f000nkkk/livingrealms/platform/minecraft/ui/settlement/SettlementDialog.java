@@ -44,6 +44,7 @@ public final class SettlementDialog {
     public static final String AUTOSAVE_RECEIPT = KEY + "autosave_receipt";
     public static final String AUTOSAVE_SETTLEMENT = "settlement_name_auto";
     public static final String AUTOSAVE_POLITY = "state_name_auto";
+    public static final String PREVIEW_SHELTER = "settlement_preview_shelter";
     public static final String ROSTER_PAGE = "settlement_page";
     public static final String PICKUP = "settlement_pickup";
     public static final String PICKUP_CONFIRM = "settlement_pickup_confirm";
@@ -73,6 +74,7 @@ public final class SettlementDialog {
                     displayName(member.name()), member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
                     population.getOrDefault(member.id(), PopulationStatus.EMPTY).total()));
         }
+        body.add(line("shelter_hint"));
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
         var actions = new ArrayList<ActionButton>();
@@ -88,6 +90,8 @@ public final class SettlementDialog {
         if (page.hasNext()) {
             actions.add(pageButton(commandRoot, view, page.index() + 1, "roster_next"));
         }
+        actions.add(action("shelter_preview", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value()));
         actions.add(action("pickup", "/" + commandRoot + " " + PICKUP + " "
                 + settlement.id() + " " + settlement.revision().value()));
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,

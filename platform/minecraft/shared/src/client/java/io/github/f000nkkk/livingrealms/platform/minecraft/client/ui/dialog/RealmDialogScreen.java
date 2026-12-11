@@ -48,7 +48,7 @@ public final class RealmDialogScreen extends Screen {
     private static final String TAB_KEY = "gui.livingrealms.panel.tab.";
     private enum Tab {
         OVERVIEW("overview"), RESIDENTS("residents"), SETTLEMENTS("settlements"),
-        MANAGEMENT("management"), FAMILY("family"), POSSESSIONS("possessions");
+        CONSTRUCTION("construction"), MANAGEMENT("management"), FAMILY("family"), POSSESSIONS("possessions");
         final String key;
         Tab(String key) { this.key = key; }
         Component title() { return Component.translatable(TAB_KEY + key); }
@@ -258,6 +258,7 @@ public final class RealmDialogScreen extends Screen {
         if (key.startsWith(CITIZEN_KEY + "possessions.")) return Tab.POSSESSIONS;
         if (!key.startsWith(SETTLEMENT_KEY)) return Tab.OVERVIEW;
         return switch (key.substring(SETTLEMENT_KEY.length())) {
+            case "shelter_hint" -> Tab.CONSTRUCTION;
             case "population", "placement_status", "waiting_hint" -> Tab.RESIDENTS;
             case "polity_summary", "roster_page", "member_capital", "member_dependent" -> Tab.SETTLEMENTS;
             default -> Tab.OVERVIEW;
@@ -269,6 +270,7 @@ public final class RealmDialogScreen extends Screen {
         if (key.equals(SETTLEMENT_KEY + "roster_previous") || key.equals(SETTLEMENT_KEY + "roster_next")) {
             return Tab.SETTLEMENTS;
         }
+        if (key.equals(SETTLEMENT_KEY + "shelter_preview")) return Tab.CONSTRUCTION;
         if (key.startsWith(SETTLEMENT_KEY)) return Tab.MANAGEMENT;
         return Tab.OVERVIEW;
     }
@@ -276,7 +278,7 @@ public final class RealmDialogScreen extends Screen {
     private List<Tab> availableTabs() {
         String key = key(getTitle());
         if (key.equals(SETTLEMENT_KEY + "capital_title") || key.equals(SETTLEMENT_KEY + "dependent_title")) {
-            return List.of(Tab.OVERVIEW, Tab.RESIDENTS, Tab.SETTLEMENTS, Tab.MANAGEMENT);
+            return List.of(Tab.OVERVIEW, Tab.RESIDENTS, Tab.SETTLEMENTS, Tab.CONSTRUCTION, Tab.MANAGEMENT);
         }
         if (!key.startsWith(CITIZEN_KEY)) return List.of(Tab.OVERVIEW);
         var available = new ArrayList<Tab>();
@@ -313,14 +315,16 @@ public final class RealmDialogScreen extends Screen {
         controls.clear();
         nameStatusOffset = -1;
         fields.clear();
-        panelWidth = Math.max(1, Math.min(PANEL_WIDTH, width - MARGIN * 2));
-        panelX = (width - panelWidth) / 2;
+        var sections = availableTabs();
         int pad = theme.metrics().panelPadding();
         int buttonHeight = theme.metrics().actionHeight();
         int gap = theme.metrics().gap();
+        int tabLabelWidth = sections.stream().mapToInt(tab -> font.width(tab.title())).max().orElse(0);
+        int desiredWidth = Math.max(PANEL_WIDTH, 2 * pad + sections.size() * (tabLabelWidth + gap + 10));
+        panelWidth = Math.max(1, Math.min(desiredWidth, width - MARGIN * 2));
+        panelX = (width - panelWidth) / 2;
         contentX = panelX + pad;
         contentWidth = Math.max(1, panelWidth - 2 * pad);
-        var sections = availableTabs();
         if (!sections.contains(activeTab)) activeTab = sections.getFirst();
         boolean tabbed = sections.size() > 1;
         int row = 0;

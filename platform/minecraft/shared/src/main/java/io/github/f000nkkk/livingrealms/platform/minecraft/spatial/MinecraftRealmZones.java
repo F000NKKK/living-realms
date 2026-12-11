@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
 import net.minecraft.server.permissions.Permissions;
 import java.io.IOException;
@@ -605,6 +607,10 @@ public final class MinecraftRealmZones {
                 .then(nameEditCommand(SettlementDialog.RENAME_POLITY, SettlementRegistry.NameTarget.POLITY))
                 .then(autosaveNameCommand(SettlementDialog.AUTOSAVE_SETTLEMENT, SettlementRegistry.NameTarget.SETTLEMENT))
                 .then(autosaveNameCommand(SettlementDialog.AUTOSAVE_POLITY, SettlementRegistry.NameTarget.POLITY))
+                .then(Commands.literal(SettlementDialog.PREVIEW_SHELTER)
+                        .then(Commands.argument(TARGET_ID, StringArgumentType.word())
+                                .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
+                                        .executes(this::previewStarterShelter))))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
@@ -2008,6 +2014,66 @@ public final class MinecraftRealmZones {
                 citizens.placementBySettlement(),
                 settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
                 settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page);
+    }
+
+    /** A player-facing site check only. No order, stock claim, or block write is issued. */
+    private int previewStarterShelter(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        var player = context.getSource().getPlayerOrException();
+        UUID id;
+        try {
+            id = UUID.fromString(StringArgumentType.getString(context, TARGET_ID));
+        } catch (IllegalArgumentException invalid) {
+            return settlementFeedback(player, "marker_access_denied");
+        }
+        long revision = LongArgumentType.getLong(context, TARGET_REVISION);
+        return withOwnedFoundingMarker(player, (settlement, anchor) -> {
+            if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
+                return settlementFeedback(player, "marker_access_denied");
+            }
+            if (!(selectionBounds(player) instanceof Some<Cuboid>(var floor))) {
+                return settlementFeedback(player, "shelter_selection");
+            }
+            var min = floor.min();
+            var max = floor.max();
+            int side = ShelterPlan.MIN_SIDE;
+            if ((long) max.x() - min.x() != side - 1 || (long) max.z() - min.z() != side - 1
+                    || min.y() != max.y()) {
+                return settlementFeedback(player, "shelter_selection");
+            }
+            var checked = ShelterSiteSearch.find(List.of(min), side, side, ShelterPlan.MIN_WALL_HEIGHT,
+                    settlement.territory(), cell -> shelterSiteCell(player, cell));
+            if (checked.isErr()) {
+                return settlementFeedback(player, checked.isErrAnd(ShelterSiteSearch.Failure.INCOMPLETE::equals)
+                        ? "shelter_incomplete" : "shelter_blocked");
+            }
+            var plan = checked.ok().toOptional().orElseThrow();
+            int solids = 0;
+            for (int i = 0; i < plan.cellCount(); i++) {
+                switch (plan.roleAt(i)) {
+                    case FLOOR, WALL, ROOF -> solids++;
+                    case ENTRANCE, CLEARANCE -> { }
+                }
+            }
+            settlementFeedback(player, "shelter_ready", solids);
+            return 1;
+        });
+    }
+
+    private static ShelterSiteSearch.Observation shelterSiteCell(ServerPlayer player, BlockPoint cell) {
+        var level = player.level();
+        var position = new BlockPos(cell.x(), cell.y(), cell.z());
+        if (cell.y() < level.getMinY() || (long) cell.y() >= (long) level.getMinY() + level.getHeight()
+                || !level.getWorldBorder().isWithinBounds(position) || !level.mayInteract(player, position)) {
+            return ShelterSiteSearch.Observation.BLOCKED;
+        }
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(cell.x(), CHUNK_BLOCKS),
+                Math.floorDiv(cell.z(), CHUNK_BLOCKS));
+        if (chunk == null) return ShelterSiteSearch.Observation.UNAVAILABLE;
+        var state = chunk.getBlockState(position);
+        if (!state.getFluidState().isEmpty()) return ShelterSiteSearch.Observation.BLOCKED;
+        if (MinecraftCitizenSpawnProbe.isClear(state.getBlock())) return ShelterSiteSearch.Observation.CLEAR;
+        return MinecraftCitizenSpawnProbe.isSupport(state.getBlock())
+                ? ShelterSiteSearch.Observation.SUPPORT : ShelterSiteSearch.Observation.BLOCKED;
     }
 
     /** Navigation is a new authenticated read, never a cached or client-selected foreign roster. */
