@@ -5,9 +5,6 @@ import java.util.Locale;
 
 import io.github.f000nkkk.livingrealms.foundation.diagnostics.HostMemoryDiagnostics;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
-import io.github.f000nkkk.livingrealms.platform.linux.LinuxDirectorySync;
-import io.github.f000nkkk.livingrealms.platform.windows.WindowsDirectorySync;
-import io.github.f000nkkk.livingrealms.platform.macos.MacOsDirectorySync;
 import io.github.f000nkkk.livingrealms.platform.linux.LinuxMemoryDiagnostics;
 import io.github.f000nkkk.livingrealms.platform.windows.WindowsMemoryDiagnostics;
 import io.github.f000nkkk.livingrealms.platform.macos.MacOsMemoryDiagnostics;
@@ -36,10 +33,6 @@ public final class HostPlatforms {
     }
 
     public static DirectorySync directorySyncForName(String name) throws IOException {
-        String os = requireNonNull(name).toLowerCase(Locale.ROOT);
-        if (os.startsWith("linux")) return new LinuxDirectorySync();
-        if (os.startsWith("windows")) return new WindowsDirectorySync();
-        if (os.startsWith("mac") || os.startsWith("darwin")) return new MacOsDirectorySync();
-        throw new IOException("Unsupported persistence host: " + name);
+        return RuntimeHost.forName(name).directorySync();
     }
 }

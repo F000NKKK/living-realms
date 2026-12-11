@@ -63,6 +63,10 @@ def verifyBoundaries = tasks.register('verifyPlatformBoundaries') {
                 // Path implements Iterable<Path>; Groovy += can expand it into individual segments.
                 // Explicit add preserves the entire canonical root as a single entry.
                 roots.add(rootProject.file('platform/minecraft/shared').canonicalFile.toPath())
+                // Only runtime roots, never host diagnostic main sources.
+                ([host] + os).each { adapter ->
+                    roots.add(rootProject.file(owners[adapter] + '/src/runtime/java').canonicalFile.toPath())
+                }
             }
             component.extensions.getByType(SourceSetContainer).each { source ->
                 (source.allSource.srcDirs + source.java.srcDirs).each { directoryRoot ->

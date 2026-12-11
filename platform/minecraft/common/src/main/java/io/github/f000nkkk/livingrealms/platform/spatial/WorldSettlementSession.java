@@ -33,6 +33,8 @@ public final class WorldSettlementSession implements AutoCloseable {
     private static final long CHECKPOINT_METADATA_BYTES_PER_ENTRY = 512;
 
     private final Path path;
+
+    Path archiveDirectory() { return path.toAbsolutePath().normalize().getParent(); }
     private final SettlementRegistry registry;
     private Revision savedRevision;
 

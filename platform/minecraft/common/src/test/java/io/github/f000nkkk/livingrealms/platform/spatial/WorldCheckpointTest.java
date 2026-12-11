@@ -690,4 +690,46 @@ final class WorldCheckpointTest {
         assertThrows(IllegalStateException.class, checkpoint::write);
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void hostSyncRunsAfterPublicationAndFailureRetainsDirtySnapshots() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var staging = new MemoryBudget(4096);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(16))) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, none(), none(),
+                    some(parent -> {
+                        assertEquals(directory.toAbsolutePath().normalize(), parent);
+                        assertTrue(Files.exists(zonePath));
+                        assertTrue(Files.exists(knowledgePath));
+                        if (calls.incrementAndGet() == 1) throw new IOException("force failed");
+                        return io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.UNSUPPORTED;
+                    }));
+            assertTrue(checkpoint.request().isOk());
+            assertEquals(0, calls.get());
+            capture(zones, knowledge, create(zones));
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.DirectoryFailure));
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isOk());
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertEquals(2, calls.get());
+        }
+    }
+
+    @Test
+    void hostSyncRefusesArchivesInDifferentDirectories() throws IOException {
+        var zonePath = directory.resolve("other").resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(16))) {
+            assertThrows(IllegalArgumentException.class, () -> new WorldCheckpoint(zones, knowledge,
+                    knowledgePath, new MemoryBudget(4096), none(), none(),
+                    some(parent -> fail("invalid directory"))));
+        }
+    }
 }

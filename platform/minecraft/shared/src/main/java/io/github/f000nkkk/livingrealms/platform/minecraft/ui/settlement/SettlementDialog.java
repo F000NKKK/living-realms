@@ -40,6 +40,10 @@ public final class SettlementDialog {
     private static final String STATE_INPUT = "state_name";
     public static final String RENAME_SETTLEMENT = "settlement_name_at";
     public static final String RENAME_POLITY = "state_name_at";
+    public static final String AUTOSAVE_HINT = KEY + "autosave_hint";
+    public static final String AUTOSAVE_RECEIPT = KEY + "autosave_receipt";
+    public static final String AUTOSAVE_SETTLEMENT = "settlement_name_auto";
+    public static final String AUTOSAVE_POLITY = "state_name_auto";
     public static final String ROSTER_PAGE = "settlement_page";
     public static final String PICKUP = "settlement_pickup";
     public static final String PICKUP_CONFIRM = "settlement_pickup_confirm";
@@ -92,6 +96,13 @@ public final class SettlementDialog {
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
     }
 
+    public static void nameReceipt(ServerPlayer player, UUID request, String result, long revision) {
+        var title = Component.translatableWithFallback(AUTOSAVE_RECEIPT, "Settlement name update",
+                request.toString(), result, Long.toString(revision));
+        var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE, List.of(), List.of());
+        player.openDialog(Holder.direct(new NoticeDialog(common, NoticeDialog.DEFAULT_ACTION)));
+    }
+
     public static void confirmPickup(ServerPlayer player, String root, UUID token) {
         var common = new CommonDialogData(Component.translatable(KEY + "pickup_title"), Optional.empty(),
                 true, false, DialogAction.CLOSE, List.of(line("pickup_warning")), List.of());
@@ -123,7 +134,7 @@ public final class SettlementDialog {
         var text = "/" + root + " " + command + " " + settlement.id() + " "
                 + settlement.revision().value() + " $(" + input + ")";
         var template = ParsedTemplate.CODEC.parse(JsonOps.INSTANCE, new JsonPrimitive(text)).getOrThrow();
-        return new ActionButton(new CommonButtonData(Component.translatable(KEY + label), Optional.empty(), BODY_WIDTH),
+        return new ActionButton(new CommonButtonData(Component.translatable(KEY + label), Optional.of(Component.translatable(AUTOSAVE_HINT)), BODY_WIDTH),
                 Optional.of(new CommandTemplate(template)));
     }
 

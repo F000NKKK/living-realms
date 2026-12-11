@@ -4,6 +4,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.settlement.SettlementDialog;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.render.MinecraftUiRenderer;
 import io.github.f000nkkk.livingrealms.platform.ui.theme.RealmUiThemes;
@@ -22,6 +26,7 @@ import net.minecraft.server.dialog.ActionButton;
 import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.dialog.DialogAction;
 import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.NoticeDialog;
 import net.minecraft.server.dialog.action.Action;
 import net.minecraft.server.dialog.action.CommandTemplate;
 import net.minecraft.server.dialog.action.StaticAction;
@@ -51,6 +56,8 @@ public final class RealmDialogScreen extends Screen {
     }
 
     private record TabButton(Tab tab, Button button) {}
+    private record PendingName(String field, String value, UUID token, long expires) {}
+    private record SaveTarget(UUID id, long revision) {}
     private record Line(FormattedCharSequence text, int offset) {}
     private record Control(AbstractWidget widget, int offset) {}
 
@@ -60,6 +67,15 @@ public final class RealmDialogScreen extends Screen {
     private final List<Line> lines = new ArrayList<>();
     private final List<Control> controls = new ArrayList<>();
     private final Map<String, EditBox> fields = new LinkedHashMap<>();
+    private static final long NAME_DELAY_NS = 500_000_000L;
+    private static final long NAME_TIMEOUT_NS = 5_000_000_000L;
+    private final Map<String, String> savedNames = new LinkedHashMap<>();
+    private final Map<String, Long> nameDue = new LinkedHashMap<>();
+    private SaveTarget saveTarget;
+    private PendingName pendingName;
+    private String saveFailure;
+    private Runnable afterSave;
+    private int nameStatusOffset = -1;
     private final Map<String, String> drafts = new LinkedHashMap<>();
     private final Map<Button, List<Component>> tooltips = new LinkedHashMap<>();
     private final Map<EditBox, Component> inputLabels = new LinkedHashMap<>();
@@ -84,6 +100,14 @@ public final class RealmDialogScreen extends Screen {
         this.previous = previous;
         this.connection = connection;
         this.painter = new MinecraftUiRenderer(font, RealmUiThemes.DEFAULT);
+        for (var input : dialog.common().inputs()) {
+            var action = dialog.actions().stream().filter(candidate -> nameAction(candidate, input.key())).findFirst();
+            if (action.isEmpty()) continue;
+            var target = nameTarget(action.get(), input.key());
+            if (target == null || saveTarget != null && !saveTarget.equals(target)) continue;
+            saveTarget = target;
+            savedNames.put(input.key(), ((TextInput) input.control()).initial());
+        }
     }
 
     /** Leave arbitrary Minecraft and datapack dialogs untouched. */
@@ -108,6 +132,120 @@ public final class RealmDialogScreen extends Screen {
         var screen = new RealmDialogScreen(next, previous, access);
         if (next.common().title().equals(dialog.common().title())) screen.activeTab = activeTab;
         return screen;
+    }
+
+    private static boolean nameAction(ActionButton action, String field) {
+        return liveNameCommand(field) != null && key(action.button().label()).equals(SETTLEMENT_KEY + "save_" + field)
+                && action.button().tooltip().map(RealmDialogScreen::key).orElse("").equals(SettlementDialog.AUTOSAVE_HINT);
+    }
+
+    private static String liveNameCommand(String field) {
+        return switch (field) {
+            case "settlement_name" -> SettlementDialog.AUTOSAVE_SETTLEMENT;
+            case "state_name" -> SettlementDialog.AUTOSAVE_POLITY;
+            default -> null;
+        };
+    }
+
+    private static SaveTarget nameTarget(ActionButton action, String field) {
+        var sample = action.action().flatMap(value -> value.createAction(Map.of(field, Action.ValueGetter.of("sample"))))
+                .orElse(null);
+        if (!(sample instanceof ClickEvent.RunCommand command)) return null;
+        String oldCommand = field.equals("settlement_name") ? SettlementDialog.RENAME_SETTLEMENT : SettlementDialog.RENAME_POLITY;
+        var parts = command.command().split(" ", 5);
+        if (parts.length != 5 || !parts[0].equals("/realm") || !parts[1].equals(oldCommand)
+                || !parts[4].equals("sample")) return null;
+        try {
+            var revision = Long.parseLong(parts[3]);
+            return revision >= 0 ? new SaveTarget(UUID.fromString(parts[2]), revision) : null;
+        } catch (IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    public static boolean isNameReceipt(Dialog packet) {
+        return packet instanceof NoticeDialog notice && key(notice.common().title()).equals(SettlementDialog.AUTOSAVE_RECEIPT);
+    }
+
+    public void acceptNameReceipt(Dialog packet) {
+        if (pendingName == null || !isNameReceipt(packet)) return;
+        var args = ((TranslatableContents) packet.common().title().getContents()).getArgs();
+        if (args.length != 3 || !pendingName.token().toString().equals(args[0])
+                || !(args[1] instanceof String result) || !(args[2] instanceof String revisionText)) return;
+        var request = pendingName;
+        pendingName = null;
+        if (!result.equals("saved")) {
+            saveFailure = result.equals("busy") ? "autosave_busy" : "autosave_reopen";
+            afterSave = null;
+            return;
+        }
+        try {
+            long revision = Long.parseLong(revisionText);
+            if (revision < saveTarget.revision()) throw new IllegalArgumentException("Invalid revision");
+            saveTarget = new SaveTarget(saveTarget.id(), revision);
+            savedNames.put(request.field(), request.value());
+            if (request.value().equals(drafts.get(request.field()))) nameDue.remove(request.field());
+            else nameDue.putIfAbsent(request.field(), System.nanoTime());
+        } catch (IllegalArgumentException invalid) {
+            saveFailure = "autosave_reopen";
+            afterSave = null;
+        }
+    }
+
+    private void nameChanged(String field, String value) {
+        drafts.put(field, value);
+        if (!savedNames.containsKey(field)) return;
+        if ("autosave_busy".equals(saveFailure)) saveFailure = null;
+        if (value.equals(savedNames.get(field)) && (pendingName == null || !pendingName.field().equals(field))) {
+            nameDue.remove(field);
+        } else {
+            nameDue.put(field, System.nanoTime() + NAME_DELAY_NS);
+        }
+    }
+
+    @Override public void tick() {
+        if (saveTarget == null) return;
+        long now = System.nanoTime();
+        if (pendingName != null) {
+            if (now - pendingName.expires() >= 0) {
+                pendingName = null;
+                saveFailure = "autosave_reopen";
+                afterSave = null;
+            }
+            return;
+        }
+        if (saveFailure != null) return;
+        for (var change : nameDue.entrySet()) {
+            var field = change.getKey();
+            var value = drafts.get(field);
+            if ((afterSave != null || now - change.getValue() >= 0) && SettlementNames.validName(value)) {
+                if (minecraft.getConnection() == null) return;
+                var token = UUID.randomUUID();
+                pendingName = new PendingName(field, value, token, now + NAME_TIMEOUT_NS);
+                minecraft.getConnection().sendCommand("realm " + liveNameCommand(field) + " "
+                        + saveTarget.id() + " " + saveTarget.revision() + " " + token + " " + value);
+                return;
+            }
+        }
+        if (afterSave != null) {
+            var next = afterSave;
+            afterSave = null;
+            next.run();
+        }
+    }
+
+    private Component nameStatus() {
+        String suffix = saveFailure;
+        if (suffix == null) {
+            if (nameDue.keySet().stream().anyMatch(field -> !SettlementNames.validName(drafts.get(field)))) {
+                suffix = "autosave_invalid";
+            } else if (pendingName != null || !nameDue.isEmpty()) {
+                suffix = "autosave_pending";
+            } else {
+                suffix = "autosave_hint";
+            }
+        }
+        return Component.translatable(SETTLEMENT_KEY + suffix);
     }
 
     private static String key(Component text) {
@@ -173,6 +311,7 @@ public final class RealmDialogScreen extends Screen {
         tooltips.clear();
         inputLabels.clear();
         controls.clear();
+        nameStatusOffset = -1;
         fields.clear();
         panelWidth = Math.max(1, Math.min(PANEL_WIDTH, width - MARGIN * 2));
         panelX = (width - panelWidth) / 2;
@@ -187,6 +326,12 @@ public final class RealmDialogScreen extends Screen {
         int row = 0;
         for (var body : dialog.common().body()) {
             var text = ((PlainMessage) body).contents();
+            var bodyKey = key(text);
+            if (bodyKey.startsWith(SETTLEMENT_KEY)) {
+                var field = bodyKey.substring(SETTLEMENT_KEY.length());
+                var savedName = savedNames.get(field);
+                if (savedName != null && !savedName.isEmpty()) text = Component.translatable(bodyKey, Component.literal(savedName));
+            }
             if (!tabbed || bodyTab(text) == activeTab) row = addText(text, row) + LABEL_GAP;
         }
         for (var input : dialog.common().inputs()) {
@@ -197,11 +342,16 @@ public final class RealmDialogScreen extends Screen {
             box.setBordered(false);
             box.setMaxLength(text.maxLength());
             box.setValue(drafts.getOrDefault(input.key(), text.initial()));
+            box.setResponder(value -> nameChanged(input.key(), value));
             inputLabels.put(box, text.label());
             box.setTextColor(theme.text());
             fields.put(input.key(), box);
             controls.add(new Control(box, row));
             row += buttonHeight + gap;
+        }
+        if (saveTarget != null && (!tabbed || activeTab == Tab.MANAGEMENT)) {
+            nameStatusOffset = row;
+            row += (font.lineHeight + 2) * 2 + gap;
         }
         var actions = dialog.actions();
         var exit = dialog.exitAction();
@@ -218,6 +368,7 @@ public final class RealmDialogScreen extends Screen {
         for (int i = 0; i < bodyActions; i++) {
             var action = actions.get(i);
             if (tabbed && actionTab(action) != activeTab) continue;
+            if (savedNames.keySet().stream().anyMatch(field -> nameAction(action, field))) continue;
             controls.add(new Control(button(action, 0, buttonHeight), row));
             row += buttonHeight + gap;
         }
@@ -278,10 +429,26 @@ public final class RealmDialogScreen extends Screen {
         var click = action.action().flatMap(value -> value.createAction(values)).orElse(null);
         if (click instanceof ClickEvent.RunCommand command && command.command().startsWith("/realm ")) {
             boolean page = actionTab(action) == Tab.SETTLEMENTS;
-            connection.runCommand(command.command().substring(1), page ? this : previous);
+            var instruction = command.command().substring(1);
+            runAfterNames(() -> connection.runCommand(revisePickup(instruction), page ? this : previous));
         } else if (click == null) {
             onClose();
         }
+    }
+
+    private String revisePickup(String command) {
+        if (saveTarget == null) return command;
+        var prefix = "realm " + SettlementDialog.PICKUP + " " + saveTarget.id() + " ";
+        return command.startsWith(prefix) ? prefix + saveTarget.revision() : command;
+    }
+
+    private void runAfterNames(Runnable action) {
+        if (saveTarget == null || saveFailure != null || pendingName == null && nameDue.isEmpty()) {
+            action.run();
+            return;
+        }
+        afterSave = action;
+        tick();
     }
 
     private void placeControls() {
@@ -328,6 +495,15 @@ public final class RealmDialogScreen extends Screen {
                     int y = contentTop + line.offset() - scroll;
                     if (y + font.lineHeight > contentTop && y < contentBottom) {
                         painter.measuredLine(graphics, line.text(), contentX, y, theme.text());
+                    }
+                }
+                if (nameStatusOffset >= 0) {
+                    int y = contentTop + nameStatusOffset - scroll;
+                    for (var line : font.split(nameStatus(), contentWidth)) {
+                        if (y + font.lineHeight > contentTop && y < contentBottom) {
+                            painter.measuredLine(graphics, line, contentX, y, theme.text());
+                        }
+                        y += font.lineHeight + 2;
                     }
                 }
                 for (var item : controls) {
@@ -378,6 +554,6 @@ public final class RealmDialogScreen extends Screen {
     }
 
     @Override public boolean isPauseScreen() { return dialog.common().pause(); }
-    @Override public void onClose() { minecraft.gui.setScreen(previous); }
+    @Override public void onClose() { runAfterNames(() -> minecraft.gui.setScreen(previous)); }
     public Screen previousScreen() { return previous; }
 }

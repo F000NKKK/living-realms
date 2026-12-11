@@ -189,7 +189,7 @@ jobs:
         run: ./gradlew -Pplatforms=${{ matrix.loader }} verifyPlatformBoundaries --no-daemon
       - run: ./gradlew -Pplatforms=${{ matrix.loader }} :platform:${{ matrix.loader }}:build --no-daemon
       - name: Verify scalar loader artifact isolation
-        run: python3 tools/verify_foundation_artifacts.py platform/launchers/${{ matrix.loader }}/build/libs
+        run: python3 tools/verify_foundation_artifacts.py platform/launchers/${{ matrix.loader }}/build/libs --runtime-host
       - name: Verify packaged Minecraft resources
         run: python3 tools/verify_minecraft_resources.py platform/launchers/${{ matrix.loader }}/build/libs
       - uses: actions/upload-artifact@v4

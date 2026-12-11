@@ -4,6 +4,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateAutosave;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateEditor;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandCoordinateStep;
 import io.github.f000nkkk.livingrealms.platform.ui.wand.WandSelectorChoices;
@@ -75,7 +76,7 @@ public final class WandScreen extends Screen {
     private Option<WandSelectorPopup> selector = none();
     private boolean opened;
     private Option<WandCoordinateEditor> coordinates = none();
-    private Option<WandUiState> coordinateSource = none();
+    private Option<WandCoordinateAutosave> coordinateAutosave = none();
     private WandCoordinatePreview coordinatePreview = new WandCoordinatePreview();
     private final WandCornerMarkers cornerMarkers = new WandCornerMarkers();
     private final WandAxisGuides axisGuides = new WandAxisGuides();
@@ -296,7 +297,7 @@ public final class WandScreen extends Screen {
     private void openCoordinates() {
         ui.state().filter(WandUiState::coordinatesAvailable).inspect(state -> {
             coordinates = some(new WandCoordinateEditor(state.firstCoordinate(), state.secondCoordinate()));
-            coordinateSource = some(state);
+            coordinateAutosave = some(new WandCoordinateAutosave(state));
             paintedView = none();
             detailsOpen = false;
         });
@@ -305,7 +306,7 @@ public final class WandScreen extends Screen {
     private void closeCoordinates() {
         panelPlacement.end(false);
         coordinates = none();
-        coordinateSource = none();
+        coordinateAutosave = none();
         coordinatePreview = new WandCoordinatePreview();
         cornerMarkers.clear();
         axisGuides.clear();
@@ -318,10 +319,13 @@ public final class WandScreen extends Screen {
         paintedView = none();
     }
 
-    /** Do not apply a form opened against another mode, target, draft or selection. */
+    /** Do not transfer a form across action scope; let read-only timeout recovery refresh the same form. */
     private void validateCoordinates() {
-        if (coordinates.isSome() && !coordinateSource.isSomeAnd(source ->
-                ui.state().isSomeAnd(source::sameCoordinateContext))) {
+        if (coordinates.isNone()) return;
+        var current = ui.state();
+        if (current.isNone()) {
+            if (!ui.awaitingState() && !ui.timedOut()) closeCoordinates();
+        } else if (!coordinateAutosave.isSomeAnd(autosave -> current.isSomeAnd(autosave::accept))) {
             closeCoordinates();
         }
     }
@@ -366,7 +370,7 @@ public final class WandScreen extends Screen {
     /** Read only the current screen's local draft, never the server's committed zone data. */
     public ZoneRenderGeometry coordinatePreview(NamespacedId dimension) {
         validateCoordinates();
-        if (!coordinateSource.isSomeAnd(state -> state.dimension().equals(dimension))) {
+        if (!coordinateAutosave.isSomeAnd(state -> state.dimension().equals(dimension))) {
             return WandCoordinatePreview.EMPTY;
         }
         return coordinates.map(editor -> axisGuides.update(
@@ -401,8 +405,13 @@ public final class WandScreen extends Screen {
                         editor.caret(), editor.selectionStart(), editor.selectionEnd());
             }
             boolean valid = !preview(editor).boxes().isEmpty();
-            var status = ui.awaitingState() ? WandUiText.status(ui)
+            var autosave = coordinateAutosave.map(WandCoordinateAutosave::status)
+                    .unwrapOr(WandCoordinateAutosave.Status.CLEAN);
+            var status = ui.awaitingState() || ui.timedOut() ? WandUiText.status(ui)
                     : coordinateEditRejected ? label("coordinates_edit_rejected")
+                    : valid && autosave == WandCoordinateAutosave.Status.EDITING ? label("coordinates_autosave_pending")
+                    : valid && autosave == WandCoordinateAutosave.Status.APPLIED ? label("coordinates_autosave_applied")
+                    : valid && autosave == WandCoordinateAutosave.Status.FAILED ? label("coordinates_autosave_failed")
                     : coordinatePreview.admission().match(result -> switch (result) {
                         case VALID -> coordinatePreview.dimensions().<Component>map(size -> Component.translatable(
                                 KEY + "coordinates_dimensions", size.x(), size.y(), size.z(), size.volume()))
@@ -412,7 +421,8 @@ public final class WandScreen extends Screen {
                         case VOLUME -> label("coordinates_volume");
                     }, () -> label("coordinates_incomplete"));
             formText(graphics, painter, panel, form.status(), status,
-                    valid && !coordinateEditRejected ? theme.accent() : theme.warning());
+                    valid && !coordinateEditRejected && autosave != WandCoordinateAutosave.Status.FAILED
+                            ? theme.accent() : theme.warning());
             formText(graphics, painter, panel, form.hint(), Component.translatable(
                     KEY + "coordinates_step", coordinateStep.blocks()), theme.mutedText());
             int px = mouseX - panel.contentX();
@@ -431,25 +441,35 @@ public final class WandScreen extends Screen {
                         label("coordinates_wheel_help"), label("coordinates_capture_help"),
                         label("coordinates_drag_help")), mouseX, mouseY);
             }
-            formControl(graphics, painter, panel, form.button(0), label("coordinates_back"),
-                    UiGlassControls.secondary(form.button(0).contains(px, py)));
-            formControl(graphics, painter, panel, form.button(1), label("coordinates_apply"),
-                    UiGlassControls.primary(valid, form.button(1).contains(px, py)));
+            var back = coordinateBackButton(form);
+            formControl(graphics, painter, panel, back, label("coordinates_back"),
+                    UiGlassControls.secondary(back.contains(px, py)));
         });
     }
 
+    private static WandCoordinateLayout.Rect coordinateBackButton(WandCoordinateLayout form) {
+        var left = form.button(0);
+        var right = form.button(1);
+        return new WandCoordinateLayout.Rect(left.x(), left.y(), right.x() + right.width() - left.x(), left.height());
+    }
+
     private boolean applyCoordinates() {
+        return updateCoordinateAutosave(true);
+    }
+
+    private boolean updateCoordinateAutosave(boolean immediate) {
         validateCoordinates();
-        if (interactiveCoordinatePanel().isNone()) {
-            return false;
-        }
-        boolean sent = coordinates.isSomeAnd(editor -> !preview(editor).boxes().isEmpty()
-                && editor.action().isSomeAnd(action ->
-                ui.state().isSomeAnd(state -> ui.submit(state.ticket(), action))));
-        if (sent) {
-            closeCoordinates();
-        }
-        return sent;
+        return coordinateAutosave.isSomeAnd(autosave -> {
+            var proposal = coordinates.filter(editor -> !settingsActive() && selector.isNone()
+                    && interactiveCoordinatePanel().isSome() && !panelPlacement.dragging()
+                    && !editor.draggingAxis() && dragField == NO_DRAG_FIELD
+                    && !preview(editor).boxes().isEmpty()).andThen(WandCoordinateEditor::action);
+            return autosave.poll(proposal, immediate).isSomeAnd(action -> {
+                boolean sent = ui.state().isSomeAnd(state -> ui.submit(state.ticket(), action));
+                if (!sent) autosave.failed();
+                return sent;
+            });
+        });
     }
 
     private boolean clickCoordinates(Panel panel, WandCoordinateEditor editor, double x, double y, boolean doubleClick) {
@@ -503,10 +523,8 @@ public final class WandScreen extends Screen {
             if (form.hint().contains(px, py)) {
                 coordinateStep = coordinateStep.cycle(true);
                 coordinateEditRejected = false;
-            } else if (form.button(0).contains(px, py)) {
+            } else if (coordinateBackButton(form).contains(px, py)) {
                 closeCoordinates();
-            } else if (form.button(1).contains(px, py)) {
-                applyCoordinates();
             }
         });
         return true;
@@ -1158,6 +1176,7 @@ public final class WandScreen extends Screen {
     public void tick() {
         super.tick();
         hudSettings.inspect(WandHudSettings::tick);
+        updateCoordinateAutosave(false);
     }
 
     @Override

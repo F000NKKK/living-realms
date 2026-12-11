@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.KnowledgeArchiveFile;
@@ -26,7 +27,7 @@ import static java.util.Objects.requireNonNull;
 public final class WorldCheckpoint {
 
     public sealed interface Failure permits PreparationFailure, ZonePreparationFailure, ZoneFailure, KnowledgeFailure, SettlementPreparationFailure, SettlementFailure,
-            CitizenPreparationFailure, CitizenFailure {}
+            CitizenPreparationFailure, CitizenFailure, DirectoryFailure {}
     public record PreparationFailure(KnowledgeArchiveCodec.ArchiveError cause) implements Failure {}
     public record ZonePreparationFailure(MemoryError cause) implements Failure {}
     public record ZoneFailure(IOException cause) implements Failure {}
@@ -35,6 +36,7 @@ public final class WorldCheckpoint {
     public record SettlementFailure(IOException cause) implements Failure {}
     public record CitizenPreparationFailure(MemoryError cause) implements Failure {}
     public record CitizenFailure(IOException cause) implements Failure {}
+    public record DirectoryFailure(IOException cause, Result<Unit, Failure> preceding) implements Failure {}
 
     private static final Result<Unit, Failure> IDLE = ok();
 
@@ -44,10 +46,30 @@ public final class WorldCheckpoint {
 
     private record Work(Option<WorldZoneSession.Checkpoint> zones,
             Option<SampleCaptureService.Checkpoint> knowledge, Option<WorldZoneSession.Checkpoint> settlements,
-            Option<WorldCitizenSession.Checkpoint> citizens, Path path) {
+            Option<WorldCitizenSession.Checkpoint> citizens, Path path, Option<DirectorySync> directorySync) {
 
         Completion write() {
             try {
+                var result = writeArchives();
+                if (directorySync instanceof Some<DirectorySync>(var sync)
+                        && (result.zones().isSome() || result.knowledge().isSome()
+                        || result.settlements().isSome() || result.citizens().isSome())) {
+                    try {
+                        // Explicit UNSUPPORTED preserves the existing atomic-file policy.
+                        // A failed supported force does not acknowledge the published snapshots.
+                        requireNonNull(sync.force(path.toAbsolutePath().normalize().getParent()));
+                    } catch (IOException failure) {
+                        return new Completion(none(), none(), none(), none(),
+                                err(new DirectoryFailure(failure, result.outcome())));
+                    }
+                }
+                return result;
+            } finally {
+                release(zones, knowledge, settlements, citizens);
+            }
+        }
+
+        private Completion writeArchives() {
                 Option<Revision> saved = none();
                 if (zones instanceof Some<WorldZoneSession.Checkpoint>(var checkpoint)) {
                     try {
@@ -79,9 +101,6 @@ public final class WorldCheckpoint {
                     }
                 }
                 return new Completion(saved, savedKnowledge, savedSettlements, savedCitizens, IDLE);
-            } finally {
-                release(zones, knowledge, settlements, citizens);
-            }
         }
     }
 
@@ -106,6 +125,7 @@ public final class WorldCheckpoint {
     private final WorldZoneSession zones;
     private final SampleCaptureService knowledge;
     private final Path path;
+    private final Option<DirectorySync> directorySync;
     private final MemoryBudget budget;
     private final Option<WorldSettlementSession> settlements;
     private final Option<WorldCitizenSession> citizens;
@@ -123,6 +143,12 @@ public final class WorldCheckpoint {
 
     public WorldCheckpoint(WorldZoneSession zones, SampleCaptureService knowledge, Path path, MemoryBudget budget,
             Option<WorldSettlementSession> settlements, Option<WorldCitizenSession> citizens) {
+        this(zones, knowledge, path, budget, settlements, citizens, none());
+    }
+
+    public WorldCheckpoint(WorldZoneSession zones, SampleCaptureService knowledge, Path path, MemoryBudget budget,
+            Option<WorldSettlementSession> settlements, Option<WorldCitizenSession> citizens,
+            Option<DirectorySync> directorySync) {
         this.zones = requireNonNull(zones);
         this.knowledge = requireNonNull(knowledge);
         this.settlements = requireNonNull(settlements);
@@ -131,7 +157,16 @@ public final class WorldCheckpoint {
             throw new IllegalArgumentException("Citizen checkpoint requires its owning settlement session");
         }
         this.path = requireNonNull(path);
+        this.directorySync = requireNonNull(directorySync);
         this.budget = requireNonNull(budget);
+        if (directorySync.isSome()) {
+            var parent = path.toAbsolutePath().normalize().getParent();
+            if (!parent.equals(zones.archiveDirectory())
+                    || settlements.isSomeAnd(value -> !parent.equals(value.archiveDirectory()))
+                    || citizens.isSomeAnd(value -> !parent.equals(value.archiveDirectory()))) {
+                throw new IllegalArgumentException("Host-synced checkpoint requires one archive directory");
+            }
+        }
     }
 
     /** Busy admission is a normal no-op. No queued snapshot accumulates. */
@@ -172,7 +207,7 @@ public final class WorldCheckpoint {
                     && citizenSnapshot.isNone()) {
                 return IDLE;
             }
-            var work = new Work(zoneSnapshot, sampleSnapshot, settlementSnapshot, citizenSnapshot, path);
+            var work = new Work(zoneSnapshot, sampleSnapshot, settlementSnapshot, citizenSnapshot, path, directorySync);
             // Owner-confined SingleFlight was empty above; no other admission can intervene.
             transferred = flight.submit(work::write);
             return IDLE;

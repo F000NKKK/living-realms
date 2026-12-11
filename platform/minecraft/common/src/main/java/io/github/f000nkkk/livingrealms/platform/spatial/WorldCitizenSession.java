@@ -61,6 +61,8 @@ public final class WorldCitizenSession implements AutoCloseable {
     private static final String INITIAL_ID_PREFIX = "livingrealms:initial_citizen:v1:";
 
     private final Path path;
+
+    Path archiveDirectory() { return path.toAbsolutePath().normalize().getParent(); }
     private final WorldSettlementSession settlements;
     private final EcsStorage storage;
     private final CitizenPopulation population;
