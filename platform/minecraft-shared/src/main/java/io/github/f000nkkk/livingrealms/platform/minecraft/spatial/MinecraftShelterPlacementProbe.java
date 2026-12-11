@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
@@ -48,8 +49,9 @@ import static java.util.Objects.requireNonNull;
 final class MinecraftShelterPlacementProbe {
 
     enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK, STALE_INTENT }
-    sealed interface ReservationFailure permits StockAdmission, StockCaptureRejected, WorkRejected {}
+    sealed interface ReservationFailure permits StockAdmission, CostAdmissionRejected, StockCaptureRejected, WorkRejected {}
     enum StockAdmission implements ReservationFailure { DENIED, UNAVAILABLE, SOURCE, WORKER, SITE }
+    record CostAdmissionRejected(PlacementMaterialDemand.Failure cause) implements ReservationFailure {}
     record StockCaptureRejected(MinecraftStorageSnapshots.Failure cause) implements ReservationFailure {}
     record WorkRejected(ShelterWorkReservations.Failure cause) implements ReservationFailure {}
 
@@ -89,27 +91,29 @@ final class MinecraftShelterPlacementProbe {
 
     /**
      * Explicit experimental handoff for a trusted host owning the work domain.
-     * The caller authenticates the order, settlement, exact plan/costs, approval
+     * The caller authenticates the order, settlement, exact plan, approval
      * revision, and stock source, retaining source authority across the order.
+     * Costs are resolved here through the same native registry checks as later
+     * placement; a caller cannot reserve a plan at a different price.
      * This only records the bounded logical claim: no journal, block write,
      * stock withdrawal, automatic startup or guarantee of later placement.
      */
     Result<ShelterConstructionOrder.Progress, ReservationFailure> reserveFromBarrel(ShelterWorkReservations work,
-            UUID order, UUID settlement, UUID worker, Revision approval, ShelterMaterialRequirements requirements,
+            UUID order, UUID settlement, UUID worker, Revision approval, MaterializedShelter plan,
             BlockPoint source, MemoryBudget budget) {
         requireNonNull(work);
         requireNonNull(order);
         requireNonNull(settlement);
         requireNonNull(worker);
         requireNonNull(approval);
-        requireNonNull(requirements);
+        requireNonNull(plan);
         requireNonNull(source);
         requireNonNull(budget);
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
                 || player.level() != level || player.isSpectator() || !player.mayBuild()) {
             return err(StockAdmission.DENIED);
         }
-        var bounds = requirements.plan().bounds();
+        var bounds = plan.bounds();
         if (!permitted(bounds.min()) || !permitted(bounds.max()) || bounds.contains(source)) {
             return err(StockAdmission.SITE);
         }
@@ -117,8 +121,12 @@ final class MinecraftShelterPlacementProbe {
                 || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(settlement)) {
             return err(StockAdmission.WORKER);
         }
-        return captureStock(source, budget).andThen(stock -> work.reserve(order, settlement, worker, approval,
-                MinecraftRealmZones.dimension(level), requirements, stock).<ReservationFailure>mapErr(WorkRejected::new));
+        return captureStock(source, budget).andThen(stock ->
+                ShelterMaterialRequirements.resolve(plan, MinecraftPlacementMaterials::resolve, budget)
+                        .<ReservationFailure>mapErr(CostAdmissionRejected::new)
+                        .andThen(requirements -> work.reserve(order, settlement, worker, approval,
+                                MinecraftRealmZones.dimension(level), requirements, stock)
+                                .<ReservationFailure>mapErr(WorkRejected::new)));
     }
 
     /**
