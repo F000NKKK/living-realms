@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkStand;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -178,32 +179,39 @@ final class MinecraftShelterPlacementProbe {
                 .map(stock -> stock.snapshot());
     }
 
-    /** A loaded stand for a trusted host to route toward; movement and final write need separate admission. */
-    Option<BlockPoint> workStand(UUID settlement, UUID worker, MaterializedShelter plan, int cellIndex,
+    record WorkRoute(ShelterWorkReservations.RoutingTarget target, CitizenRouteTask route) {}
+
+    /** Route proposal from the exact live reservation, never a caller-selected cell index. */
+    Option<WorkRoute> workStand(ShelterWorkReservations work, UUID order, UUID worker, Revision approval,
             Set<BlockPoint> logicallyOccupied, MemoryBudget routeBudget) {
-        requireNonNull(settlement);
+        requireNonNull(work);
+        requireNonNull(order);
         requireNonNull(worker);
-        requireNonNull(plan);
+        requireNonNull(approval);
         requireNonNull(logicallyOccupied);
         requireNonNull(routeBudget);
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
-                || player.level() != level || player.isSpectator() || !player.mayBuild()
-                || cellIndex < 0 || cellIndex >= plan.cellCount()
-                || !(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
-                || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(settlement)) {
+                || player.level() != level || player.isSpectator() || !player.mayBuild()) {
             return none();
         }
-        var cell = plan.cellAt(cellIndex);
-        if (cell.block().isNone() || !permitted(cell.point())) return none();
+        var target = work.routingTarget(order, worker, approval, MinecraftRealmZones.dimension(level));
+        if (target.isErr()) return none();
+        var proposal = target.ok().toOptional().orElseThrow();
+        var step = proposal.pending().step();
+        if (!(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(step.settlement())
+                || !approved.test(step)) return none();
+        var cell = step.cell();
+        if (!permitted(cell.point())) return none();
         var workerPosition = citizen.blockPosition();
         var feet = new BlockPoint(workerPosition.getX(), workerPosition.getY(), workerPosition.getZ());
         var terrain = new MinecraftCitizenSpawnProbe(level);
-        var candidates = ShelterWorkStand.availableRouteCells(cell.point(), feet, plan.bounds(), territory,
+        var candidates = ShelterWorkStand.availableRouteCells(cell.point(), feet, proposal.footprint(), territory,
                 stand -> !logicallyOccupied.contains(stand) && usableWorkStand(citizen, stand, terrain));
         if (candidates.isEmpty()) return none();
         return CitizenPathSearch.findAny(territory, feet, candidates, routeBudget,
                 new MinecraftCitizenPathProbe(level, player, logicallyOccupied))
-                .ok().map(CitizenPathSearch.GoalRoute::goal);
+                .ok().map(route -> new WorkRoute(proposal, CitizenRouteTask.start(feet, route.goal())));
     }
 
     private boolean usableWorkStand(CitizenEntity citizen, BlockPoint stand, MinecraftCitizenSpawnProbe terrain) {

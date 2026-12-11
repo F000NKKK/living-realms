@@ -74,20 +74,25 @@ public final class ShelterConstructionOrder {
     /** Detached, read-only proposal for native preflight and checkpoint preparation.
      * Advance repeats these checks; a proposal does not reserve a physical slot. */
     public Result<Step, Failure> preview(UUID actor, Revision currentApproval, BlockPoint standing) {
+        requireNonNull(standing);
+        return nextForRouting(actor, currentApproval).andThen(step -> {
+            var point = step.cell().point();
+            long distance = Math.abs((long) point.x() - standing.x())
+                    + Math.abs((long) point.y() - standing.y()) + Math.abs((long) point.z() - standing.z());
+            return distance > MAX_REACH ? err(Failure.OUT_OF_REACH) : ok(step);
+        });
+    }
+
+    /** Read the next authorized cell without implying that the worker has reached it. */
+    Result<Step, Failure> nextForRouting(UUID actor, Revision currentApproval) {
         requireNonNull(actor);
         requireNonNull(currentApproval);
-        requireNonNull(standing);
         if (executing) return err(Failure.REENTRANT);
         if (status == Status.COMPLETE || status == Status.CANCELLED) return err(Failure.FINISHED);
         if (status == Status.UNCERTAIN) return err(Failure.RECONCILIATION_REQUIRED);
         if (!worker.equals(actor)) return err(Failure.WRONG_WORKER);
         if (!approval.equals(currentApproval)) return err(Failure.STALE_APPROVAL);
-        var cell = plan.cellAt(index);
-        var point = cell.point();
-        long distance = Math.abs((long) point.x() - standing.x())
-                + Math.abs((long) point.y() - standing.y()) + Math.abs((long) point.z() - standing.z());
-        if (distance > MAX_REACH) return err(Failure.OUT_OF_REACH);
-        return ok(new Step(order, settlement, worker, approval, index, cell));
+        return ok(new Step(order, settlement, worker, approval, index, plan.cellAt(index)));
     }
 
     /** One cell at most per invocation, no implicit retries or world calls on rejection. */

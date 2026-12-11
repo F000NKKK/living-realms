@@ -556,6 +556,31 @@ public final class ShelterWorkReservations implements AutoCloseable {
 
     public record PendingStep(ShelterConstructionOrder.Step step, Option<PlacementMaterialDemand.Cost> cost) {}
 
+    /** Immutable movement proposal bound to the exact live order cursor, not a placement hold. */
+    public record RoutingTarget(PendingStep pending, Cuboid footprint) {}
+
+    /**
+     * Read the next cell before the worker reaches it, without a fake standing
+     * position, stock debit or native call. The host must authenticate the
+     * current settlement/approval and revalidate the proposal after movement.
+     */
+    public Result<RoutingTarget, Failure> routingTarget(UUID order, UUID worker, Revision approval,
+            NamespacedId dimension) {
+        checkOpen();
+        requireNonNull(order);
+        requireNonNull(worker);
+        requireNonNull(approval);
+        requireNonNull(dimension);
+        if (busy || placement != null) return err(Admission.BUSY);
+        int slot = find(order);
+        if (slot < 0) return err(Admission.UNKNOWN_ORDER);
+        var claim = claims[slot];
+        if (!dimension.equals(claim.dimension())) return err(Admission.STALE_PREVIEW);
+        return claim.construction().nextForRouting(worker, approval).<Failure>mapErr(StepRejected::new)
+                .map(step -> new RoutingTarget(new PendingStep(step, claim.requirements().costAt(step.index())),
+                        claim.requirements().plan().bounds()));
+    }
+
     /**
      * Detached logical evidence for the host's checkpoint writer. The exact
      * intent identifies the approved cell and debit; progress includes the

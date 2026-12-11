@@ -156,6 +156,54 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void routingTargetFollowsExactWorkerApprovalDimensionAndCursorWithoutDebiting() {
+        var req = requirements();
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+        var dimension = dimensionFor(id(1));
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.routingTarget(id(1), id(11), APPROVAL, dimension)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimension, req, item -> {
+                assertTrue(work.routingTarget(id(1), id(11), APPROVAL, dimension)
+                        .isErrAnd(ShelterWorkReservations.Admission.BUSY::equals));
+                return some(192);
+            }).isOk());
+            assertTrue(work.routingTarget(id(1), id(11), APPROVAL, dimensionFor(id(2)))
+                    .isErrAnd(ShelterWorkReservations.Admission.STALE_PREVIEW::equals));
+            assertEquals(new ShelterWorkReservations.StepRejected(ShelterConstructionOrder.Failure.WRONG_WORKER),
+                    work.routingTarget(id(1), id(12), APPROVAL, dimension).err().toOptional().orElseThrow());
+            assertEquals(new ShelterWorkReservations.StepRejected(ShelterConstructionOrder.Failure.STALE_APPROVAL),
+                    work.routingTarget(id(1), id(11), new Revision(2), dimension).err().toOptional().orElseThrow());
+            assertThrows(NullPointerException.class, () -> work.routingTarget(null, id(11), APPROVAL, dimension));
+            assertThrows(NullPointerException.class, () -> work.routingTarget(id(1), null, APPROVAL, dimension));
+            assertThrows(NullPointerException.class, () -> work.routingTarget(id(1), id(11), null, dimension));
+            assertThrows(NullPointerException.class, () -> work.routingTarget(id(1), id(11), APPROVAL, null));
+
+            for (int i = 0; i < req.plan().cellCount(); i++) {
+                var cell = req.plan().cellAt(i);
+                int before = work.reserved(ITEM);
+                var target = work.routingTarget(id(1), id(11), APPROVAL, dimension).ok().toOptional().orElseThrow();
+                assertEquals(req.plan().bounds(), target.footprint());
+                assertEquals(i, target.pending().step().index());
+                assertEquals(cell, target.pending().step().cell());
+                assertEquals(req.costAt(i), target.pending().cost());
+                assertTrue(work.preview(id(1), id(11), APPROVAL, new BlockPoint(-100, 64, -100))
+                        .isErrAnd(error -> error.equals(new ShelterWorkReservations.StepRejected(
+                                ShelterConstructionOrder.Failure.OUT_OF_REACH))));
+                assertEquals(before, work.reserved(ITEM));
+                assertEquals(target.pending(), work.preview(id(1), id(11), APPROVAL, cell.point())
+                        .ok().toOptional().orElseThrow());
+                assertTrue(work.advancePrepared(target.pending(), id(11), APPROVAL, cell.point(),
+                        (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            }
+            assertTrue(work.routingTarget(id(1), id(11), APPROVAL, dimension)
+                    .isErrAnd(ShelterWorkReservations.Admission.UNKNOWN_ORDER::equals));
+            assertEquals(0, work.reserved(ITEM));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void preparedCommitRejectsStaleCellAndChangedCostWithoutSideEffects() {
         var req = requirements();
         var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
