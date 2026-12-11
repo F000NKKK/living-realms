@@ -326,6 +326,22 @@ class ResourceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             contact_sheet(assets, palette, 0)
 
+    def test_founding_preview_refusals_have_standalone_translations(self):
+        languages = (Path(__file__).resolve().parents[1] / "modules/core/src/main/resources"
+                     / ASSETS / "lang")
+        reasons = ("overlap", "existing_capital", "needs_capital", "bounds", "dimension",
+                   "protected", "population_capacity", "settlement_capacity")
+        for language in ("en_us", "ru_ru"):
+            translations = json.loads((languages / (language + ".json")).read_text(encoding="utf-8"))
+            messages = set()
+            for reason in reasons:
+                with self.subTest(language=language, reason=reason):
+                    message = translations["message.livingrealms.realm.settlement_preview_" + reason]
+                    self.assertTrue(message.strip())
+                    self.assertNotIn("%", message)
+                    messages.add(message)
+            self.assertEqual(len(reasons), len(messages))
+
     def test_missing_translation_and_bad_tag(self):
         files = fixture()
         files[ASSETS + "lang/ru_ru.json"] = "{}"

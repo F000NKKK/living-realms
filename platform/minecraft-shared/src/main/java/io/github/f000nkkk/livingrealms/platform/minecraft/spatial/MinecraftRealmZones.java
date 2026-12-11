@@ -863,27 +863,35 @@ public final class MinecraftRealmZones {
             settlementFeedback(player, "marker_restore_denied");
             return false;
         }
-        if (!serverLevel.mayInteract(player, position) || !serverLevel.getWorldBorder().isWithinBounds(position)
-                || settlements.count() >= MAX_SETTLEMENTS
-                || citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
-            foundingPreviews.remove(player.getUUID());
-            settlementFeedback(player, "preview_unavailable");
-            return false;
+        if (!serverLevel.mayInteract(player, position)) {
+            return rejectFoundingPreview(player, "preview_protected");
+        }
+        if (!serverLevel.getWorldBorder().isWithinBounds(position)) {
+            return rejectFoundingPreview(player, "preview_bounds");
+        }
+        if (settlements.count() >= MAX_SETTLEMENTS) {
+            return rejectFoundingPreview(player, "preview_settlement_capacity");
+        }
+        if (citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
+            return rejectFoundingPreview(player, "preview_population_capacity");
         }
         var result = settlements.previewFounding(player.getUUID(), world, anchor, capital);
         if (result.isErr()) {
-            foundingPreviews.remove(player.getUUID());
-            settlementFeedback(player, "preview_rejected", result.err().toOptional().orElseThrow().toString());
-            return false;
+            return rejectFoundingPreview(player, switch (result.err().toOptional().orElseThrow()) {
+                case OVERLAP -> "preview_overlap";
+                case FORBIDDEN -> "preview_existing_capital";
+                case NOT_FOUND -> "preview_needs_capital";
+                case OUT_OF_BOUNDS -> "preview_bounds";
+                case UNKNOWN_DIMENSION -> "preview_dimension";
+                default -> "preview_unavailable";
+            });
         }
         var bounds = result.ok().toOptional().orElseThrow();
         var min = bounds.min();
         var max = bounds.max();
         if (!serverLevel.getWorldBorder().isWithinBounds(new BlockPos(min.x(), anchor.y(), min.z()))
                 || !serverLevel.getWorldBorder().isWithinBounds(new BlockPos(max.x(), anchor.y(), max.z()))) {
-            foundingPreviews.remove(player.getUUID());
-            settlementFeedback(player, "preview_unavailable");
-            return false;
+            return rejectFoundingPreview(player, "preview_bounds");
         }
         var previous = foundingPreviews.get(player.getUUID());
         if (player.isShiftKeyDown() && previous != null && previous.player() == player
@@ -910,6 +918,12 @@ public final class MinecraftRealmZones {
         }
         foundingPreviews.put(player.getUUID(), preview);
         settlementFeedback(player, "preview_ready", max.x() - min.x() + 1, max.z() - min.z() + 1);
+        return false;
+    }
+
+    private boolean rejectFoundingPreview(ServerPlayer player, String reason) {
+        foundingPreviews.remove(player.getUUID());
+        settlementFeedback(player, reason);
         return false;
     }
 
