@@ -927,6 +927,16 @@ public final class MinecraftRealmZones {
                 || !serverLevel.getWorldBorder().isWithinBounds(new BlockPos(max.x(), anchor.y(), max.z()))) {
             return rejectFoundingPreview(player, "preview_bounds");
         }
+        if (!overlaps) {
+            var reader = citizenSpawnReader(player);
+            var positions = CitizenSpawnSearch.findDistinct(bounds, anchor, WorldCitizenSession.INITIAL_CREW, feet ->
+                    feet.x() == anchor.x() && feet.z() == anchor.z()
+                            ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(feet));
+            if (positions.isErr()) {
+                return rejectFoundingPreview(player, positions.isErrAnd(CitizenSpawnSearch.Failure.INCOMPLETE::equals)
+                        ? "preview_crew_unavailable" : "preview_crew_terrain");
+            }
+        }
         var previous = foundingPreviews.get(player.getUUID());
         if (!overlaps && player.isShiftKeyDown() && previous != null && !previous.overlaps()
                 && previous.player() == player && previous.hand() == hand && previous.holdsMarker()
@@ -1055,9 +1065,17 @@ public final class MinecraftRealmZones {
                 ? settlements.foundCapital(id, player.getUUID(), dimension, anchor)
                 : settlements.foundDependent(id, player.getUUID(), dimension, anchor);
         founded.match(value -> {
-            int result = finishFounding(player, value);
-            reportCrewPlacement(player, value.id(), anchor);
-            return result;
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
+                    + (placement.capital() ? "created_capital" : "created_settlement")));
+            if (citizens.ensureInitialCrew(value.id()).isOk()) {
+                var report = placeWaitingCitizens(player, value.id(), anchor);
+                settlementFeedback(player, report.remaining() == 0 ? "founders_ready" : "founders_waiting",
+                        report.placed(), report.remaining());
+            } else {
+                settlementFeedback(player, "founders_admission_failed");
+            }
+            requestSave();
+            return 1;
         }, error -> settlementFeedback(player, "rejected", error.toString()));
     }
 
@@ -1907,20 +1925,24 @@ public final class MinecraftRealmZones {
     }
 
     private WorldCitizenSession.PlacementReport placeWaitingCitizens(ServerPlayer player, UUID settlement, BlockPoint anchor) {
+        var report = citizens.placeUnassigned(settlement, anchor, citizenSpawnReader(player));
+        if (report.placed() > 0) {
+            requestSave();
+        }
+        return report;
+    }
+
+    private static CitizenSpawnSearch.Reader citizenSpawnReader(ServerPlayer player) {
         var level = player.level();
         var probe = new MinecraftCitizenSpawnProbe(level);
-        var report = citizens.placeUnassigned(settlement, anchor, feet -> {
+        return feet -> {
             var position = new BlockPos(feet.x(), feet.y(), feet.z());
             if (!level.getWorldBorder().isWithinBounds(position) || !level.mayInteract(player, position)
                     || !level.mayInteract(player, position.above()) || !level.mayInteract(player, position.below())) {
                 return CitizenSpawnSearch.Observation.BLOCKED;
             }
             return probe.read(feet);
-        });
-        if (report.placed() > 0) {
-            requestSave();
-        }
-        return report;
+        };
     }
 
     /** Read-only owner interaction at the actual founding block, not the player's feet. */

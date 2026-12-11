@@ -5,6 +5,8 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Function;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
@@ -79,9 +81,16 @@ public final class CitizenSpawnSearch {
      * positive observation. No world writes or retained scratch.
      */
     public static Result<BlockPoint, Failure> find(Cuboid territory, BlockPoint anchor, Reader reader) {
+        return findDistinct(territory, anchor, 1, reader).map(List::getFirst);
+    }
+
+    /** Looks for distinct spaces in one bounded scan instead of rescanning for each citizen. */
+    public static Result<List<BlockPoint>, Failure> findDistinct(
+            Cuboid territory, BlockPoint anchor, int count, Reader reader) {
         requireNonNull(territory);
         requireNonNull(anchor);
         requireNonNull(reader);
+        if (count < 1 || count > MAX_PROBES) throw new IllegalArgumentException("Invalid placement count");
         if (!territory.contains(anchor)) {
             return err(Failure.ANCHOR_OUTSIDE);
         }
@@ -93,6 +102,7 @@ public final class CitizenSpawnSearch {
         long maxY = Math.min((long) territory.max().y() - 1, (long) anchor.y() + VERTICAL_RADIUS);
         long minZ = Math.max(territory.min().z(), (long) anchor.z() - HORIZONTAL_RADIUS);
         long maxZ = Math.min(territory.max().z(), (long) anchor.z() + HORIZONTAL_RADIUS);
+        var candidates = new ArrayList<BlockPoint>(count);
         boolean incomplete = false;
         for (long y = minY; y <= maxY; y++) {
             for (long z = minZ; z <= maxZ; z++) {
@@ -100,7 +110,8 @@ public final class CitizenSpawnSearch {
                     var point = new BlockPoint((int) x, (int) y, (int) z);
                     var observation = requireNonNull(reader.read(point));
                     if (observation == Observation.CANDIDATE) {
-                        return ok(point);
+                        candidates.add(point);
+                        if (candidates.size() == count) return ok(List.copyOf(candidates));
                     }
                     if (observation == Observation.UNAVAILABLE) {
                         incomplete = true;

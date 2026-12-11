@@ -89,6 +89,31 @@ final class CitizenSpawnSearchTest {
     }
 
     @Test
+    void foundersNeedFourDistinctLoadedSpacesWithoutRescanning() {
+        var seen = new ArrayList<BlockPoint>();
+        var candidates = List.of(new BlockPoint(-1, 64, 0), new BlockPoint(0, 64, -1),
+                new BlockPoint(1, 64, 0), new BlockPoint(2, 64, 0));
+        var found = CitizenSpawnSearch.findDistinct(TERRITORY, ANCHOR, 4, feet -> {
+            seen.add(feet);
+            return candidates.contains(feet) ? CANDIDATE : BLOCKED;
+        });
+        assertEquals(List.of(candidates.get(1), candidates.get(0), candidates.get(2), candidates.get(3)),
+                found.ok().toOptional().orElseThrow());
+        assertEquals(seen.size(), seen.stream().distinct().count());
+        assertTrue(seen.size() <= CitizenSpawnSearch.MAX_PROBES);
+        assertTrue(CitizenSpawnSearch.findDistinct(TERRITORY, ANCHOR, 4,
+                feet -> candidates.subList(0, 3).contains(feet) ? CANDIDATE : BLOCKED)
+                .isErrAnd(CitizenSpawnSearch.Failure.NO_CANDIDATE::equals));
+        assertTrue(CitizenSpawnSearch.findDistinct(TERRITORY, ANCHOR, 4,
+                feet -> candidates.subList(0, 3).contains(feet) ? CANDIDATE : UNAVAILABLE)
+                .isErrAnd(CitizenSpawnSearch.Failure.INCOMPLETE::equals));
+        assertThrows(IllegalArgumentException.class, () -> CitizenSpawnSearch.findDistinct(
+                TERRITORY, ANCHOR, 0, feet -> BLOCKED));
+        assertThrows(IllegalArgumentException.class, () -> CitizenSpawnSearch.findDistinct(
+                TERRITORY, ANCHOR, CitizenSpawnSearch.MAX_PROBES + 1, feet -> BLOCKED));
+    }
+
+    @Test
     void clipsAtEveryTerritoryEdgeAndRequiresSupportAndHeadroom() {
         var small = new Cuboid(new BlockPoint(-1, 63, -1), new BlockPoint(1, 65, 1));
         var seen = new ArrayList<BlockPoint>();
