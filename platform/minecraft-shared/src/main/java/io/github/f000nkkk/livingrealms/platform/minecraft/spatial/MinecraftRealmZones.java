@@ -1228,7 +1228,7 @@ public final class MinecraftRealmZones {
             if (!observed.clear()) return settlementFeedback(player, "step_probe_blocked");
             var mode = observed.mode().toOptional().orElseThrow();
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + switch (mode) {
-                case STEP -> "step_probe_clear";
+                case STEP -> observed.previewShown() ? "step_probe_preview" : "step_probe_clear";
                 case CLIMB -> "step_probe_climb_clear";
             }));
             return 1;

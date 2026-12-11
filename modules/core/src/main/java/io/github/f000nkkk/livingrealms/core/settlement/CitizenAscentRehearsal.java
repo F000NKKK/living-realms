@@ -57,27 +57,9 @@ public final class CitizenAscentRehearsal {
          * Coordinates are sagittal and measured in blocks.
          */
         public Option<StepPose> walkingPose(double progress, double legLength) {
-            if (mode != Mode.STEP || !(progress >= 0 && progress <= 1)
-                    || !(legLength > 0 && legLength <= 1)) return none();
-            var source = sweeps.getFirst().from();
-            var target = sweeps.getLast().to();
-            double dx = target.x() - source.x();
-            double dz = target.z() - source.z();
-            var rear = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
-            var front = new Feet(source.x() + dx * 0.66, target.y(), source.z() + dz * 0.66);
-            var lead = swing(rear, front, Math.min(1, progress * 2));
-            var trail = swing(rear, front, Math.max(0, progress * 2 - 1));
-            double across = 0.34 + 0.32 * smooth(progress);
-            double x = source.x() + dx * across;
-            double z = source.z() + dz * across;
-            double reach = legLength * 0.99;
-            double leadReach = reachHeight(lead, x, z, reach);
-            double trailReach = reachHeight(trail, x, z, reach);
-            double hipY = Math.min(leadReach, trailReach);
-            if (!(hipY > Math.max(lead.y(), trail.y()))) return none();
-            var hip = new Feet(x, hipY, z);
-            return some(new StepPose(hip, new StepFeet(lead, trail),
-                    knee(hip, lead, dx, dz, legLength), knee(hip, trail, dx, dz, legLength)));
+            if (mode != Mode.STEP) return none();
+            return CitizenAscentRehearsal.walkingPose(sweeps.getFirst().from(), sweeps.getLast().to(),
+                    progress, legLength);
         }
 
         /**
@@ -122,6 +104,33 @@ public final class CitizenAscentRehearsal {
     public record StepFeet(Feet lead, Feet trail) {}
 
     public record StepPose(Feet hip, StepFeet feet, Feet leadKnee, Feet trailKnee) {}
+
+    /** A local sagittal projection of the same solver, for synchronized visual rehearsals. */
+    public static Option<StepPose> visualPose(double rise, double progress, double legLength) {
+        if (!(Math.abs(rise) <= 0.5)) return none();
+        return walkingPose(new Feet(0, 0, 0), new Feet(1, rise, 0), progress, legLength);
+    }
+
+    private static Option<StepPose> walkingPose(Feet source, Feet target, double progress, double legLength) {
+        if (!(progress >= 0 && progress <= 1) || !(legLength > 0 && legLength <= 1)) return none();
+        double dx = target.x() - source.x();
+        double dz = target.z() - source.z();
+        var rear = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
+        var front = new Feet(source.x() + dx * 0.66, target.y(), source.z() + dz * 0.66);
+        var lead = swing(rear, front, Math.min(1, progress * 2));
+        var trail = swing(rear, front, Math.max(0, progress * 2 - 1));
+        double across = 0.34 + 0.32 * smooth(progress);
+        double x = source.x() + dx * across;
+        double z = source.z() + dz * across;
+        double reach = legLength * 0.99;
+        double leadReach = reachHeight(lead, x, z, reach);
+        double trailReach = reachHeight(trail, x, z, reach);
+        double hipY = Math.min(leadReach, trailReach);
+        if (!(hipY > Math.max(lead.y(), trail.y()))) return none();
+        var hip = new Feet(x, hipY, z);
+        return some(new StepPose(hip, new StepFeet(lead, trail),
+                knee(hip, lead, dx, dz, legLength), knee(hip, trail, dx, dz, legLength)));
+    }
 
     private static Feet knee(Feet hip, Feet sole, double dx, double dz, double legLength) {
         double vertical = sole.y() - hip.y();

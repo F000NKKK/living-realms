@@ -176,6 +176,17 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void localVisualPoseUsesTheSameSolverAndRejectsUnsupportedRises() {
+        var nativePose = CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, .5), 1.8, .6, .6)
+                .toOptional().orElseThrow().walkingPose(.5, .76).toOptional().orElseThrow();
+        var local = CitizenAscentRehearsal.visualPose(.5, .5, .76).toOptional().orElseThrow();
+        assertEquals(nativePose.hip().x() - .5, local.hip().x(), 1e-10);
+        assertEquals(nativePose.hip().y() - 64, local.hip().y(), 1e-10);
+        assertTrue(CitizenAscentRehearsal.visualPose(.51, .5, .76).isNone());
+        assertTrue(CitizenAscentRehearsal.visualPose(Double.NaN, .5, .76).isNone());
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {

@@ -6,6 +6,7 @@ import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -115,9 +116,9 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     record FootStepRehearsal(double targetY, double bodyHeight, Option<CitizenAscentRehearsal.Mode> mode,
-            boolean clear) {}
+            boolean clear, boolean previewShown) {}
 
-    /** Read-only rehearsal. It deliberately neither moves nor reserves a projection. */
+    /** Verify clearance and optionally display a transient pose on the stationary projection. */
     Option<FootStepRehearsal> rehearsesFootStep(UUID citizen, UUID settlement, Cuboid territory, BlockPoint from, BlockPoint to) {
         if (!current() || !territory.contains(from) || !territory.contains(to)
                 || Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) != 1
@@ -148,14 +149,19 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         if (clear && plan.isSomeAnd(value -> value.mode() == CitizenAscentRehearsal.Mode.STEP)) {
             clear = clearsWalkingStance(territory, projection, source, target, plan.toOptional().orElseThrow(), box);
         }
+        boolean show = clear && source.offset() == 0
+                && plan.isSomeAnd(value -> value.mode() == CitizenAscentRehearsal.Mode.STEP)
+                && projection.showStepRehearsal(block(from), to.x() - from.x(), to.z() - from.z(),
+                        target.feet().y() - start.y());
         return some(new FootStepRehearsal(target.feet().y(), box.getYsize(),
-                plan.map(CitizenAscentRehearsal.Plan::mode), clear));
+                plan.map(CitizenAscentRehearsal.Plan::mode), clear, show));
     }
 
     private boolean clearsWalkingStance(Cuboid territory, CitizenEntity projection, CitizenFootSupport source,
             CitizenFootSupport target, CitizenAscentRehearsal.Plan plan, AABB box) {
-        // Approximate the humanoid leg length from the realized standing box.
-        double legLength = box.getYsize() * 0.42;
+        var shape = projection.hasAppearance()
+                ? CitizenBodyShape.forLife(projection.visualSex(), projection.visualStage()) : CitizenBodyShape.NEUTRAL;
+        double legLength = CitizenBodyShape.VANILLA_SEGMENT_PIXELS / 16 * projection.getScale() * shape.legLength();
         var initial = plan.walkingPose(0, legLength).toOptional();
         var terminal = plan.walkingPose(1, legLength).toOptional();
         if (initial.isEmpty() || terminal.isEmpty()) return false;

@@ -7,6 +7,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -32,6 +33,15 @@ public final class CitizenEntity extends PathfinderMob {
             EntityDataSerializers.INT);
     private static final EntityDataAccessor<Integer> VISUAL_STYLE = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Long> REHEARSAL = SynchedEntityData.defineId(CitizenEntity.class,
+            EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Long> REHEARSAL_ORIGIN = SynchedEntityData.defineId(CitizenEntity.class,
+            EntityDataSerializers.LONG);
+    private static final int REHEARSAL_HEIGHT_SCALE = 1024;
+    private static final int REHEARSAL_HEIGHT_BITS = 11;
+    private static final int REHEARSAL_DIRECTION_SHIFT = 32 + REHEARSAL_HEIGHT_BITS;
+    public static final int REHEARSAL_TICKS = 40;
+
     private static final int UNKNOWN_PROFILE = -1;
     private static final int STAGE_BITS = 3;
     private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
@@ -64,6 +74,8 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(GENOME, 0L);
         builder.define(PROFILE, UNKNOWN_PROFILE);
         builder.define(VISUAL_STYLE, CitizenVisualStyle.NO_STYLE);
+        builder.define(REHEARSAL, 0L);
+        builder.define(REHEARSAL_ORIGIN, 0L);
     }
 
     /** Invoked by the authoritative server projection adapter only. */
@@ -98,6 +110,35 @@ public final class CitizenEntity extends PathfinderMob {
 
     public int visualStyleKey() {
         return entityData.get(VISUAL_STYLE);
+    }
+
+    /** Transient render-only rehearsal of a previously checked step from an integer rest height. */
+    public boolean showStepRehearsal(BlockPos source, int dx, int dz, double rise) {
+        double units = rise * REHEARSAL_HEIGHT_SCALE;
+        if (projectionSettlement == null || Math.abs(dx) + Math.abs(dz) != 1
+                || !(Math.abs(rise) <= 0.5) || units != Math.rint(units)) return false;
+        int direction = dz != 0 ? (dz > 0 ? 0 : 2) : (dx < 0 ? 1 : 3);
+        long height = (long) units + REHEARSAL_HEIGHT_SCALE / 2;
+        long start = Integer.toUnsignedLong((int) level().getGameTime());
+        entityData.set(REHEARSAL_ORIGIN, source.asLong());
+        entityData.set(REHEARSAL, Long.MIN_VALUE | start | (height << 32)
+                | ((long) direction << REHEARSAL_DIRECTION_SHIFT));
+        return true;
+    }
+
+    public record StepRehearsal(float yaw, double rise, int age) {}
+
+    public StepRehearsal visualStepRehearsal() {
+        long packed = entityData.get(REHEARSAL);
+        int age = (int) level().getGameTime() - (int) packed;
+        if (packed == 0 || age < 0 || age >= REHEARSAL_TICKS) return null;
+        var source = BlockPos.of(entityData.get(REHEARSAL_ORIGIN));
+        if (getX() != source.getX() + 0.5 || getY() != source.getY() || getZ() != source.getZ() + 0.5) {
+            return null;
+        }
+        int height = (int) ((packed >>> 32) & ((1 << REHEARSAL_HEIGHT_BITS) - 1));
+        int direction = (int) ((packed >>> REHEARSAL_DIRECTION_SHIFT) & 3);
+        return new StepRehearsal(direction * 90F, (double) height / REHEARSAL_HEIGHT_SCALE - 0.5, age);
     }
 
     public static AttributeSupplier.Builder attributes() {

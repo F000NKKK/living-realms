@@ -107,6 +107,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenHairSilhouette hair = CitizenHairSilhouette.ORIGINAL;
         private LongHairMotion.Pose hairMotion = LongHairMotion.Pose.REST;
         private float garmentDepth;
+        private CitizenRehearsalModelPose rehearsal;
         private float leftKnee;
         private float rightKnee;
         private float leftElbow;
@@ -141,6 +142,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.hair = CitizenHairSilhouette.ORIGINAL;
         state.hairMotion = LongHairMotion.Pose.REST;
         state.garmentDepth = 0;
+        state.rehearsal = null;
         state.leftKnee = state.rightKnee = 0;
         state.leftElbow = state.rightElbow = 0;
         int identityHash = entity.getUUID().hashCode();
@@ -168,6 +170,18 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             }
         }
         applyWalking(entity, state, partialTicks, identityHash);
+        if (MODULAR_APPEARANCE && state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater) {
+            var rehearsal = entity.visualStepRehearsal();
+            if (rehearsal != null) {
+                state.rehearsal = CitizenRehearsalModelPose.sample(rehearsal.rise(),
+                        rehearsal.age() + partialTicks, entity.getScale(), state.shape.legLength());
+                if (state.rehearsal != null) {
+                    state.bodyRot = rehearsal.yaw();
+                    state.yRot = 0;
+                    state.walkAnimationSpeed = 0;
+                }
+            }
+        }
     }
 
     private void applyWalking(CitizenEntity entity, State state, float partialTicks, int identityHash) {
@@ -351,6 +365,17 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             Joint.apply(rightKnee, state.rightKnee);
             Joint.apply(leftElbow, state.leftElbow);
             Joint.apply(rightElbow, state.rightElbow);
+            if (state.rehearsal != null) {
+                var pose = state.rehearsal;
+                positionForRehearsal(head, pose);
+                positionForRehearsal(body, pose);
+                positionForRehearsal(leftArm, pose);
+                positionForRehearsal(rightArm, pose);
+                positionForRehearsal(leftLeg, pose);
+                positionForRehearsal(rightLeg, pose);
+                bendForRehearsal(leftLeg, leftKnee, pose.leadHip(), pose.leadKnee());
+                bendForRehearsal(rightLeg, rightKnee, pose.trailHip(), pose.trailKnee());
+            }
             // Reapply after vanilla animation so a reused model never inherits another layer's visibility.
             head.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.HEAD);
             if (surfaceLayer == CitizenVisualStyle.Layer.HAIR) {
@@ -362,6 +387,18 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             body.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.TORSO);
             rightArm.visible = leftArm.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.ARMS);
             rightLeg.visible = leftLeg.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.LEGS);
+        }
+
+        private static void positionForRehearsal(ModelPart part, CitizenRehearsalModelPose pose) {
+            part.y += pose.down();
+            part.z += pose.back();
+        }
+
+        private static void bendForRehearsal(ModelPart leg, Joint knee, float hipAngle, float kneeAngle) {
+            leg.zScale = leg.yScale;
+            leg.xRot = hipAngle;
+            leg.yRot = leg.zRot = 0;
+            Joint.apply(knee, kneeAngle);
         }
 
         private static void proportionArm(ModelPart arm, CitizenBodyShape shape, float upper, boolean slim) {
