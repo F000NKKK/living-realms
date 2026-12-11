@@ -23,8 +23,8 @@ abstract class RealmDialogMixin {
             + "Lnet/minecraft/client/gui/screens/Screen;)V", at = @At("HEAD"), cancellable = true)
     private void livingrealms$show(Holder<Dialog> packet, DialogConnectionAccess access, Screen previous, CallbackInfo callback) {
         if (packet.value() instanceof MultiActionDialog dialog && RealmDialogScreen.handles(dialog)) {
-            Screen back = previous instanceof RealmDialogScreen realm ? realm.previousScreen() : previous;
-            minecraft.gui.setScreen(new RealmDialogScreen(dialog, back, access));
+            minecraft.gui.setScreen(previous instanceof RealmDialogScreen realm
+                    ? realm.follow(dialog, access) : new RealmDialogScreen(dialog, previous, access));
             callback.cancel();
         }
     }
