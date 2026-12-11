@@ -9,6 +9,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import org.junit.jupiter.api.Test;
 
@@ -31,29 +32,32 @@ final class CitizenProjectionBatchTest {
         private final List<UUID> queries = new ArrayList<>();
         private int siteChecks;
         private int attempts;
+        private int measuredOffset;
+        private Rest createdRest;
 
         @Override
-        public CitizenProjectionBatch.Identity identity(UUID citizen, UUID settlement, BlockPoint point) {
+        public CitizenProjectionBatch.Identity identity(UUID citizen, UUID settlement, Rest rest) {
             assertEquals(SETTLEMENT, settlement);
-            assertEquals(citizen.getLeastSignificantBits(), point.x());
+            assertEquals(citizen.getLeastSignificantBits(), rest.point().x());
             queries.add(citizen);
             if (nativeIds.contains(citizen)) {
                 return CitizenProjectionBatch.Identity.MATCHING;
             }
-            if (point.x() == 2) {
+            if (rest.point().x() == 2) {
                 return CitizenProjectionBatch.Identity.CONFLICT;
             }
-            if (point.x() == 3) {
+            if (rest.point().x() == 3) {
                 return CitizenProjectionBatch.Identity.UNKNOWN;
             }
             return CitizenProjectionBatch.Identity.ABSENT;
         }
 
         @Override
-        public CitizenProjectionBatch.Site site(UUID settlement, BlockPoint point) {
+        public CitizenProjectionBatch.Site site(UUID settlement, Rest rest) {
             assertEquals(SETTLEMENT, settlement);
             siteChecks++;
-            return switch (point.x()) {
+            if (rest.offset() != measuredOffset) return CitizenProjectionBatch.Site.BLOCKED;
+            return switch (rest.point().x()) {
                 case 4 -> CitizenProjectionBatch.Site.BLOCKED;
                 case 5 -> CitizenProjectionBatch.Site.UNAVAILABLE;
                 default -> CitizenProjectionBatch.Site.READY;
@@ -61,11 +65,12 @@ final class CitizenProjectionBatchTest {
         }
 
         @Override
-        public boolean createIfAbsent(UUID citizen, UUID settlement, BlockPoint point) {
+        public boolean createIfAbsent(UUID citizen, UUID settlement, Rest rest) {
             assertEquals(SETTLEMENT, settlement);
-            assertEquals(citizen.getLeastSignificantBits(), point.x());
+            assertEquals(citizen.getLeastSignificantBits(), rest.point().x());
             attempts++;
-            return point.x() != 6 && nativeIds.add(citizen);
+            createdRest = rest;
+            return rest.point().x() != 6 && nativeIds.add(citizen);
         }
     }
 
@@ -74,15 +79,18 @@ final class CitizenProjectionBatchTest {
     }
 
     @Test
-    void fractionalRestIsDeferredInsteadOfSpawningAtTheIntegerCell() {
+    void fractionalRestRequiresMatchingSupportAndRecreatesAtTheExactHeight() {
         var flat = row(1);
         var fractional = new CitizenPosition.State(flat.identity(), flat.position(), none(), none(), none(), 512);
         var host = new Host();
-        var report = CitizenProjectionBatch.reconcile(List.of(fractional), SETTLEMENT, 0, host)
-                .ok().toOptional().orElseThrow();
-        assertEquals(1, report.deferred());
-        assertTrue(host.queries.isEmpty());
+        assertEquals(1, run(List.of(fractional), 0, host).blocked());
         assertEquals(0, host.attempts);
+        host.measuredOffset = 512;
+        assertEquals(1, run(List.of(fractional), 0, host).created());
+        assertEquals(fractional.rest().toOptional().orElseThrow(), host.createdRest);
+        assertEquals(64.5, host.createdRest.feet().y());
+        assertEquals(1, run(List.of(fractional), 0, host).present());
+        assertEquals(1, host.attempts);
     }
 
     @Test

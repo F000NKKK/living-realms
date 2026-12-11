@@ -1224,10 +1224,10 @@ public final class MinecraftRealmZones {
             if (activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen)) {
                 return settlementFeedback(player, "busy");
             }
-            var source = state.position().toOptional().orElseThrow();
+            var source = state.rest().toOptional().orElseThrow();
             var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
             var result = citizenProjectionAdapter(player, value, anchor)
-                    .rehearsesFootStep(citizen, value.id(), value.territory(), source, target).toOptional();
+                    .rehearsesFootStep(citizen, value.id(), source, target).toOptional();
             if (result.isEmpty()) return settlementFeedback(player, "step_probe_blocked");
             var observed = result.orElseThrow();
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_surface", observed.targetY(),
@@ -1254,10 +1254,10 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "busy");
             }
             lastCitizenPathTick = uiTick;
-            var from = state.position().toOptional().orElseThrow();
+            var from = state.rest().toOptional().orElseThrow();
             var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
             return citizenProjectionAdapter(player, value, anchor)
-                    .rehearsesFootRoute(citizen, value.id(), value.territory(), from, target, activeWorldBudget)
+                    .rehearsesFootRoute(citizen, value.id(), from, target, activeWorldBudget)
                     .match(route -> {
                         player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "route_probe_result",
                                 route.next().cell().toString(), route.next().feet().y(), route.distance()));
@@ -1591,7 +1591,7 @@ public final class MinecraftRealmZones {
     private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,
             SettlementRegistry.Settlement value, BlockPoint anchor, boolean inFlight) {
         var level = player.level();
-        return new MinecraftCitizenProjection(level, player, (citizen, point) -> {
+        return new MinecraftCitizenProjection(level, player, value.territory(), (citizen, rest) -> {
             if (!currentUiPlayer(player) || player.level() != level || settlements.isDirty()
                     || (!inFlight && citizens.isDirty())) {
                 return false;
@@ -1606,7 +1606,7 @@ public final class MinecraftRealmZones {
                 return false;
             }
             return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
-                    state.identity().citizen().equals(citizen) && state.position().isSomeAnd(point::equals));
+                    state.identity().citizen().equals(citizen) && state.rest().isSomeAnd(rest::equals));
         }, citizens::appearance, citizenArrivalFacing);
     }
 
@@ -1738,7 +1738,7 @@ public final class MinecraftRealmZones {
                     var adapter = citizenProjectionAdapter(player, value, member.anchor());
                     if (existing instanceof CitizenEntity projection) {
                         adapter.refreshAppearance(projection, value.id(),
-                                candidate.state().position().toOptional().orElseThrow());
+                                candidate.state().rest().toOptional().orElseThrow());
                     } else {
                         CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter);
                     }

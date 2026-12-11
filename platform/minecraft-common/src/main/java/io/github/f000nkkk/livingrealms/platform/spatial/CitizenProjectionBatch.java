@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
-import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
@@ -27,17 +27,17 @@ public final class CitizenProjectionBatch {
 
     public interface Adapter {
         /** Search loaded identities across dimensions, including non-citizen entities. */
-        Identity identity(UUID citizen, UUID settlement, BlockPoint point);
+        Identity identity(UUID citizen, UUID settlement, Rest rest);
 
         /** No chunk loads: check entity readiness, terrain, collision, border and protection. */
-        Site site(UUID settlement, BlockPoint point);
+        Site site(UUID settlement, Rest rest);
 
         /**
          * Revalidate identity and site on the owner thread immediately before insertion.
          * Return true only if a transient projection with this exact UUID was inserted.
          * Never replace, move or remove an unrelated native entity.
          */
-        boolean createIfAbsent(UUID citizen, UUID settlement, BlockPoint point);
+        boolean createIfAbsent(UUID citizen, UUID settlement, Rest rest);
     }
 
     public record Report(int nextIndex, int created, int present, int deferred, int conflicts, int blocked,
@@ -77,13 +77,9 @@ public final class CitizenProjectionBatch {
                 skipped++;
                 continue;
             }
-            if (state.restOffset() != 0) {
-                deferred++;
-                continue;
-            }
             var citizen = state.identity().citizen();
-            var point = state.position().toOptional().orElseThrow();
-            var identity = requireNonNull(adapter.identity(citizen, settlement, point));
+            var rest = state.rest().toOptional().orElseThrow();
+            var identity = requireNonNull(adapter.identity(citizen, settlement, rest));
             if (identity == Identity.MATCHING) {
                 present++;
                 continue;
@@ -96,12 +92,12 @@ public final class CitizenProjectionBatch {
                 deferred++;
                 continue;
             }
-            var site = requireNonNull(adapter.site(settlement, point));
+            var site = requireNonNull(adapter.site(settlement, rest));
             if (site == Site.BLOCKED) {
                 blocked++;
             } else if (site == Site.UNAVAILABLE) {
                 deferred++;
-            } else if (adapter.createIfAbsent(citizen, settlement, point)) {
+            } else if (adapter.createIfAbsent(citizen, settlement, rest)) {
                 created++;
             } else {
                 rejected++;

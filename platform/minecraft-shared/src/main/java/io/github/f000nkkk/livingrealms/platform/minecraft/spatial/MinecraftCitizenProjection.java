@@ -10,7 +10,9 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -45,16 +47,18 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private final ServerLevel level;
     private final ServerPlayer player;
     private final MinecraftCitizenSpawnProbe probe;
-    private final BiPredicate<UUID, BlockPoint> authorized;
+    private final BiPredicate<UUID, Rest> authorized;
+    private final Cuboid territory;
     private final Function<UUID, Option<CitizenAppearance>> appearances;
     private final CitizenArrivalFacing arrivals;
 
-    MinecraftCitizenProjection(ServerLevel level, ServerPlayer player,
-            BiPredicate<UUID, BlockPoint> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
+    MinecraftCitizenProjection(ServerLevel level, ServerPlayer player, Cuboid territory,
+            BiPredicate<UUID, Rest> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
             CitizenArrivalFacing arrivals) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         this.authorized = requireNonNull(authorized);
+        this.territory = requireNonNull(territory);
         this.appearances = requireNonNull(appearances);
         this.arrivals = requireNonNull(arrivals);
         probe = new MinecraftCitizenSpawnProbe(level);
@@ -70,7 +74,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     @Override
-    public CitizenProjectionBatch.Identity identity(UUID citizen, UUID settlement, BlockPoint point) {
+    public CitizenProjectionBatch.Identity identity(UUID citizen, UUID settlement, Rest rest) {
         if (!current()) {
             return CitizenProjectionBatch.Identity.UNKNOWN;
         }
@@ -78,7 +82,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         if (existing != null) {
             return existing instanceof CitizenEntity projection && projection.belongsToProjection(settlement)
                     && existing.level() == level
-                    && existing.isAlive() && atFlatRest(projection, point)
+                    && existing.isAlive() && atFeet(projection, rest.feet())
                     ? CitizenProjectionBatch.Identity.MATCHING : CitizenProjectionBatch.Identity.CONFLICT;
         }
         // This entity type is explicitly noSave: no independent dormant saved projection.
@@ -86,12 +90,21 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     @Override
-    public CitizenProjectionBatch.Site site(UUID settlement, BlockPoint point) {
+    public CitizenProjectionBatch.Site site(UUID settlement, Rest rest) {
+        var point = rest.point();
         if (!current()) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
         }
         if (!loadedNeighborhood(point)) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
+        }
+        if (rest.offset() != 0) {
+            if (!ExperimentalFeatures.enabled()) return CitizenProjectionBatch.Site.UNAVAILABLE;
+            var measured = MinecraftCitizenFootProbe.sample(level, point).toOptional();
+            if (measured.isEmpty()) return CitizenProjectionBatch.Site.UNAVAILABLE;
+            var support = measured.orElseThrow();
+            return support.feet().equals(rest.feet()) && permittedSupport(territory, support)
+                    ? CitizenProjectionBatch.Site.READY : CitizenProjectionBatch.Site.BLOCKED;
         }
         var observation = probe.read(point);
         if (observation == CitizenSpawnSearch.Observation.UNAVAILABLE) {
@@ -126,15 +139,16 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
             boolean clear, boolean previewShown) {}
 
     /** Verify clearance and optionally display a transient pose on the stationary projection. */
-    Option<FootStepRehearsal> rehearsesFootStep(UUID citizen, UUID settlement, Cuboid territory, BlockPoint from, BlockPoint to) {
+    Option<FootStepRehearsal> rehearsesFootStep(UUID citizen, UUID settlement, Rest rest, BlockPoint to) {
+        var from = rest.point();
         if (!current() || !territory.contains(from) || !territory.contains(to)
                 || Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z()) != 1
-                || !authorized.test(citizen, from) || !loadedNeighborhood(from) || !loadedNeighborhood(to)) {
+                || !authorized.test(citizen, rest) || !loadedNeighborhood(from) || !loadedNeighborhood(to)) {
             return none();
         }
         var source = MinecraftCitizenFootProbe.sample(level, from).toOptional().orElse(null);
         var target = MinecraftCitizenFootProbe.sample(level, to).toOptional().orElse(null);
-        if (source == null || target == null || !permittedSupport(territory, source)
+        if (source == null || target == null || !source.feet().equals(rest.feet()) || !permittedSupport(territory, source)
                 || !permittedSupport(territory, target)) {
             return none();
         }
@@ -159,14 +173,15 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
 
     /** Read-only owner-local terrain route search. Only the first measured foothold is returned. */
     Result<FootRoute, CitizenPathSearch.Failure> rehearsesFootRoute(UUID citizen, UUID settlement,
-            Cuboid territory, BlockPoint from, BlockPoint goal, MemoryBudget memory) {
-        if (!current() || !authorized.test(citizen, from)
+            Rest rest, BlockPoint goal, MemoryBudget memory) {
+        var from = rest.point();
+        if (!current() || !authorized.test(citizen, rest)
                 || !(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
                 || projection.level() != level || !projection.isAlive() || !projection.belongsToProjection(settlement)) {
             return err(CitizenPathSearch.Failure.INCOMPLETE);
         }
         var source = routeSupport(territory, from).toOptional().orElse(null);
-        if (source == null || !atFeet(projection, source.feet())) return err(CitizenPathSearch.Failure.INCOMPLETE);
+        if (source == null || !source.feet().equals(rest.feet()) || !atFeet(projection, rest.feet())) return err(CitizenPathSearch.Failure.INCOMPLETE);
         var origin = source.feet();
         var body = projection.getBoundingBox();
         return CitizenPathSearch.find(territory, from, goal, memory, new CitizenPathSearch.Reader() {
@@ -301,8 +316,8 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
      * tick, including the path back to the authoritative starting cell.
      */
     CitizenEntity movable(UUID citizen, UUID settlement, CitizenStepMotion motion, int tick) {
-        var from = motion.start();
-        var to = motion.end();
+        var from = new Rest(motion.start(), 0);
+        var to = new Rest(motion.end(), 0);
         var expected = motion.sample(tick).ok().toOptional().orElseThrow();
         if (!current() || !authorized.test(citizen, from)
                 || site(settlement, from) != CitizenProjectionBatch.Site.READY
@@ -315,10 +330,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 || !atSample(projection, expected)) {
             return null;
         }
-        double x0 = from.x() + 0.5 - expected.x();
-        double z0 = from.z() + 0.5 - expected.z();
-        double x1 = to.x() + 0.5 - expected.x();
-        double z1 = to.z() + 0.5 - expected.z();
+        double x0 = from.point().x() + 0.5 - expected.x();
+        double z0 = from.point().z() + 0.5 - expected.z();
+        double x1 = to.point().x() + 0.5 - expected.x();
+        double z1 = to.point().z() + 0.5 - expected.z();
         var box = projection.getBoundingBox();
         var swept = new AABB(box.minX + Math.min(x0, x1), box.minY, box.minZ + Math.min(z0, z1),
                 box.maxX + Math.max(x0, x1), box.maxY, box.maxZ + Math.max(z0, z1));
@@ -339,11 +354,12 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     /** Existing projections grow only while the whole adult collision envelope is safe.
      * The site contract already verifies the loaded neighborhood.
      */
-    void refreshAppearance(CitizenEntity entity, UUID settlement, BlockPoint point) {
+    void refreshAppearance(CitizenEntity entity, UUID settlement, Rest rest) {
+        var point = rest.point();
         UUID citizen = entity.getUUID();
-        if (!current() || !authorized.test(citizen, point)
-                || identity(citizen, settlement, point) != CitizenProjectionBatch.Identity.MATCHING
-                || site(settlement, point) != CitizenProjectionBatch.Site.READY) return;
+        if (!current() || !authorized.test(citizen, rest)
+                || identity(citizen, settlement, rest) != CitizenProjectionBatch.Identity.MATCHING
+                || site(settlement, rest) != CitizenProjectionBatch.Site.READY) return;
         appearances.apply(citizen).inspect(appearance -> {
             var old = entity.getBoundingBox();
             double currentScale = entity.getScale();
@@ -370,10 +386,11 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     @Override
-    public boolean createIfAbsent(UUID citizen, UUID settlement, BlockPoint point) {
-        if (!current() || !authorized.test(citizen, point)
-                || identity(citizen, settlement, point) != CitizenProjectionBatch.Identity.ABSENT
-                || site(settlement, point) != CitizenProjectionBatch.Site.READY) {
+    public boolean createIfAbsent(UUID citizen, UUID settlement, Rest rest) {
+        var point = rest.point();
+        if (!current() || !authorized.test(citizen, rest)
+                || identity(citizen, settlement, rest) != CitizenProjectionBatch.Identity.ABSENT
+                || site(settlement, rest) != CitizenProjectionBatch.Site.READY) {
             return false;
         }
         var entity = new CitizenEntity(CitizenEntities.type(), level);
@@ -382,17 +399,17 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
         entity.setNoGravity(true);
         float yaw = arrivals.yawAt(citizen, settlement, point);
-        var rest = CitizenFootSupport.flatRest(point);
-        entity.snapTo(rest.x(), rest.y(), rest.z(), yaw, 0.0F);
+        var feet = rest.feet();
+        entity.snapTo(feet.x(), feet.y(), feet.z(), yaw, 0.0F);
         entity.setYBodyRot(yaw);
         entity.setYHeadRot(yaw);
-        if (!level.noCollision(entity)
+        if ((rest.offset() != 0 && !permittedExtent(territory, entity.getBoundingBox())) || !level.noCollision(entity)
                 || !level.getEntities(entity, entity.getBoundingBox(), candidate -> true).isEmpty()) {
             return false;
         }
-        return current() && atFeet(entity, rest) && authorized.test(citizen, point)
-                && identity(citizen, settlement, point) == CitizenProjectionBatch.Identity.ABSENT
-                && site(settlement, point) == CitizenProjectionBatch.Site.READY
+        return current() && atFeet(entity, feet) && authorized.test(citizen, rest)
+                && identity(citizen, settlement, rest) == CitizenProjectionBatch.Identity.ABSENT
+                && site(settlement, rest) == CitizenProjectionBatch.Site.READY
                 && level.addFreshEntity(entity);
     }
 }
