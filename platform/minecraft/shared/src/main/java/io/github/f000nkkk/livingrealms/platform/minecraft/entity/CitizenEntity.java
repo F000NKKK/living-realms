@@ -7,10 +7,12 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.citizen.CitizenProfileDialog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -77,6 +79,13 @@ public final class CitizenEntity extends PathfinderMob {
     private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
 
     private UUID projectionSettlement;
+    private FamilyLookup familyLookup;
+
+    /** Read through the owner-thread settlement adapter; no snapshots are cached on the entity. */
+    @FunctionalInterface
+    public interface FamilyLookup {
+        Option<CitizenFamilySnapshot> read(ServerPlayer visitor, UUID settlement, UUID citizen);
+    }
     private long nextSoundTick;
     private final DynamicGameEventListener<NearbySounds> nearbySounds =
             new DynamicGameEventListener<>(new NearbySounds());
@@ -88,11 +97,12 @@ public final class CitizenEntity extends PathfinderMob {
     }
 
     /** Server-only transient ownership, never read from client data or native entity saves. */
-    public void bindProjection(UUID settlement) {
+    public void bindProjection(UUID settlement, FamilyLookup lookup) {
         requireNonNull(settlement);
         if (projectionSettlement != null) {
             throw new IllegalStateException("Citizen projection already bound");
         }
+        familyLookup = requireNonNull(lookup);
         projectionSettlement = settlement;
     }
 
@@ -114,7 +124,8 @@ public final class CitizenEntity extends PathfinderMob {
                 && serverLevel.getEntityInAnyDimension(getUUID()) == this
                 && visitor.isWithinEntityInteractionRange(this, 0) && visitor.hasLineOfSight(this)) {
             CitizenProfileDialog.open(visitor, hasAppearance()
-                    ? some(new CitizenProfileDialog.Appearance(visualStage(), visualSex())) : none());
+                    ? some(new CitizenProfileDialog.Appearance(visualStage(), visualSex())) : none(),
+                    familyLookup.read(visitor, projectionSettlement, getUUID()));
         }
         // Never allow generic held-item fallback (names, leads, spawn eggs or
         // equipment), including on the predicting client or a second hand.

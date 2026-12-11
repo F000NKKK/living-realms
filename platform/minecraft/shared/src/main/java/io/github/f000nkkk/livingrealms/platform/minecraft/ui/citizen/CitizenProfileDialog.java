@@ -1,9 +1,12 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.ui.citizen;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.Holder;
@@ -33,20 +36,48 @@ public final class CitizenProfileDialog {
 
     private CitizenProfileDialog() {}
 
-    public static void open(ServerPlayer player, Option<Appearance> appearance) {
-        requireNonNull(player).openDialog(Holder.direct(create(appearance)));
+    public static void open(ServerPlayer player, Option<Appearance> appearance, Option<CitizenFamilySnapshot> family) {
+        requireNonNull(player).openDialog(Holder.direct(create(appearance, family)));
     }
 
-    static MultiActionDialog create(Option<Appearance> appearance) {
-        var body = requireNonNull(appearance).match(value -> List.of(
+    static MultiActionDialog create(Option<Appearance> appearance, Option<CitizenFamilySnapshot> family) {
+        var profile = requireNonNull(appearance).match(value -> List.of(
                 line("age", Component.translatable(KEY + "stage." + label(value.stage()))),
                 line("sex", Component.translatable(KEY + "sex." + label(value.sex())))),
                 () -> List.of(line("profile_unavailable")));
+        var body = new ArrayList<>(profile);
+        body.addAll(requireNonNull(family).match(CitizenProfileDialog::familyLines,
+                () -> List.of(line("family.unavailable"))));
         var common = new CommonDialogData(Component.translatable(KEY + "title"), Optional.empty(),
                 true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
         var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), BUTTON_WIDTH),
                 Optional.empty());
         return new MultiActionDialog(common, List.of(close), Optional.empty(), 1);
+    }
+
+    /** Translation keys are the tab discriminator; provide plain-text fallback to vanilla clients. */
+    private static List<PlainMessage> familyLines(CitizenFamilySnapshot family) {
+        var lines = new ArrayList<PlainMessage>();
+        switch (family.parentage()) {
+            case UNKNOWN -> lines.add(line("family.parentage_unknown"));
+            case UNRECORDED -> lines.add(line("family.parents_unrecorded"));
+            case RECORDED -> {
+                lines.add(line("family.mother", relation(family.mother())));
+                lines.add(line("family.father", relation(family.father())));
+            }
+        }
+        lines.add(line("family.children_known", family.knownChildren()));
+        for (var child : family.children()) lines.add(line("family.child", reference(child)));
+        return List.copyOf(lines);
+    }
+
+    private static Component relation(Option<UUID> relative) {
+        return relative.match(CitizenProfileDialog::reference,
+                () -> Component.translatable(KEY + "family.relative_unavailable"));
+    }
+
+    private static Component reference(UUID relative) {
+        return Component.literal(relative.toString().substring(0, 8));
     }
 
     private static String label(Enum<?> value) {

@@ -156,6 +156,12 @@ final class WorldCitizenCrewTest {
             }
             try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
                 assertEquals(5, restored.count());
+                var childProfile = restored.family(FIRST, child).toOptional().orElseThrow();
+                assertEquals(some(mother), childProfile.mother());
+                assertEquals(some(father), childProfile.father());
+                assertEquals(java.util.List.of(child),
+                        restored.family(FIRST, mother).toOptional().orElseThrow().children());
+                assertTrue(restored.family(SECOND, child).isNone());
                 assertFalse(restored.isDirty());
                 assertTrue(restored.birth(42, 0, child, mother, father, true)
                         .isErrAnd(WorldCitizenSession.BirthAdmission.DUPLICATE_CHILD::equals));

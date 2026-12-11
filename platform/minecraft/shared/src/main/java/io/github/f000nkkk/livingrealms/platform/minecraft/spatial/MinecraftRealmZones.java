@@ -95,6 +95,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdleRoam;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
@@ -242,6 +243,7 @@ public final class MinecraftRealmZones {
             boolean capital, Cuboid selection, List<BlockPoint> cells, long expires) {}
     private final Map<UUID, ActiveCitizenStep> activeCitizenSteps = new LinkedHashMap<>();
     private final CitizenArrivalFacing citizenArrivalFacing = new CitizenArrivalFacing();
+    private final CitizenEntity.FamilyLookup residentFamilyLookup = this::residentFamily;
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
     private static final long ROUTE_TIMEOUT_TICKS = 1200;
@@ -1686,7 +1688,18 @@ public final class MinecraftRealmZones {
             }
             return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
                     state.identity().citizen().equals(citizen) && state.rest().isSomeAnd(rest::equals));
-        }, citizens::appearance, citizenArrivalFacing);
+        }, citizens::appearance, citizenArrivalFacing, residentFamilyLookup);
+    }
+
+    private Option<CitizenFamilySnapshot> residentFamily(ServerPlayer viewer, UUID settlement, UUID citizen) {
+        if (citizens == null || settlements == null || viewer.level().getServer() != activeServer
+                || !currentUiPlayer(viewer)) return none();
+        var position = viewer.blockPosition();
+        return settlements.at(dimension(viewer.level()),
+                new BlockPoint(position.getX(), position.getY(), position.getZ()))
+                .filter(value -> value.id().equals(settlement) && value.founder().equals(viewer.getUUID()))
+                .filter(value -> uiIngress.admit(viewer.getUUID()))
+                .andThen(value -> citizens.family(settlement, citizen));
     }
 
     /**

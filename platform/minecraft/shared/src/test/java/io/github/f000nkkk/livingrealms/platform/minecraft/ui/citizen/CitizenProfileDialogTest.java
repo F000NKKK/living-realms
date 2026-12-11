@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.ui.citizen;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.chat.Component;
@@ -25,7 +26,7 @@ final class CitizenProfileDialogTest {
     void displaysOnlyTheKnownSnapshotWithNoInteractivePayload() {
         for (var stage : CitizenLifeProfile.Stage.values()) {
             for (var sex : CitizenLifeProfile.Sex.values()) {
-                var menu = CitizenProfileDialog.create(some(new CitizenProfileDialog.Appearance(stage, sex)));
+                var menu = CitizenProfileDialog.create(some(new CitizenProfileDialog.Appearance(stage, sex)), none());
                 var common = menu.common();
                 assertEquals("gui.livingrealms.citizen.title", translated(common.title()).getKey());
                 assertTrue(common.canCloseWithEscape());
@@ -36,7 +37,7 @@ final class CitizenProfileDialogTest {
                 assertEquals(1, menu.actions().size());
                 assertTrue(menu.actions().getFirst().action().isEmpty());
                 assertTrue(menu.exitAction().isEmpty());
-                assertEquals(2, common.body().size());
+                assertEquals(3, common.body().size());
                 assertLine((PlainMessage) common.body().get(0), "age", "stage." + stage.name().toLowerCase(java.util.Locale.ROOT));
                 assertLine((PlainMessage) common.body().get(1), "sex", "sex." + sex.name().toLowerCase(java.util.Locale.ROOT));
             }
@@ -45,10 +46,29 @@ final class CitizenProfileDialogTest {
 
     @Test
     void doesNotInventDetailsBeforeAppearanceIsKnown() {
-        var menu = CitizenProfileDialog.create(none());
-        assertEquals(1, menu.common().body().size());
+        var menu = CitizenProfileDialog.create(none(), none());
+        assertEquals(2, menu.common().body().size());
         var message = assertInstanceOf(PlainMessage.class, menu.common().body().getFirst());
         assertEquals("gui.livingrealms.citizen.profile_unavailable", translated(message.contents()).getKey());
+    }
+
+    @Test
+    void familyRowsCanBeIsolatedInTheirTabAndNeverInventAParent() {
+        var parent = java.util.UUID.fromString("12345678-0000-0000-0000-000000000001");
+        var child = java.util.UUID.fromString("87654321-0000-0000-0000-000000000001");
+        var family = new CitizenFamilySnapshot(CitizenFamilySnapshot.Parentage.RECORDED, some(parent), none(),
+                2, java.util.List.of(child));
+        var lines = CitizenProfileDialog.create(none(), some(family)).common().body().stream()
+                .map(PlainMessage.class::cast).map(PlainMessage::contents)
+                .map(CitizenProfileDialogTest::translated).toList();
+        assertEquals(java.util.List.of("profile_unavailable", "family.mother", "family.father",
+                "family.children_known", "family.child").stream().map(key -> CitizenProfileDialog.KEY + key).toList(),
+                lines.stream().map(TranslatableContents::getKey).toList());
+        assertEquals("12345678", ((Component) lines.get(1).getArgs()[0]).getString());
+        assertEquals(CitizenProfileDialog.KEY + "family.relative_unavailable",
+                translated((Component) lines.get(2).getArgs()[0]).getKey());
+        assertEquals(2, lines.get(3).getArgs()[0]);
+        assertEquals("87654321", ((Component) lines.get(4).getArgs()[0]).getString());
     }
 
     private static void assertLine(PlainMessage message, String line, String value) {

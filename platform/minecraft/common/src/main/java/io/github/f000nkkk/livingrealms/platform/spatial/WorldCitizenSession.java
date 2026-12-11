@@ -18,6 +18,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
@@ -599,6 +600,13 @@ public final class WorldCitizenSession implements AutoCloseable {
             placed++;
         }
         return new PlacementReport(placed, missing.size() - placed);
+    }
+
+    /** On-demand detached family snapshot; the platform checks viewer ownership. */
+    public Option<CitizenFamilySnapshot> family(UUID settlement, UUID citizen) {
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        return positions.snapshot().ok().andThen(rows -> CitizenFamilySnapshot.inspect(settlement, citizen, rows));
     }
 
     /** Detached positioned citizens, in persistent UUID order; no ECS handle escapes. */

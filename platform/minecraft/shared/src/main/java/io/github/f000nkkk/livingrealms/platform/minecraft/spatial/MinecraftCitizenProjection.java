@@ -52,16 +52,18 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private final Cuboid territory;
     private final Function<UUID, Option<CitizenAppearance>> appearances;
     private final CitizenArrivalFacing arrivals;
+    private final CitizenEntity.FamilyLookup familyLookup;
 
     MinecraftCitizenProjection(ServerLevel level, ServerPlayer player, Cuboid territory,
             BiPredicate<UUID, Rest> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
-            CitizenArrivalFacing arrivals) {
+            CitizenArrivalFacing arrivals, CitizenEntity.FamilyLookup familyLookup) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         this.authorized = requireNonNull(authorized);
         this.territory = requireNonNull(territory);
         this.appearances = requireNonNull(appearances);
         this.arrivals = requireNonNull(arrivals);
+        this.familyLookup = requireNonNull(familyLookup);
         probe = new MinecraftCitizenSpawnProbe(level);
     }
 
@@ -488,7 +490,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private CitizenEntity prepareProjection(UUID citizen, UUID settlement, BlockPoint point) {
         var entity = new CitizenEntity(CitizenEntities.type(), level);
         entity.setUUID(citizen);
-        entity.bindProjection(settlement);
+        entity.bindProjection(settlement, familyLookup);
         appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
         entity.setNoGravity(true);
         return entity;
