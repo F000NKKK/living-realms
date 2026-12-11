@@ -236,15 +236,18 @@ public final class ShelterPlacementJournal {
 
     /**
      * One immutable generation binds the independent order inventory and
-     * completed catalog in a single checksummed file. It does not authenticate
-     * either list, freeze the external archives or prove native durability.
+     * completed catalog and exact archive digest in a single checksummed file.
+     * It does not authenticate either list or prove native durability.
      */
     public record RecoveryGeneration(long generation, ExpectedOrders expected,
-            List<ShelterWorkReservations.CompletedFootprint> completed) {
+            List<ShelterWorkReservations.CompletedFootprint> completed, String archiveDigest) {
         public RecoveryGeneration {
             if (generation <= 0) throw new IllegalArgumentException("Invalid recovery generation");
             requireNonNull(expected);
             completed = List.copyOf(completed);
+            if (!requireNonNull(archiveDigest).matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("Invalid recovery archive digest");
+            }
         }
     }
 
@@ -266,6 +269,7 @@ public final class ShelterPlacementJournal {
             data.writeLong(snapshot.generation());
             writeExpectedOrders(data, snapshot.expected());
             writeCompletedEntries(data, snapshot.completed());
+            data.writeUTF(snapshot.archiveDigest());
         });
     }
 
@@ -274,7 +278,7 @@ public final class ShelterPlacementJournal {
             throws IOException {
         requireNonNull(dimension);
         var snapshot = readRecord(path, GENERATION_MAGIC, MAX_PLAN_BYTES, data ->
-                new RecoveryGeneration(data.readLong(), readExpectedOrders(data), readCompletedEntries(data)));
+                new RecoveryGeneration(data.readLong(), readExpectedOrders(data), readCompletedEntries(data), data.readUTF()));
         if (generation != snapshot.generation() || !dimension.equals(snapshot.expected().dimension())) {
             throw new IOException("Unexpected recovery generation or dimension");
         }

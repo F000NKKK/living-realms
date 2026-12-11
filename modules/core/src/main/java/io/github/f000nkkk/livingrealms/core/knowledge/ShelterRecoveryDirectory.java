@@ -4,6 +4,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -92,5 +96,50 @@ public final class ShelterRecoveryDirectory {
             }
         }
         return new Records(active, terminal);
+    }
+    /** Bind the exact archive and receipt bytes to an independently selected generation.
+     * Caller holds exclusive stable directory ownership across validation and digest.
+     * UUID order is canonical; lengths separate each record unambiguously. */
+    public static String fingerprint(Path directory, ShelterPlacementJournal.ExpectedOrders expected)
+            throws IOException {
+        read(directory, expected.dimension(), expected.orders());
+        var digest = digest("SHA-256");
+        for (var id : expected.orders().stream().sorted().toList()) {
+            digest.update(ByteBuffer.allocate(16).putLong(id.getMostSignificantBits())
+                    .putLong(id.getLeastSignificantBits()).array());
+            fingerprintRecord(digest, directory.resolve(id + ".lrps"), ShelterPlacementJournal.MAX_PLAN_BYTES);
+            fingerprintRecord(digest, directory.resolve(id + ".lrpc"), ShelterPlacementJournal.MAX_BYTES);
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    static MessageDigest digest(String algorithm) throws IOException {
+        try {
+            return MessageDigest.getInstance(algorithm);
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IOException("Recovery digest unavailable", unavailable);
+        }
+    }
+
+    static void fingerprintRecord(MessageDigest digest, Path path, int limit) throws IOException {
+        byte[] bytes;
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            bytes = input.readNBytes(limit + 1);
+        }
+        if (bytes.length > limit) throw new IOException("Recovery record exceeds digest limit");
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(bytes.length).array());
+        digest.update(bytes);
+    }
+
+    /** Verify a selected generation before returning decoded records. Stable host exclusion required. */
+    public static Records readGeneration(Path directory, ShelterPlacementJournal.RecoveryGeneration generation)
+            throws IOException {
+        var expected = generation.expected();
+        if (!generation.archiveDigest().equals(fingerprint(directory, expected))) {
+            throw new IOException("Recovery archive digest mismatch");
+        }
+        var records = read(directory, expected.dimension(), expected.orders());
+        ShelterPlacementJournal.verifyCompletedCatalog(generation.completed(), records.completed());
+        return records;
     }
 }

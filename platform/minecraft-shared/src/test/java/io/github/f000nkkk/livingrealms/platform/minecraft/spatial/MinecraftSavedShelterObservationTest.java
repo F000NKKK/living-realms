@@ -401,7 +401,9 @@ final class MinecraftSavedShelterObservationTest {
         var generationPath = directory.resolve("generation.lrbg");
         var inventory = new ShelterPlacementJournal.ExpectedOrders(WORLD, List.of(seed.order()));
         ShelterPlacementJournal.saveRecoveryGeneration(generationPath,
-                new ShelterPlacementJournal.RecoveryGeneration(7, inventory, List.of()));
+                new ShelterPlacementJournal.RecoveryGeneration(7, inventory, List.of(),
+                        io.github.f000nkkk.livingrealms.core.knowledge.ShelterRecoveryDirectory.fingerprint(
+                                recordDirectory, inventory)));
         lifecycle.start();
         try {
             assertThrows(IOException.class, () -> MinecraftShelterStartup.attachGeneration(lifecycle,

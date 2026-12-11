@@ -376,11 +376,12 @@ final class ShelterPlacementJournalTest {
     @Test
     void recoveryGenerationBindsCatalogAndInventoryToExplicitSelection() throws IOException {
         var plan = archivedPlan();
+        var digest = "0".repeat(64);
         var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(plan.order()));
         var footprint = new ShelterWorkReservations.CompletedFootprint(plan.order(), WORLD,
                 plan.requirements().plan().geometry().bounds());
         var entries = new java.util.ArrayList<>(java.util.List.of(footprint));
-        var generation = new ShelterPlacementJournal.RecoveryGeneration(7, expected, entries);
+        var generation = new ShelterPlacementJournal.RecoveryGeneration(7, expected, entries, digest);
         entries.clear();
         var path = directory.resolve("generation.lrbg");
         ShelterPlacementJournal.saveRecoveryGeneration(path, generation);
@@ -390,14 +391,14 @@ final class ShelterPlacementJournalTest {
         var nether = new NamespacedId("minecraft", "the_nether");
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadRecoveryGeneration(path, 7, nether));
         assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.RecoveryGeneration(0,
-                expected, java.util.List.of()));
+                expected, java.util.List.of(), digest));
         var invalid = directory.resolve("invalid.lrbg");
         var foreign = new ShelterWorkReservations.CompletedFootprint(plan.order(), nether, footprint.bounds());
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveRecoveryGeneration(invalid,
-                new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(foreign))));
+                new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(foreign), digest)));
         var unknown = new ShelterWorkReservations.CompletedFootprint(new UUID(99, 99), WORLD, footprint.bounds());
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveRecoveryGeneration(invalid,
-                new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(unknown))));
+                new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(unknown), digest)));
         assertFalse(Files.exists(invalid));
         var intact = Files.readAllBytes(path);
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveRecoveryGeneration(path, generation));
@@ -419,9 +420,41 @@ final class ShelterPlacementJournalTest {
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadRecoveryGeneration(path, 7, WORLD));
         var empty = directory.resolve("empty.lrbg");
         var blank = new ShelterPlacementJournal.RecoveryGeneration(8,
-                new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of()), java.util.List.of());
+                new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of()), java.util.List.of(), digest);
         ShelterPlacementJournal.saveRecoveryGeneration(empty, blank);
         assertEquals(blank, ShelterPlacementJournal.loadRecoveryGeneration(empty, 8, WORLD));
+    }
+
+    @Test
+    void selectedGenerationRejectsChangedValidReceiptAndPlanBytes() throws IOException {
+        var plan = archivedPlan();
+        var id = plan.order();
+        var records = Files.createDirectory(directory.resolve("records"));
+        var archive = records.resolve(id + ".lrps");
+        var receipt = records.resolve(id + ".lrpc");
+        ShelterPlacementJournal.savePlan(archive, plan);
+        var first = receiptAt(plan, 0);
+        ShelterPlacementJournal.saveCheckpoint(receipt, first);
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(id));
+        var digest = ShelterRecoveryDirectory.fingerprint(records, expected);
+        var generation = new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(), digest);
+        var path = directory.resolve("bound.lrbg");
+        ShelterPlacementJournal.saveRecoveryGeneration(path, generation);
+        var selected = ShelterPlacementJournal.loadRecoveryGeneration(path, 7, WORLD);
+        assertEquals(1, ShelterRecoveryDirectory.readGeneration(records, selected).incomplete().size());
+        var old = Files.readAllBytes(receipt);
+        Files.delete(receipt);
+        ShelterPlacementJournal.saveCheckpoint(receipt, receiptAt(plan, 1));
+        assertEquals(1, ShelterRecoveryDirectory.read(records, WORLD, expected.orders()).incomplete().size());
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.readGeneration(records, selected));
+        Files.write(receipt, old);
+        assertEquals(digest, ShelterRecoveryDirectory.fingerprint(records, expected));
+        assertEquals(1, ShelterRecoveryDirectory.readGeneration(records, selected).incomplete().size());
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.RecoveryGeneration(
+                7, expected, java.util.List.of(), "not-a-digest"));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.digest("not-an-algorithm"));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.fingerprintRecord(
+                ShelterRecoveryDirectory.digest("SHA-256"), archive, 1));
     }
 
     @Test

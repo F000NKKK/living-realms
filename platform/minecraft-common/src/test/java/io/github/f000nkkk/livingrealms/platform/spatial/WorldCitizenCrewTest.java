@@ -638,6 +638,9 @@ final class WorldCitizenCrewTest {
             var lower = new CitizenPosition.Rest(new BlockPoint(0, 64, 0), 0);
             var slab = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 512);
             assertTrue(citizens.placeRest(ref, WORLD, lower).isOk());
+            assertTrue(citizens.stepRest(id, WORLD, lower,
+                    new CitizenPosition.Rest(new BlockPoint(2, 64, 0), 0))
+                    .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
             assertTrue(citizens.stepRest(id, WORLD, lower, new CitizenPosition.Rest(slab.point(), 513))
                     .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
             assertEquals(slab, citizens.stepRest(id, WORLD, lower, slab).ok().toOptional().orElseThrow());
@@ -666,6 +669,9 @@ final class WorldCitizenCrewTest {
             assertTrue(citizens.recoverRest(id, WORLD, original, nearby)
                     .isErrAnd(WorldCitizenSession.StepFailure.OCCUPIED::equals));
             assertTrue(citizens.recoverRest(id, WORLD, original, original)
+                    .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
+            assertTrue(citizens.recoverRest(id, WORLD, original,
+                    new CitizenPosition.Rest(new BlockPoint(12, 64, 0), 0))
                     .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
             assertEquals(lowered, citizens.recoverRest(id, WORLD, original, lowered).ok().toOptional().orElseThrow());
             assertTrue(citizens.recoverRest(id, WORLD, original, nearby)

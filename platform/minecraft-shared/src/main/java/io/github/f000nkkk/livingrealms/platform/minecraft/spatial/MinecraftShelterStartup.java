@@ -80,8 +80,7 @@ public final class MinecraftShelterStartup {
             PlacementMaterialAvailability.Reader stock) throws IOException {
         return requireNonNull(lifecycle).attachRecoveredShelter(() -> {
             var snapshot = ShelterPlacementJournal.loadRecoveryGeneration(generationPath, generation, dimension);
-            var records = ShelterRecoveryDirectory.read(recordDirectory, dimension, snapshot.expected().orders());
-            ShelterPlacementJournal.verifyCompletedCatalog(snapshot.completed(), records.completed());
+            var records = ShelterRecoveryDirectory.readGeneration(recordDirectory, snapshot);
             var reader = new MinecraftSavedShelterObservation.ColdReader(regionDirectory, dataVersion, dimension);
             return ShelterWorkReservations.recoverDomain(budget, backend, records.incomplete(),
                     records.completed(), reader::prefix, stock);
