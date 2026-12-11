@@ -19,14 +19,12 @@ final class WandHudSettingsLayoutTest {
             assertEquals(layout.title().y() + layout.title().height() + gap, layout.scaleCaption().y());
             assertEquals(layout.backdrop().y() + layout.backdrop().height() + gap, layout.status().y());
             assertEquals(layout.status().y() + layout.status().height() + gap, layout.reset().y());
-            assertEquals(layout.reset().width(), layout.cancel().width());
-            assertEquals(layout.reset().width(), layout.save().width(), 2);
-            assertEquals(layout.reset().x() + layout.reset().width() + gap, layout.cancel().x());
-            assertEquals(layout.cancel().x() + layout.cancel().width() + gap, layout.save().x());
-            assertEquals(layout.panel().x() + layout.panel().width() - padding,
-                    layout.save().x() + layout.save().width());
-            int spaceForButtons = layout.panel().width() - 2 * padding - 2 * gap;
-            assertEquals(spaceForButtons / 3, layout.reset().width());
+            assertEquals(layout.reset().width(), layout.close().width(), 1);
+            assertEquals(layout.reset().x() + layout.reset().width() + gap, layout.close().x());
+            assertEquals(layout.scale().x() + layout.scale().width(),
+                    layout.close().x() + layout.close().width());
+            int spaceForButtons = layout.panel().width() - 2 * padding - gap;
+            assertEquals(spaceForButtons / 2, layout.reset().width());
         }
     }
 
@@ -59,7 +57,7 @@ final class WandHudSettingsLayoutTest {
             assertEquals(layout.backdropCaption(), layout.caption(Control.BACKDROP));
             assertTrue(layout.preview().y() >= panel.y()+panel.height());
             assertTrue(layout.preview().y()+layout.preview().height() <= 260);
-            for (var button : new Control[]{Control.RESET, Control.CANCEL, Control.SAVE}) {
+            for (var button : new Control[]{Control.RESET, Control.CLOSE}) {
                 assertThrows(IllegalArgumentException.class, () -> layout.caption(button));
             }
             assertTrue(layout.hit(layout.preview().x(), layout.preview().y()).isNone());

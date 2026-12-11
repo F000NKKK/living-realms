@@ -15,18 +15,20 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-/** Client-local settings transaction inside the existing screen; never sends a world action. */
+/** Client-local autosaved preferences inside the existing screen; never sends a world action. */
 final class WandHudSettings {
     private static final String KEY = "gui.livingrealms.realm.";
     private static final int TRACK_HEIGHT = 2;
     private static final int KNOB_WIDTH = 4;
     private static final int PREVIEW_HEIGHT = 24;
     private static final int PREVIEW_PADDING = 4;
+    private static final int SAVE_IDLE_TICKS = 6;
     private final WandClientUi ui;
     private final UiHudPreferencesDraft draft;
     private final WandHudSettingsPointer pointer = new WandHudSettingsPointer();
     private Control focus = Control.SCALE;
     private boolean saveFailed;
+    private int saveDelay;
 
     WandHudSettings(WandClientUi ui) {
         this.ui = ui;
@@ -68,13 +70,14 @@ final class WandHudSettings {
             } finally {
                 pose.popMatrix();
             }
-            text(painter, graphics, value.status(), label(saveFailed ? "hud_settings_failed" : "hud_settings_hint"),
+            text(painter, graphics, value.status(), label(saveFailed ? "hud_settings_failed"
+                            : saveDelay > 0 ? "hud_settings_pending" : "hud_settings_hint"),
                     saveFailed ? theme.warning() : theme.mutedText());
-            for (var control : new Control[]{Control.RESET, Control.CANCEL, Control.SAVE}) {
+            for (var control : new Control[]{Control.RESET, Control.CLOSE}) {
                 var rect = value.control(control);
                 boolean active = focus == control || rect.contains(mouseX, mouseY);
                 painter.styledControl(graphics, label(control.key()), rect.x(), rect.y(), rect.width(), rect.height(),
-                        control == Control.SAVE ? UiGlassControls.primary(true, active) : UiGlassControls.secondary(active));
+                        control == Control.CLOSE ? UiGlassControls.primary(true, active) : UiGlassControls.secondary(active));
             }
         });
     }
@@ -124,6 +127,7 @@ final class WandHudSettings {
         pointer.slider().inspect(control -> pointer.layout().inspect(layout -> {
             var rect = layout.control(control);
             slider(control).select(x, rect.x() + KNOB_WIDTH, rect.width() - 2 * KNOB_WIDTH);
+            changed();
         }));
     }
 
@@ -141,13 +145,16 @@ final class WandHudSettings {
                 pointer.cancel();
                 focus = control;
                 slider(control).step(delta > 0 ? 1 : -1);
+                changed();
             });
         }
     }
 
     boolean key(KeyEvent event, boolean repeat) {
         if (event.key() == InputConstants.KEY_ESCAPE) {
-            return !repeat;
+            if (repeat) return false;
+            pointer.cancel();
+            return flush();
         }
         if (pointer.layout().isNone()) {
             return false;
@@ -158,6 +165,7 @@ final class WandHudSettings {
         } else if (focus.isSlider() && (event.key() == InputConstants.KEY_LEFT || event.key() == InputConstants.KEY_RIGHT)) {
             pointer.cancel();
             slider(focus).step(event.key() == InputConstants.KEY_RIGHT ? 1 : -1);
+            changed();
         } else if (!repeat && (event.isConfirmation() || event.key() == InputConstants.KEY_SPACE)) {
             pointer.cancel();
             return activate(focus);
@@ -170,7 +178,7 @@ final class WandHudSettings {
             case SCALE -> draft.scale();
             case OPACITY -> draft.opacity();
             case BACKDROP -> draft.backdrop();
-            case RESET, CANCEL, SAVE -> throw new IllegalArgumentException("Control is not a slider");
+            case RESET, CLOSE -> throw new IllegalArgumentException("Control is not a slider");
         };
     }
 
@@ -179,14 +187,27 @@ final class WandHudSettings {
             case SCALE, OPACITY, BACKDROP -> false;
             case RESET -> {
                 draft.resetDefaults();
-                saveFailed = false;
+                changed();
                 yield false;
             }
-            case CANCEL -> true;
-            case SAVE -> {
-                saveFailed = ui.saveHudPreferences(draft.preview()).isErr();
-                yield !saveFailed;
-            }
+            case CLOSE -> flush();
         };
     }
+
+    private void changed() {
+        saveFailed = false;
+        saveDelay = draft.preview().equals(ui.hudPreferences()) ? 0 : SAVE_IDLE_TICKS;
+    }
+
+    /** Do not write a file at each pointer frame; wait until dragging ends. */
+    void tick() {
+        if (saveDelay > 0 && pointer.slider().isNone() && --saveDelay == 0) flush();
+    }
+
+    boolean flush() {
+        saveDelay = 0;
+        saveFailed = ui.saveHudPreferences(draft.preview()).isErr();
+        return !saveFailed;
+    }
+
 }

@@ -1155,12 +1155,19 @@ public final class WandScreen extends Screen {
     }
 
     @Override
+    public void tick() {
+        super.tick();
+        hudSettings.inspect(WandHudSettings::tick);
+    }
+
+    @Override
     public boolean isPauseScreen() {
         return false;
     }
 
     @Override
     public void removed() {
+        hudSettings.inspect(WandHudSettings::flush);
         if (opened && coordinateStep != savedCoordinateStep) {
             WandCoordinateConfig.save(Minecraft.getInstance().gameDirectory.toPath(), coordinateStep);
         }

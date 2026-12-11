@@ -10,11 +10,11 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Immutable geometry used for painting and hit testing the local HUD settings. */
 public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, Rect scale,
         Rect opacityCaption, Rect opacity, Rect backdropCaption, Rect backdrop, Rect preview, Rect status,
-        Rect reset, Rect cancel, Rect save) {
+        Rect reset, Rect close) {
     private static final int MAX_WIDTH = 340;
     private static final int MIN_CONTENT_WIDTH = 132;
     private static final int PREVIEW_HEIGHT = 28;
-    private static final int BUTTONS = 3;
+    private static final int BUTTONS = 2;
     private static final int COMPACT_PADDING = 4;
     private static final int COMPACT_GAP = 2;
     private static final int COMPACT_CONTROL_HEIGHT = 14;
@@ -23,7 +23,7 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
     public enum Control {
         SCALE("hud_settings_scale"), OPACITY("hud_settings_opacity"), BACKDROP("hud_settings_backdrop"),
         RESET("hud_settings_reset"),
-        CANCEL("hud_settings_cancel"), SAVE("hud_settings_save");
+        CLOSE("hud_settings_close");
 
         private static final Control[] ORDER = values();
         private final String key;
@@ -43,7 +43,7 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
         if (normal.isSome()) {
             return normal;
         }
-        // Keep every setting, including the preview and explicit save/cancel, accessible
+        // Keep every setting, including the preview and close control, accessible
         // when a high game GUI scale reduces the logical viewport.
         return fit(width, height, fontHeight, COMPACT_PADDING, COMPACT_GAP,
                 Math.max(COMPACT_CONTROL_HEIGHT, minimumControlHeight));
@@ -83,11 +83,10 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
         var status = new Rect(x, y, inner, line);
         y += line + gap;
         int buttonWidth = (inner - (BUTTONS - 1) * gap) / BUTTONS;
-        int cancelX = x + buttonWidth + gap;
-        int saveX = cancelX + buttonWidth + gap;
+        int closeX = x + buttonWidth + gap;
         return some(new WandHudSettingsLayout(panel, title, scaleCaption, scale, opacityCaption, opacity,
-                backdropCaption, backdrop, preview, status, new Rect(x, y, buttonWidth, control), new Rect(cancelX, y, buttonWidth, control),
-                new Rect(saveX, y, x + inner - saveX, control)));
+                backdropCaption, backdrop, preview, status, new Rect(x, y, buttonWidth, control),
+                new Rect(closeX, y, x + inner - closeX, control)));
     }
 
     public Rect caption(Control control) {
@@ -95,7 +94,7 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
             case SCALE -> scaleCaption;
             case OPACITY -> opacityCaption;
             case BACKDROP -> backdropCaption;
-            case RESET, CANCEL, SAVE -> throw new IllegalArgumentException("Control has no slider caption");
+            case RESET, CLOSE -> throw new IllegalArgumentException("Control has no slider caption");
         };
     }
 
@@ -105,8 +104,7 @@ public record WandHudSettingsLayout(Rect panel, Rect title, Rect scaleCaption, R
             case OPACITY -> opacity;
             case BACKDROP -> backdrop;
             case RESET -> reset;
-            case CANCEL -> cancel;
-            case SAVE -> save;
+            case CLOSE -> close;
         };
     }
 

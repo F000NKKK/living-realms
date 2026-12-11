@@ -28,29 +28,29 @@ final class WandHudSettingsPointerTest {
         var pointer = new WandHudSettingsPointer();
         var metrics = RealmUiThemes.DEFAULT.metrics();
         var layout = WandHudSettingsLayout.fit(400, 260, 9, metrics);
-        var save = layout.toOptional().orElseThrow().save();
-        assertTrue(pointer.press(save.x(), save.y()).isNone());
+        var close = layout.toOptional().orElseThrow().close();
+        assertTrue(pointer.press(close.x(), close.y()).isNone());
         pointer.paint(layout);
         assertEquals(layout, pointer.layout());
-        assertTrue(pointer.press(save.x(), save.y()).isSomeAnd(Control.SAVE::equals));
+        assertTrue(pointer.press(close.x(), close.y()).isSomeAnd(Control.CLOSE::equals));
         pointer.paint(WandHudSettingsLayout.fit(400, 260, 9, metrics));
-        assertTrue(pointer.release(save.x(), save.y()).isSomeAnd(Control.SAVE::equals));
-        assertTrue(pointer.release(save.x(), save.y()).isNone());
+        assertTrue(pointer.release(close.x(), close.y()).isSomeAnd(Control.CLOSE::equals));
+        assertTrue(pointer.release(close.x(), close.y()).isNone());
 
-        pointer.press(save.x(), save.y());
+        pointer.press(close.x(), close.y());
         pointer.paint(WandHudSettingsLayout.fit(400, 228, 9, metrics));
-        assertTrue(pointer.release(save.x(), save.y()).isNone());
+        assertTrue(pointer.release(close.x(), close.y()).isNone());
 
         pointer.paint(layout);
-        pointer.press(save.x(), save.y());
+        pointer.press(close.x(), close.y());
         pointer.paint(none());
-        assertTrue(pointer.release(save.x(), save.y()).isNone());
+        assertTrue(pointer.release(close.x(), close.y()).isNone());
 
         pointer.paint(layout);
-        pointer.press(save.x(), save.y());
+        pointer.press(close.x(), close.y());
         pointer.invalidateLayout();
         assertTrue(pointer.layout().isNone());
-        assertTrue(pointer.release(save.x(), save.y()).isNone());
+        assertTrue(pointer.release(close.x(), close.y()).isNone());
         assertThrows(NullPointerException.class, () -> pointer.paint(null));
     }
 
@@ -61,15 +61,15 @@ final class WandHudSettingsPointerTest {
         pointer.paint(layout);
         var value = layout.toOptional().orElseThrow();
         var reset = value.reset();
-        var save = value.save();
+        var close = value.close();
         var slider = value.scale();
         pointer.press(reset.x(), reset.y());
-        assertTrue(pointer.release(save.x(), save.y()).isNone());
+        assertTrue(pointer.release(close.x(), close.y()).isNone());
         pointer.press(slider.x(), slider.y());
         assertTrue(pointer.slider().isSomeAnd(Control.SCALE::equals));
         assertTrue(pointer.release(slider.x(), slider.y()).isNone());
-        pointer.press(save.x(), save.y());
+        pointer.press(close.x(), close.y());
         assertTrue(pointer.press(-1, -1).isNone());
-        assertTrue(pointer.release(save.x(), save.y()).isNone());
+        assertTrue(pointer.release(close.x(), close.y()).isNone());
     }
 }
