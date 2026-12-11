@@ -496,6 +496,25 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
+    void vanillaEmptyBarrelComponentsRetainRecoveryEvidenceButNonemptyOnesDoNot() throws IOException {
+        var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
+        var row = barrel(intent.source(), list(stack(3, 30)));
+        var components = new CompoundTag();
+        row.put("components", components);
+        row.putBoolean("keepPacked", false);
+        var root = chunk(-1, 0, StringTag.valueOf("stone"), barrelState(), list(row));
+        var path = write(-1, 0, root);
+        var original = Files.readAllBytes(path);
+        assertEquals(ShelterPlacementIntent.Recovery.APPLIED,
+                intent.classify(some(MinecraftSavedShelterObservation.read(directory, VERSION, intent))));
+        assertArrayEquals(original, Files.readAllBytes(path));
+
+        components.putString("minecraft:custom_name", "fixture");
+        write(-1, 0, root);
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.read(directory, VERSION, intent));
+    }
+
+    @Test
     void distinctRegionsAndExhaustedOrDefaultCountSlot() throws IOException {
         var intent = intent(new BlockPoint(512, 64, 0), 1, 1);
         write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));

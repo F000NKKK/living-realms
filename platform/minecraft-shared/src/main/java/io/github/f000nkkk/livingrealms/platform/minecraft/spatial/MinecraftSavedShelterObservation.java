@@ -205,7 +205,7 @@ final class MinecraftSavedShelterObservation {
         if (barrel == null || !matchesId(barrel.getStringOr("id", ""), BARREL)
                 || barrel.contains("lock") || barrel.contains("Lock")
                 || barrel.contains("LootTable") || barrel.contains("loot_table")
-                || barrel.contains("components") || packed(barrel)) {
+                || nonordinaryComponents(barrel) || packed(barrel)) {
             throw new IOException("Persisted source is not an unlocked materialized barrel");
         }
         return new ShelterPlacementIntent.Observation(block, intent.item(), slotCount(barrel, intent));
@@ -218,6 +218,12 @@ final class MinecraftSavedShelterObservation {
         return state instanceof CompoundTag compound
                 && matchesId(compound.getStringOr("id", ""), BARREL)
                 && compound.getCompound("properties").isPresent();
+    }
+
+    /** Vanilla can serialize an ordinary barrel with an explicit empty component compound. */
+    private static boolean nonordinaryComponents(CompoundTag barrel) {
+        var components = barrel.get("components");
+        return components != null && (!(components instanceof CompoundTag tag) || !tag.isEmpty());
     }
 
     private static boolean packed(CompoundTag barrel) {
