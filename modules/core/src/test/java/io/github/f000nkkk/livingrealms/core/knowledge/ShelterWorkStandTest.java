@@ -57,6 +57,70 @@ final class ShelterWorkStandTest {
     }
 
     @Test
+    void elevatedStandIsReachableWhenTheSameLevelCannotReachTheRoof() {
+        var roof = new BlockPoint(10, 68, 10);
+        var worker = new BlockPoint(8, 64, 10);
+        var elevated = new BlockPoint(9, 66, 10);
+        assertTrue(ShelterWorkStand.availableCells(roof, worker, FOOTPRINT, TERRITORY,
+                point -> fail("same level is beyond reach")).isEmpty());
+        var read = new HashSet<BlockPoint>();
+        var candidates = ShelterWorkStand.availableRouteCells(roof, worker, FOOTPRINT, TERRITORY,
+                point -> {
+                    assertTrue(read.add(point));
+                    assertEquals(66, point.y());
+                    return point.equals(elevated);
+                });
+        assertEquals(java.util.Set.of(elevated), candidates);
+        assertThrows(UnsupportedOperationException.class, () -> candidates.add(worker));
+        var budget = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget(
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch.SCRATCH_BYTES);
+        var route = io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch.findAny(
+                TERRITORY, worker, candidates, budget, (from, to) ->
+                        (from.equals(worker) && to.equals(new BlockPoint(8, 65, 9)))
+                                || (from.equals(new BlockPoint(8, 65, 9)) && to.equals(new BlockPoint(9, 66, 9)))
+                                || (from.equals(new BlockPoint(9, 66, 9)) && to.equals(elevated))
+                                ? io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch.Edge.PASSABLE
+                                : io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch.Edge.BLOCKED);
+        assertEquals(new io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch.GoalRoute(elevated,
+                new io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch.Route(
+                        new BlockPoint(8, 65, 9), 3)), route.ok().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void threeDimensionalCandidatesRespectReachBodyAndTerritoryBeforeTerrainRead() {
+        var worker = new BlockPoint(8, 64, 8);
+        var read = new HashSet<BlockPoint>();
+        var candidates = ShelterWorkStand.availableRouteCells(TARGET, worker, FOOTPRINT, TERRITORY,
+                point -> {
+                    assertTrue(read.add(point));
+                    return true;
+                });
+        assertEquals(read, candidates);
+        assertFalse(candidates.isEmpty());
+        assertTrue(candidates.size() <= 63);
+        assertTrue(candidates.stream().anyMatch(p -> p.y() < worker.y()));
+        assertTrue(candidates.stream().anyMatch(p -> p.y() > worker.y()));
+        for (var point : candidates) {
+            assertTrue(Math.abs(point.y() - worker.y()) <= 2);
+            assertTrue(Math.abs(point.x() - worker.x()) <= 4);
+            assertTrue(Math.abs(point.z() - worker.z()) <= 4);
+            assertTrue(Math.abs(point.x() - TARGET.x()) + Math.abs(point.y() - TARGET.y())
+                    + Math.abs(point.z() - TARGET.z()) <= ShelterConstructionOrder.MAX_REACH);
+            assertFalse(FOOTPRINT.contains(point));
+            assertFalse(FOOTPRINT.contains(new BlockPoint(point.x(), point.y() + 1, point.z())));
+            assertTrue(TERRITORY.contains(new BlockPoint(point.x(), point.y() - 1, point.z())));
+            assertTrue(TERRITORY.contains(new BlockPoint(point.x(), point.y() + 1, point.z())));
+        }
+        assertTrue(ShelterWorkStand.availableRouteCells(TARGET, new BlockPoint(8, 71, 8),
+                FOOTPRINT, TERRITORY, p -> fail("beyond vertical reach")).isEmpty());
+        assertTrue(ShelterWorkStand.availableRouteCells(TARGET, new BlockPoint(8, 72, 8),
+                FOOTPRINT, TERRITORY, p -> fail("body outside territory")).isEmpty());
+        assertTrue(ShelterWorkStand.availableRouteCells(new BlockPoint(9, 64, 10), worker,
+                FOOTPRINT, TERRITORY, p -> fail("target outside approved plan")).isEmpty());
+    }
+
+    @Test
     void rejectsOutOfBoundsAndHandlesExtremeCoordinatesWithoutWrapping() {
         assertTrue(ShelterWorkStand.find(TARGET, new BlockPoint(5, 60, 5), FOOTPRINT, TERRITORY,
                 p -> fail("vertical bound must reject before querying")).isNone());

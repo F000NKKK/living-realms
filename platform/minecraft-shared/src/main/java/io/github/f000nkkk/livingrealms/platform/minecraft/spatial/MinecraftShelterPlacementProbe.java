@@ -198,7 +198,7 @@ final class MinecraftShelterPlacementProbe {
         var workerPosition = citizen.blockPosition();
         var feet = new BlockPoint(workerPosition.getX(), workerPosition.getY(), workerPosition.getZ());
         var terrain = new MinecraftCitizenSpawnProbe(level);
-        var candidates = ShelterWorkStand.availableCells(cell.point(), feet, plan.bounds(), territory,
+        var candidates = ShelterWorkStand.availableRouteCells(cell.point(), feet, plan.bounds(), territory,
                 stand -> !logicallyOccupied.contains(stand) && usableWorkStand(citizen, stand, terrain));
         if (candidates.isEmpty()) return none();
         return CitizenPathSearch.findAny(territory, feet, candidates, routeBudget,

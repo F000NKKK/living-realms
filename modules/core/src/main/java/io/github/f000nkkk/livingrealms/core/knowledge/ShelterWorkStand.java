@@ -46,21 +46,49 @@ public final class ShelterWorkStand {
     /** Candidate cells only; a host must still find a route and admit the placement. */
     public static Set<BlockPoint> availableCells(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
             Cuboid territory, Predicate<BlockPoint> available) {
+        return candidates(target, workerFeet, footprint, territory, available, 0);
+    }
+
+    /**
+     * All eligible stands in the bounded three-dimensional routing window.
+     * Each proposed stand must fit the worker's body and support in the territory,
+     * be outside the construction volume and be within the exact placement reach.
+     * The owner reader checks loaded support, clearance and occupancy. The set
+     * is detached and immutable; routing must still validate each directed edge.
+     * No scaffolding or terrain changes are proposed.
+     */
+    public static Set<BlockPoint> availableRouteCells(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
+            Cuboid territory, Predicate<BlockPoint> available) {
+        return candidates(target, workerFeet, footprint, territory, available, CitizenPathSearch.VERTICAL_RADIUS);
+    }
+
+    private static Set<BlockPoint> candidates(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
+            Cuboid territory, Predicate<BlockPoint> available, int verticalRadius) {
         requireNonNull(target);
         requireNonNull(workerFeet);
         requireNonNull(footprint);
         requireNonNull(territory);
         requireNonNull(available);
-        long height = Math.abs((long) workerFeet.y() - target.y());
-        int reach = ShelterConstructionOrder.MAX_REACH;
         if (!footprint.contains(target) || !territory.contains(footprint.min())
                 || !territory.contains(footprint.max()) || !territory.contains(workerFeet)
-                || workerFeet.y() <= territory.min().y() || workerFeet.y() >= territory.max().y()
-                || height > reach) {
+                || workerFeet.y() <= territory.min().y() || workerFeet.y() >= territory.max().y()) {
             return Set.of();
         }
-        int radius = reach - (int) height;
+        int reach = ShelterConstructionOrder.MAX_REACH;
+        long bottom = Math.max(Math.max((long) workerFeet.y() - verticalRadius, (long) territory.min().y() + 1),
+                (long) target.y() - reach);
+        long top = Math.min(Math.min((long) workerFeet.y() + verticalRadius, (long) territory.max().y() - 1),
+                (long) target.y() + reach);
         var candidates = new HashSet<BlockPoint>();
+        for (long y = bottom; y <= top; y++) {
+            int radius = reach - (int) Math.abs(y - target.y());
+            collectAtHeight(target, workerFeet, footprint, territory, available, (int) y, radius, candidates);
+        }
+        return Set.copyOf(candidates);
+    }
+
+    private static void collectAtHeight(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
+            Cuboid territory, Predicate<BlockPoint> available, int y, int radius, Set<BlockPoint> candidates) {
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 long travel = Math.abs(dx) + Math.abs(dz);
@@ -71,13 +99,12 @@ public final class ShelterWorkStand {
                         || z < territory.min().z() || z > territory.max().z()
                         || Math.abs(x - workerFeet.x()) > CitizenPathSearch.HORIZONTAL_RADIUS
                         || Math.abs(z - workerFeet.z()) > CitizenPathSearch.HORIZONTAL_RADIUS) continue;
-                var point = new BlockPoint((int) x, workerFeet.y(), (int) z);
+                var point = new BlockPoint((int) x, y, (int) z);
                 var head = new BlockPoint(point.x(), point.y() + 1, point.z());
                 // Both body cells must be outside the construction volume.
                 if (footprint.contains(point) || footprint.contains(head) || !available.test(point)) continue;
                 candidates.add(point);
             }
         }
-        return candidates;
     }
 }
