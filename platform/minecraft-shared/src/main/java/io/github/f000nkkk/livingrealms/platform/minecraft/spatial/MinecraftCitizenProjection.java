@@ -137,7 +137,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     }
 
     record FootStepRehearsal(double targetY, double bodyHeight, Option<CitizenAscentRehearsal.Mode> mode,
-            boolean clear, boolean previewShown) {}
+            boolean clear, boolean previewShown, Option<CitizenFootSupport.Feet> approachLanding) {}
 
     /** Verify clearance and optionally display a transient pose on the stationary projection. */
     Option<FootStepRehearsal> rehearsesFootStep(UUID citizen, UUID settlement, Rest rest, BlockPoint to) {
@@ -166,8 +166,21 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 && plan.isSomeAnd(value -> value.mode() == CitizenAscentRehearsal.Mode.STEP)
                 && projection.showStepRehearsal(block(from), to.x() - from.x(), to.z() - from.z(),
                         target.feet().y() - start.y());
+        var shape = bodyShape(projection);
+        Option<CitizenFootSupport.Feet> approach = clear || to.y() != from.y() || source.offset() != 0
+                ? none()
+                : MinecraftCitizenFootProbe.approachLanding(level, to, to.x() - from.x(), to.z() - from.z(),
+                        shape.standingBoots(projection.getScale()), feet -> {
+                            double rise = feet.y() - start.y();
+                            if (!(rise > 0 && rise <= Math.min(.5, box.getYsize() / 3))) return false;
+                            var raised = new CitizenFootSupport.Feet(start.x(), feet.y(), start.z());
+                            var lifted = relative(box, start, raised);
+                            var landing = relative(box, start, feet);
+                            return clearExtent(territory, projection, box.minmax(lifted))
+                                    && clearExtent(territory, projection, lifted.minmax(landing));
+                        });
         return some(new FootStepRehearsal(target.feet().y(), box.getYsize(),
-                plan.map(CitizenAscentRehearsal.Plan::mode), clear, show));
+                plan.map(CitizenAscentRehearsal.Plan::mode), clear, show, approach));
     }
 
     record FootRoute(CitizenFootSupport next, int distance) {}
@@ -225,10 +238,14 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                         || clearsWalkingStance(territory, projection, source, target, plan, box));
     }
 
+    private static CitizenBodyShape bodyShape(CitizenEntity citizen) {
+        return citizen.hasAppearance()
+                ? CitizenBodyShape.forLife(citizen.visualSex(), citizen.visualStage()) : CitizenBodyShape.NEUTRAL;
+    }
+
     private boolean clearsWalkingStance(Cuboid territory, CitizenEntity projection, CitizenFootSupport source,
             CitizenFootSupport target, CitizenAscentRehearsal.Plan plan, AABB box) {
-        var shape = projection.hasAppearance()
-                ? CitizenBodyShape.forLife(projection.visualSex(), projection.visualStage()) : CitizenBodyShape.NEUTRAL;
+        var shape = bodyShape(projection);
         double legLength = CitizenBodyShape.VANILLA_SEGMENT_PIXELS / 16 * projection.getScale() * shape.legLength();
         var initial = plan.walkingPose(0, legLength).toOptional();
         var terminal = plan.walkingPose(1, legLength).toOptional();
@@ -429,10 +446,38 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 double offset = support.offset() * CitizenPosition.REST_UNITS_PER_BLOCK;
                 if (offset != Math.rint(offset)) return none();
                 var rest = new Rest(cell, (int) offset);
-                return site(settlement, rest) == CitizenProjectionBatch.Site.READY && clearsRestBox(body, rest)
-                        ? some(rest) : none();
+                boolean ready = existing == null
+                        ? site(settlement, rest) == CitizenProjectionBatch.Site.READY && clearsRestBox(body, rest)
+                        : canSettleInPlace(existing, settlement, expected, rest);
+                return ready ? some(rest) : none();
             });
         });
+    }
+
+    /** Checks an in-place correction without destroying the bound projection. */
+    boolean canSettleInPlace(CitizenEntity entity, UUID settlement, Rest expected, Rest destination) {
+        UUID citizen = entity.getUUID();
+        if (!current() || !entity.isAlive() || entity.level() != level || !entity.belongsToProjection(settlement)
+                || level.getEntityInAnyDimension(citizen) != entity || !authorized.test(citizen, expected)) {
+            return false;
+        }
+        var position = entity.blockPosition();
+        var currentCell = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        if (!loadedNeighborhood(currentCell) || site(settlement, destination) != CitizenProjectionBatch.Site.READY) {
+            return false;
+        }
+        var feet = new CitizenFootSupport.Feet(entity.getX(), entity.getY(), entity.getZ());
+        var box = entity.getBoundingBox();
+        return clearExtent(territory, entity, box.minmax(relative(box, feet, destination.feet())));
+    }
+
+    /** Must follow an admitted owner-thread correction, with no deferred work between. */
+    static void settleInPlace(CitizenEntity entity, Rest destination) {
+        var feet = destination.feet();
+        if (!atFeet(entity, feet)) {
+            entity.snapTo(feet.x(), feet.y(), feet.z(), entity.getYRot(), entity.getXRot());
+        }
+        entity.stopStepVisual();
     }
 
     private boolean clearsRestBox(CitizenEntity entity, Rest rest) {

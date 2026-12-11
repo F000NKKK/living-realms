@@ -138,6 +138,11 @@ public final class CitizenEntity extends PathfinderMob {
                 to.feet().y() - from.feet().y(), metadata);
     }
 
+    /** Stop the interrupted terrain animation without removing its entity. */
+    public void stopStepVisual() {
+        entityData.set(REHEARSAL, 0L);
+    }
+
     private boolean publishStepPose(BlockPos source, int dx, int dz, double rise, long metadata) {
         double units = rise * REHEARSAL_HEIGHT_SCALE;
         if (projectionSettlement == null || Math.abs(dx) + Math.abs(dz) != 1

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenKneeMotion;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
@@ -20,8 +21,8 @@ final class JointedCitizenLimbs {
     static final String INSET = "living_realms_joint_inset";
     private static final float HALF_LENGTH = CitizenKneeMotion.JOINT_Y;
     private static final int UV_SIZE = 64;
-    private static final float WIDTH = 4;
-    private static final float CLOTHING_GROW = 0.25F;
+    private static final float WIDTH = CitizenBodyShape.VANILLA_LIMB_WIDTH_PIXELS;
+    private static final float CLOTHING_GROW = CitizenBodyShape.OUTER_LIMB_GROW_PIXELS;
     private static final Set<Direction> PROXIMAL = Set.of(
             Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.DOWN);
     private static final Set<Direction> SIDES = Set.of(
@@ -37,7 +38,7 @@ final class JointedCitizenLimbs {
     static ModelPart bake(float grow, boolean jointsInArms, boolean jointsInLegs, boolean extendedHair,
             boolean torsoContours) {
         var mesh = PlayerModel.createMesh(new CubeDeformation(grow), false);
-        if (extendedHair) FemaleCitizenHair.attach(mesh.getRoot().getChild("head"));
+        if (extendedHair) VoxelCitizenHair.attach(mesh.getRoot().getChild("head"));
         var original = LayerDefinition.create(mesh, UV_SIZE, UV_SIZE).bakeRoot();
         if (!jointsInArms && !jointsInLegs && !torsoContours) return original;
         Map<String, ModelPart> children = new LinkedHashMap<>();

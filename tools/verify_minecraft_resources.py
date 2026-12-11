@@ -16,13 +16,13 @@ MAX_JSON_BYTES = 1024 * 1024
 MIXINS = "livingrealms.client.mixins.json"
 CITIZEN_SKINS = ("green", "blue", "ochre")
 CITIZEN_LAYERS = tuple(f"layers/{layer}/{variant}"
-                       for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
+                       for layer in ("skin", "eyes", "face", "nose", "eyebrows", "lips", "shirt", "trousers", "boots", "coat", "apron", "age_marks", "beard")
                        for variant in range(3)) + ("layers/eyes/half", "layers/eyes/closed") + tuple(
                            f"layers/eyes/{direction}-{variant}"
                            for direction in ("left", "right") for variant in range(3)) + tuple(
                            f"layers/eyes/dim-{direction}{variant}"
                            for direction in ("", "left-", "right-") for variant in range(3))
-CITIZEN_LAYERS += ("layers/hair/female-bob", "layers/hair/female-long")
+CITIZEN_LAYERS += ("layers/hair/voxels",)
 
 
 def png_header(size):
@@ -51,7 +51,7 @@ MAX_LAYER_PNG_BYTES = 128 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 TINTED_LAYERS = frozenset(("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"))
 # Complete eye aperture in both primary and outer head UVs.
-HAIR_PUPIL_UV = tuple((x, 11) for x in (9, 10, 13, 14, 41, 42, 45, 46))
+FACE_PUPIL_UV = tuple((x, 11) for x in (9, 10, 13, 14, 41, 42, 45, 46))
 
 
 def decode_layer_png(data, variant):
@@ -178,10 +178,14 @@ def verify_layer_png(data, variant):
                 red, green, blue, opacity = pixels[start + 4*x:start + 4*x + 4]
                 if opacity and not red == green == blue:
                     raise ValueError("tinted citizen layer must use neutral grayscale")
+    if variant == "layers/hair/voxels":
+        if alpha != bytes(64 * 16) + bytes([255]) * (64 * 48):
+            raise ValueError("voxel hair atlas requires an opaque material palette")
+        return
     scale = size // 64
     if layer in TINTED_LAYERS and any(
             alpha[(y * scale + dy) * size + x * scale + dx]
-            for x, y in HAIR_PUPIL_UV for dx in range(scale) for dy in range(scale)):
+            for x, y in FACE_PUPIL_UV for dx in range(scale) for dy in range(scale)):
         raise ValueError(f"{layer} layer obscures a pupil")
     if any(value not in (0, 255) for value in alpha):
         raise ValueError("generated layer must use binary alpha")
@@ -205,6 +209,10 @@ def unique_object(pairs):
 def verify(path):
     with ZipFile(path) as jar:
         counts = Counter(jar.namelist())
+        hair_dir = ASSETS + "textures/entity/citizen/layers/hair/"
+        if {name for name in counts if name.startswith(hair_dir) and name.endswith(".png")} - {
+                hair_dir + "voxels.png"}:
+            raise ValueError(f"{path}: voxel hair must not package retired flat textures")
         relevant = {name for name in counts if name.startswith((ASSETS, DATA))
                     or name == MIXINS or name == "data/minecraft/tags/block/mineable/pickaxe.json"}
         for name in sorted(relevant):

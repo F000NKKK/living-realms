@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSET_DIR = ROOT / "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen"
 RENDERER = ROOT / "platform/minecraft-shared/src/client/java/io/github/f000nkkk/livingrealms/platform/minecraft/client/entity/CitizenRenderer.java"
 FACE_SIZE = 32
-ORDER = ("skin", "eyes", "face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard")
+ORDER = ("skin", "eyes", "face", "nose", "eyebrows", "lips", "age_marks", "beard")
 VARIANTS = range(3)
 
 
@@ -41,8 +41,8 @@ def load_assets(directory):
     return result
 
 
-def composite_face(assets, palette, indices, pigment, elder=False, outer=True):
-    """Sample normalized front-face UV; overlay outer head locks separately."""
+def composite_face(assets, palette, indices, pigment, elder=False):
+    """Sample normalized face UVs. Voxel hair requires the native 3D client."""
     if set(indices) != set(ORDER) or pigment not in VARIANTS:
         raise ValueError("Invalid visual indices")
     skin = indices["skin"]
@@ -66,13 +66,11 @@ def composite_face(assets, palette, indices, pigment, elder=False, outer=True):
             tint = palette["SKIN_TINT"][skin]
         elif layer == "lips":
             tint = palette["LIP_TINT"][skin]
-        elif layer in ("hair", "eyebrows", "beard"):
+        elif layer in ("eyebrows", "beard"):
             tint = palette["GREY_HAIR"][0] if elder else palette["HAIR_TINT"][pigment]
         else:
             tint = white
         paint(layer, 8, 8, tint)
-        if outer and layer == "hair":
-            paint(layer, 40, 8, tint)
     return bytes(output)
 
 
@@ -90,15 +88,15 @@ def png(width, height, rgba):
 def contact_sheet(assets, palette, zoom=4):
     if not 1 <= zoom <= 8:
         raise ValueError("Zoom must be 1..8")
-    # Rows: skin and hair pigment; columns: haircut and iris color.
+    # Rows: skin and hair pigment; columns: brow and iris style.
     cell = FACE_SIZE * zoom
     gap = zoom * 2
     width = height = 9 * (cell + gap) + gap
     rgba = bytearray(bytes((38, 42, 48, 255)) * width * height)
-    for skin, pigment, hair, eyes in product(VARIANTS, repeat=4):
-        row, col = skin * 3 + pigment, hair * 3 + eyes
+    for skin, pigment, brow, eyes in product(VARIANTS, repeat=4):
+        row, col = skin * 3 + pigment, brow * 3 + eyes
         indices = dict.fromkeys(ORDER, 0)
-        indices.update(skin=skin, hair=hair, eyes=eyes, face=col % 3, nose=row % 3, eyebrows=(row + col) % 3,
+        indices.update(skin=skin, eyes=eyes, face=col % 3, nose=row % 3, eyebrows=brow,
                        lips=(row + col) % 3)
         face = composite_face(assets, palette, indices, pigment)
         for y, x in product(range(cell), repeat=2):

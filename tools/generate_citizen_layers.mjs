@@ -2,9 +2,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { deflateSync } from "node:zlib";
-import { composeHair, femaleHair, hairMasks } from "./citizen_hair_masks.mjs";
 function generate(){
-const layers=["skin","eyes","face","nose","eyebrows","lips","hair","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
+const layers=["skin","eyes","face","nose","eyebrows","lips","shirt","trousers","boots","coat","apron","age_marks","beard"],result=[];
 const palette={skin:[[230,181,140],[177,122,85],[107,72,53]],eyes:[[63,104,155],[76,115,72],[104,66,42]],shirt:[[77,111,99],[76,99,137],[145,91,65]],trousers:[[77,69,55],[61,67,79],[95,79,64]],boots:[[65,47,35],[46,46,51],[76,53,39]]};
 const head=[0,0,8,8,8],body=[16,16,8,12,4],arms=[[40,16,4,12,4],[32,48,4,12,4]],legs=[[0,16,4,12,4],[16,48,4,12,4]];
 // Keep the same normalized UV apertures at double resolution. Move the
@@ -95,7 +94,6 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
    const width=variant===1?4:3, left=24-Math.floor(width/2);
    rect(left,28,width,1,[253,253,253]);
    break;}
- case "hair": {pixels.set(composeHair(hairMasks(variant)));break;}
  case "shirt": {const c=palette.shirt[variant];const linen=[181,174,150];const belt=[77,57,42];
  workCloth(c);const cuff=[[147,154,127],[144,151,154],[166,133,102]][variant];
  for(const a of arms)sleeve(a,c,cuff,8);
@@ -139,8 +137,14 @@ for (const frame of ["half", "closed"]) {
  }
  result.push({name:`eyes/${frame}.png`,pixels,size});
 }
-result.push({name:"hair/female-bob.png",pixels:femaleHair(false),size:64});
-result.push({name:"hair/female-long.png",pixels:femaleHair(true),size:64});
+// Only material values live in this atlas. Silhouettes are modeled in 3D.
+const voxels=new Uint8Array(64*64*4), tones=[218,249,193,204];
+for(let y=16;y<64;y++)for(let x=0;x<64;x++){
+  const tone=(x>=32?1:0)+(y>=40?2:0);
+  const c=tones[tone]+((x*13+y*7)%7)-3;
+  voxels.set([c,c,c,255],(y*64+x)*4);
+}
+result.push({name:"hair/voxels.png",pixels:voxels,size:64});
 return result;
 }
 function png(pixels, compress=false){

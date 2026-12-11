@@ -89,7 +89,22 @@ final class LongVoxelHair {
         // Keep only shallow ridges close to the back, without wide side projections.
         for (int y = -4; y <= -1; y++) cells.add(new Cell(-3, y, 6));
         for (int y = -3; y <= 0; y++) cells.add(new Cell(2, y, 6));
+        closeHairline(cells);
         return Set.copyOf(cells);
+    }
+
+    /** Join the forehead and side volumes with real voxels, outside the head.
+     * Keep the crown height, silhouette details and eye row unchanged. */
+    static void closeHairline(Set<Cell> cells) {
+        for (int x = -4; x <= 3; x++) cells.add(new Cell(x, -7, -5));
+        for (int side : new int[]{-1, 1}) {
+            int sideX = side < 0 ? -5 : 4;
+            int edgeX = side < 0 ? -4 : 3;
+            for (int y = -9; y <= -7; y++) cells.add(new Cell(sideX, y, -4));
+            for (int y = -8; y <= -7; y++) cells.add(new Cell(sideX, y, -5));
+            cells.add(new Cell(edgeX, -6, -5));
+            for (int y = -8; y <= -6; y++) cells.add(new Cell(edgeX, y, 4));
+        }
     }
 
     static boolean insideHead(Cell c) {
@@ -159,7 +174,7 @@ final class LongVoxelHair {
         return bakeShape(cells, pivotX, pivotY, pivotZ);
     }
 
-    private static CubeListBuilder bakeShape(Set<Cell> cells, int pivotX, int pivotY, int pivotZ) {
+    static CubeListBuilder bakeShape(Set<Cell> cells, int pivotX, int pivotY, int pivotZ) {
         CubeListBuilder builder = CubeListBuilder.create();
         for (Patch p : patches(cells)) {
             builder.texOffs((p.tone % 2) * 32, 16 + (p.tone / 2) * 24)

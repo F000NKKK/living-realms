@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.client.entity;
 
+import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
+
 /** Bounded, fixed-tick inertia for the two long hair locks. */
 final class LongHairMotion {
     private static final double FADE_START_SQ = 18 * 18;
@@ -15,6 +17,14 @@ final class LongHairMotion {
             float weight = t * t * (3 - 2 * t);
             return new Pose(pitch * weight, roll * weight);
         }
+    }
+
+    /** Add the same visual head gesture to the inertia input at whole-tick
+     * boundaries. Render subframes must not introduce their own yaw velocity. */
+    static float headingWithIdleGaze(int tick, int identity, float heading, float bodyHeading,
+            float walkStrength, double cameraDistanceSq) {
+        float relative = (float) Math.IEEEremainder((double) heading - bodyHeading, 360);
+        return heading + CitizenIdleGaze.yaw(tick, 0, identity, walkStrength, relative, cameraDistanceSq);
     }
 
     private int tick = Integer.MIN_VALUE;

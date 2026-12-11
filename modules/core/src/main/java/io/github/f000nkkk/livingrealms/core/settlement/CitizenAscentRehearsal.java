@@ -132,7 +132,9 @@ public final class CitizenAscentRehearsal {
         double scaled = progress * 4;
         if (scaled <= 1) return approachPose(source, target, scaled, legLength);
         if (scaled >= 3) return departurePose(source, target, scaled - 3, legLength);
-        return walkingPose(source, target, (scaled - 1) / 2, legLength);
+        // Leave the original visual curve in place near the joint's reach limit.
+        boolean tallVisualRise = rise > .55 * legLength && rise <= .83 * legLength;
+        return walkingPose(source, target, (scaled - 1) / 2, legLength, tallVisualRise);
     }
 
     private static boolean clearsSwing(DoubleFunction<Option<StepPose>> pose, int intervals, Predicate<Sweep> boot) {
@@ -168,19 +170,29 @@ public final class CitizenAscentRehearsal {
     }
 
     private static Option<StepPose> walkingPose(Feet source, Feet target, double progress, double legLength) {
+        return walkingPose(source, target, progress, legLength, false);
+    }
+
+    private static Option<StepPose> walkingPose(Feet source, Feet target, double progress, double legLength,
+            boolean tallVisualRise) {
         if (!(progress >= 0 && progress <= 1)) return none();
         double dx = target.x() - source.x();
         double dz = target.z() - source.z();
         var rear = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
         var front = new Feet(source.x() + dx * 0.66, target.y(), source.z() + dz * 0.66);
-        return transferPose(rear, front, dx, dz, progress, legLength, .99);
+        return transferPose(rear, front, dx, dz, progress, legLength, .99, tallVisualRise);
     }
 
     private static Option<StepPose> transferPose(Feet rear, Feet front, double dx, double dz,
             double progress, double legLength, double reachRatio) {
+        return transferPose(rear, front, dx, dz, progress, legLength, reachRatio, false);
+    }
+
+    private static Option<StepPose> transferPose(Feet rear, Feet front, double dx, double dz,
+            double progress, double legLength, double reachRatio, boolean tallVisualRise) {
         if (!(legLength > 0 && legLength <= 1)) return none();
-        var lead = swing(rear, front, Math.min(1, progress * 2));
-        var trail = swing(rear, front, Math.max(0, progress * 2 - 1));
+        var lead = swing(rear, front, Math.min(1, progress * 2), tallVisualRise);
+        var trail = swing(rear, front, Math.max(0, progress * 2 - 1), tallVisualRise);
         double travel = smooth(progress);
         double x = rear.x() + (front.x() - rear.x()) * travel;
         double z = rear.z() + (front.z() - rear.z()) * travel;
@@ -211,11 +223,21 @@ public final class CitizenAscentRehearsal {
     }
 
     private static Feet swing(Feet source, Feet target, double progress) {
+        return swing(source, target, progress, false);
+    }
+
+    private static Feet swing(Feet source, Feet target, double progress, boolean tallVisualRise) {
         if (progress == 0) return source;
         if (progress == 1) return target;
-        // Lift before advancing on an ascent. On a descent, advance before lowering.
-        double along = smooth(Math.clamp(progress * 2 - (target.y() > source.y() ? 1 : 0), 0, 1));
-        double height = smooth(Math.clamp(progress * 2 - (target.y() > source.y() ? 0 : 1), 0, 1));
+        // On tall rendered steps, overlap lift and advance. Keeping the ankle
+        // behind the hip until it is fully raised can roll the shin past
+        // horizontal and send the proximal boot edge into the riser.
+        // This curve does not participate in server admission or locomotion.
+        boolean rising = target.y() > source.y();
+        double along = smooth(Math.clamp(tallVisualRise
+                ? (progress - .16) / .84 : progress * 2 - (rising ? 1 : 0), 0, 1));
+        double height = smooth(Math.clamp(tallVisualRise
+                ? progress / .46 : progress * 2 - (rising ? 0 : 1), 0, 1));
         return new Feet(source.x() + along * (target.x() - source.x()),
                 source.y() + height * (target.y() - source.y()) + Math.sin(Math.PI * progress) / 16,
                 source.z() + along * (target.z() - source.z()));

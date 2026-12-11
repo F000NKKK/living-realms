@@ -5,6 +5,7 @@ import java.util.Map;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape.StandingBoots;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.BlockPos;
@@ -68,6 +69,52 @@ final class MinecraftCitizenFootProbe {
             }
         }
         return new Observation(true, best == null ? none() : some(best));
+    }
+
+    /** Diagnostic only: this off-centre position cannot be stored in a Rest. */
+    static Option<CitizenFootSupport.Feet> approachLanding(ServerLevel level, BlockPoint target,
+            int dx, int dz, StandingBoots boots, java.util.function.Predicate<CitizenFootSupport.Feet> clearance) {
+        if (!level.getServer().isSameThread()) return none();
+        var pos = new BlockPos(target.x(), target.y(), target.z());
+        var view = new LoadedShapeView(level, pos);
+        var state = view.getBlockState(pos);
+        if (!view.available || !state.getFluidState().isEmpty()) return none();
+        var shape = state.getCollisionShape(view, pos);
+        return view.available ? approachLanding(shape, target, dx, dz, boots, clearance) : none();
+    }
+
+    static Option<CitizenFootSupport.Feet> approachLanding(VoxelShape shape, BlockPoint target,
+            int dx, int dz, StandingBoots boots, java.util.function.Predicate<CitizenFootSupport.Feet> clearance) {
+        if (Math.abs((long) dx) + Math.abs((long) dz) != 1 || !boundedShape(shape)) return none();
+        // Search only toward the edge adjoining the current cell. Rational
+        // samples never round across a voxel boundary.
+        for (int step = 1; step <= 7; step++) {
+            double x = .5 - dx * (step / 16.0);
+            double z = .5 - dz * (step / 16.0);
+            // VoxelShape orders orthogonal axes cyclically: for Y, Z then X.
+            double y = shape.max(Axis.Y, z, x);
+            if (!(y > 0 && y <= .5)) continue;
+            var feet = new CitizenFootSupport.Feet(target.x() + x, target.y() + y, target.z() + z);
+            if (coversStandingBoots(shape, target, feet, dx, dz, boots) && clearance.test(feet)) return some(feet);
+        }
+        return none();
+    }
+
+    private static boolean coversStandingBoots(VoxelShape shape, BlockPoint target, CitizenFootSupport.Feet feet,
+            int dx, int dz, StandingBoots boots) {
+        double x = feet.x() - target.x();
+        double z = feet.z() - target.z();
+        double y = feet.y() - target.y();
+        double halfX = dx == 0 ? boots.halfWidth() : boots.halfDepth();
+        double halfZ = dz == 0 ? boots.halfWidth() : boots.halfDepth();
+        for (int side : new int[]{-1, 1}) {
+            double footX = x + side * dz * boots.lateral();
+            double footZ = z + side * dx * boots.lateral();
+            var contact = Shapes.box(footX - halfX, y - CONTACT_DEPTH, footZ - halfZ,
+                    footX + halfX, y, footZ + halfZ);
+            if (Shapes.joinIsNotEmpty(contact, shape, BooleanOp.ONLY_FIRST)) return false;
+        }
+        return true;
     }
 
     static boolean supportsSoles(ServerLevel level, CitizenFootSupport support,

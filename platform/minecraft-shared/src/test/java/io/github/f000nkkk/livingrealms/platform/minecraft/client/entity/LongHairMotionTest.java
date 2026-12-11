@@ -52,4 +52,23 @@ class LongHairMotionTest {
         clock.sample(3, 39.5, 0, 0, 90, 1);
         assertEquals(LongHairMotion.Pose.REST, clock.sample(8, 39.49, 0, 0, 90, 1));
     }
+    @Test
+    void respondsToTheActualIdleHeadGestureWithoutSubframeVelocity() {
+        var clock = new LongHairMotion();
+        var rawOnly = new LongHairMotion();
+        int identity = 123456;
+        boolean noticeable = false;
+        for (int tick = 0; tick < 240; tick++) {
+            float heading = LongHairMotion.headingWithIdleGaze(tick, identity, 0, 0, 0, 4);
+            var first = clock.sample(tick, 0, 0, 0, heading, 1);
+            noticeable |= Math.abs(first.roll()) > .001F;
+            assertEquals(0, first.pitch(), 1e-6F);
+            assertTrue(Math.abs(first.roll()) < .02F);
+            assertEquals(first, clock.sample(tick, 0, 0, 0, heading + 20, 1));
+            assertEquals(LongHairMotion.Pose.REST, rawOnly.sample(tick, 0, 0, 0, 0, 1));
+            assertEquals(0, LongHairMotion.headingWithIdleGaze(tick, identity, 0, 0, .5F, 4));
+            assertEquals(0, LongHairMotion.headingWithIdleGaze(tick, identity, 0, 0, 0, 400));
+        }
+        assertTrue(noticeable, "a rendered idle look should move the locks once, not leave them rigid");
+    }
 }

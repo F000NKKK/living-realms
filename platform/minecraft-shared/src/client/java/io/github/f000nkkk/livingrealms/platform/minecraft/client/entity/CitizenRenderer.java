@@ -9,6 +9,7 @@ import java.util.WeakHashMap;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
@@ -44,7 +45,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final float SHADOW_RADIUS = 0.4F;
     // Face decals stay close to the skin; the hair and clothing have outer shells.
     private static final float[] INFLATION = {0, 0.008F, 0.016F, 0.024F, 0.032F, 0.040F,
-            0.16F, 0.07F, 0.08F, 0.13F, 0.23F, 0.28F, 0.048F, 0.11F};
+            0.16F, 0.07F, 0.08F, CitizenBodyShape.BOOT_LAYER_GROW_PIXELS, 0.23F, 0.28F, 0.048F, 0.11F};
     private static final int[] SKIN_TINT = {0xffe6b58c, 0xffb17a55, 0xff6b4835};
     private static final int[] LIP_TINT = {0xffb77d70, 0xff90584b, 0xff633b32};
     private static final int[] HAIR_TINT = {0xff493328, 0xff925c37, 0xffc7a263};
@@ -52,8 +53,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final int WHITE = 0xffffffff;
     private static final CitizenVisualStyle.Layer[] LAYERS = CitizenVisualStyle.Layer.values();
     private static final Identifier[][] TEXTURES = catalog();
-    private static final Identifier BOB_HAIR = skin("layers/hair/female-bob");
-    private static final Identifier LONG_HAIR = skin("layers/hair/female-long");
+    private static final Identifier VOXEL_HAIR = skin("layers/hair/voxels");
     private static final List<Identifier> LEFT_EYES = List.of(
             skin("layers/eyes/left-0"), skin("layers/eyes/left-1"), skin("layers/eyes/left-2"));
     private static final List<Identifier> RIGHT_EYES = List.of(
@@ -104,10 +104,12 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenIdleGaze.Eyes eyes = CitizenIdleGaze.Eyes.CENTER;
         private boolean dilated;
         private CitizenClothedBuild clothedBuild = CitizenClothedBuild.ORIGINAL;
-        private CitizenHairSilhouette hair = CitizenHairSilhouette.ORIGINAL;
+        private CitizenHairSilhouette hair = CitizenHairSilhouette.CROP;
+        private int hairTint = HAIR_TINT[0];
         private LongHairMotion.Pose hairMotion = LongHairMotion.Pose.REST;
         private float garmentDepth;
         private CitizenRehearsalModelPose rehearsal;
+        private boolean stepLeadsLeft;
         private float leftKnee;
         private float rightKnee;
         private float leftElbow;
@@ -117,9 +119,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     public CitizenRenderer(EntityRendererProvider.Context context) {
         super(context, new CitizenModel(MODULAR_APPEARANCE
                 ? JointedCitizenLimbs.bake(0, true, true, false, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
-        if (MODULAR_APPEARANCE) {
-            for (var layer : LAYERS) {
-                if (layer != CitizenVisualStyle.Layer.SKIN) addLayer(new TextureLayer(this, layer));
+        for (var layer : LAYERS) {
+            if (layer == CitizenVisualStyle.Layer.HAIR
+                    || MODULAR_APPEARANCE && layer != CitizenVisualStyle.Layer.SKIN) {
+                addLayer(new TextureLayer(this, layer));
             }
         }
     }
@@ -139,7 +142,6 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.eyes = CitizenIdleGaze.Eyes.CENTER;
         state.dilated = false;
         state.clothedBuild = CitizenClothedBuild.ORIGINAL;
-        state.hair = CitizenHairSilhouette.ORIGINAL;
         state.hairMotion = LongHairMotion.Pose.REST;
         state.garmentDepth = 0;
         state.rehearsal = null;
@@ -147,15 +149,20 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         state.leftElbow = state.rightElbow = 0;
         int identityHash = entity.getUUID().hashCode();
         state.skinIndex = Math.floorMod(identityHash, SKINS.size());
+        state.hair = CitizenHairSilhouette.unsynchronized(identityHash);
+        state.hairTint = HAIR_TINT[state.skinIndex];
         if (entity.hasAppearance()) {
             var genome = entity.visualGenome();
             state.skinIndex = genome.phenotype(CitizenGenetics.Locus.HAIR) % SKINS.size();
+            state.hair = CitizenHairSilhouette.select(entity.visualSex(), entity.visualStage(),
+                    CitizenVisualStyle.hairStyle(entity.visualStyleKey()), identityHash);
+            state.hairTint = entity.visualStage() == CitizenLifeProfile.Stage.ELDER ? GREY_HAIR : HAIR_TINT[state.skinIndex];
+            // The body and its voxel hair use the same age proportions in
+            // both modes; only modular decals and outfit layers are gated.
+            state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
             if (MODULAR_APPEARANCE) {
                 state.visualKey = entity.visualStyleKey();
                 state.clothedBuild = CitizenClothedBuild.select(entity.visualSex(), entity.visualStage(), identityHash);
-                state.hair = CitizenHairSilhouette.select(entity.visualSex(), entity.visualStage(),
-                        CitizenVisualStyle.hairStyle(state.visualKey));
-                state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
                 state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
                 state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
                 if (state.distanceToCameraSq <= PUPIL_DISTANCE_SQ) {
@@ -171,11 +178,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         }
         applyWalking(entity, state, partialTicks, identityHash);
         if (MODULAR_APPEARANCE && state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater) {
-            applyStepPose(entity, state, partialTicks);
+            applyStepPose(entity, state, partialTicks, identityHash);
         }
     }
 
-    private static void applyStepPose(CitizenEntity entity, State state, float partialTicks) {
+    private static void applyStepPose(CitizenEntity entity, State state, float partialTicks, int identityHash) {
         var terrain = entity.visualTerrainStep();
         float yaw;
         if (terrain != null) {
@@ -191,12 +198,15 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             if (Math.abs(lateral) > .125) return;
             state.rehearsal = CitizenRehearsalModelPose.terrain(terrain.rise(), terrain.age() - 1 + partialTicks,
                     entity.getScale(), state.shape.legLength(), forward, state.y - terrain.originY());
+            state.stepLeadsLeft = CitizenRehearsalModelPose.terrainLeadsLeft(
+                    terrain.originX(), terrain.originZ(), identityHash);
             yaw = terrain.direction() * 90F;
         } else {
             var rehearsal = entity.visualStepRehearsal();
             if (rehearsal == null) return;
             state.rehearsal = CitizenRehearsalModelPose.sample(rehearsal.rise(),
                     rehearsal.age() + partialTicks, entity.getScale(), state.shape.legLength());
+            state.stepLeadsLeft = true;
             yaw = rehearsal.yaw();
         }
         if (state.rehearsal != null) {
@@ -228,13 +238,25 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.garmentDepth = clock.garmentMotion.sample(entity.tickCount,
                     entity.getX(), entity.getY(), entity.getZ(), partialTicks);
         }
+        boolean idleLook = state.visualKey != CitizenVisualStyle.NO_STYLE && standing && !state.isUsingItem;
         if (state.hair == CitizenHairSilhouette.LONG && standing
                 && state.distanceToCameraSq < LongHairMotion.SAMPLE_LIMIT_SQ) {
+            float heading = entity.getYHeadRot();
+            if (idleLook) {
+                // Inertia advances once per game tick. Take the un-interpolated
+                // stride strength, not the current render subframe's blend.
+                float tickStrength = walkPose
+                        ? clock.stride.sample(entity.tickCount, entity.getX(), entity.getZ(),
+                                grounded, state.shape.legLength(), 1).strength()
+                        : state.walkAnimationSpeed;
+                heading = LongHairMotion.headingWithIdleGaze(entity.tickCount, identityHash, heading,
+                        entity.getPreciseBodyRotation(1F), tickStrength, state.distanceToCameraSq);
+            }
             state.hairMotion = clock.hairMotion.sample(entity.tickCount,
-                    entity.getX(), entity.getY(), entity.getZ(), entity.getYHeadRot(), partialTicks)
+                    entity.getX(), entity.getY(), entity.getZ(), heading, partialTicks)
                     .atDistanceSq(state.distanceToCameraSq);
         }
-        if (state.visualKey == CitizenVisualStyle.NO_STYLE || !standing || state.isUsingItem) return;
+        if (!idleLook) return;
         if (grounded) {
             state.leftKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, true);
             state.rightKnee = CitizenKneeMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
@@ -257,14 +279,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     }
 
     private static Identifier texture(State state, CitizenVisualStyle.Layer layer) {
+        if (layer == CitizenVisualStyle.Layer.HAIR) return VOXEL_HAIR;
         if (layer == CitizenVisualStyle.Layer.EYES && state.blink != CitizenBlink.OPEN) {
             return state.blink == CitizenBlink.HALF ? HALF_EYES : CLOSED_EYES;
         }
-        if (layer == CitizenVisualStyle.Layer.HAIR && state.hair != CitizenHairSilhouette.ORIGINAL) {
-            return state.hair == CitizenHairSilhouette.BOB ? BOB_HAIR : LONG_HAIR;
-        }
-        int variant = layer == CitizenVisualStyle.Layer.HAIR ? CitizenVisualStyle.hairStyle(state.visualKey)
-                : CitizenVisualStyle.variant(state.visualKey, layer);
+        int variant = CitizenVisualStyle.variant(state.visualKey, layer);
         if (layer == CitizenVisualStyle.Layer.EYES) {
             if (state.dilated) {
                 return switch (state.eyes) {
@@ -288,13 +307,14 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     }
 
     private static int tint(State state, CitizenVisualStyle.Layer layer) {
+        if (layer == CitizenVisualStyle.Layer.HAIR) return state.hairTint;
         int skin = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.SKIN);
         int hair = CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.HAIR);
         return switch (layer) {
             case FACE, NOSE, AGE_MARKS -> SKIN_TINT[skin];
             case EYES -> state.blink == CitizenBlink.OPEN ? WHITE : SKIN_TINT[skin];
             case LIPS -> LIP_TINT[skin];
-            case HAIR, EYEBROWS, BEARD -> CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.AGE_MARKS) != 0
+            case EYEBROWS, BEARD -> CitizenVisualStyle.variant(state.visualKey, CitizenVisualStyle.Layer.AGE_MARKS) != 0
                     ? GREY_HAIR : HAIR_TINT[hair];
             default -> WHITE;
         };
@@ -303,6 +323,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static Identifier[][] catalog() {
         var result = new Identifier[LAYERS.length][CitizenVisualStyle.VARIANTS];
         for (var layer : LAYERS) {
+            if (layer == CitizenVisualStyle.Layer.HAIR) continue;
             for (int variant = 0; variant < CitizenVisualStyle.VARIANTS; variant++) {
                 result[layer.ordinal()][variant] = skin("layers/" + layer.name().toLowerCase(Locale.ROOT) + "/" + variant);
             }
@@ -395,16 +416,20 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 positionForRehearsal(rightArm, pose);
                 positionForRehearsal(leftLeg, pose);
                 positionForRehearsal(rightLeg, pose);
-                bendForRehearsal(leftLeg, leftKnee, pose.leadHip(), pose.leadKnee());
-                bendForRehearsal(rightLeg, rightKnee, pose.trailHip(), pose.trailKnee());
+                if (state.stepLeadsLeft) {
+                    bendForRehearsal(leftLeg, leftKnee, pose.leadHip(), pose.leadKnee());
+                    bendForRehearsal(rightLeg, rightKnee, pose.trailHip(), pose.trailKnee());
+                } else {
+                    bendForRehearsal(rightLeg, rightKnee, pose.leadHip(), pose.leadKnee());
+                    bendForRehearsal(leftLeg, leftKnee, pose.trailHip(), pose.trailKnee());
+                }
             }
             // Reapply after vanilla animation so a reused model never inherits another layer's visibility.
             head.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.HEAD);
             if (surfaceLayer == CitizenVisualStyle.Layer.HAIR) {
-                head.getChild(FemaleCitizenHair.BOB).visible = state.hair == CitizenHairSilhouette.BOB;
-                var longHair = head.getChild(FemaleCitizenHair.LONG);
-                longHair.visible = state.hair == CitizenHairSilhouette.LONG;
-                FemaleCitizenHair.poseLocks(longHair, state.hairMotion);
+                head.skipDraw = true; // No bitmap hair on the vanilla head or hat.
+                hat.visible = false;
+                VoxelCitizenHair.pose(head, state.hair, state.hairMotion);
             }
             body.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.TORSO);
             rightArm.visible = leftArm.visible = CitizenVisualSurface.visible(surfaceLayer, CitizenVisualSurface.ARMS);
@@ -456,7 +481,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         @Override
         public void submit(PoseStack pose, SubmitNodeCollector collector, int light, State state,
                 float yRot, float xRot) {
-            if (state.visualKey == CitizenVisualStyle.NO_STYLE || state.isInvisible || !state.detail.draws(layer)) return;
+            if (state.isInvisible || !state.detail.draws(layer)
+                    || state.visualKey == CitizenVisualStyle.NO_STYLE && layer != CitizenVisualStyle.Layer.HAIR) return;
             if (switch (layer) {
                 case COAT, APRON, AGE_MARKS, BEARD -> CitizenVisualStyle.variant(state.visualKey, layer) == 0;
                 default -> false;

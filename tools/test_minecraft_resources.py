@@ -10,12 +10,16 @@ from preview_citizen_faces import composite_face, renderer_palette, contact_shee
 from verify_minecraft_resources import ASSETS, DATA, ITEMS, MARKERS, MIXINS, CITIZEN_SKINS, CITIZEN_LAYERS, SKIN_HEADER, decode_layer_png, png_header, texture_size, verify, verify_eye_dilation, verify_eye_translation, verify_layer_png
 
 
-def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False, dilated=False):
+def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=False, lid=None, gaze="center", mismatched=False, dilated=False, hair_palette=False):
     def chunk(kind, payload):
         return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
     row_bytes = size * 4 + 1
     rows = bytearray(size * row_bytes)
-    if eyes or lid:
+    if hair_palette:
+        for y in range(16, 64):
+            start = y * row_bytes + 1
+            rows[start:start + 64 * 4] = bytes(color) * 64
+    elif eyes or lid:
         if lid:
             for x in (18, 26):
                 for y in ((23,) if lid == "closed" else (22, 23)):
@@ -85,7 +89,7 @@ def fixture():
             size=texture_size(variant), eyes=variant.startswith("layers/eyes/"),
             lid=variant.rsplit("/", 1)[-1] if variant in ("layers/eyes/half", "layers/eyes/closed") else None,
             gaze=next((d for d in ("left", "right") if f"{d}-" in variant), "center"),
-            dilated="eyes/dim-" in variant)
+            dilated="eyes/dim-" in variant, hair_palette=variant == "layers/hair/voxels")
     add(MIXINS, {"package": "example", "client": ["ClientMixin"]})
     files["example/ClientMixin.class"] = b"fixture"
     return files
@@ -267,19 +271,22 @@ class ResourceTest(unittest.TestCase):
         files[ASSETS + "textures/entity/citizen/layers/shirt/0.png"] = bytes(corrupt)
         self.check(files, "invalid layer chunk CRC")
 
-    def test_face_tints_and_hair_pupil_clearance(self):
+    def test_rejects_packaged_legacy_hair_textures(self):
+        files = fixture()
+        files[ASSETS + "textures/entity/citizen/layers/hair/0.png"] = layer_png()
+        self.check(files, "must not package retired flat textures")
+
+    def test_face_tints_and_voxel_palette_coverage(self):
         for layer in ("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"):
             with self.subTest(layer=layer):
                 with self.assertRaisesRegex(ValueError, "neutral grayscale"):
-                    variant = f"layers/{layer}/1"
+                    variant = "layers/hair/voxels" if layer == "hair" else f"layers/{layer}/1"
                     verify_layer_png(layer_png(color=(100, 80, 60, 255), size=texture_size(variant)), variant)
         # Eye pigments are intentionally colored, unlike the tinted masks.
         verify_layer_png(layer_png(color=(100, 80, 60, 255)), "layers/shirt/1")
-        for pixel in ((9, 11), (10, 11), (13, 11), (14, 11), (41, 11), (42, 11), (45, 11), (46, 11)):
-            with self.subTest(pixel=pixel):
-                with self.assertRaisesRegex(ValueError, "obscures a pupil"):
-                    verify_layer_png(layer_png(pixel=pixel), "layers/hair/2")
-        verify_layer_png(layer_png(pixel=(40, 11)), "layers/hair/2")
+        with self.assertRaisesRegex(ValueError, "opaque material palette"):
+            verify_layer_png(layer_png(), "layers/hair/voxels")
+        verify_layer_png(layer_png(hair_palette=True), "layers/hair/voxels")
 
     def test_eyes_have_symmetric_apertures_and_centered_iris(self):
         verify_layer_png(layer_png(size=256, eyes=True), "layers/eyes/0")
@@ -289,7 +296,7 @@ class ResourceTest(unittest.TestCase):
             verify_layer_png(layer_png(size=256, pixel=(36, 44)), "layers/eyes/0")
 
     def test_all_face_layers_must_leave_eye_apertures_clear(self):
-        for layer in ("face", "nose", "eyebrows", "lips", "hair", "age_marks", "beard"):
+        for layer in ("face", "nose", "eyebrows", "lips", "age_marks", "beard"):
             for pixel in ((9, 11), (46, 11)):
                 with self.subTest(layer=layer, pixel=pixel):
                     with self.assertRaisesRegex(ValueError, "obscures a pupil"):
@@ -315,15 +322,11 @@ class ResourceTest(unittest.TestCase):
                     pixels[:] = bytes((230, 181, 140, 255)) * (size * size)
                 if layer == "eyes":
                     pixels[(44 * size + 38) * 4:(44 * size + 38) * 4 + 4] = bytes((20, 40, 60, 255))
-                if layer == "hair":
-                    pixels[(8 * size + 40) * 4:(8 * size + 40) * 4 + 4] = bytes((255, 255, 255, 255))
                 assets[layer, index] = size, pixels
         indices = dict.fromkeys(ORDER, 0)
         face = composite_face(assets, palette, indices, 1)
-        self.assertEqual(bytes((146, 92, 55, 255)), face[:4])
+        self.assertEqual(bytes((230, 181, 140, 255)), face[:4])
         self.assertEqual(bytes((20, 40, 60, 255)), face[(12 * 32 + 6) * 4:(12 * 32 + 7) * 4])
-        self.assertEqual(bytes((230, 181, 140, 255)), composite_face(assets, palette, indices, 1, outer=False)[:4])
-        self.assertEqual(bytes((170, 166, 156, 255)), composite_face(assets, palette, indices, 1, elder=True)[:4])
         self.assertTrue(contact_sheet(assets, palette, 1).startswith(b"\x89PNG\r\n\x1a\n"))
         with self.assertRaises(ValueError):
             contact_sheet(assets, palette, 0)

@@ -268,6 +268,7 @@
   "message.livingrealms.realm.settlement_step_probe_blocked": "Step rehearsal blocked or unavailable. The citizen did not move.",
   "message.livingrealms.realm.settlement_step_probe_clear": "Step rehearsal: the path and its reverse are clear. The citizen did not move.",
   "message.livingrealms.realm.settlement_step_probe_climb_clear": "Climb rehearsal: both ledge grips and the forward and rollback clearance are available. The citizen did not move.",
+  "message.livingrealms.realm.settlement_step_probe_off_center": "Off-centre foothold X=%s Y=%s Z=%s; both soles fit and body corridor is clear. Diagnostic only: cannot save this position.",
   "message.livingrealms.realm.settlement_step_probe_preview": "Step rehearsal: showing the checked walking pose. The citizen stays in place.",
   "message.livingrealms.realm.settlement_step_probe_surface": "Measured target feet height: Y=%s. Citizen collision height: %s blocks.",
   "message.livingrealms.realm.settlement_step_projection_deferred": "Logical step committed; native projection publication deferred.",

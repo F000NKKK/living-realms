@@ -30,6 +30,23 @@ public record CitizenBodyShape(float headScale, float shoulderWidth, float limbW
      * Moving the pivot down compensates shortening and keeps feet planted. */
     public static final float VANILLA_SEGMENT_PIXELS = 12F;
 
+    public static final float VANILLA_LIMB_WIDTH_PIXELS = 4;
+    public static final float OUTER_LIMB_GROW_PIXELS = .25F;
+    public static final float BOOT_LAYER_GROW_PIXELS = .13F;
+    private static final double LEG_PIVOT_PIXELS = 1.9;
+    private static final double PIXELS_PER_BLOCK = 16;
+
+    /** Closed stance envelope, not the swept envelope of a tilted boot. */
+    public StandingBoots standingBoots(float entityScale) {
+        double unit = entityScale / PIXELS_PER_BLOCK;
+        double shell = VANILLA_LIMB_WIDTH_PIXELS / 2.0 + OUTER_LIMB_GROW_PIXELS + BOOT_LAYER_GROW_PIXELS;
+        return new StandingBoots(LEG_PIVOT_PIXELS * shoulderWidth * unit,
+                shell * limbWidth * unit, shell * Math.max(limbWidth, legLength) * unit);
+    }
+
+    /** Lateral spacing and each boot's two half dimensions in blocks. */
+    public record StandingBoots(double lateral, double halfWidth, double halfDepth) {}
+
     public float legOffset() {
         return VANILLA_SEGMENT_PIXELS * (1F - legLength);
     }

@@ -1239,7 +1239,11 @@ public final class MinecraftRealmZones {
             var observed = result.orElseThrow();
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_probe_surface", observed.targetY(),
                 String.format(java.util.Locale.ROOT, "%.3f", observed.bodyHeight())));
-            if (!observed.clear()) return settlementFeedback(player, "step_probe_blocked");
+            if (!observed.clear()) {
+                observed.approachLanding().inspect(feet -> player.sendSystemMessage(Component.translatable(
+                        SETTLEMENT_MESSAGE + "step_probe_off_center", feet.x(), feet.y(), feet.z())));
+                return settlementFeedback(player, "step_probe_blocked");
+            }
             var mode = observed.mode().toOptional().orElseThrow();
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + switch (mode) {
                 case STEP -> observed.previewShown() ? "step_probe_preview" : "step_probe_clear";
@@ -1395,7 +1399,7 @@ public final class MinecraftRealmZones {
         var step = activeCitizenSteps.remove(citizen);
         if (step != null) {
             try {
-                retireInterruptedCitizen(server, step);
+                settleInterruptedCitizen(server, step);
             } finally {
                 citizenMotionReservations.release(step.lease());
             }
@@ -1579,14 +1583,11 @@ public final class MinecraftRealmZones {
             if (committed) {
                 advanceCitizenRoute(active);
                 requestSave();
-                // Reconcile even if native publication failed after logical commit.
-                if (!active.projection().isAlive()
-                        || !MinecraftCitizenProjection.atFeet(active.projection(), active.motion().endRest().feet())) {
-                    retireInterruptedCitizen(server, active);
-                }
+                // The normal projection pass reconciles a failed native
+                // publication without destroying the living entity.
             } else if (!renewed) {
                 activeCitizenRoutes.remove(active.citizen());
-                retireInterruptedCitizen(server, active);
+                settleInterruptedCitizen(server, active);
                 if (currentUiPlayer(active.player())) {
                     settlementFeedback(active.player(), "step_interrupted");
                 }
@@ -1606,14 +1607,25 @@ public final class MinecraftRealmZones {
         }
     }
 
-    private void retireInterruptedCitizen(MinecraftServer server, ActiveCitizenStep active) {
-        // Only discard the exact transient entity that participated in this step.
-        // Never teleport back through a newly obstructed corridor or delete a replacement.
+    private void settleInterruptedCitizen(MinecraftServer server, ActiveCitizenStep active) {
         var existing = server.overworld().getEntityInAnyDimension(active.citizen());
-        if (existing == active.projection() && active.projection().isAlive()
-                && active.projection().belongsToProjection(active.settlement().id())) {
-            active.projection().discard();
+        var entity = active.projection();
+        if (existing != entity || !entity.isAlive() || !entity.belongsToProjection(active.settlement().id())) {
+            return;
         }
+        entity.stopStepVisual();
+        var player = active.player();
+        if (server != activeServer || settlements.isDirty() || !currentUiPlayer(player)
+                || !dimension(player.level()).equals(active.settlement().dimension())) {
+            return;
+        }
+        var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor(), true);
+        var rest = active.motion().startRest();
+        if (adapter.canSettleInPlace(entity, active.settlement().id(), rest, rest)) {
+            MinecraftCitizenProjection.settleInPlace(entity, rest);
+        }
+        // If that corridor is blocked, retain the projection. The normal
+        // bounded projection pass can admit another rest once it is safe.
     }
 
     private MinecraftCitizenProjection citizenProjectionAdapter(ServerPlayer player,
@@ -1745,8 +1757,7 @@ public final class MinecraftRealmZones {
                 if (!(existing instanceof CitizenEntity projection) || !projection.belongsToProjection(value.id())
                         || !projection.isAlive()) return;
                 var rest = candidate.state().rest().toOptional();
-                if (rest.isEmpty() || !value.dimension().equals(dimension(projection.level()))
-                        || !MinecraftCitizenProjection.atFeet(projection, rest.orElseThrow().feet())) {
+                if (rest.isEmpty() || !value.dimension().equals(dimension(projection.level()))) {
                     projection.discard();
                     return; // Retry only after vanilla has retired the old entity.
                 }
@@ -1771,9 +1782,14 @@ public final class MinecraftRealmZones {
                     var adapter = citizenProjectionAdapter(player, value, member.anchor());
                     var rest = candidate.state().rest().toOptional().orElseThrow();
                     if (existing instanceof CitizenEntity projection) {
-                        if (adapter.site(value.id(), rest) == CitizenProjectionBatch.Site.BLOCKED) {
+                        var site = adapter.site(value.id(), rest);
+                        if (site == CitizenProjectionBatch.Site.BLOCKED) {
                             recoverCitizenRest(candidate, adapter, projection);
-                        } else {
+                        } else if (site == CitizenProjectionBatch.Site.READY) {
+                            if (!MinecraftCitizenProjection.atFeet(projection, rest.feet())
+                                    && adapter.canSettleInPlace(projection, value.id(), rest, rest)) {
+                                MinecraftCitizenProjection.settleInPlace(projection, rest);
+                            }
                             adapter.refreshAppearance(projection, value.id(), rest);
                         }
                     } else {
@@ -1802,8 +1818,8 @@ public final class MinecraftRealmZones {
                 .inspect(rest -> {
                     var recovered = citizens.recoverRest(citizen, settlement.dimension(), expected, rest);
                     if (recovered.isErr()) return;
-                    if (existing != null) existing.discard();
-                    requestSave(); // Reconciliation waits for this checkpoint before recreating the projection.
+                    requestSave();
+                    if (existing != null) MinecraftCitizenProjection.settleInPlace(existing, rest);
                 });
     }
 
