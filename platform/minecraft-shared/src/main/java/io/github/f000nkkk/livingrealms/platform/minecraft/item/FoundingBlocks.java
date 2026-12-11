@@ -139,13 +139,14 @@ public final class FoundingBlocks {
         public InteractionResult place(BlockPlaceContext context) {
             var position = context.getClickedPos().immutable();
             if (context.getPlayer() instanceof ServerPlayer player
-                    && !zones.allowFoundingBlockPlacement(player, context.getLevel(), position, definition == CAPITAL)) {
+                    && !zones.allowFoundingBlockPlacement(player, context.getLevel(), position,
+                            context.getHand(), definition == CAPITAL)) {
                 return InteractionResult.FAIL;
             }
             var result = super.place(context);
             if (context.getPlayer() instanceof ServerPlayer player) {
                 zones.finishFoundingBlockItemPlacement(player, context.getLevel(), position, getBlock(),
-                        definition == CAPITAL, result.consumesAction());
+                        context.getHand(), definition == CAPITAL, result.consumesAction());
             }
             return result;
         }

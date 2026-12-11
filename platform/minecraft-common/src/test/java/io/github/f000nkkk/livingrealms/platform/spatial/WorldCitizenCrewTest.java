@@ -530,10 +530,16 @@ final class WorldCitizenCrewTest {
         var memory = memory();
         try (var settlements = settlements(memory)) {
             assertTrue(settlements.count() > 0);
-            var owner = settlements.registry().find(FIRST).toOptional().orElseThrow().founder();
-            assertTrue(settlements.previewFounding(owner, WORLD, new BlockPoint(0, 64, 0), false).isErr());
-            assertTrue(settlements.previewFounding(new UUID(0, 12345), WORLD,
-                    new BlockPoint(0, 64, 0), true).isErr());
+            var first = settlements.registry().find(FIRST).toOptional().orElseThrow();
+            var origin = new BlockPoint(0, 64, 0);
+            var revision = settlements.registry().revision();
+            assertTrue(settlements.previewFounding(first.founder(), WORLD, origin, false).isErr());
+            assertTrue(settlements.previewFounding(new UUID(0, 12345), WORLD, origin, true).isErr());
+            var candidate = settlements.foundingBounds(WORLD, origin).ok().toOptional().orElseThrow();
+            assertTrue(candidate.intersects(first.territory()));
+            assertEquals(33, candidate.max().x() - candidate.min().x() + 1);
+            assertEquals(33, candidate.max().z() - candidate.min().z() + 1);
+            assertEquals(revision, settlements.registry().revision());
         }
         assertEquals(0, memory.reservedBytes());
     }

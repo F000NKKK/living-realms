@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
@@ -172,7 +173,11 @@ public final class MinecraftRealmZones {
             NamespacedId dimension, BlockPoint anchor, boolean capital, long expires) {}
 
     private record FoundingPreview(ServerPlayer player, NamespacedId dimension, BlockPoint anchor,
-            boolean capital, Cuboid territory, boolean overlaps, long expires) {}
+            boolean capital, Cuboid territory, boolean overlaps, InteractionHand hand, ItemStack marker, long expires) {
+        boolean holdsMarker() {
+            return !marker.isEmpty() && player.getItemInHand(hand) == marker;
+        }
+    }
 
     private record ActiveWandSurvey(ServerPlayer player, RealmZoneTargets.Target source) {}
 
@@ -362,7 +367,7 @@ public final class MinecraftRealmZones {
             tickSurvey();
             tickFoundingPlacements();
             foundingPreviews.values().removeIf(preview -> !currentUiPlayer(preview.player())
-                    || !FoundingBlocks.holdingMarker(preview.player()) || uiTick >= preview.expires()
+                    || !preview.holdsMarker() || uiTick >= preview.expires()
                     || !dimension(preview.player().level()).equals(preview.dimension()));
             railPreviews.values().removeIf(preview -> !railPreviewLive(preview));
             pendingMarkerPickups.values().removeIf(pending -> !currentUiPlayer(pending.player())
@@ -847,7 +852,8 @@ public final class MinecraftRealmZones {
     }
 
     /** First interaction previews; crouch and interact at the exact same anchor to confirm. */
-    public boolean allowFoundingBlockPlacement(ServerPlayer player, Level level, BlockPos position, boolean capital) {
+    public boolean allowFoundingBlockPlacement(ServerPlayer player, Level level, BlockPos position,
+            InteractionHand hand, boolean capital) {
         if (!(level instanceof ServerLevel serverLevel) || activeServer == null
                 || serverLevel.getServer() != activeServer || settlements == null || citizens == null
                 || !isAvailable() || !activeServer.isSameThread() || !currentUiPlayer(player)
@@ -896,7 +902,7 @@ public final class MinecraftRealmZones {
         }
         var previous = foundingPreviews.get(player.getUUID());
         if (!overlaps && player.isShiftKeyDown() && previous != null && !previous.overlaps()
-                && previous.player() == player
+                && previous.player() == player && previous.hand() == hand && previous.holdsMarker()
                 && previous.dimension().equals(world) && previous.anchor().equals(anchor)
                 && previous.capital() == capital && previous.territory().equals(bounds)
                 && uiTick < previous.expires()) {
@@ -912,7 +918,7 @@ public final class MinecraftRealmZones {
             return false;
         }
         var preview = new FoundingPreview(player, world, anchor, capital, bounds, overlaps,
-                uiTick + FOUNDING_PREVIEW_TICKS);
+                hand, player.getItemInHand(hand), uiTick + FOUNDING_PREVIEW_TICKS);
         var outline = foundingOutline(preview);
         if (!overlay.sendFounding(player, outline)) {
             foundingPreviews.remove(player.getUUID());
@@ -937,7 +943,7 @@ public final class MinecraftRealmZones {
     Option<ZoneOverlay.Outline> foundingPreview(ServerPlayer player) {
         var preview = foundingPreviews.get(player.getUUID());
         return preview != null && preview.player() == player && uiTick < preview.expires()
-                && dimension(player.level()).equals(preview.dimension()) && FoundingBlocks.holdingMarker(player)
+                && dimension(player.level()).equals(preview.dimension()) && preview.holdsMarker()
                 ? some(foundingOutline(preview)) : none();
     }
 
@@ -952,7 +958,7 @@ public final class MinecraftRealmZones {
 
     /** Receives the vanilla result only after this player was authorized to attempt placement. */
     public void finishFoundingBlockItemPlacement(ServerPlayer player, Level level, BlockPos position, Block block,
-            boolean capital, boolean placed) {
+            InteractionHand hand, boolean capital, boolean placed) {
         if (!isAvailable() || settlements == null || citizens == null
                 || !currentUiPlayer(player) || !activeServer.isSameThread()
                 || player.isSpectator() || !player.mayBuild()
@@ -961,7 +967,7 @@ public final class MinecraftRealmZones {
         }
         var preview = foundingPreviews.get(player.getUUID());
         boolean matchesPreview = preview != null && !preview.overlaps() && preview.player() == player
-                && preview.capital() == capital
+                && preview.capital() == capital && preview.hand() == hand
                 && preview.dimension().equals(dimension(serverLevel)) && uiTick < preview.expires()
                 && preview.anchor().equals(new BlockPoint(position.getX(), position.getY(), position.getZ()));
         if (!placed) {
