@@ -309,7 +309,7 @@ final class MinecraftShelterPlacementProbe {
         var head = new BlockPoint(stand.x(), stand.y() + 1, stand.z());
         var floor = new BlockPoint(stand.x(), stand.y() - 1, stand.z());
         if (!permitted(stand) || !permitted(head) || !permitted(floor)
-                || terrain.read(stand) != CitizenSpawnSearch.Observation.CANDIDATE) return false;
+                || terrain.readWorkStand(stand) != CitizenSpawnSearch.Observation.CANDIDATE) return false;
         var bounds = new AABB(stand.x(), stand.y(), stand.z(), stand.x() + 1.0, stand.y() + 2.0, stand.z() + 1.0);
         return level.getEntities(citizen, bounds, entity -> !entity.isRemoved()).isEmpty();
     }

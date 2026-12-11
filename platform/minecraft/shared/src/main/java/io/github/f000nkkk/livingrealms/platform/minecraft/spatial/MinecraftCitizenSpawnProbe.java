@@ -20,6 +20,8 @@ import static java.util.Objects.requireNonNull;
  */
 final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
 
+    enum Usage { SPAWN, TRAVEL, WORK_DECK }
+
     private static final int CHUNK_BLOCKS = 16;
     private final ServerLevel level;
     private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
@@ -30,15 +32,20 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
 
     @Override
     public CitizenSpawnSearch.Observation read(BlockPoint feet) {
-        return observe(feet, false);
+        return observe(feet, Usage.SPAWN);
     }
 
     /** Residents can cross decks and stable vanilla scaffolding; founders still need permanent ground. */
     CitizenSpawnSearch.Observation readTravel(BlockPoint feet) {
-        return observe(feet, true);
+        return observe(feet, Usage.TRAVEL);
     }
 
-    private CitizenSpawnSearch.Observation observe(BlockPoint feet, boolean travel) {
+    /** Work requires a dry deck below and two clear cells, never the ladder shaft itself. */
+    CitizenSpawnSearch.Observation readWorkStand(BlockPoint feet) {
+        return observe(feet, Usage.WORK_DECK);
+    }
+
+    private CitizenSpawnSearch.Observation observe(BlockPoint feet, Usage usage) {
         requireNonNull(feet);
         if (!level.getServer().isSameThread()
                 || (long) feet.y() - 1 < level.getMinY()
@@ -53,10 +60,15 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
         var floor = chunk.getBlockState(position.set(feet.x(), feet.y() - 1, feet.z()));
         var body = chunk.getBlockState(position.set(feet.x(), feet.y(), feet.z()));
         var head = chunk.getBlockState(position.set(feet.x(), feet.y() + 1, feet.z()));
+        return terrain(floor, body, head, usage);
+    }
+
+    static CitizenSpawnSearch.Observation terrain(BlockState floor, BlockState body, BlockState head, Usage usage) {
         boolean supported = isSupport(floor.getBlock())
-                || (travel && (floor.getBlock().builtInRegistryHolder().is(ConstructionScaffold.KEY)
-                        || isUsableScaffolding(floor)));
-        return supported && clearBody(body, travel) && clearBody(head, travel)
+                || (usage != Usage.SPAWN && isUsableScaffolding(floor))
+                || (usage == Usage.TRAVEL && floor.getBlock().builtInRegistryHolder().is(ConstructionScaffold.KEY));
+        boolean allowShaft = usage == Usage.TRAVEL;
+        return supported && clearBody(body, allowShaft) && clearBody(head, allowShaft)
                 ? CitizenSpawnSearch.Observation.CANDIDATE : CitizenSpawnSearch.Observation.BLOCKED;
     }
 
