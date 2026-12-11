@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
@@ -11,22 +12,32 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.gameevent.DynamicGameEventListener;
+import net.minecraft.world.level.gameevent.EntityPositionSource;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.gameevent.GameEventListener;
+import net.minecraft.world.level.gameevent.PositionSource;
+import net.minecraft.world.phys.Vec3;
 
 import static java.util.Objects.requireNonNull;
 
 /**
  * Native projection of a logical citizen, not a population admission owner.
- * Stationary and transient; logical settlement identity is bound once by the server adapter.
+ * Transient; logical settlement identity is bound once by the server adapter.
  */
 public final class CitizenEntity extends PathfinderMob {
 
@@ -40,6 +51,10 @@ public final class CitizenEntity extends PathfinderMob {
             EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Long> REHEARSAL_ORIGIN = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Long> ATTENTION = SynchedEntityData.defineId(CitizenEntity.class,
+            EntityDataSerializers.LONG);
+    private static final int SOUND_RADIUS = 7;
+    private static final int SOUND_HOLD_TICKS = 12;
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
     private static final int REHEARSAL_HEIGHT_BITS = 11;
     private static final int REHEARSAL_DIRECTION_SHIFT = 32 + REHEARSAL_HEIGHT_BITS;
@@ -54,6 +69,9 @@ public final class CitizenEntity extends PathfinderMob {
     private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
 
     private UUID projectionSettlement;
+    private long nextSoundTick;
+    private final DynamicGameEventListener<NearbySounds> nearbySounds =
+            new DynamicGameEventListener<>(new NearbySounds());
 
     public CitizenEntity(EntityType<? extends CitizenEntity> type, Level level) {
         super(type, level);
@@ -82,6 +100,60 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(VISUAL_STYLE, CitizenVisualStyle.NO_STYLE);
         builder.define(REHEARSAL, 0L);
         builder.define(REHEARSAL_ORIGIN, 0L);
+        builder.define(ATTENTION, 0L);
+    }
+
+    @Override
+    public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+        boolean damaged = super.hurtServer(level, source, amount);
+        if (damaged && amount > 0 && isAlive() && projectionSettlement != null) {
+            var point = source.getSourcePosition();
+            if (point == null) point = getEyePosition().add(getViewVector(1F));
+            attend(point, level.getGameTime(), true);
+        }
+        return damaged;
+    }
+
+    @Override
+    public void updateDynamicGameEventListener(BiConsumer<DynamicGameEventListener<?>, ServerLevel> update) {
+        if (level() instanceof ServerLevel level) update.accept(nearbySounds, level);
+    }
+
+    public CitizenAttention visualAttention(float partialTick) {
+        return CitizenAttention.sample(entityData.get(ATTENTION), level().getGameTime(), partialTick);
+    }
+
+    private void attend(Vec3 point, long tick, boolean hit) {
+        var offset = point.subtract(getEyePosition());
+        double distance = offset.horizontalDistance();
+        float yaw = distance < 1E-4 ? getYRot() : (float) Math.toDegrees(Math.atan2(-offset.x, offset.z));
+        float pitch = (float) Math.toDegrees(Math.atan2(-offset.y, distance));
+        entityData.set(ATTENTION, CitizenAttention.encode(tick, hit, yaw, pitch));
+    }
+
+    private final class NearbySounds implements GameEventListener {
+        private final EntityPositionSource ears = new EntityPositionSource(CitizenEntity.this, 0);
+
+        @Override public PositionSource getListenerSource() { return ears; }
+        @Override public int getListenerRadius() { return SOUND_RADIUS; }
+
+        @Override
+        public boolean handleGameEvent(ServerLevel level, Holder<GameEvent> event, GameEvent.Context context, Vec3 point) {
+            long tick = level.getGameTime();
+            if (projectionSettlement == null || !isAlive() || level != level() || context.sourceEntity() == CitizenEntity.this
+                    || tick < nextSoundTick || CitizenAttention.hitActive(entityData.get(ATTENTION), tick)) return false;
+            boolean foliage = (event == GameEvent.BLOCK_DESTROY || event == GameEvent.BLOCK_PLACE)
+                    && context.affectedState() != null && context.affectedState().is(BlockTags.LEAVES);
+            boolean distinct = foliage || event == GameEvent.BLOCK_OPEN || event == GameEvent.BLOCK_CLOSE
+                    || event == GameEvent.PROJECTILE_LAND || event == GameEvent.EXPLODE;
+            boolean steps = event == GameEvent.STEP || event == GameEvent.HIT_GROUND || event == GameEvent.SWIM;
+            double distanceSquared = position().distanceToSqr(point);
+            if ((!distinct && !steps) || distanceSquared < .25 || distanceSquared > (distinct ? 49 : 16)) return false;
+            // Rate-limit repeat footsteps per citizen, not global events. A hit always takes priority.
+            nextSoundTick = tick + SOUND_HOLD_TICKS;
+            attend(point, tick, false);
+            return true;
+        }
     }
 
     /** Invoked by the authoritative server projection adapter only. */

@@ -376,3 +376,20 @@ The explicit arrival handoff compares the original detached RoutingTarget agains
 The independently added experimental retreat check simulates a solid placement as an obstruction to existing body columns and requires a distinct host-admitted refuge reachable through the bounded loaded route search before a write. It never credits hypothetical support; no full blueprint sequencing or scaffolding solver is established. Arrival admission and retreat admission are independent and both must remain valid before native execution.
 
 ShelterSequencePreflight is a cold dry-run primitive for the current canonical order. It reads initial clearance for the entire footprint before routing; for each cell it uses one bounded multi-goal approach and up to twelve adjacent retreat probes, with the canonical solid prefix treated as an obstruction in both swept body columns. It only credits existing snapshot support and directed edges. Each simulated retreat ends at a distinct outside-plan stance, which becomes the next approach start. The prefix is computed from geometry without a second block store and BFS scratch uses LRMS. Failure reports the first refused cell; greedy conservative refusal is not proof no alternative exists. No persistent witness, global refuge, alternate order, scaffolding or native admission is implemented yet; do not invoke this blocking whole-plan check in ordinary ticks.
+
+## Local idle roaming
+
+A placed citizen with a valid native projection can take one quiet cardinal
+step during its existing round-robin projection turn. This runs only with
+the present founder's current authority, owned marker and clean logical state.
+The step stays inside the territory and twelve horizontal taxicab blocks of
+the founding marker. At most four already-loaded level transitions are
+examined. Occupied cells, reserved corridors, assigned destinations and
+unsupported or blocked transitions are not candidates. No vanilla navigation
+goal, chunk ticket, path queue or persistent home component is introduced.
+
+Idle motion uses the same server-owned movement interpolation, corridor lease,
+interruption reconciliation and committed logical rest as assigned movement.
+A manual move or assigned route can cancel an idle step and take priority;
+the citizen cannot start roaming while it has an active motion or route.
+Phases are deliberately short, and idle steps do not emit command feedback.

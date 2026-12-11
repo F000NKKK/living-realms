@@ -1,0 +1,69 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenIdleRoamTest {
+    private static final UUID ID = new UUID(0, 0);
+    private static final BlockPoint HOME = new BlockPoint(0, 64, 0);
+    private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-32, 0, -32), new BlockPoint(32, 319, 32));
+
+    @Test
+    void probesOnlyFourCandidatesAndCanChooseADifferentFirstDirectionOnLaterTurns() {
+        var tried = new ArrayList<BlockPoint>();
+        assertTrue(CitizenIdleRoam.choose(ID, 0, HOME, HOME, TERRITORY, point -> {
+            tried.add(point);
+            return false;
+        }).isNone());
+        assertEquals(Set.of(new BlockPoint(1, 64, 0), new BlockPoint(0, 64, 1),
+                new BlockPoint(-1, 64, 0), new BlockPoint(0, 64, -1)), new HashSet<>(tried));
+        assertEquals(4, tried.size());
+        for (var point : tried) {
+            assertEquals(point, CitizenIdleRoam.choose(ID, 0, HOME, HOME, TERRITORY,
+                    point::equals).toOptional().orElseThrow());
+        }
+        var goals = new HashSet<BlockPoint>();
+        for (int tick = 0; tick < 128; tick += 4) {
+            goals.add(CitizenIdleRoam.choose(ID, tick, HOME, HOME, TERRITORY, p -> true).toOptional().orElseThrow());
+        }
+        assertEquals(4, goals.size());
+    }
+
+    @Test
+    void clipsAgainstAllTerritoryEdgesBeforeTheProbeAndRejectsAnOutsideStart() {
+        var singleton = new Cuboid(HOME, HOME);
+        assertTrue(CitizenIdleRoam.choose(ID, 0, HOME, HOME, singleton, p -> {
+            fail("must not probe outside territory"); return true;
+        }).isNone());
+        assertTrue(CitizenIdleRoam.choose(ID, 0, HOME, new BlockPoint(1, 64, 0), singleton, p -> {
+            fail("must not probe outside start"); return true;
+        }).isNone());
+    }
+
+    @Test
+    void staysInHomeRadiusAndHandlesCoordinateLimitsWithoutWrapping() {
+        int radius = CitizenIdleRoam.HOME_RADIUS;
+        var edge = new BlockPoint(radius, 64, 0);
+        assertEquals(new BlockPoint(radius - 1, 64, 0), CitizenIdleRoam.choose(ID, 0, HOME, edge, TERRITORY,
+                p -> true).toOptional().orElseThrow());
+        assertTrue(CitizenIdleRoam.choose(ID, 0, HOME, new BlockPoint(radius + 1, 64, 0), TERRITORY, p -> {
+            fail("must not start outside home radius"); return true;
+        }).isNone());
+        var extreme = new BlockPoint(Integer.MAX_VALUE, 64, Integer.MAX_VALUE);
+        var bounds = new Cuboid(new BlockPoint(Integer.MIN_VALUE, 0, Integer.MIN_VALUE), extreme);
+        var tried = new ArrayList<BlockPoint>();
+        assertTrue(CitizenIdleRoam.choose(ID, 0, extreme, extreme, bounds, p -> {
+            tried.add(p); return false;
+        }).isNone());
+        assertEquals(Set.of(new BlockPoint(Integer.MAX_VALUE - 1, 64, Integer.MAX_VALUE),
+                new BlockPoint(Integer.MAX_VALUE, 64, Integer.MAX_VALUE - 1)), Set.copyOf(tried));
+    }
+}

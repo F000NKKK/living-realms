@@ -94,6 +94,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdleRoam;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
@@ -251,7 +252,7 @@ public final class MinecraftRealmZones {
     /** Bounded transient motion with a corridor lease; owner thread only. */
     private record ActiveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenEntity projection, CitizenStepMotion motion, int tick,
-            CitizenMotionReservations.Lease lease) {}
+            CitizenMotionReservations.Lease lease, boolean idle) {}
     private long uiDeliverySequence;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
@@ -1291,8 +1292,7 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "projection_pending_save");
             }
             var state = snapshot.get(index);
-            if (move && (activeCitizenSteps.containsKey(state.identity().citizen())
-                    || activeCitizenRoutes.containsKey(state.identity().citizen()))) {
+            if (move && (busyForWork(state.identity().citizen()))) {
                 return settlementFeedback(player, "busy");
             }
             var position = player.blockPosition();
@@ -1303,6 +1303,7 @@ public final class MinecraftRealmZones {
                     activeWorldBudget, new MinecraftCitizenPathProbe(level, player,
                             occupiedRouteCells(snapshot, state.identity().citizen(), start))).match(route -> {
                 if (move) {
+                    interruptIdleStep(state.identity().citizen());
                     return moveCitizenStep(player, value, anchor, state, start, route);
                 }
                 player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "route_result",
@@ -1339,8 +1340,7 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "route_index", snapshot.size());
             }
             var state = snapshot.get(index);
-            if (activeCitizenSteps.containsKey(state.identity().citizen())
-                    || activeCitizenRoutes.containsKey(state.identity().citizen())) {
+            if (busyForWork(state.identity().citizen())) {
                 return settlementFeedback(player, "busy");
             }
             var position = player.blockPosition();
@@ -1370,7 +1370,7 @@ public final class MinecraftRealmZones {
             var goal = bounds.min();
             var proposal = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), goal,
                     citizens.day(), citizens.positionedCitizens(settlement.id()), citizen ->
-                            activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen));
+                            busyForWork(citizen));
             return proposal.match(value -> enqueueCitizenRoute(player, settlement, anchor, value.citizen(), value.route()),
                     failure -> settlementFeedback(player, "dispatch_" + failure.name().toLowerCase(java.util.Locale.ROOT)));
         });
@@ -1385,10 +1385,21 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "dispatch_reserved");
             }
         }
+        interruptIdleStep(citizen);
         activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick));
         player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
                 citizen.toString(), task.goal().toString()));
         return 1;
+    }
+
+    private boolean busyForWork(UUID citizen) {
+        var step = activeCitizenSteps.get(citizen);
+        return (step != null && !step.idle()) || activeCitizenRoutes.containsKey(citizen);
+    }
+
+    private void interruptIdleStep(UUID citizen) {
+        var step = activeCitizenSteps.get(citizen);
+        if (step != null && step.idle()) cancelCitizenRouteStep(activeServer, citizen);
     }
 
     private int cancelCitizenRoute(ServerPlayer player) {
@@ -1490,9 +1501,10 @@ public final class MinecraftRealmZones {
             if (index >= snapshot.size()) return settlementFeedback(player, "route_index", snapshot.size());
             var state = snapshot.get(index);
             var citizen = state.identity().citizen();
-            if (activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen)) {
+            if (busyForWork(citizen)) {
                 return settlementFeedback(player, "busy");
             }
+            interruptIdleStep(citizen);
             var adapter = citizenProjectionAdapter(player, settlement, anchor);
             var from = state.rest().toOptional().orElseThrow();
             var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
@@ -1521,18 +1533,23 @@ public final class MinecraftRealmZones {
 
     private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion) {
+        return startCitizenMotion(player, settlement, anchor, citizen, adapter, motion, false);
+    }
+
+    private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion, boolean idle) {
         var projection = adapter.movable(citizen, settlement.id(), motion, 0);
         if (projection == null) {
-            return settlementFeedback(player, "step_blocked");
+            return idle ? 0 : settlementFeedback(player, "step_blocked");
         }
         var reservation = citizenMotionReservations.acquire(citizen, settlement.dimension(), motion);
         if (reservation.isErr()) {
-            return settlementFeedback(player, "step_reserved", reservation.err().toOptional().orElseThrow().toString());
+            return idle ? 0 : settlementFeedback(player, "step_reserved", reservation.err().toOptional().orElseThrow().toString());
         }
         activeCitizenSteps.put(citizen, new ActiveCitizenStep(player, settlement, anchor, citizen,
-                projection, motion, 0, reservation.ok().toOptional().orElseThrow()));
+                projection, motion, 0, reservation.ok().toOptional().orElseThrow(), idle));
         projection.beginStepVisual(motion);
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
+        if (!idle) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
                 citizen.toString(), motion.end().toString()));
         return 1;
     }
@@ -1569,7 +1586,7 @@ public final class MinecraftRealmZones {
                 var result = citizens.stepRest(active.citizen(), active.settlement().dimension(),
                         active.motion().startRest(), active.motion().endRest());
                 if (result.isErr()) {
-                    settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
+                    if (!active.idle()) settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
                     return;
                 }
                 committed = true;
@@ -1584,11 +1601,11 @@ public final class MinecraftRealmZones {
             }
             if (sample.arrived()) {
                 citizenArrivalFacing.remember(active.citizen(), active.settlement().id(), active.motion().end(), yaw);
-                player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
+                if (!active.idle()) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
                         active.citizen().toString(), active.motion().end().toString()));
             } else {
                 activeCitizenSteps.put(active.citizen(), new ActiveCitizenStep(player, active.settlement(), active.anchor(),
-                        active.citizen(), projection, active.motion(), nextTick, active.lease()));
+                        active.citizen(), projection, active.motion(), nextTick, active.lease(), active.idle()));
                 renewed = true;
             }
         } catch (RuntimeException failure) {
@@ -1605,7 +1622,7 @@ public final class MinecraftRealmZones {
             } else if (!renewed) {
                 activeCitizenRoutes.remove(active.citizen());
                 settleInterruptedCitizen(server, active);
-                if (currentUiPlayer(active.player())) {
+                if (!active.idle() && currentUiPlayer(active.player())) {
                     settlementFeedback(active.player(), "step_interrupted");
                 }
             }
@@ -1808,6 +1825,7 @@ public final class MinecraftRealmZones {
                                 MinecraftCitizenProjection.settleInPlace(projection, rest);
                             }
                             adapter.refreshAppearance(projection, value.id(), rest);
+                            tryIdleCitizenStep(player, value, member.anchor(), candidate.state(), adapter);
                         }
                     } else {
                         var report = CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter)
@@ -1818,6 +1836,26 @@ public final class MinecraftRealmZones {
                 }
             }
         });
+    }
+
+    /** At most one four-cell attempt per existing projection turn; real work owns the citizen first. */
+    private void tryIdleCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            CitizenPosition.State state, MinecraftCitizenProjection adapter) {
+        var citizen = state.identity().citizen();
+        if (!ExperimentalFeatures.enabled() || activeCitizenSteps.containsKey(citizen)
+                || activeCitizenRoutes.containsKey(citizen) || lastCitizenPathTick == uiTick
+                || state.restOffset() != 0) return;
+        var start = state.position().toOptional().orElseThrow();
+        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), citizen, start);
+        var path = new MinecraftCitizenPathProbe(player.level(), player, occupied);
+        CitizenIdleRoam.choose(citizen, uiTick / CITIZEN_PROJECTION_INTERVAL_TICKS, anchor, start, settlement.territory(),
+                point -> !citizenMotionReservations.covers(settlement.dimension(), point)
+                        && activeCitizenRoutes.values().stream().noneMatch(route ->
+                                route.settlement().dimension().equals(settlement.dimension())
+                                        && route.task().goal().equals(point))
+                        && path.read(start, point) == CitizenPathSearch.Edge.PASSABLE)
+                .inspect(goal -> CitizenStepMotion.between(start, goal).inspect(motion ->
+                        startCitizenMotion(player, settlement, anchor, citizen, adapter, motion, true)));
     }
 
     private void recoverCitizenRest(WorldCitizenSession.ProjectionCandidate candidate,

@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualSurface;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenAttention;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenClothedBuild;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenHairSilhouette;
@@ -35,6 +36,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
 
 /** Shared renderer. Experimental layers use a fixed resource catalog, never per-citizen textures. */
 public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, CitizenRenderer.State,
@@ -114,6 +116,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private float rightKnee;
         private float leftElbow;
         private float rightElbow;
+        private Vec3 recoilOffset = Vec3.ZERO;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -170,10 +173,25 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                         level.getMaxLocalRawBrightness(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())));
             }
         }
-        applyWalking(entity, state, partialTicks, identityHash);
+        var attention = state.deathTime == 0 ? entity.visualAttention(partialTicks) : null;
+        applyWalking(entity, state, partialTicks, identityHash, attention);
+        state.recoilOffset = Vec3.ZERO;
+        if (attention != null && attention.recoil() > 0 && !state.isPassenger) {
+            double yaw = Math.toRadians(attention.yaw());
+            double weight = Math.clamp(entity.getScale(), .65, 1.15) * attention.recoil();
+            var offset = new Vec3(.22 * Math.sin(yaw) * weight, .09 * weight, -.22 * Math.cos(yaw) * weight);
+            if (entity.level().noCollision(entity, entity.getBoundingBox().expandTowards(offset))) {
+                state.recoilOffset = offset;
+            }
+        }
         if (STEP_REHEARSAL && state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater) {
             applyStepPose(entity, state, partialTicks, identityHash);
         }
+    }
+
+    @Override
+    public Vec3 getRenderOffset(State state) {
+        return super.getRenderOffset(state).add(state.recoilOffset);
     }
 
     private static void applyStepPose(CitizenEntity entity, State state, float partialTicks, int identityHash) {
@@ -210,7 +228,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         }
     }
 
-    private void applyWalking(CitizenEntity entity, State state, float partialTicks, int identityHash) {
+    private void applyWalking(CitizenEntity entity, State state, float partialTicks, int identityHash, CitizenAttention attention) {
         Level world = entity.level();
         if (gaitWorld.get() != world) {
             gait.clear();
@@ -232,19 +250,37 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.garmentDepth = clock.garmentMotion.sample(entity.tickCount,
                     entity.getX(), entity.getY(), entity.getZ(), partialTicks);
         }
-        boolean idleLook = state.visualKey != CitizenVisualStyle.NO_STYLE && standing && !state.isUsingItem;
+        boolean canLook = standing && !state.isUsingItem;
+        boolean idleLook = canLook && state.visualKey != CitizenVisualStyle.NO_STYLE;
+        boolean focused = canLook && attention != null && (attention.hit() || state.walkAnimationSpeed < .08F);
+        float idleYaw = idleLook ? CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
+                state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq) : 0F;
+        float idlePitch = idleLook ? CitizenIdleGaze.pitch(idleYaw, state.xRot, identityHash) : 0F;
+        state.yRot += idleYaw;
+        state.xRot += idlePitch;
+        if (focused) {
+            state.yRot += (attention.relativeYaw(state.bodyRot) - state.yRot) * attention.look();
+            state.xRot += (attention.relativePitch() - state.xRot) * attention.look();
+        }
+        state.eyes = CitizenIdleGaze.eyes(focused ? state.yRot : idleYaw);
         if (state.hair == CitizenHairSilhouette.LONG && standing
                 && state.distanceToCameraSq < LongHairMotion.SAMPLE_LIMIT_SQ) {
             float heading = entity.getYHeadRot();
+            float body = entity.getPreciseBodyRotation(1F);
             if (idleLook) {
-                // Inertia advances once per game tick. Take the un-interpolated
-                // stride strength, not the current render subframe's blend.
                 float tickStrength = walkPose
                         ? clock.stride.sample(entity.tickCount, entity.getX(), entity.getZ(),
                                 grounded, state.shape.legLength(), 1).strength()
                         : state.walkAnimationSpeed;
                 heading = LongHairMotion.headingWithIdleGaze(entity.tickCount, identityHash, heading,
-                        entity.getPreciseBodyRotation(1F), tickStrength, state.distanceToCameraSq);
+                        body, tickStrength, state.distanceToCameraSq);
+            }
+            if (focused) {
+                var tickCue = entity.visualAttention(1F);
+                if (tickCue != null) {
+                    float relative = (float) Math.IEEEremainder((double) heading - body, 360);
+                    heading += (tickCue.relativeYaw(body) - relative) * tickCue.look();
+                }
             }
             state.hairMotion = clock.hairMotion.sample(entity.tickCount,
                     entity.getX(), entity.getY(), entity.getZ(), heading, partialTicks)
@@ -259,11 +295,6 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 state.rightElbow = CitizenElbowMotion.angle(state.walkAnimationPos, state.walkAnimationSpeed, false);
             }
         }
-        float idleYaw = CitizenIdleGaze.yaw(entity.tickCount, partialTicks, identityHash,
-                state.walkAnimationSpeed, state.yRot, state.distanceToCameraSq);
-        state.eyes = CitizenIdleGaze.eyes(idleYaw);
-        state.yRot += idleYaw;
-        state.xRot += CitizenIdleGaze.pitch(idleYaw, state.xRot, identityHash);
     }
 
     @Override
