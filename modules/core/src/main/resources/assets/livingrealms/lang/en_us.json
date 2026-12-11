@@ -258,6 +258,7 @@
   "message.livingrealms.realm.settlement_rail_selection": "Hold the realm wand and select two corners inside your settlement; normalized min/max are the rail endpoints.",
   "message.livingrealms.realm.settlement_rejected": "Settlement founding refused: %s",
   "message.livingrealms.realm.settlement_route_index": "Invalid positioned citizen index. Current count: %s (zero-based).",
+  "message.livingrealms.realm.settlement_route_probe_result": "Terrain route: next cell %s at feet height Y=%s. Checked route length: %s steps.",
   "message.livingrealms.realm.settlement_route_rejected": "Terrain route unavailable: %s.",
   "message.livingrealms.realm.settlement_route_result": "Citizen %s: next terrain step %s, distance %s. No movement performed.",
   "message.livingrealms.realm.settlement_step_arrived": "The logical citizen is already at the target.",

@@ -36,6 +36,27 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void canChainFractionalFootholdsAcrossAnIntegerCellBoundary() {
+        var slab = new BlockPoint(1, 64, 0);
+        var landing = new BlockPoint(2, 65, 0);
+        var footholds = java.util.Map.of(
+                START, new CitizenFootSupport(START, new BlockPoint(0, 63, 0), 0),
+                slab, new CitizenFootSupport(slab, slab, .5),
+                landing, new CitizenFootSupport(landing, new BlockPoint(2, 64, 0), 0));
+        var budget = memory();
+        var route = CitizenPathSearch.find(TERRITORY, START, landing, budget, (from, to) -> {
+            var next = footholds.get(to);
+            if (next == null) return CitizenPathSearch.Edge.BLOCKED;
+            return CitizenAscentRehearsal.plan(footholds.get(from), next, 1.8, .6, .6)
+                    .isSomeAnd(plan -> plan.mode() == CitizenAscentRehearsal.Mode.STEP)
+                    ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        }).ok().toOptional().orElseThrow();
+        assertEquals(new CitizenPathSearch.Route(slab, 2), route);
+        assertEquals(64.5, footholds.get(route.next()).feet().y());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void incompleteIsNotAPathAndKnownDetourCanStillSucceed() {
         var budget = memory();
         var goal = new BlockPoint(2, 64, 0);

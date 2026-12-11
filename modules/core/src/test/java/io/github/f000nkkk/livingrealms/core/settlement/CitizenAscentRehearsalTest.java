@@ -182,6 +182,10 @@ final class CitizenAscentRehearsalTest {
         var local = CitizenAscentRehearsal.visualPose(.5, 2.0 / 3, .76).toOptional().orElseThrow();
         assertEquals(nativePose.hip().x() - .5, local.hip().x(), 1e-10);
         assertEquals(nativePose.hip().y() - 64, local.hip().y(), 1e-10);
+        var start = CitizenAscentRehearsal.visualPose(.5, 0, .76).toOptional().orElseThrow();
+        assertEquals(new CitizenFootSupport.Feet(0, 0, 0), start.feet().trail());
+        assertTrue(CitizenAscentRehearsal.visualPose(.5, -.01, .76).isNone());
+        assertTrue(CitizenAscentRehearsal.visualPose(.5, 1.01, .76).isNone());
         assertTrue(CitizenAscentRehearsal.visualPose(.51, .5, .76).isNone());
         assertTrue(CitizenAscentRehearsal.visualPose(Double.NaN, .5, .76).isNone());
     }

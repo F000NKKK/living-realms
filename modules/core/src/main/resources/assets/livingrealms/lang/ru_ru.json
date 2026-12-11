@@ -258,6 +258,7 @@
   "message.livingrealms.realm.settlement_rail_selection": "Возьмите жезл и выделите два угла внутри своего поселения; минимум и максимум области — концы пути.",
   "message.livingrealms.realm.settlement_rejected": "Основание поселения отклонено: %s",
   "message.livingrealms.realm.settlement_route_index": "Неверный индекс размещённого жителя. Всего: %s (нумерация с нуля).",
+  "message.livingrealms.realm.settlement_route_probe_result": "Маршрут по рельефу: следующая ячейка %s, высота подошв Y=%s. Длина проверенного маршрута: %s шагов.",
   "message.livingrealms.realm.settlement_route_rejected": "Маршрут по ландшафту недоступен: %s.",
   "message.livingrealms.realm.settlement_route_result": "Житель %s: следующий шаг %s, длина маршрута %s. Перемещение не выполнялось.",
   "message.livingrealms.realm.settlement_step_arrived": "Логический житель уже находится в целевой клетке.",

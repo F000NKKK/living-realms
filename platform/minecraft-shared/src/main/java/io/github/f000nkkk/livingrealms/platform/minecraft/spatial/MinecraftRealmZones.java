@@ -575,6 +575,13 @@ public final class MinecraftRealmZones {
                                         .executes(context -> rehearseCitizenStep(context.getSource().getPlayerOrException(),
                                                 IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
                                                 BlockPosArgument.getBlockPos(context, "destination"))))))
+                .then(Commands.literal("settlement_probe_route")
+                        .requires(source -> ExperimentalFeatures.enabled())
+                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                                        .executes(context -> rehearseCitizenRoute(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                                BlockPosArgument.getBlockPos(context, "destination"))))))
                 .then(Commands.literal("settlement_step")
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
@@ -1232,6 +1239,30 @@ public final class MinecraftRealmZones {
                 case CLIMB -> "step_probe_climb_clear";
             }));
             return 1;
+        });
+    }
+
+    private int rehearseCitizenRoute(ServerPlayer player, int index, BlockPos destination) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (lastCitizenPathTick == uiTick) return settlementFeedback(player, "busy");
+            if (settlements.isDirty() || citizens.isDirty()) return settlementFeedback(player, "projection_pending_save");
+            var snapshot = citizens.positionedCitizens(value.id());
+            if (index >= snapshot.size()) return settlementFeedback(player, "route_index", snapshot.size());
+            var state = snapshot.get(index);
+            var citizen = state.identity().citizen();
+            if (activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen)) {
+                return settlementFeedback(player, "busy");
+            }
+            lastCitizenPathTick = uiTick;
+            var from = state.position().toOptional().orElseThrow();
+            var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
+            return citizenProjectionAdapter(player, value, anchor)
+                    .rehearsesFootRoute(citizen, value.id(), value.territory(), from, target, activeWorldBudget)
+                    .match(route -> {
+                        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "route_probe_result",
+                                route.next().cell().toString(), route.next().feet().y(), route.distance()));
+                        return 1;
+                    }, error -> settlementFeedback(player, "route_rejected", error.toString()));
         });
     }
 

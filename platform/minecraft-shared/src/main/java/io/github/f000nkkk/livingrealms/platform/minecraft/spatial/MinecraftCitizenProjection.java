@@ -9,8 +9,11 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
@@ -26,7 +29,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
@@ -35,6 +40,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
 
     private static final int CHUNK_BLOCKS = 16;
     private static final int COLLISION_CHUNK_MARGIN = 1;
+    private static final int MAX_ROUTE_EDGE_OBSERVATIONS = 64;
 
     private final ServerLevel level;
     private final ServerPlayer player;
@@ -140,22 +146,67 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         }
         var box = projection.getBoundingBox();
         var plan = CitizenAscentRehearsal.plan(source, target, box.getYsize(), box.getXsize(), box.getZsize());
-        boolean clear = plan.isSomeAnd(value -> value.clears(sweep -> {
-            var a = relative(box, start, sweep.from());
-            var b = relative(box, start, sweep.to());
-            return clearExtent(territory, projection, a.minmax(b));
-        }, grasp -> MinecraftCitizenFootProbe.supportsGrasp(level, target, grasp)
-                && clearContact(territory, projection, grasp.left(), grasp.halfWidth())
-                && clearContact(territory, projection, grasp.right(), grasp.halfWidth())));
-        if (clear && plan.isSomeAnd(value -> value.mode() == CitizenAscentRehearsal.Mode.STEP)) {
-            clear = clearsWalkingStance(territory, projection, source, target, plan.toOptional().orElseThrow(), box);
-        }
+        boolean clear = plan.isSomeAnd(value -> clearsTransfer(territory, projection, box, source, target, value));
         boolean show = clear && source.offset() == 0
                 && plan.isSomeAnd(value -> value.mode() == CitizenAscentRehearsal.Mode.STEP)
                 && projection.showStepRehearsal(block(from), to.x() - from.x(), to.z() - from.z(),
                         target.feet().y() - start.y());
         return some(new FootStepRehearsal(target.feet().y(), box.getYsize(),
                 plan.map(CitizenAscentRehearsal.Plan::mode), clear, show));
+    }
+
+    record FootRoute(CitizenFootSupport next, int distance) {}
+
+    /** Read-only owner-local terrain route search. Only the first measured foothold is returned. */
+    Result<FootRoute, CitizenPathSearch.Failure> rehearsesFootRoute(UUID citizen, UUID settlement,
+            Cuboid territory, BlockPoint from, BlockPoint goal, MemoryBudget memory) {
+        if (!current() || !authorized.test(citizen, from)
+                || !(level.getEntityInAnyDimension(citizen) instanceof CitizenEntity projection)
+                || projection.level() != level || !projection.isAlive() || !projection.belongsToProjection(settlement)) {
+            return err(CitizenPathSearch.Failure.INCOMPLETE);
+        }
+        var source = routeSupport(territory, from).toOptional().orElse(null);
+        if (source == null || !atFeet(projection, source.feet())) return err(CitizenPathSearch.Failure.INCOMPLETE);
+        var origin = source.feet();
+        var body = projection.getBoundingBox();
+        return CitizenPathSearch.find(territory, from, goal, memory, new CitizenPathSearch.Reader() {
+            private int observations;
+
+            @Override
+            public CitizenPathSearch.Edge read(BlockPoint before, BlockPoint after) {
+                if (observations >= MAX_ROUTE_EDGE_OBSERVATIONS) return CitizenPathSearch.Edge.UNAVAILABLE;
+                observations++;
+                var rear = routeSupport(territory, before).toOptional().orElse(null);
+                var front = routeSupport(territory, after).toOptional().orElse(null);
+                if (rear == null || front == null) return CitizenPathSearch.Edge.UNAVAILABLE;
+                var box = relative(body, origin, rear.feet());
+                return CitizenAscentRehearsal.plan(rear, front, box.getYsize(), box.getXsize(), box.getZsize())
+                        .isSomeAnd(plan -> plan.mode() == CitizenAscentRehearsal.Mode.STEP
+                                && clearsTransfer(territory, projection, box, rear, front, plan))
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+            }
+        }).andThen(route -> routeSupport(territory, route.next()).match(
+                support -> ok(new FootRoute(support, route.distance())),
+                () -> err(CitizenPathSearch.Failure.INCOMPLETE)));
+    }
+
+    private Option<CitizenFootSupport> routeSupport(Cuboid territory, BlockPoint cell) {
+        if (!permittedCell(territory, cell) || !loadedNeighborhood(cell)) return none();
+        return MinecraftCitizenFootProbe.sample(level, cell).filter(support -> permittedSupport(territory, support));
+    }
+
+    private boolean clearsTransfer(Cuboid territory, CitizenEntity projection, AABB box, CitizenFootSupport source,
+            CitizenFootSupport target, CitizenAscentRehearsal.Plan plan) {
+        var start = source.feet();
+        return plan.clears(sweep -> {
+            var a = relative(box, start, sweep.from());
+            var b = relative(box, start, sweep.to());
+            return clearExtent(territory, projection, a.minmax(b));
+        }, grasp -> MinecraftCitizenFootProbe.supportsGrasp(level, target, grasp)
+                && clearContact(territory, projection, grasp.left(), grasp.halfWidth())
+                && clearContact(territory, projection, grasp.right(), grasp.halfWidth()))
+                && (plan.mode() == CitizenAscentRehearsal.Mode.CLIMB
+                        || clearsWalkingStance(territory, projection, source, target, plan, box));
     }
 
     private boolean clearsWalkingStance(Cuboid territory, CitizenEntity projection, CitizenFootSupport source,
