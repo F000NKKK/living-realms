@@ -25,7 +25,6 @@ import io.github.f000nkkk.livingrealms.platform.render.CitizenIdleGaze;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenKneeMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenRenderDetail;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -64,7 +63,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private static final double PUPIL_DISTANCE_SQ = 10 * 10;
     private static final Identifier HALF_EYES = skin("layers/eyes/half");
     private static final Identifier CLOSED_EYES = skin("layers/eyes/closed");
-    private static final boolean MODULAR_APPEARANCE = ExperimentalFeatures.enabled();
+    // The test-only step rehearsal has different acceptance criteria from the normal appearance.
+    private static final boolean STEP_REHEARSAL = ExperimentalFeatures.enabled();
 
     private final CitizenEyeLight pupilLight = new CitizenEyeLight();
     private final Map<CitizenEntity, GaitState> gait = new WeakHashMap<>();
@@ -117,11 +117,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
-        super(context, new CitizenModel(MODULAR_APPEARANCE
-                ? JointedCitizenLimbs.bake(0, true, true, false, true) : context.bakeLayer(ModelLayers.PLAYER)), SHADOW_RADIUS);
+        super(context, new CitizenModel(JointedCitizenLimbs.bake(0, true, true, false, true)), SHADOW_RADIUS);
         for (var layer : LAYERS) {
-            if (layer == CitizenVisualStyle.Layer.HAIR
-                    || MODULAR_APPEARANCE && layer != CitizenVisualStyle.Layer.SKIN) {
+            if (layer != CitizenVisualStyle.Layer.SKIN) {
                 addLayer(new TextureLayer(this, layer));
             }
         }
@@ -157,27 +155,23 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.hair = CitizenHairSilhouette.select(entity.visualSex(), entity.visualStage(),
                     CitizenVisualStyle.hairStyle(entity.visualStyleKey()), identityHash);
             state.hairTint = entity.visualStage() == CitizenLifeProfile.Stage.ELDER ? GREY_HAIR : HAIR_TINT[state.skinIndex];
-            // The body and its voxel hair use the same age proportions in
-            // both modes; only modular decals and outfit layers are gated.
             state.shape = CitizenBodyShape.forLife(entity.visualSex(), entity.visualStage());
-            if (MODULAR_APPEARANCE) {
-                state.visualKey = entity.visualStyleKey();
-                state.clothedBuild = CitizenClothedBuild.select(entity.visualSex(), entity.visualStage(), identityHash);
-                state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
-                state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
-                if (state.distanceToCameraSq <= PUPIL_DISTANCE_SQ) {
-                    var level = entity.level();
-                    if (pupilWorld.get() != level) {
-                        pupilLight.clear();
-                        pupilWorld = new WeakReference<>(level);
-                    }
-                    state.dilated = pupilLight.dilated(entity.getUUID(), entity.tickCount, () ->
-                            level.getMaxLocalRawBrightness(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())));
+            state.visualKey = entity.visualStyleKey();
+            state.clothedBuild = CitizenClothedBuild.select(entity.visualSex(), entity.visualStage(), identityHash);
+            state.detail = CitizenRenderDetail.forDistanceSquared(state.distanceToCameraSq);
+            state.blink = CitizenBlink.at(entity.tickCount, identityHash, state.distanceToCameraSq);
+            if (state.distanceToCameraSq <= PUPIL_DISTANCE_SQ) {
+                var level = entity.level();
+                if (pupilWorld.get() != level) {
+                    pupilLight.clear();
+                    pupilWorld = new WeakReference<>(level);
                 }
+                state.dilated = pupilLight.dilated(entity.getUUID(), entity.tickCount, () ->
+                        level.getMaxLocalRawBrightness(BlockPos.containing(entity.getX(), entity.getEyeY(), entity.getZ())));
             }
         }
         applyWalking(entity, state, partialTicks, identityHash);
-        if (MODULAR_APPEARANCE && state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater) {
+        if (STEP_REHEARSAL && state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater) {
             applyStepPose(entity, state, partialTicks, identityHash);
         }
     }
