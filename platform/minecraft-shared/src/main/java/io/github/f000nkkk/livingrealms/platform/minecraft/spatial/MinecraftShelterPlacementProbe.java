@@ -193,14 +193,18 @@ final class MinecraftShelterPlacementProbe {
         var workerPosition = citizen.blockPosition();
         var feet = new BlockPoint(workerPosition.getX(), workerPosition.getY(), workerPosition.getZ());
         var terrain = new MinecraftCitizenSpawnProbe(level);
-        return ShelterWorkStand.find(cell.point(), feet, plan.bounds(), territory, stand -> {
-            var head = new BlockPoint(stand.x(), stand.y() + 1, stand.z());
-            var floor = new BlockPoint(stand.x(), stand.y() - 1, stand.z());
-            if (!permitted(stand) || !permitted(head) || !permitted(floor)
-                    || terrain.read(stand) != CitizenSpawnSearch.Observation.CANDIDATE) return false;
-            var bounds = new AABB(stand.x(), stand.y(), stand.z(), stand.x() + 1.0, stand.y() + 2.0, stand.z() + 1.0);
-            return level.getEntities(citizen, bounds, entity -> !entity.isRemoved()).isEmpty();
-        });
+        return ShelterWorkStand.find(cell.point(), feet, plan.bounds(), territory,
+                stand -> usableWorkStand(citizen, stand, terrain));
+    }
+
+    private boolean usableWorkStand(CitizenEntity citizen, BlockPoint stand, MinecraftCitizenSpawnProbe terrain) {
+        if (stand.y() == Integer.MIN_VALUE || stand.y() == Integer.MAX_VALUE) return false;
+        var head = new BlockPoint(stand.x(), stand.y() + 1, stand.z());
+        var floor = new BlockPoint(stand.x(), stand.y() - 1, stand.z());
+        if (!permitted(stand) || !permitted(head) || !permitted(floor)
+                || terrain.read(stand) != CitizenSpawnSearch.Observation.CANDIDATE) return false;
+        var bounds = new AABB(stand.x(), stand.y(), stand.z(), stand.x() + 1.0, stand.y() + 2.0, stand.z() + 1.0);
+        return level.getEntities(citizen, bounds, entity -> !entity.isRemoved()).isEmpty();
     }
 
     Result<ShelterPlacementIntent, Failure> prepare(ShelterWorkReservations.PendingStep pending,
@@ -410,6 +414,11 @@ final class MinecraftShelterPlacementProbe {
         if (target.equals(source) || target.equals(standing)
                 || (target.x() == standing.x() && target.z() == standing.z()
                 && (long) target.y() == (long) standing.y() + 1)) return err(Failure.TARGET);
+        // A route may have ended before support, clearance or occupancy
+        // changed. Recheck the live stand before authorizing any write.
+        if (!usableWorkStand(citizen, standing, new MinecraftCitizenSpawnProbe(level))) {
+            return err(Failure.WORKER);
+        }
         var state = targetChunk.getBlockState(position(target));
         if (!MinecraftCitizenSpawnProbe.isClear(state.getBlock()) || !state.getProperties().isEmpty()) {
             return err(Failure.TARGET);
