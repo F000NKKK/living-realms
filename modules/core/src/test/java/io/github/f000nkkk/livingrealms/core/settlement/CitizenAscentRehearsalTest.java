@@ -232,6 +232,87 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void stagedTreadBlendsContactsAndPreservesPlantedFeetThroughoutTheTransfer() {
+        double length = .75;
+        double[] rises = {3.0 / 16, 11.0 / 32, .5};
+        double[] rearContacts = {.16, .14, .12};
+        for (int index = 0; index < rises.length; index++) {
+            double rise = rises[index];
+            double rear = rearContacts[index];
+            var source = new CitizenFootSupport.Feet(0, 0, 0);
+            var target = new CitizenFootSupport.Feet(1, rise, 0);
+            for (int sample = 0; sample <= 100; sample++) {
+                double progress = sample / 100.0;
+                var pose = terrainPose(rise, progress, length);
+                var feet = pose.feet();
+                assertEquals(length / 2, sagittalDistance(pose.hip(), pose.leadKnee()), 1e-10);
+                assertEquals(length / 2, sagittalDistance(feet.lead(), pose.leadKnee()), 1e-10);
+                assertEquals(length / 2, sagittalDistance(pose.hip(), pose.trailKnee()), 1e-10);
+                assertEquals(length / 2, sagittalDistance(feet.trail(), pose.trailKnee()), 1e-10);
+                if (progress >= .25 && progress <= .5) {
+                    assertEquals(rear, feet.trail().x(), 1e-10);
+                    assertEquals(0, feet.trail().y());
+                }
+                if (progress >= .5 && progress <= .75) {
+                    assertEquals(.65, feet.lead().x(), 1e-10);
+                    assertEquals(rise, feet.lead().y());
+                }
+                if (sample == 0) {
+                    assertEquals(source, feet.lead());
+                    assertEquals(source, feet.trail());
+                }
+                if (sample == 100) {
+                    assertEquals(target, feet.lead());
+                    assertEquals(target, feet.trail());
+                }
+            }
+            var lifted = terrainPose(rise, .375, length);
+            assertTrue(lifted.feet().lead().x() > rear);
+            assertTrue(lifted.feet().lead().x() < .65);
+            assertTrue(lifted.feet().lead().y() > rise);
+        }
+        var midpoint = terrainPose(.5, .5, length);
+        assertEquals(.225, midpoint.hip().x(), 1e-10);
+    }
+
+    @Test
+    void visualTreadFallbackAndReachBoundariesRetainDistinctContactsAndSwingCurves() {
+        double length = .75;
+        double low = 3.0 / 16;
+        assertEquals(.34, terrainPose(Math.nextDown(low), .25, length).feet().trail().x(), 1e-10);
+        assertEquals(.16, terrainPose(low, .25, length).feet().trail().x(), 1e-10);
+        for (double rise : new double[]{0, -.5, .125}) {
+            var approach = terrainPose(rise, .25, length);
+            var center = terrainPose(rise, .5, length);
+            var departure = terrainPose(rise, .875, length);
+            assertEquals(.34, approach.feet().lead().x(), 1e-10);
+            assertEquals(.34, center.feet().trail().x(), 1e-10);
+            assertEquals(.66, center.feet().lead().x(), 1e-10);
+            assertEquals(rise, center.feet().lead().y());
+            assertEquals(1, departure.feet().lead().x(), 1e-10);
+            assertEquals(.66, departure.feet().trail().x(), 1e-10);
+        }
+
+        double shortLeg = .6;
+        double stagedLimit = shortLeg * .82;
+        assertTrue(terrainPose(stagedLimit, .25, shortLeg).feet().trail().x() < .16);
+        assertEquals(.34, terrainPose(Math.nextUp(stagedLimit), .25, shortLeg).feet().trail().x(), 1e-10);
+        double tallLimit = shortLeg * .83;
+        assertTrue(terrainPose(tallLimit, .375, shortLeg).feet().lead().x() > .34);
+        assertEquals(.34, terrainPose(Math.nextUp(tallLimit), .375, shortLeg).feet().lead().x(), 1e-10);
+
+        double tinyLeg = .3;
+        double overlapStart = .55 * tinyLeg;
+        assertEquals(.34, terrainPose(overlapStart, .375, tinyLeg).feet().lead().x(), 1e-10);
+        assertTrue(terrainPose(Math.nextUp(overlapStart), .375, tinyLeg).feet().lead().x() > .34);
+        assertTrue(CitizenAscentRehearsal.terrainVisualPose(.5, .5, .1).isNone());
+    }
+
+    private static CitizenAscentRehearsal.StepPose terrainPose(double rise, double progress, double length) {
+        return CitizenAscentRehearsal.terrainVisualPose(rise, progress, length).toOptional().orElseThrow();
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {
