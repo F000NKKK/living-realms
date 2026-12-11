@@ -60,6 +60,8 @@ final class CitizenPositionTest {
                 var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 var second = population.admit(settlements, SECOND, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertTrue(positions.position(first).isNone());
+                assertEquals(Map.of(SETTLEMENT, new CitizenPosition.PlacementCounts(0, 2)),
+                        positions.placementCounts().ok().toOptional().orElseThrow());
                 assertTrue(positions.place(empty, first, WORLD, CENTER).isErrAnd(CitizenPosition.Admission.UNKNOWN_SETTLEMENT::equals));
                 assertTrue(positions.place(settlements, first, OTHER, CENTER).isErrAnd(CitizenPosition.Admission.WRONG_DIMENSION::equals));
                 assertTrue(positions.place(settlements, first, WORLD, new BlockPoint(80, 64, 0))
@@ -70,6 +72,8 @@ final class CitizenPositionTest {
                 assertEquals(origin, positions.position(first).toOptional().orElseThrow());
                 assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT), population.identity(first).toOptional().orElseThrow());
                 assertTrue(positions.position(second).isNone());
+                assertEquals(Map.of(SETTLEMENT, new CitizenPosition.PlacementCounts(1, 1)),
+                        positions.placementCounts().ok().toOptional().orElseThrow());
                 assertEquals(home.territory().min(), positions.place(settlements, first, WORLD, home.territory().min())
                         .ok().toOptional().orElseThrow());
                 assertEquals(home.territory().min(), positions.position(first).toOptional().orElseThrow());
@@ -79,6 +83,8 @@ final class CitizenPositionTest {
                 assertTrue(positions.place(settlements, second, WORLD, home.territory().max()).isOk());
                 assertEquals(home.territory().max(), positions.position(second).toOptional().orElseThrow());
                 assertEquals(2, population.snapshot().ok().toOptional().orElseThrow().size());
+                assertEquals(Map.of(SETTLEMENT, new CitizenPosition.PlacementCounts(2, 0)),
+                        positions.placementCounts().ok().toOptional().orElseThrow());
                 assertTrue(positions.unplace(first).isOkAnd(Boolean.TRUE::equals));
                 assertTrue(positions.position(first).isNone());
                 assertTrue(positions.unplace(first).isOkAnd(Boolean.FALSE::equals));
@@ -92,6 +98,8 @@ final class CitizenPositionTest {
                 var outsider = new CitizenPopulation(foreign, catalog).admit(settlements, CITIZEN, SETTLEMENT)
                         .ok().toOptional().orElseThrow();
                 assertTrue(store.destroyLocal(first.handle()));
+                assertEquals(Map.of(SETTLEMENT, new CitizenPosition.PlacementCounts(1, 0)),
+                        positions.placementCounts().ok().toOptional().orElseThrow());
                 for (var reference : List.of(blank, outsider, first)) {
                     assertTrue(positions.position(reference).isNone());
                     assertTrue(positions.unplace(reference).isErrAnd(CitizenPosition.Admission.NOT_CITIZEN::equals));

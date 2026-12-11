@@ -3,6 +3,10 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -114,6 +118,34 @@ public final class CitizenPopulation {
                     storage.setLong(handle, component, SETTLEMENT_LOW, settlement.getLeastSignificantBits());
                     return ok(storage.referenceLocal(handle).toOptional().orElseThrow());
                 });
+    }
+
+    /** Counts identities without capturing or sorting per-citizen metadata. */
+    public Result<Map<UUID, Integer>, Admission> countBySettlement() {
+        return aggregateBySettlement(chunk -> 1, Integer::sum);
+    }
+
+    /**
+     * Bounded, read-only aggregation over current dense rows. The contribution
+     * is computed once per archetype chunk, not once per citizen. No identity,
+     * genome, life or position snapshot is created.
+     */
+    <T> Result<Map<UUID, T>, Admission> aggregateBySettlement(
+            Function<QueryChunk, T> contribution, BinaryOperator<T> merge) {
+        if (citizens.count() > MAX_ADMISSION_ROWS) {
+            return err(Admission.CAPACITY);
+        }
+        var counts = new HashMap<UUID, T>();
+        citizens.forEachChunk(chunk -> {
+            T value = contribution.apply(chunk);
+            int size = chunk.size();
+            for (int row = 0; row < size; row++) {
+                var settlement = new UUID(chunk.getLong(row, component, SETTLEMENT_HIGH),
+                        chunk.getLong(row, component, SETTLEMENT_LOW));
+                counts.merge(settlement, value, merge);
+            }
+        });
+        return ok(Map.copyOf(counts));
     }
 
     /** Bounded cold metadata snapshot, in stable UUID order; never contains ECS handles. */

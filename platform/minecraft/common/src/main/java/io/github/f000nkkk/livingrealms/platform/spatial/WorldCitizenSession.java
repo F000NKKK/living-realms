@@ -531,22 +531,12 @@ public final class WorldCitizenSession implements AutoCloseable {
     /** Bounded cold founder-facing statistic; no per-tick scan. */
     public int countFor(UUID settlement) {
         requireNonNull(settlement);
-        int count = 0;
-        for (var identity : population.snapshot().ok().toOptional().orElseThrow()) {
-            if (settlement.equals(identity.settlement())) {
-                count++;
-            }
-        }
-        return count;
+        return populationBySettlement().getOrDefault(settlement, 0);
     }
 
     /** One bounded population snapshot for a cold overview, not one ECS query per settlement. */
     public Map<UUID, Integer> populationBySettlement() {
-        var counts = new HashMap<UUID, Integer>();
-        for (var identity : population.snapshot().ok().toOptional().orElseThrow()) {
-            counts.merge(identity.settlement(), 1, Integer::sum);
-        }
-        return Map.copyOf(counts);
+        return population.countBySettlement().ok().toOptional().orElseThrow();
     }
 
     public record PopulationStatus(int placed, int waiting) {
@@ -561,13 +551,11 @@ public final class WorldCitizenSession implements AutoCloseable {
         }
     }
 
-    /** Single detached ECS snapshot for logical placement statistics, independent of physical entity loading. */
+    /** Direct ECS aggregation, independent of physical entity loading. */
     public Map<UUID, PopulationStatus> placementBySettlement() {
         var counts = new HashMap<UUID, PopulationStatus>();
-        for (var state : positions.snapshot().ok().toOptional().orElseThrow()) {
-            var status = state.position().isSome() ? new PopulationStatus(1, 0) : new PopulationStatus(0, 1);
-            counts.merge(state.identity().settlement(), status, PopulationStatus::plus);
-        }
+        positions.placementCounts().ok().toOptional().orElseThrow().forEach((settlement, status) ->
+                counts.put(settlement, new PopulationStatus(status.placed(), status.waiting())));
         return Map.copyOf(counts);
     }
 

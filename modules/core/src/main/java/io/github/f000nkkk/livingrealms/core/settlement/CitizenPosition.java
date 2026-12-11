@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.Comparator;
 
 import io.github.f000nkkk.livingrealms.core.ecs.ComponentField;
@@ -182,6 +184,19 @@ public final class CitizenPosition {
         return storage.removeComponent(handle, component, CHUNK_ROWS)
                 .<Failure>mapErr(AllocationRejected::new)
                 .map(status -> true);
+    }
+
+    /** Detached logical placement totals, not the physical entity load state. */
+    public record PlacementCounts(int placed, int waiting) {
+        private PlacementCounts plus(PlacementCounts other) {
+            return new PlacementCounts(placed + other.placed, waiting + other.waiting);
+        }
+    }
+
+    /** Archetype membership determines placement; coordinates are not read. */
+    public Result<Map<UUID, PlacementCounts>, CitizenPopulation.Admission> placementCounts() {
+        return population.aggregateBySettlement(chunk -> chunk.signature().contains(component)
+                ? new PlacementCounts(1, 0) : new PlacementCounts(0, 1), PlacementCounts::plus);
     }
 
     /** Single bounded query captures identities and optional positions together, sorted by UUID. */

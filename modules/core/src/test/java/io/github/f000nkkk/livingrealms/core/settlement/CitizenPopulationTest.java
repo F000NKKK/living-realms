@@ -56,6 +56,7 @@ final class CitizenPopulationTest {
                 assertTrue(population.admit(settlements, CITIZEN, UNKNOWN)
                         .isErrAnd(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT::equals));
                 assertEquals(0, store.size());
+                assertEquals(Map.of(), population.countBySettlement().ok().toOptional().orElseThrow());
                 assertTrue(population.referenceFor(CITIZEN).isNone());
                 assertThrows(NullPointerException.class, () -> population.referenceFor(null));
                 var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
@@ -82,9 +83,13 @@ final class CitizenPopulationTest {
                 var other = new CitizenPopulation(foreign, catalog)
                         .admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertTrue(population.identity(other).isNone());
+                var counts = population.countBySettlement().ok().toOptional().orElseThrow();
+                assertEquals(Map.of(SETTLEMENT, 3), counts);
+                assertThrows(UnsupportedOperationException.class, () -> counts.put(UNKNOWN, 1));
                 assertTrue(store.destroyLocal(first.handle()));
                 assertTrue(population.identity(first).isNone());
                 assertTrue(population.referenceFor(CITIZEN).isNone());
+                assertEquals(Map.of(SETTLEMENT, 2), population.countBySettlement().ok().toOptional().orElseThrow());
                 var restored = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertNotEquals(first, restored);
                 assertEquals(restored, population.referenceFor(CITIZEN).toOptional().orElseThrow());
@@ -120,6 +125,11 @@ final class CitizenPopulationTest {
             assertTrue(population.admit(settlements, UNKNOWN, SETTLEMENT)
                     .isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
             assertEquals(CitizenPopulation.MAX_ADMISSION_ROWS, store.size());
+            assertEquals(Map.of(SETTLEMENT, CitizenPopulation.MAX_ADMISSION_ROWS),
+                    population.countBySettlement().ok().toOptional().orElseThrow());
+            store.tryCreateLocal(new ArchetypeLayout(ArchetypeSignature.of(catalog,
+                    List.of(CitizenPopulation.SCHEMA.id()))), 1).ok().toOptional().orElseThrow();
+            assertTrue(population.countBySettlement().isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
         }
         assertEquals(0, budget.reservedBytes());
     }
