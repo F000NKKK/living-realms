@@ -125,6 +125,19 @@ final class ShelterSiteSearchTest {
     }
 
     @Test
+    void foundationRecheckRejectsBothOutsideFootprintCornersBeforeTerrainReads() {
+        var shape = ShelterPlan.create(FIRST, 5, 5, 3, PLOT).ok().toOptional().orElseThrow();
+        var shelter = materialized(shape);
+        for (var clipped : List.of(
+                new Cuboid(new BlockPoint(1, 63, -1), PLOT.max()),
+                new Cuboid(PLOT.min(), new BlockPoint(3, 70, 20)))) {
+            assertTrue(ShelterSiteSearch.checkFoundation(shelter, clipped,
+                    point -> fail("outside footprint must not read terrain"))
+                    .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+        }
+    }
+
+    @Test
     void reservationRecheckHandlesTheMaximumHorizontalCoordinateWithoutOverflow() {
         var floor = new BlockPoint(Integer.MAX_VALUE - 4, 64, Integer.MAX_VALUE - 4);
         var plot = new Cuboid(new BlockPoint(floor.x(), 63, floor.z()),

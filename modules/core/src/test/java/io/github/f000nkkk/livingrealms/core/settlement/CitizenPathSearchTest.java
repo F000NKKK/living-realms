@@ -57,6 +57,31 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void multiGoalSearchRejectsInvalidStartAndPreservesFailureSemantics() {
+        var goal = new BlockPoint(1, 64, 0);
+        var goals = Set.of(goal);
+        var budget = memory();
+        CitizenPathSearch.Reader never = (from, to) -> fail("inadmissible search must not read terrain");
+        assertTrue(CitizenPathSearch.findAny(TERRITORY, new BlockPoint(0, 0, 0), goals, budget, never)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        assertTrue(CitizenPathSearch.findAny(TERRITORY, START, Set.of(), budget, never)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        assertTrue(CitizenPathSearch.findAny(TERRITORY, START, goals,
+                new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES - 1), never)
+                .isErrAnd(CitizenPathSearch.Failure.MEMORY_REFUSED::equals));
+        assertTrue(CitizenPathSearch.findAny(TERRITORY, START, goals, budget,
+                (from, to) -> CitizenPathSearch.Edge.BLOCKED).isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
+        assertTrue(CitizenPathSearch.findAny(TERRITORY, START, goals, budget,
+                (from, to) -> CitizenPathSearch.Edge.UNAVAILABLE).isErrAnd(CitizenPathSearch.Failure.INCOMPLETE::equals));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.findAny(null, START, goals, budget, never));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.findAny(TERRITORY, null, goals, budget, never));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.findAny(TERRITORY, START, null, budget, never));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.findAny(TERRITORY, START, goals, null, never));
+        assertThrows(NullPointerException.class, () -> CitizenPathSearch.findAny(TERRITORY, START, goals, budget, null));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void canChainFractionalFootholdsAcrossAnIntegerCellBoundary() {
         var slab = new BlockPoint(1, 64, 0);
         var landing = new BlockPoint(2, 65, 0);

@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -26,21 +27,18 @@ public final class ShelterWorkStand {
      */
     public static Option<BlockPoint> find(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
             Cuboid territory, Predicate<BlockPoint> available) {
-        BlockPoint best = null;
-        long cost = Long.MAX_VALUE;
-        long distanceToCell = Long.MAX_VALUE;
-        for (var point : availableCells(target, workerFeet, footprint, territory, available)) {
-            long walk = Math.abs((long) point.x() - workerFeet.x()) + Math.abs((long) point.z() - workerFeet.z());
-            long reach = Math.abs((long) point.x() - target.x()) + Math.abs((long) point.z() - target.z());
-            if (walk < cost || walk == cost && (reach < distanceToCell
-                    || reach == distanceToCell && (point.x() < best.x()
-                    || point.x() == best.x() && point.z() < best.z()))) {
-                cost = walk;
-                distanceToCell = reach;
-                best = point;
-            }
-        }
-        return best == null ? none() : some(best);
+        // A total ordering makes the proposal independent of immutable-set
+        // iteration order, including ties on either horizontal coordinate.
+        var ordering = Comparator.<BlockPoint>comparingLong(point -> horizontalDistance(point, workerFeet))
+                .thenComparingLong(point -> horizontalDistance(point, target))
+                .thenComparingInt(BlockPoint::x)
+                .thenComparingInt(BlockPoint::z);
+        var best = availableCells(target, workerFeet, footprint, territory, available).stream().min(ordering);
+        return best.isEmpty() ? none() : some(best.orElseThrow());
+    }
+
+    private static long horizontalDistance(BlockPoint a, BlockPoint b) {
+        return Math.abs((long) a.x() - b.x()) + Math.abs((long) a.z() - b.z());
     }
 
     /** Candidate cells only; a host must still find a route and admit the placement. */

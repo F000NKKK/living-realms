@@ -121,6 +121,77 @@ final class ShelterWorkStandTest {
     }
 
     @Test
+    void equalWalkingDistancePrefersReachThenCoordinates() {
+        var worker = new BlockPoint(8, 64, 9);
+        var nearer = new BlockPoint(9, 64, 10);
+        var farther = new BlockPoint(7, 64, 10);
+        assertEquals(nearer, ShelterWorkStand.find(TARGET, worker, FOOTPRINT, TERRITORY,
+                point -> point.equals(nearer) || point.equals(farther)).toOptional().orElseThrow());
+
+        var left = new BlockPoint(8, 64, 9);
+        var right = new BlockPoint(9, 64, 8);
+        assertEquals(left, ShelterWorkStand.find(TARGET, new BlockPoint(8, 64, 8), FOOTPRINT, TERRITORY,
+                point -> point.equals(left) || point.equals(right)).toOptional().orElseThrow());
+
+        var north = new BlockPoint(8, 64, 9);
+        var south = new BlockPoint(8, 64, 11);
+        assertEquals(north, ShelterWorkStand.find(TARGET, new BlockPoint(7, 64, 10), FOOTPRINT, TERRITORY,
+                point -> point.equals(north) || point.equals(south)).toOptional().orElseThrow());
+    }
+
+    @Test
+    void allFourHorizontalBoundariesAndBothVerticalFacesMatchIndependentEnumeration() {
+        var territory = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(6, 70, 6));
+        for (int x : new int[]{0, 4}) {
+            for (int z : new int[]{0, 4}) {
+                var footprint = new Cuboid(new BlockPoint(x, 62, z), new BlockPoint(x + 2, 66, z + 2));
+                for (var target : java.util.List.of(footprint.min(), footprint.max())) {
+                    for (int y : new int[]{61, 64, 69}) {
+                        var worker = new BlockPoint(target.x(), y, target.z());
+                        var expected = new HashSet<BlockPoint>();
+                        for (int sy = 61; sy <= 69; sy++) {
+                            for (int sx = 0; sx <= 6; sx++) {
+                                for (int sz = 0; sz <= 6; sz++) {
+                                    var stand = new BlockPoint(sx, sy, sz);
+                                    var head = new BlockPoint(sx, sy + 1, sz);
+                                    if (Math.abs(sy - y) <= 2 && Math.abs(sx - worker.x()) <= 4
+                                            && Math.abs(sz - worker.z()) <= 4
+                                            && Math.abs(sx - target.x()) + Math.abs(sy - target.y())
+                                                    + Math.abs(sz - target.z()) <= ShelterConstructionOrder.MAX_REACH
+                                            && !footprint.contains(stand) && !footprint.contains(head)) {
+                                        expected.add(stand);
+                                    }
+                                }
+                            }
+                        }
+                        var observed = new HashSet<BlockPoint>();
+                        assertEquals(expected, ShelterWorkStand.availableRouteCells(target, worker, footprint,
+                                territory, point -> { assertTrue(observed.add(point)); return true; }));
+                        assertEquals(expected, observed);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void invalidFootprintAndWorkerRejectBeforeTerrainReads() {
+        var worker = new BlockPoint(8, 64, 8);
+        java.util.function.Predicate<BlockPoint> never = point -> fail("invalid geometry must not read terrain");
+        assertTrue(ShelterWorkStand.availableRouteCells(TARGET, worker,
+                new Cuboid(new BlockPoint(-1, 64, 0), FOOTPRINT.max()), TERRITORY, never).isEmpty());
+        assertTrue(ShelterWorkStand.availableRouteCells(TARGET, worker,
+                new Cuboid(TARGET, new BlockPoint(21, 68, 14)), TERRITORY, never).isEmpty());
+        assertTrue(ShelterWorkStand.availableRouteCells(TARGET, new BlockPoint(-1, 64, 8),
+                FOOTPRINT, TERRITORY, never).isEmpty());
+        assertThrows(NullPointerException.class, () -> ShelterWorkStand.availableRouteCells(null, worker, FOOTPRINT, TERRITORY, never));
+        assertThrows(NullPointerException.class, () -> ShelterWorkStand.availableRouteCells(TARGET, null, FOOTPRINT, TERRITORY, never));
+        assertThrows(NullPointerException.class, () -> ShelterWorkStand.availableRouteCells(TARGET, worker, null, TERRITORY, never));
+        assertThrows(NullPointerException.class, () -> ShelterWorkStand.availableRouteCells(TARGET, worker, FOOTPRINT, null, never));
+        assertThrows(NullPointerException.class, () -> ShelterWorkStand.availableRouteCells(TARGET, worker, FOOTPRINT, TERRITORY, null));
+    }
+
+    @Test
     void rejectsOutOfBoundsAndHandlesExtremeCoordinatesWithoutWrapping() {
         assertTrue(ShelterWorkStand.find(TARGET, new BlockPoint(5, 60, 5), FOOTPRINT, TERRITORY,
                 p -> fail("vertical bound must reject before querying")).isNone());
