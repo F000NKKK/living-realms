@@ -1103,7 +1103,8 @@ public final class ShelterPlacementJournal {
         return inspectRecovery(recovered, prefixReader, pendingReader);
     }
 
-    private static RecoveryInspection inspectRecovery(ApprovedRecovery recovered,
+    /** Evaluate one already validated snapshot without reopening its archive files. */
+    public static RecoveryInspection inspectRecovery(ApprovedRecovery recovered,
             PrefixReader prefixReader, PendingReader pendingReader) throws IOException {
         var evidence = recovered.evidence();
         var plan = recovered.plan();

@@ -42,10 +42,14 @@ public record ShelterPlacementSaveCoverage(ShelterWorkReservations.AppliedCheckp
         if (checkpoint != current || !logicalSaved) {
             return false;
         }
-        var intent = current.intent();
+        return chunks.equals(requiredChunks(current.intent()));
+    }
+
+    /** Exact physical chunk identities for the placed block and debited slot. */
+    public static Set<Chunk> requiredChunks(ShelterPlacementIntent intent) {
+        requireNonNull(intent);
         var target = chunkAt(intent.dimension(), intent.target());
         var source = chunkAt(intent.dimension(), intent.source());
-        var required = target.equals(source) ? Set.of(target) : Set.of(target, source);
-        return chunks.equals(required);
+        return target.equals(source) ? Set.of(target) : Set.of(target, source);
     }
 }

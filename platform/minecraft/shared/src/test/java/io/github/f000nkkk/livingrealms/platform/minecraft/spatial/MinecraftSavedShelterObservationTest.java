@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.Set;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -16,6 +17,8 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -266,6 +269,12 @@ final class MinecraftSavedShelterObservationTest {
         assertEquals(some(new ShelterPlacementJournal.PrefixCheck(1,
                 ShelterPlacementJournal.PrefixObservation.MATCH)), missingStock.prefix());
         assertEquals(some(ShelterPlacementIntent.Recovery.UNAVAILABLE), missingStock.pendingState());
+        var live = new ShelterWorkReservations.AppliedCheckpoint(second,
+                new ShelterConstructionOrder.Progress(2, plan.cellCount(), ShelterConstructionOrder.Status.READY));
+        write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
+                list(barrel(seed.source(), list(stack(3, 30))))));
+        assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
+                archive, pending, receipt, live).isNone()); // block-only persistence
         var sourceRegion = write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
                 list(barrel(seed.source(), list(stack(3, 28))))));
         var targetBytes = Files.readAllBytes(targetRegion);
@@ -275,6 +284,24 @@ final class MinecraftSavedShelterObservationTest {
         assertEquals(some(new ShelterPlacementJournal.PrefixCheck(1,
                 ShelterPlacementJournal.PrefixObservation.MATCH)), applied.prefix());
         assertEquals(some(ShelterPlacementIntent.Recovery.APPLIED), applied.pendingState());
+        var physical = MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
+                archive, pending, receipt, live).toOptional().orElseThrow();
+        assertSame(live, physical.checkpoint());
+        assertEquals(new ShelterPlacementIntent.Observation(STONE, STONE, 28), physical.observation());
+        assertEquals(Set.of(new ShelterPlacementSaveCoverage.Chunk(WORLD, -1, 0),
+                new ShelterPlacementSaveCoverage.Chunk(WORLD, 32, 0)), physical.chunks());
+        assertFalse(new ShelterPlacementSaveCoverage(live, physical.chunks(), false).covers(live));
+        assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
+                archive, pending, receipt, checkpoint).isNone()); // prior, not the live placement
+        var invalid = new ShelterWorkReservations.AppliedCheckpoint(second,
+                new ShelterConstructionOrder.Progress(1, plan.cellCount(), ShelterConstructionOrder.Status.READY));
+        assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
+                archive, pending, receipt, invalid).isNone());
+        assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION - 1, WORLD,
+                archive, pending, receipt, live).isNone());
+        assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION,
+                new NamespacedId("minecraft", "the_nether"), archive, pending, receipt, live).isNone());
+
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.inspect(directory, VERSION,
                 new NamespacedId("minecraft", "the_nether"), archive, pending, receipt));
         assertArrayEquals(archiveBytes, Files.readAllBytes(archive));

@@ -5,6 +5,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
@@ -12,6 +13,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -29,6 +31,7 @@ import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static java.util.Objects.requireNonNull;
@@ -67,6 +70,55 @@ final class MinecraftSavedShelterObservation {
                         return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none();
                     }
                 });
+    }
+
+    /** Detached comparison with a stable saved world, not a save authorization. */
+    record AppliedSaveEvidence(ShelterWorkReservations.AppliedCheckpoint checkpoint,
+            ShelterPlacementIntent.Observation observation, Set<ShelterPlacementSaveCoverage.Chunk> chunks) {
+        AppliedSaveEvidence {
+            chunks = Set.copyOf(chunks);
+        }
+    }
+
+    /**
+     * Correlate a live checkpoint with its exact pending intent, approved
+     * prefix and physically saved target and source slot before publishing the
+     * receipt. The host must authenticate the archive and keep the directory
+     * and world quiescent; matching bytes prove neither a flush nor logical
+     * durability. All native inspection here is read-only against persisted files.
+     */
+    static Option<AppliedSaveEvidence> observeAppliedSave(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, Path planPath, Path pendingPath, Path receiptPath,
+            ShelterWorkReservations.AppliedCheckpoint current) throws IOException {
+        var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+        var recovered = ShelterPlacementJournal.readApprovedRecovery(planPath, pendingPath, receiptPath);
+        var plan = recovered.plan();
+        var intent = requireNonNull(current).intent();
+        if (!dimension.equals(plan.dimension()) || !recovered.evidence().pending().isSomeAnd(intent::equals)) {
+            return none();
+        }
+        int total = plan.requirements().plan().cellCount();
+        int applied = intent.cellIndex() + 1;
+        var status = applied == total ? ShelterConstructionOrder.Status.COMPLETE : ShelterConstructionOrder.Status.READY;
+        if (!current.progress().equals(new ShelterConstructionOrder.Progress(applied, total, status))) {
+            return none();
+        }
+        class ExactSlot implements ShelterPlacementJournal.PendingReader {
+            private Option<ShelterPlacementIntent.Observation> observed = none();
+
+            @Override
+            public Option<ShelterPlacementIntent.Observation> read(ShelterPlacementIntent pending) throws IOException {
+                observed = reader.pending(pending);
+                return observed;
+            }
+        }
+        var slot = new ExactSlot();
+        var result = ShelterPlacementJournal.inspectRecovery(recovered, reader::prefix, slot);
+        if (result.finding() != ShelterPlacementJournal.RecoveryFinding.APPLIED_WITHOUT_MATCHING_RECEIPT) {
+            return none();
+        }
+        return slot.observed.map(observation -> new AppliedSaveEvidence(current, observation,
+                ShelterPlacementSaveCoverage.requiredChunks(intent)));
     }
 
     /** Read-only terminal verification for an authenticated quiescent dimension. */
