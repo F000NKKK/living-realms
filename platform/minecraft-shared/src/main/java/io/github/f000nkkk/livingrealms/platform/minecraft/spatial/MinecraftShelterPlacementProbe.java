@@ -13,6 +13,8 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkStand;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -172,6 +174,33 @@ final class MinecraftShelterPlacementProbe {
         return MinecraftStorageSnapshots.capture(barrel, budget)
                 .<ReservationFailure>mapErr(StockCaptureRejected::new)
                 .map(stock -> stock.snapshot());
+    }
+
+    /** A loaded stand for a trusted host to route toward; movement and final write need separate admission. */
+    Option<BlockPoint> workStand(UUID settlement, UUID worker, MaterializedShelter plan, int cellIndex) {
+        requireNonNull(settlement);
+        requireNonNull(worker);
+        requireNonNull(plan);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
+                || player.level() != level || player.isSpectator() || !player.mayBuild()
+                || cellIndex < 0 || cellIndex >= plan.cellCount()
+                || !(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(settlement)) {
+            return none();
+        }
+        var cell = plan.cellAt(cellIndex);
+        if (cell.block().isNone() || !permitted(cell.point())) return none();
+        var workerPosition = citizen.blockPosition();
+        var feet = new BlockPoint(workerPosition.getX(), workerPosition.getY(), workerPosition.getZ());
+        var terrain = new MinecraftCitizenSpawnProbe(level);
+        return ShelterWorkStand.find(cell.point(), feet, plan.bounds(), territory, stand -> {
+            var head = new BlockPoint(stand.x(), stand.y() + 1, stand.z());
+            var floor = new BlockPoint(stand.x(), stand.y() - 1, stand.z());
+            if (!permitted(stand) || !permitted(head) || !permitted(floor)
+                    || terrain.read(stand) != CitizenSpawnSearch.Observation.CANDIDATE) return false;
+            var bounds = new AABB(stand.x(), stand.y(), stand.z(), stand.x() + 1.0, stand.y() + 2.0, stand.z() + 1.0);
+            return level.getEntities(citizen, bounds, entity -> !entity.isRemoved()).isEmpty();
+        });
     }
 
     Result<ShelterPlacementIntent, Failure> prepare(ShelterWorkReservations.PendingStep pending,
