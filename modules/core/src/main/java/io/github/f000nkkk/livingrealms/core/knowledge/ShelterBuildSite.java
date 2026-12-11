@@ -23,6 +23,7 @@ public final class ShelterBuildSite {
 
     public enum Sample { UNKNOWN, OPEN, SOLID_SUPPORT, OBSTRUCTION }
     public static final int MAX_TEMPORARY_SUPPORTS = 16;
+    public static final int MAX_SUPPORT_PROBES_PER_ROUND = 64;
 
     /** One temporary support action, with a working stance at the refuge walking level. */
     public record SupportAction(BlockPoint point, BlockPoint stance) {}
@@ -69,7 +70,7 @@ public final class ShelterBuildSite {
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
             List<BlockPoint> supports, int availableSupports) {
         return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
-                supports, availableSupports, false);
+                supports, availableSupports, false, false);
     }
 
     /** Diagnostic full-cube stair model. Each step changes one horizontal
@@ -80,13 +81,27 @@ public final class ShelterBuildSite {
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
             List<BlockPoint> supports, int availableSupports) {
         return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
-                supports, availableSupports, true);
+                supports, availableSupports, true, false);
+    }
+
+    /**
+     * Cold bounded automatic fallback. Prefer no temporary blocks, then greedily
+     * extend the reachable component by one authorized temporary cube at a time.
+     * Each round checks at most MAX_SUPPORT_PROBES_PER_ROUND eligible candidates;
+     * this is a heuristic, not a proof of a minimum or of impossibility.
+     */
+    public static Result<Schedule, ShelterBuildPlan.Failure> planAutomatically(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
+            int availableSupports, boolean stepped) {
+        return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
+                List.of(), availableSupports, stepped, true);
     }
 
     private static Result<Schedule, ShelterBuildPlan.Failure> planInternal(
             MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
-            List<BlockPoint> supports, int availableSupports, boolean stepped) {
+            List<BlockPoint> supports, int availableSupports, boolean stepped, boolean automatic) {
         requireNonNull(supports);
         requireNonNull(blueprint);
         requireNonNull(site);
@@ -122,31 +137,34 @@ public final class ShelterBuildSite {
             if (refusal != ShelterBuildPlan.Failure.NO_SCHEDULE && refusal != ShelterBuildPlan.Failure.SEARCH_LIMIT) {
                 return err(refusal);
             }
-            if (supports.isEmpty() || supports.size() > availableSupports) return err(refusal);
             var install = new ArrayList<SupportAction>();
-            for (var point : supports) {
-                requireNonNull(point);
-                if (blueprint.bounds().contains(point) || (!stepped && point.y() != refuge.y() - 1)
-                        || !grid.clear(point)) {
-                    return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+            Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> planned;
+            if (automatic) {
+                planned = ordinary;
+                for (int count = 0; count < availableSupports; count++) {
+                    var action = chooseSupport(blueprint, grid);
+                    if (action == null) break;
+                    grid.set(action.point(), Sample.SOLID_SUPPORT);
+                    install.add(action);
+                    planned = search(blueprint, refuge, attempts, budget, grid,
+                            install.stream().map(SupportAction::point).toList());
+                    if (planned.isOk()) break;
+                    var failure = planned.err().toOptional().orElseThrow();
+                    if (failure != ShelterBuildPlan.Failure.NO_SCHEDULE
+                            && failure != ShelterBuildPlan.Failure.SEARCH_LIMIT) return err(failure);
                 }
-                var stances = grid.stances(point, null);
-                if (stances.isEmpty()) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
-                grid.set(point, Sample.SOLID_SUPPORT);
-                // Unlike a below-plane walkway, an elevated temporary cube
-                // can occupy the worker's body or close its approach.
-                grid.component(null);
-                BlockPoint safe = null;
-                for (var stance : stances) {
-                    if (grid.seen[grid.routeIndex(stance)]) {
-                        safe = stance;
-                        break;
-                    }
+            } else {
+                if (supports.isEmpty() || supports.size() > availableSupports) return err(refusal);
+                for (var point : supports) {
+                    requireNonNull(point);
+                    if (blueprint.bounds().contains(point) || (!stepped && point.y() != refuge.y() - 1)
+                            || !grid.clear(point)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+                    var action = installSupport(grid, point);
+                    if (action == null) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
+                    install.add(action);
                 }
-                if (safe == null) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
-                install.add(new SupportAction(point, safe));
+                planned = search(blueprint, refuge, attempts, budget, grid, supports);
             }
-            var planned = search(blueprint, refuge, attempts, budget, grid, supports);
             if (planned.isErr()) return err(planned.err().toOptional().orElseThrow());
             var permanent = planned.ok().toOptional().orElseThrow();
             for (var placement : permanent) {
@@ -175,6 +193,47 @@ public final class ShelterBuildSite {
         } finally {
             scratch.close();
         }
+    }
+
+    /** Leaves the private grid unchanged on a refused installation. */
+    private static SupportAction installSupport(Grid grid, BlockPoint point) {
+        var stances = grid.stances(point, null);
+        if (stances.isEmpty()) return null;
+        grid.set(point, Sample.SOLID_SUPPORT);
+        grid.component(null);
+        for (var stance : stances) {
+            if (grid.seen[grid.routeIndex(stance)]) return new SupportAction(point, stance);
+        }
+        grid.set(point, Sample.OPEN);
+        return null;
+    }
+
+    private static SupportAction chooseSupport(MaterializedShelter blueprint, Grid grid) {
+        int baseline = grid.component(null);
+        int best = baseline;
+        int probes = 0;
+        SupportAction selected = null;
+        // Stable X-fastest site order is the tie breaker. The volume is already
+        // sampled and budgeted; candidates are streamed, not stored.
+        for (int i = 0; i < grid.blocks.length && probes < MAX_SUPPORT_PROBES_PER_ROUND; i++) {
+            var point = grid.point(i % (grid.width * grid.depth),
+                    grid.site.min().y() + i / (grid.width * grid.depth));
+            if (blueprint.bounds().contains(point) || (!grid.stepped && point.y() != grid.refuge.y() - 1)
+                    || (long) point.y() + 2 > grid.site.max().y() || !grid.clear(point)) continue;
+            var feet = new BlockPoint(point.x(), point.y() + 1, point.z());
+            var head = new BlockPoint(point.x(), point.y() + 2, point.z());
+            if (!grid.clear(feet) || !grid.clear(head)) continue;
+            probes++;
+            var action = installSupport(grid, point);
+            if (action == null) continue;
+            int expanded = grid.component(null);
+            if (expanded > best) {
+                selected = action;
+                best = expanded;
+            }
+            grid.set(point, Sample.OPEN);
+        }
+        return selected;
     }
 
     private static Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> search(

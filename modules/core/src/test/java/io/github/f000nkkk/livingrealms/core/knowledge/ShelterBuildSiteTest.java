@@ -115,6 +115,65 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void automaticFallbackFindsAOneBlockCrossingAndPrefersNoTemporaryBlocks() {
+        var model = model();
+        var budget = new MemoryBudget(512_000);
+        var refuge = new BlockPoint(6, 65, 10);
+        ShelterBuildSite.Reader trench = p -> p.x() == 7 && p.y() == 64 ? OPEN : terrain(p);
+        var samples = new HashSet<BlockPoint>();
+        var result = ShelterBuildSite.planAutomatically(model, SITE, refuge, 1024, budget,
+                COBBLE::equals, p -> { assertTrue(samples.add(p)); return trench.read(p); }, 1, false);
+        assertTrue(result.isOk(), result.toString());
+        var schedule = result.ok().toOptional().orElseThrow();
+        assertEquals(9 * 9 * 7, samples.size());
+        assertEquals(96, schedule.permanent().size());
+        assertEquals(1, schedule.install().size());
+        var support = schedule.install().getFirst().point();
+        assertEquals(7, support.x());
+        assertEquals(64, support.y());
+        assertEquals(support, schedule.remove().getFirst().point());
+        assertNotEquals(new BlockPoint(support.x(), support.y() + 1, support.z()), schedule.remove().getFirst().stance());
+        var repeated = ShelterBuildSite.planAutomatically(model, SITE, refuge, 1024, budget,
+                COBBLE::equals, trench, 1, false).ok().toOptional().orElseThrow();
+        assertEquals(schedule, repeated);
+        assertTrue(ShelterBuildSite.planAutomatically(model, SITE, refuge, 1024, budget,
+                COBBLE::equals, trench, 0, false).isErr());
+        assertTrue(ShelterBuildSite.planAutomatically(model, SITE, refuge, 1024, budget,
+                COBBLE::equals, p -> p.x() == 7 && p.y() == 64 ? UNKNOWN : terrain(p), 1, false).isErr());
+        var normal = ShelterBuildSite.planAutomatically(model, SITE, REFUGE, 1024, budget,
+                COBBLE::equals, ShelterBuildSiteTest::terrain, 16, false).ok().toOptional().orElseThrow();
+        assertTrue(normal.install().isEmpty());
+        assertTrue(normal.remove().isEmpty());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectsInvalidTemporaryAllowanceAndUnapprovedExplicitSupports() {
+        var model = model();
+        var budget = new MemoryBudget(512_000);
+        var refuge = new BlockPoint(6, 65, 10);
+        ShelterBuildSite.Reader trench = p -> p.x() == 7 && p.y() == 64 ? OPEN : terrain(p);
+        for (int allowance : new int[]{-1, ShelterBuildSite.MAX_TEMPORARY_SUPPORTS + 1}) {
+            assertEquals(ShelterBuildPlan.Failure.INVALID_INPUT,
+                    ShelterBuildSite.planAutomatically(model, SITE, refuge, 1024, budget,
+                            COBBLE::equals, p -> fail("invalid allowance must not sample"), allowance, false)
+                            .err().toOptional().orElseThrow());
+        }
+        for (var point : List.of(ORIGIN, new BlockPoint(7, 65, 10),
+                new BlockPoint(6, 64, 10), new BlockPoint(5, 64, 10))) {
+            assertEquals(ShelterBuildPlan.Failure.INVALID_INPUT,
+                    ShelterBuildSite.planWithSupports(model, SITE, refuge, 1024, budget,
+                            COBBLE::equals, trench, List.of(point), 1).err().toOptional().orElseThrow());
+        }
+        assertEquals(ShelterBuildPlan.Failure.NO_SCHEDULE,
+                ShelterBuildSite.planWithSupports(model, SITE, refuge, 1024, budget,
+                        COBBLE::equals, p -> p.equals(new BlockPoint(13, 64, 10)) ? OPEN : trench.read(p),
+                        List.of(new BlockPoint(13, 64, 10)), 1)
+                        .err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void steppedModelCanWorkFromDifferentHeightsAndKeepsUnknownTerrainClosed() {
         var model = model();
         var budget = new MemoryBudget(512_000);
