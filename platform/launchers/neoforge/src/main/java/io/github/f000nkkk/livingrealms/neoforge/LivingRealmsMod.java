@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.neoforge;
 
+import net.neoforged.fml.loading.FMLPaths;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.SurveyPageRequestHandler;
@@ -46,6 +47,7 @@ public final class LivingRealmsMod {
     private static final String PLAY_PROTOCOL_VERSION = "1";
 
     public LivingRealmsMod(IEventBus modBus) {
+        var debug = MinecraftRealmZones.loadDebugConfig(FMLPaths.CONFIGDIR.get());
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (!player.connection.hasChannel(RealmOverlayPayload.TYPE)) {
                 return false;
@@ -53,7 +55,7 @@ public final class LivingRealmsMod {
             PacketDistributor.sendToPlayer(player, new RealmOverlayPayload(frame));
             return true;
         }, new UiStateTransport<>(player -> player.connection.hasChannel(WandUiStatePayload.TYPE),
-                (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))));
+                (player, snapshot) -> PacketDistributor.sendToPlayer(player, new WandUiStatePayload(snapshot))), debug);
         var requests = new WandUiRequestHandler<Connection>(zones,
                 player -> player.connection.getConnection(), Connection::isConnected);
         var surveyRequests = new SurveyPageRequestHandler<Connection>(zones,
@@ -120,7 +122,7 @@ public final class LivingRealmsMod {
         NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> {
             lifecycle.stop(event.getServer());
         });
-        LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
+        if (debug.messages()) LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
                 "Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
     }
 }

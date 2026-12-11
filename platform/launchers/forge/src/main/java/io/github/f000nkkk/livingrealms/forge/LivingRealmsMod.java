@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.forge;
 
+import net.minecraftforge.fml.loading.FMLPaths;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.SurveyPageRequestHandler;
 import io.github.f000nkkk.livingrealms.forge.network.ForgeSurveyNetwork;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.wand.WandUiRequestHandler;
@@ -47,8 +48,9 @@ public final class LivingRealmsMod {
                 ? LivingRealmsClient::acceptWandUi : (state, connection) -> {});
         var surveyNetwork = new ForgeSurveyNetwork(FMLEnvironment.dist == Dist.CLIENT
                 ? LivingRealmsClient::acceptSurvey : (page, connection) -> {});
+        var debug = MinecraftRealmZones.loadDebugConfig(FMLPaths.CONFIGDIR.get());
         var zones = new MinecraftRealmZones(network,
-                new UiStateTransport<>(wandNetwork::supports, wandNetwork::send));
+                new UiStateTransport<>(wandNetwork::supports, wandNetwork::send), debug);
         var wandRequests = ForgeWandUiNetwork.registerRequests(new WandUiRequestHandler<Connection>(zones,
                 player -> player.connection.getConnection(), Connection::isConnected));
         var surveyRequests = ForgeSurveyNetwork.registerRequests(new SurveyPageRequestHandler<Connection>(zones,
@@ -102,7 +104,7 @@ public final class LivingRealmsMod {
         ServerStoppingEvent.BUS.addListener(event -> {
             lifecycle.stop(event.getServer());
         });
-        LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
+        if (debug.messages()) LoggerFactory.getLogger(LivingRealmsCore.MOD_ID).info(
                 "Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
     }
 }

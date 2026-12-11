@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.fabric;
 
+import net.fabricmc.loader.api.FabricLoader;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageRequestPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.SurveyPageDeliveryPayload;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.SurveyPageRequestHandler;
@@ -48,6 +49,7 @@ public final class LivingRealmsMod implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(WandUiStatePayload.TYPE, WandUiStatePayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(SurveyPageDeliveryPayload.TYPE, SurveyPageDeliveryPayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(SurveyPageRequestPayload.TYPE, SurveyPageRequestPayload.CODEC);
+        var debug = MinecraftRealmZones.loadDebugConfig(FabricLoader.getInstance().getConfigDir());
         var zones = new MinecraftRealmZones((player, frame) -> {
             if (ServerPlayNetworking.canSend(player, RealmOverlayPayload.TYPE)) {
                 ServerPlayNetworking.send(player, new RealmOverlayPayload(frame));
@@ -55,7 +57,7 @@ public final class LivingRealmsMod implements ModInitializer {
             }
             return false;
         }, new UiStateTransport<>(player -> ServerPlayNetworking.canSend(player, WandUiStatePayload.TYPE),
-                (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))));
+                (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))), debug);
         var requests = new WandUiRequestHandler<ServerGamePacketListenerImpl>(zones,
                 player -> player.connection, ServerGamePacketListenerImpl::isAcceptingMessages);
         PayloadTypeRegistry.serverboundPlay().register(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC);
@@ -98,6 +100,6 @@ public final class LivingRealmsMod implements ModInitializer {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             lifecycle.stop(server);
         });
-        LOGGER.info("Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
+        if (debug.messages()) LOGGER.info("Living Realms core initialized (schema {})", LivingRealmsCore.SCHEMA_VERSION);
     }
 }

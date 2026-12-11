@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
+import net.minecraft.server.permissions.Permissions;
 import java.io.IOException;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleRepeat;
@@ -259,6 +261,7 @@ public final class MinecraftRealmZones {
     private long uiDeliverySequence;
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
+    private final ServerDebugConfig debug;
 
     public MinecraftRealmZones() {
         this((player, frame) -> false);
@@ -269,8 +272,22 @@ public final class MinecraftRealmZones {
     }
 
     public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiDelivery> wandUiTransport) {
+        this(transport, wandUiTransport, ServerDebugConfig.DEFAULT);
+    }
+
+    public MinecraftRealmZones(RealmOverlayTransport transport, UiStateTransport<WandUiDelivery> wandUiTransport,
+            ServerDebugConfig debug) {
+        this.debug = java.util.Objects.requireNonNull(debug);
         this.transport = java.util.Objects.requireNonNull(transport);
         this.wandUiTransport = java.util.Objects.requireNonNull(wandUiTransport);
+    }
+
+    public static ServerDebugConfig loadDebugConfig(java.nio.file.Path configDirectory) {
+        return ServerDebugConfig.loadOrCreate(configDirectory).unwrapOrElse(failure -> {
+            LOGGER.warn("Living Realms diagnostics disabled: cannot read or create {} ({})",
+                    ServerDebugConfig.FILE_NAME, failure);
+            return ServerDebugConfig.DEFAULT;
+        });
     }
 
     private static NamespacedId id(String path) {
@@ -283,7 +300,7 @@ public final class MinecraftRealmZones {
     }
 
     public void start(MinecraftServer server) {
-        LOGGER.info("Living Realms world session initialization begin");
+        if (debug.messages()) LOGGER.info("Living Realms world session initialization begin");
         if (session != null) {
             throw new IllegalStateException("Zone session already exists");
         }
@@ -339,10 +356,12 @@ public final class MinecraftRealmZones {
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             var host = io.github.f000nkkk.livingrealms.platform.host.RuntimeHost.current();
-            var capabilities = io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture();
-            LOGGER.info("Living Realms host: {}, arch={}, JVM processors={}, maxHeapBytes={}, vectorModuleResolved={}, productionKernels=scalar",
-                    host.name(), capabilities.architecture(), capabilities.availableProcessors(),
-                    capabilities.maxHeapBytes(), capabilities.vectorModuleResolved());
+            if (debug.messages()) {
+                var capabilities = io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture();
+                LOGGER.info("Living Realms host: {}, arch={}, JVM processors={}, maxHeapBytes={}, vectorModuleResolved={}, productionKernels=scalar",
+                        host.name(), capabilities.architecture(), capabilities.availableProcessors(),
+                        capabilities.maxHeapBytes(), capabilities.vectorModuleResolved());
+            }
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES + SETTLEMENT_CHECKPOINT_BYTES
                             + WorldCitizenSession.checkpointMemoryBytes()),
@@ -354,12 +373,12 @@ public final class MinecraftRealmZones {
             if ("true".equalsIgnoreCase(System.getenv(MinecraftBlockTaxonomyAudit.ENABLE_ENV))) {
                 try {
                     MinecraftBlockTaxonomyAudit.export(server.getWorldPath(LevelResource.ROOT));
-                    LOGGER.info("Living Realms block taxonomy audit exported");
+                    if (debug.messages()) LOGGER.info("Living Realms block taxonomy audit exported");
                 } catch (IOException failure) {
                     LOGGER.warn("Cannot export Living Realms block taxonomy audit", failure);
                 }
             }
-            LOGGER.info("Living Realms world session started: zones={}, revision={}",
+            if (debug.messages()) LOGGER.info("Living Realms world session started: zones={}, revision={}",
                     session.zoneCount(), session.revision().value());
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot load Living Realms world data", failure);
@@ -455,9 +474,11 @@ public final class MinecraftRealmZones {
         } finally {
             releaseServerState();
         }
-        var snapshot = budget.snapshot();
-        LOGGER.info("Living Realms world session stopped: reservedBytes={}, activeReservations={}",
-                snapshot.reservedBytes(), snapshot.activeReservations());
+        if (debug.messages()) {
+            var snapshot = budget.snapshot();
+            LOGGER.info("Living Realms world session stopped: reservedBytes={}, activeReservations={}",
+                    snapshot.reservedBytes(), snapshot.activeReservations());
+        }
     }
 
     private void releaseServerState() {
@@ -510,9 +531,8 @@ public final class MinecraftRealmZones {
         }
     }
 
-    /** Temporary diagnostic commands until the real item and client visualization are added. */
+    /** Player operations and command-backed actions used by the native dialogs. */
     public void register(CommandDispatcher<CommandSourceStack> dispatcher) {
-        LOGGER.info("Living Realms command registration begin");
         var root = Commands.literal(COMMAND)
                 .then(Commands.literal("pos1").executes(context -> select(context.getSource(), true)))
                 .then(Commands.literal("pos2").executes(context -> select(context.getSource(), false)))
@@ -548,20 +568,13 @@ public final class MinecraftRealmZones {
         RealmLayerCommands.attach(root, this);
         RealmZoneCommands.attachMaterialDemand(root, this);
         RealmZoneCommands.attachStorageDiscovery(root, this);
-        root.then(Commands.literal("settlement_found")
-                .executes(context -> foundSettlement(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_here")
-                        .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_recruit")
-                        .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
+        root
                 .then(Commands.literal("settlement_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
                                 SettlementRegistry.NameTarget.SETTLEMENT, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
                 .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
                                 SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
-                .then(Commands.literal("settlement_place")
-                        .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("settlement_supply_register")
                         .executes(context -> registerSupply(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("settlement_supply_clear")
@@ -570,40 +583,6 @@ public final class MinecraftRealmZones {
                         .executes(context -> supplyStatus(context.getSource().getPlayerOrException())))
                 .then(Commands.literal("rail_survey")
                         .executes(context -> surveyRail(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_project")
-                        .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(), 0))
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(),
-                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
-                .then(Commands.literal("settlement_route")
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
-                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), false))))
-                .then(Commands.literal("settlement_probe_step")
-                        .requires(source -> ExperimentalFeatures.enabled())
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .then(Commands.argument("destination", BlockPosArgument.blockPos())
-                                        .executes(context -> rehearseCitizenStep(context.getSource().getPlayerOrException(),
-                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
-                                                BlockPosArgument.getBlockPos(context, "destination"))))))
-                .then(Commands.literal("settlement_probe_route")
-                        .requires(source -> ExperimentalFeatures.enabled())
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .then(Commands.argument("destination", BlockPosArgument.blockPos())
-                                        .executes(context -> rehearseCitizenRoute(context.getSource().getPlayerOrException(),
-                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
-                                                BlockPosArgument.getBlockPos(context, "destination"))))))
-                .then(Commands.literal("settlement_walk_step")
-                        .requires(source -> ExperimentalFeatures.enabled())
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .then(Commands.argument("destination", BlockPosArgument.blockPos())
-                                        .executes(context -> moveCitizenTerrainStep(context.getSource().getPlayerOrException(),
-                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
-                                                BlockPosArgument.getBlockPos(context, "destination"))))))
-                .then(Commands.literal("settlement_step")
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
-                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), true))))
                 .then(Commands.literal("settlement_walk")
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> startCitizenRoute(context.getSource().getPlayerOrException(),
@@ -630,8 +609,63 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                         .executes(this::openSettlementPage))));
+        if (debug.commands()) {
+            root
+                    .then(Commands.literal("settlement_found")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .executes(context -> foundSettlement(context.getSource().getPlayerOrException())))
+                    .then(Commands.literal("settlement_here")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
+                    .then(Commands.literal("settlement_recruit")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
+                    .then(Commands.literal("settlement_place")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
+                    .then(Commands.literal("settlement_project")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(), 0))
+                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                    .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(),
+                                            IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
+                    .then(Commands.literal("settlement_route")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                    .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
+                                            IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), false))))
+                    .then(Commands.literal("settlement_probe_step")
+                            .requires(source -> canUseDiagnostics(source) && ExperimentalFeatures.enabled())
+                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                                            .executes(context -> rehearseCitizenStep(context.getSource().getPlayerOrException(),
+                                                    IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                                    BlockPosArgument.getBlockPos(context, "destination"))))))
+                    .then(Commands.literal("settlement_probe_route")
+                            .requires(source -> canUseDiagnostics(source) && ExperimentalFeatures.enabled())
+                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                                            .executes(context -> rehearseCitizenRoute(context.getSource().getPlayerOrException(),
+                                                    IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                                    BlockPosArgument.getBlockPos(context, "destination"))))))
+                    .then(Commands.literal("settlement_walk_step")
+                            .requires(source -> canUseDiagnostics(source) && ExperimentalFeatures.enabled())
+                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                                            .executes(context -> moveCitizenTerrainStep(context.getSource().getPlayerOrException(),
+                                                    IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                                    BlockPosArgument.getBlockPos(context, "destination"))))))
+                    .then(Commands.literal("settlement_step")
+                            .requires(MinecraftRealmZones::canUseDiagnostics)
+                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                    .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
+                                            IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), true))));
+        }
         dispatcher.register(RealmZoneCommands.attach(root, this));
-        LOGGER.info("Living Realms command registration complete");
+    }
+
+    private static boolean canUseDiagnostics(CommandSourceStack source) {
+        return source.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
     boolean isAvailable() {

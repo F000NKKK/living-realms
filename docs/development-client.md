@@ -1,5 +1,21 @@
 # Development client and Realm Wand smoke test
 
+## Opt-in server diagnostics
+
+At startup Fabric, Forge and NeoForge create `config/livingrealms-debug.properties`
+if it is missing. Both switches are off by default. Change the file in the
+instance that runs the world (the dedicated server for multiplayer, the local
+instance for singleplayer), then restart Minecraft or the server.
+
+- `debug.commands=true` registers the diagnostic commands under `/realm`
+  for operators. Existing ownership, world interaction and other checks
+  still apply. Example: `/realm settlement_probe_route 0 12 64 18`.
+  No in-game command can enable this setting.
+- `debug.messages=true` enables detailed startup, host and world-session
+  information. Errors and player-facing gameplay feedback are not suppressed.
+
+This setting does not enable experimental gameplay or change world saves.
+
 Open the repository root in VS Code. Install JDK 25 and make sure `java -version` and `./gradlew --version` use the intended JDK (set JAVA_HOME and PATH if needed). The tracked .vscode files recommend Java and Gradle extensions. The Gradle Wrapper retrieves its pinned distribution; Loom, ModDevGradle and ForgeGradle prepare the selected Minecraft client, libraries, assets, natives and loader dependencies. First run requires internet access; there is no separate install or launcher setup.
 
 ## Linux / macOS
