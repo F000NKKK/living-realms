@@ -21,3 +21,7 @@ Use Minecraft's rendering abstractions; no direct OpenGL or Vulkan calls in shar
 ## Distribution
 
 CI matrix checks core independently and builds each loader separately; sources and runtime artifacts are distinguished. A successful build alone does not prove runtime loading or compatibility. Before a public gameplay release, verify client and dedicated server for every supported loader and document optional integration versions.
+
+### Host directory synchronization
+
+Core's AtomicFile retains its existing atomic replacement contract. The explicit replaceAndSync operation accepts a DirectorySync capability chosen by the host composition layer; it performs the existing forced file write and atomic move, then asks the host to force the parent directory. Linux and macOS attempt the same portable NIO directory-channel operation through their respective adapters. Windows returns UNSUPPORTED rather than inventing a portable directory flush. A provider failure is propagated; any sync exception or UNSUPPORTED outcome occurs after file publication, so callers must reconcile rather than blindly retry. FORCED reports successful provider invocation, not proof against power loss or a joint transaction with Minecraft chunks. This is an opt-in cold persistence capability exercised by real-host tests, not yet installed in gameplay persistence or a new format. No OS-specific simulation or storage allocator is introduced.

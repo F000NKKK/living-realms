@@ -67,7 +67,15 @@ def verifyBoundaries = tasks.register('verifyPlatformBoundaries') {
             component.extensions.getByType(SourceSetContainer).each { source ->
                 (source.allSource.srcDirs + source.java.srcDirs).each { directoryRoot ->
                     def candidate = directoryRoot.canonicalFile.toPath()
-                    if (!roots.any { candidate.startsWith(it) }) {
+                    // Headless Minecraft common tests may read the shared resource pack,
+                    // but must never compile shared Minecraft-facing Java or ship these resources.
+                    def sharedResources = rootProject.file('platform/minecraft/shared/src/main/resources')
+                            .canonicalFile.toPath()
+                    boolean testResources = path == common && source.name == 'test'
+                            && source.resources.srcDirs.any { it.canonicalFile.toPath() == candidate }
+                            && !source.java.srcDirs.any { it.canonicalFile.toPath() == candidate }
+                            && candidate == sharedResources
+                    if (!testResources && !roots.any { candidate.startsWith(it) }) {
                         throw new GradleException("Forbidden source root ${path}:${source.name}: ${candidate}")
                     }
                 }
