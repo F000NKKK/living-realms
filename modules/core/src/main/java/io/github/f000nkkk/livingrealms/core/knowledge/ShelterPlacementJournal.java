@@ -39,6 +39,7 @@ public final class ShelterPlacementJournal {
     private static final int PLAN_MAGIC = 0x4c525053; // LRPS
     private static final int COMPLETED_MAGIC = 0x4c524243; // LRBC
     private static final int ORDERS_MAGIC = 0x4c524249; // LRBI
+    private static final int GENERATION_MAGIC = 0x4c524247; // LRBG
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -166,25 +167,29 @@ public final class ShelterPlacementJournal {
     /** Immutable new-file publication; the host supplies durable generation selection. */
     public static void saveExpectedOrders(Path path, ExpectedOrders expected) throws IOException {
         requireNonNull(expected);
-        writeRecord(path, ORDERS_MAGIC, data -> {
-            data.writeUTF(expected.dimension().toString());
-            data.writeInt(expected.orders().size());
-            for (var order : expected.orders()) writeUuid(data, order);
-        });
+        writeRecord(path, ORDERS_MAGIC, data -> writeExpectedOrders(data, expected));
     }
 
     /** Bounded decode of an independently published order inventory. */
     public static ExpectedOrders loadExpectedOrders(Path path) throws IOException {
-        return readRecord(path, ORDERS_MAGIC, MAX_BYTES, data -> {
-            var dimension = readId(data);
-            int count = data.readInt();
-            if (count < 0 || count > 2 * ShelterWorkReservations.CAPACITY) {
-                throw new IOException("Invalid order inventory count");
-            }
-            var ids = new ArrayList<UUID>(count);
-            for (int i = 0; i < count; i++) ids.add(readUuid(data));
-            return new ExpectedOrders(dimension, ids);
-        });
+        return readRecord(path, ORDERS_MAGIC, MAX_BYTES, ShelterPlacementJournal::readExpectedOrders);
+    }
+
+    private static void writeExpectedOrders(DataOutputStream data, ExpectedOrders expected) throws IOException {
+        data.writeUTF(expected.dimension().toString());
+        data.writeInt(expected.orders().size());
+        for (var order : expected.orders()) writeUuid(data, order);
+    }
+
+    private static ExpectedOrders readExpectedOrders(DataInputStream data) throws IOException {
+        var dimension = readId(data);
+        int count = data.readInt();
+        if (count < 0 || count > 2 * ShelterWorkReservations.CAPACITY) {
+            throw new IOException("Invalid order inventory count");
+        }
+        var ids = new ArrayList<UUID>(count);
+        for (int i = 0; i < count; i++) ids.add(readUuid(data));
+        return new ExpectedOrders(dimension, ids);
     }
 
     /**
@@ -196,31 +201,85 @@ public final class ShelterPlacementJournal {
     public static void saveCompletedCatalog(Path path, List<ShelterWorkReservations.CompletedFootprint> footprints)
             throws IOException {
         var entries = validateCompletedCatalog(footprints);
-        writeRecord(path, COMPLETED_MAGIC, data -> {
-            data.writeInt(entries.size());
-            for (var entry : entries) {
-                writeUuid(data, entry.order());
-                data.writeUTF(entry.dimension().toString());
-                writePoint(data, entry.bounds().min());
-                writePoint(data, entry.bounds().max());
-            }
-        });
+        writeRecord(path, COMPLETED_MAGIC, data -> writeCompletedEntries(data, entries));
     }
 
     /** Bounded read-only decode; does not publish claims or grant authority. */
     public static List<ShelterWorkReservations.CompletedFootprint> loadCompletedCatalog(Path path) throws IOException {
-        return readRecord(path, COMPLETED_MAGIC, MAX_PLAN_BYTES, data -> {
-            int count = data.readInt();
-            if (count < 0 || count > ShelterWorkReservations.CAPACITY) {
-                throw new IOException("Invalid completed catalog count");
+        return readRecord(path, COMPLETED_MAGIC, MAX_PLAN_BYTES, ShelterPlacementJournal::readCompletedEntries);
+    }
+
+    private static void writeCompletedEntries(DataOutputStream data,
+            List<ShelterWorkReservations.CompletedFootprint> entries) throws IOException {
+        data.writeInt(entries.size());
+        for (var entry : entries) {
+            writeUuid(data, entry.order());
+            data.writeUTF(entry.dimension().toString());
+            writePoint(data, entry.bounds().min());
+            writePoint(data, entry.bounds().max());
+        }
+    }
+
+    private static List<ShelterWorkReservations.CompletedFootprint> readCompletedEntries(DataInputStream data)
+            throws IOException {
+        int count = data.readInt();
+        if (count < 0 || count > ShelterWorkReservations.CAPACITY) {
+            throw new IOException("Invalid completed catalog count");
+        }
+        var entries = new ArrayList<ShelterWorkReservations.CompletedFootprint>(count);
+        for (int i = 0; i < count; i++) {
+            entries.add(new ShelterWorkReservations.CompletedFootprint(readUuid(data), readId(data),
+                    new Cuboid(readPoint(data), readPoint(data))));
+        }
+        return validateCompletedCatalog(entries);
+    }
+
+    /**
+     * One immutable generation binds the independent order inventory and
+     * completed catalog in a single checksummed file. It does not authenticate
+     * either list, freeze the external archives or prove native durability.
+     */
+    public record RecoveryGeneration(long generation, ExpectedOrders expected,
+            List<ShelterWorkReservations.CompletedFootprint> completed) {
+        public RecoveryGeneration {
+            if (generation <= 0) throw new IllegalArgumentException("Invalid recovery generation");
+            requireNonNull(expected);
+            completed = List.copyOf(completed);
+        }
+    }
+
+    private static void verifyGeneration(RecoveryGeneration snapshot) throws IOException {
+        var expected = snapshot.expected();
+        for (var entry : validateCompletedCatalog(snapshot.completed())) {
+            if (!expected.dimension().equals(entry.dimension())
+                    || !expected.orders().contains(entry.order())) {
+                throw new IOException("Completed footprint outside order inventory");
             }
-            var entries = new ArrayList<ShelterWorkReservations.CompletedFootprint>(count);
-            for (int i = 0; i < count; i++) {
-                entries.add(new ShelterWorkReservations.CompletedFootprint(readUuid(data), readId(data),
-                        new Cuboid(readPoint(data), readPoint(data))));
-            }
-            return validateCompletedCatalog(entries);
+        }
+    }
+
+    /** New-file publication only; durable generation selection remains with the host. */
+    public static void saveRecoveryGeneration(Path path, RecoveryGeneration snapshot) throws IOException {
+        requireNonNull(snapshot);
+        verifyGeneration(snapshot);
+        writeRecord(path, GENERATION_MAGIC, data -> {
+            data.writeLong(snapshot.generation());
+            writeExpectedOrders(data, snapshot.expected());
+            writeCompletedEntries(data, snapshot.completed());
         });
+    }
+
+    /** Require the independently selected generation and dimension, never guess the latest. */
+    public static RecoveryGeneration loadRecoveryGeneration(Path path, long generation, NamespacedId dimension)
+            throws IOException {
+        requireNonNull(dimension);
+        var snapshot = readRecord(path, GENERATION_MAGIC, MAX_PLAN_BYTES, data ->
+                new RecoveryGeneration(data.readLong(), readExpectedOrders(data), readCompletedEntries(data)));
+        if (generation != snapshot.generation() || !dimension.equals(snapshot.expected().dimension())) {
+            throw new IOException("Unexpected recovery generation or dimension");
+        }
+        verifyGeneration(snapshot);
+        return snapshot;
     }
 
     /**

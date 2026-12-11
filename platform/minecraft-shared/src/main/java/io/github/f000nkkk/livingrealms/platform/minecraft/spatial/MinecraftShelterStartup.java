@@ -70,4 +70,21 @@ public final class MinecraftShelterStartup {
                     dimension, catalogPath, budget, backend, records.incomplete(), records.completed(), stock);
         });
     }
+    /** Attach from one explicitly selected combined inventory/catalog generation.
+     * The host authenticates the generation and keeps all external records and
+     * native state stable. No automatic discovery, fallback or save authority. */
+    public static Result<ServerSimulationLifecycle.RecoveredShelter, ShelterWorkReservations.Failure>
+            attachGeneration(ServerSimulationLifecycle lifecycle,
+            Path regionDirectory, int dataVersion, NamespacedId dimension, Path generationPath,
+            long generation, Path recordDirectory, MemoryBudget budget, MemoryBackend backend,
+            PlacementMaterialAvailability.Reader stock) throws IOException {
+        return requireNonNull(lifecycle).attachRecoveredShelter(() -> {
+            var snapshot = ShelterPlacementJournal.loadRecoveryGeneration(generationPath, generation, dimension);
+            var records = ShelterRecoveryDirectory.read(recordDirectory, dimension, snapshot.expected().orders());
+            ShelterPlacementJournal.verifyCompletedCatalog(snapshot.completed(), records.completed());
+            var reader = new MinecraftSavedShelterObservation.ColdReader(regionDirectory, dataVersion, dimension);
+            return ShelterWorkReservations.recoverDomain(budget, backend, records.incomplete(),
+                    records.completed(), reader::prefix, stock);
+        });
+    }
 }

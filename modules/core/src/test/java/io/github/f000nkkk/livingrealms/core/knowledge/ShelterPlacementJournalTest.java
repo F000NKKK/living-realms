@@ -374,6 +374,57 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void recoveryGenerationBindsCatalogAndInventoryToExplicitSelection() throws IOException {
+        var plan = archivedPlan();
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(plan.order()));
+        var footprint = new ShelterWorkReservations.CompletedFootprint(plan.order(), WORLD,
+                plan.requirements().plan().geometry().bounds());
+        var entries = new java.util.ArrayList<>(java.util.List.of(footprint));
+        var generation = new ShelterPlacementJournal.RecoveryGeneration(7, expected, entries);
+        entries.clear();
+        var path = directory.resolve("generation.lrbg");
+        ShelterPlacementJournal.saveRecoveryGeneration(path, generation);
+        assertEquals(generation, ShelterPlacementJournal.loadRecoveryGeneration(path, 7, WORLD));
+        assertThrows(UnsupportedOperationException.class, () -> generation.completed().clear());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadRecoveryGeneration(path, 8, WORLD));
+        var nether = new NamespacedId("minecraft", "the_nether");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadRecoveryGeneration(path, 7, nether));
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.RecoveryGeneration(0,
+                expected, java.util.List.of()));
+        var invalid = directory.resolve("invalid.lrbg");
+        var foreign = new ShelterWorkReservations.CompletedFootprint(plan.order(), nether, footprint.bounds());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveRecoveryGeneration(invalid,
+                new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(foreign))));
+        var unknown = new ShelterWorkReservations.CompletedFootprint(new UUID(99, 99), WORLD, footprint.bounds());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveRecoveryGeneration(invalid,
+                new ShelterPlacementJournal.RecoveryGeneration(7, expected, java.util.List.of(unknown))));
+        assertFalse(Files.exists(invalid));
+        var intact = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveRecoveryGeneration(path, generation));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        var corrupt = intact.clone();
+        corrupt[0] ^= 1;
+        Files.write(path, corrupt);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadRecoveryGeneration(path, 7, WORLD));
+        // Rewrite the stored order ID with a valid checksum: semantic validation
+        // must still reject a catalog whose order is absent from the inventory.
+        var mismatched = intact.clone();
+        int orderOffset = 2 * Integer.BYTES + Long.BYTES + Short.BYTES
+                + WORLD.toString().length() + Integer.BYTES;
+        ByteBuffer.wrap(mismatched).putLong(orderOffset, 99L);
+        var crc = new CRC32C();
+        crc.update(mismatched, 0, mismatched.length - Integer.BYTES);
+        ByteBuffer.wrap(mismatched).putInt(mismatched.length - Integer.BYTES, (int) crc.getValue());
+        Files.write(path, mismatched);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadRecoveryGeneration(path, 7, WORLD));
+        var empty = directory.resolve("empty.lrbg");
+        var blank = new ShelterPlacementJournal.RecoveryGeneration(8,
+                new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of()), java.util.List.of());
+        ShelterPlacementJournal.saveRecoveryGeneration(empty, blank);
+        assertEquals(blank, ShelterPlacementJournal.loadRecoveryGeneration(empty, 8, WORLD));
+    }
+
+    @Test
     void independentOrderInventoryIsImmutableBoundedAndChecksummed() throws IOException {
         var ids = new java.util.ArrayList<>(java.util.List.of(new UUID(1, 2), new UUID(3, 4)));
         var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, ids);
