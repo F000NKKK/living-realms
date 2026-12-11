@@ -1,0 +1,164 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.ecs.*;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.*;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenPartitionDirectoryTest {
+    private static final UUID HOME = new UUID(1, 2);
+    private static final UUID CITIZEN = new UUID(3, 4);
+    private static final UUID OTHER = new UUID(5, 6);
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
+
+    private static ComponentTypeRegistry catalog() {
+        var builder = new ComponentTypeRegistry.Builder();
+        for (var schema : List.of(CitizenPopulation.SCHEMA, CitizenPosition.SCHEMA,
+                CitizenLifeStorage.SCHEMA, CitizenGenomeStorage.SCHEMA, CitizenLineageStorage.SCHEMA)) {
+            builder.register(schema).ok().toOptional().orElseThrow();
+        }
+        return builder.build(Revision.INITIAL);
+    }
+
+    private static PartitionRef partition(PartitionRegistry registry, String name) {
+        return registry.register(new NamespacedId("livingrealms", name)).ok().toOptional().orElseThrow();
+    }
+
+    private static EcsStorage store(PartitionRegistry registry, PartitionRef partition, MemoryBudget budget,
+            MemoryBackend backend, ComponentTypeRegistry catalog, int bytes) {
+        return registry.openStorage(partition, budget, backend, 512, 4, catalog, bytes)
+                .ok().toOptional().orElseThrow();
+    }
+
+    @Test
+    void migrationPreservesProfileAndIdentityAcrossStoresAndRejectsWithoutLosingSource() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            var catalog = catalog();
+            try (var scope = new MemoryScope(budget, backend);
+                    var settlements = SettlementRegistry.create(Map.of(WORLD,
+                            new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                            1, budget).ok().toOptional().orElseThrow()) {
+                settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+                var registry = PartitionRegistry.allocate(scope.allocateArena(512).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                var a = partition(registry, "a");
+                var b = partition(registry, "b");
+                var limited = partition(registry, "limited");
+                var missing = partition(registry, "missing");
+                var source = store(registry, a, budget, backend, catalog, 8192);
+                var target = store(registry, b, budget, backend, catalog, 8192);
+                store(registry, limited, budget, backend, catalog, 512);
+                var directory = new CitizenPartitionDirectory(registry);
+                var arena = scope.allocateArena(1024).ok().toOptional().orElseThrow();
+                assertTrue(directory.attach(missing, catalog, arena, 8).isErrAnd(CitizenPartitionDirectory.Admission.PARTITION_NOT_ATTACHED::equals));
+                assertEquals(0, directory.attach(a, catalog, arena, 8).ok().toOptional().orElseThrow());
+                assertTrue(directory.attach(a, catalog, arena, 8).isErrAnd(CitizenPartitionDirectory.Admission.ALREADY_ATTACHED::equals));
+                assertEquals(0, directory.attach(b, catalog, arena, 2).ok().toOptional().orElseThrow());
+                assertEquals(0, directory.attach(limited, catalog, arena, 8).ok().toOptional().orElseThrow());
+                var ref = directory.admit(a, settlements, CITIZEN, HOME).ok().toOptional().orElseThrow();
+                assertEquals(ref, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertTrue(directory.admit(b, settlements, CITIZEN, HOME).isErrAnd(CitizenPartitionDirectory.Admission.DUPLICATE::equals));
+                var genome = CitizenGenetics.founder(42, CITIZEN);
+                var life = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -8000);
+                var lineage = new CitizenLineage.Parents(new UUID(8, 9), new UUID(10, 11));
+                assertTrue(new CitizenGenomeStorage(source, catalog).initialize(ref, genome).isOk());
+                assertTrue(new CitizenLifeStorage(source, catalog).initialize(ref, life).isOk());
+                assertTrue(new CitizenLineageStorage(source, catalog).initialize(ref, lineage).isOk());
+                assertTrue(new CitizenPosition(source, catalog).place(settlements, ref, WORLD, CENTER).isOk());
+                assertFalse(directory.detach(a));
+                assertTrue(directory.migrate(OTHER, b, 2).isErrAnd(CitizenPartitionDirectory.Admission.UNKNOWN_CITIZEN::equals));
+                assertTrue(directory.migrate(CITIZEN, missing, 2).isErrAnd(CitizenPartitionDirectory.Admission.PARTITION_NOT_ATTACHED::equals));
+                assertThrows(IllegalArgumentException.class, () -> directory.migrate(CITIZEN, b, 0));
+                assertEquals(new CitizenPartitionDirectory.MigrationRejected(PartitionMigrationError.SAME_PARTITION),
+                        directory.migrate(CITIZEN, a, 2).err().toOptional().orElseThrow());
+                assertEquals(new CitizenPartitionDirectory.MigrationRejected(PartitionMigrationError.DESTINATION_ALLOCATION_REJECTED),
+                        directory.migrate(CITIZEN, limited, 2).err().toOptional().orElseThrow());
+                assertEquals(ref, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertTrue(source.isLive(ref));
+                var occupied = directory.admit(b, settlements, OTHER, HOME).ok().toOptional().orElseThrow();
+                assertTrue(directory.admit(b, settlements, new UUID(7, 7), HOME).isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                assertTrue(directory.migrate(CITIZEN, b, 2).isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                var otherMoved = directory.migrate(OTHER, a, 2).ok().toOptional().orElseThrow();
+                assertFalse(target.isLive(occupied));
+                var moved = directory.migrate(CITIZEN, b, 2).ok().toOptional().orElseThrow();
+                assertFalse(source.isLive(ref));
+                assertEquals(moved, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertEquals(b, registry.route(moved).toOptional().orElseThrow());
+                assertEquals(new CitizenPopulation.Identity(CITIZEN, HOME),
+                        new CitizenPopulation(target, catalog).identity(moved).toOptional().orElseThrow());
+                assertEquals(genome, new CitizenGenomeStorage(target, catalog).genome(moved).toOptional().orElseThrow());
+                assertEquals(life, new CitizenLifeStorage(target, catalog).profile(moved).toOptional().orElseThrow());
+                assertEquals(lineage, new CitizenLineageStorage(target, catalog).lineage(moved).toOptional().orElseThrow());
+                assertEquals(CENTER, new CitizenPosition(target, catalog).position(moved).toOptional().orElseThrow());
+                assertTrue(registry.beginDrain(b));
+                assertTrue(directory.admit(b, settlements, new UUID(9, 9), HOME).isErrAnd(CitizenPartitionDirectory.Admission.DRAINING::equals));
+                var back = directory.migrate(CITIZEN, a, 2).ok().toOptional().orElseThrow();
+                assertEquals(back, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertFalse(target.isLive(moved));
+                assertTrue(directory.detach(b));
+                assertFalse(directory.detach(b));
+                assertTrue(registry.closeStorage(b));
+                assertTrue(directory.detach(limited));
+                assertTrue(registry.closeStorage(limited));
+                // Test fixture teardown only; live directory bindings must not be used afterwards.
+                assertTrue(source.destroyLocal(back.handle()));
+                assertTrue(source.destroyLocal(otherMoved.handle()));
+                assertTrue(registry.closeStorage(a));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void attachPreflightsExistingPopulationAndMemoryBeforePublication() {
+        var budget = new MemoryBudget(32768);
+        var catalog = catalog();
+        try (var scope = new MemoryScope(budget, MemoryBackend.HEAP);
+                var settlements = SettlementRegistry.create(Map.of(WORLD,
+                        new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                        1, budget).ok().toOptional().orElseThrow()) {
+            settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                    .ok().toOptional().orElseThrow();
+            var a = partition(registry, "a");
+            var b = partition(registry, "b");
+            var source = store(registry, a, budget, MemoryBackend.HEAP, catalog, 4096);
+            var target = store(registry, b, budget, MemoryBackend.HEAP, catalog, 4096);
+            var first = new CitizenPopulation(source, catalog).admit(settlements, CITIZEN, HOME).ok().toOptional().orElseThrow();
+            var duplicate = new CitizenPopulation(target, catalog).admit(settlements, CITIZEN, HOME).ok().toOptional().orElseThrow();
+            var second = new CitizenPopulation(target, catalog).admit(settlements, OTHER, HOME).ok().toOptional().orElseThrow();
+            var directory = new CitizenPartitionDirectory(registry);
+            var tiny = scope.allocateArena(8).ok().toOptional().orElseThrow();
+            assertTrue(directory.attach(a, catalog, tiny, 8).isErrAnd(e -> e instanceof CitizenPartitionDirectory.AllocationRejected));
+            assertEquals(0, tiny.usedBytes());
+            var arena = scope.allocateArena(512).ok().toOptional().orElseThrow();
+            assertEquals(1, directory.attach(a, catalog, arena, 8).ok().toOptional().orElseThrow());
+            int before = arena.usedBytes();
+            assertTrue(directory.attach(b, catalog, arena, 2).isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+            assertTrue(directory.attach(b, catalog, arena, 8).isErrAnd(CitizenPartitionDirectory.Admission.DUPLICATE::equals));
+            assertEquals(before, arena.usedBytes());
+            assertEquals(first, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+            assertTrue(target.destroyLocal(duplicate.handle()));
+            assertEquals(1, directory.attach(b, catalog, arena, 8).ok().toOptional().orElseThrow());
+            assertEquals(second, directory.referenceFor(OTHER).toOptional().orElseThrow());
+            assertTrue(source.destroyLocal(first.handle()));
+            assertThrows(IllegalStateException.class, () -> directory.referenceFor(CITIZEN));
+            assertTrue(registry.closeStorage(a));
+            assertThrows(IllegalStateException.class, () -> directory.referenceFor(CITIZEN));
+            assertTrue(target.destroyLocal(second.handle()));
+            assertTrue(registry.closeStorage(b));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+}

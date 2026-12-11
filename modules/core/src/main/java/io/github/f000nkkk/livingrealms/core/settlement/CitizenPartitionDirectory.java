@@ -1,0 +1,143 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
+import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionMigrationError;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRef;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionState;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
+import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
+import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Trusted owner-local population coordinator over attached ECS partitions.
+ * Every citizen admission and cross-store move must pass through this directory.
+ * The caller owns index arenas and keeps them alive through detachment. Direct
+ * mutation of citizen identity or membership through borrowed stores is forbidden.
+ * No global per-citizen Java map: lookup checks bounded per-partition LRMS indices.
+ * Migration changes storage placement only, not settlement membership or position.
+ */
+public final class CitizenPartitionDirectory {
+    public sealed interface Failure permits Admission, PopulationRejected, AllocationRejected, MigrationRejected {}
+    public enum Admission implements Failure {
+        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, UNKNOWN_CITIZEN, DRAINING
+    }
+    public record PopulationRejected(CitizenPopulation.Failure cause) implements Failure {}
+    public record AllocationRejected(ScratchError cause) implements Failure {}
+    public record MigrationRejected(PartitionMigrationError cause) implements Failure {}
+
+    private record Binding(EcsStorage store, CitizenPopulation population, CitizenIdentityIndex index) {}
+
+    private final PartitionRegistry registry;
+    private final Map<PartitionRef, Binding> bindings = new HashMap<>();
+
+    public CitizenPartitionDirectory(PartitionRegistry registry) {
+        this.registry = requireNonNull(registry);
+    }
+
+    /** Capture existing citizens before allocating or publishing an index. */
+    public Result<Integer, Failure> attach(PartitionRef partition, ComponentTypeRegistry catalog,
+            ArenaStorage arena, int slots) {
+        requireNonNull(arena);
+        CitizenIdentityIndex.memoryBytes(slots);
+        var store = registry.storage(partition);
+        if (store.isNone()) return err(Admission.PARTITION_NOT_ATTACHED);
+        if (bindings.containsKey(partition)) return err(Admission.ALREADY_ATTACHED);
+        var population = new CitizenPopulation(store.toOptional().orElseThrow(), catalog);
+        return population.referenceIndex().<Failure>mapErr(PopulationRejected::new).andThen(rows -> {
+            if (rows.size() > slots / 2) return err(Admission.CAPACITY);
+            for (var id : rows.keySet()) {
+                if (referenceFor(id).isSome()) return err(Admission.DUPLICATE);
+            }
+            return CitizenIdentityIndex.allocate(arena, slots).<Failure>mapErr(AllocationRejected::new)
+                    .map(index -> {
+                        rows.forEach((id, ref) -> index.publish(id, ref.handle()));
+                        bindings.put(partition, new Binding(store.toOptional().orElseThrow(), population, index));
+                        return rows.size();
+                    });
+        });
+    }
+
+    private Binding binding(PartitionRef partition) {
+        var current = registry.storage(partition);
+        var binding = bindings.get(partition);
+        if (binding == null || !current.isSomeAnd(store -> store == binding.store())) return null;
+        return binding;
+    }
+
+    /** Explicitly detach only an empty citizen index before closing its arena or store. */
+    public boolean detach(PartitionRef partition) {
+        var binding = binding(partition);
+        if (binding == null || binding.index().size() != 0) return false;
+        bindings.remove(partition);
+        return true;
+    }
+
+    public Option<EntityRef> referenceFor(UUID citizen) {
+        requireNonNull(citizen);
+        registry.size();
+        for (var entry : bindings.entrySet()) {
+            var binding = binding(entry.getKey());
+            if (binding == null) throw new IllegalStateException("Citizen partition detached outside directory");
+            long handle = binding.index().handle(citizen);
+            if (handle != GenerationalSlots.NO_HANDLE) {
+                return some(binding.store().referenceLocal(handle)
+                        .unwrapOrElse(() -> { throw new IllegalStateException("Stale citizen index binding"); }));
+            }
+        }
+        return none();
+    }
+
+    public Result<EntityRef, Failure> admit(PartitionRef partition, SettlementRegistry settlements,
+            UUID citizen, UUID settlement) {
+        requireNonNull(settlements);
+        requireNonNull(citizen);
+        requireNonNull(settlement);
+        var binding = binding(partition);
+        if (binding == null) return err(Admission.PARTITION_NOT_ATTACHED);
+        if (registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)) return err(Admission.DRAINING);
+        if (binding.index().size() == binding.index().capacity()) return err(Admission.CAPACITY);
+        if (referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        return binding.population().admit(settlements, citizen, settlement)
+                .<Failure>mapErr(PopulationRejected::new).map(ref -> {
+                    binding.index().publish(citizen, ref.handle());
+                    return ref;
+                });
+    }
+
+    /** Owner-confined preflight, ECS transfer, then nonallocating index commit. */
+    public Result<EntityRef, Failure> migrate(UUID citizen, PartitionRef destination, int chunkCapacity) {
+        requireNonNull(citizen);
+        if (chunkCapacity <= 0) throw new IllegalArgumentException("Chunk capacity must be positive");
+        var target = binding(destination);
+        if (target == null) return err(Admission.PARTITION_NOT_ATTACHED);
+        var reference = referenceFor(citizen);
+        if (reference.isNone()) return err(Admission.UNKNOWN_CITIZEN);
+        var old = reference.toOptional().orElseThrow();
+        var sourcePartition = registry.route(old).toOptional().orElseThrow();
+        if (sourcePartition.equals(destination)) return err(new MigrationRejected(PartitionMigrationError.SAME_PARTITION));
+        var source = bindings.get(sourcePartition);
+        if (target.index().size() == target.index().capacity()
+                || target.index().size() >= CitizenPopulation.MAX_ADMISSION_ROWS) return err(Admission.CAPACITY);
+        return registry.migrate(old, destination, chunkCapacity).<Failure>mapErr(MigrationRejected::new)
+                .map(moved -> {
+                    target.index().publish(citizen, moved.handle());
+                    source.index().remove(citizen, old.handle());
+                    return moved;
+                });
+    }
+}
