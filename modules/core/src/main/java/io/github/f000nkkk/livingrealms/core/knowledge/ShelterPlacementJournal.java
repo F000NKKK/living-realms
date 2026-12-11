@@ -410,7 +410,7 @@ public final class ShelterPlacementJournal {
     public static void publishRecoveryGeneration(Path root, NamespacedId dimension, long previous, long next,
             GenerationSaveAuthority authority) throws IOException {
         requireNonNull(authority);
-        var candidate = validateSelectionCandidate(root, dimension, previous, next);
+        var candidate = validatePublicationCandidate(root, dimension, previous, next);
         if (!authority.confirmed(candidate.recovery())) {
             throw new IOException("Native and logical recovery generation is not confirmed");
         }
@@ -418,12 +418,53 @@ public final class ShelterPlacementJournal {
         authority.forceDirectory(directory.resolve("records"));
         authority.forceDirectory(directory);
         authority.forceDirectory(root);
-        var verified = validateSelectionCandidate(root, dimension, previous, next);
+        var verified = validatePublicationCandidate(root, dimension, previous, next);
         if (!candidate.selection().equals(verified.selection())) {
             throw new IOException("Recovery generation changed during publication");
         }
         writeSelection(root, verified.selection());
         authority.forceDirectory(root);
+    }
+
+    /**
+     * The first playable construction domain has no authenticated cancellation,
+     * demolition or reassignment transaction. Durable publication therefore
+     * only adds orders or advances their exact immutable approved plans.
+     * The logical-only diagnostic selector deliberately has no such policy.
+     */
+    private static SelectionCandidate validatePublicationCandidate(Path root, NamespacedId dimension,
+            long previous, long next) throws IOException {
+        var candidate = validateSelectionCandidate(root, dimension, previous, next);
+        if (previous == 0) return candidate;
+        var prior = readSelectedRecovery(root, dimension);
+        var nextReceipts = new HashMap<UUID, ShelterWorkReservations.AppliedCheckpoint>();
+        for (var order : candidate.recovery().records().incomplete()) {
+            nextReceipts.put(order.plan().order(), order.evidence().receipt().toOptional().orElseThrow());
+        }
+        for (var order : candidate.recovery().records().completed()) {
+            nextReceipts.put(order.plan().order(), order.evidence().receipt().toOptional().orElseThrow());
+        }
+        var previousRecords = generationDirectory(root, previous).resolve("records");
+        var nextRecords = generationDirectory(root, next).resolve("records");
+        for (var order : prior.generation().expected().orders()) {
+            var receipt = nextReceipts.get(order);
+            if (receipt == null) {
+                throw new IOException("Recovery publication would forget a previous order");
+            }
+            // Both directories have passed the exact codec byte limits and
+            // digest checks under exclusive stable host ownership.
+            var filename = order + ".lrps";
+            if (Files.mismatch(previousRecords.resolve(filename), nextRecords.resolve(filename)) != -1) {
+                throw new IOException("Recovery publication would replace an approved plan");
+            }
+            var oldReceipt = loadCheckpoint(previousRecords.resolve(order + ".lrpc"));
+            int oldCursor = oldReceipt.progress().verifiedCells();
+            int nextCursor = receipt.progress().verifiedCells();
+            if (nextCursor < oldCursor || (nextCursor == oldCursor && !oldReceipt.equals(receipt))) {
+                throw new IOException("Recovery publication would regress or rewrite an acknowledged checkpoint");
+            }
+        }
+        return candidate;
     }
 
     private record SelectionCandidate(Selection selection, SelectedRecovery recovery) {}

@@ -593,6 +593,86 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void durablePublicationPreservesApprovedOrdersAndAcknowledgedProgress() throws IOException {
+        var root = Files.createDirectory(directory.resolve("generations"));
+        var source = Files.createDirectory(directory.resolve("source"));
+        var empty = Files.createDirectory(directory.resolve("empty"));
+        var plan = archivedPlan();
+        var id = plan.order();
+        var archive = source.resolve(id + ".lrps");
+        var receipt = source.resolve(id + ".lrpc");
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(id));
+        var old = receiptAt(plan, 1);
+        ShelterPlacementJournal.savePlan(archive, plan);
+        ShelterPlacementJournal.saveCheckpoint(receipt, old);
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 1, expected, java.util.List.of(), source);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var authority = new ShelterPlacementJournal.GenerationSaveAuthority() {
+            @Override
+            public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) {
+                calls.incrementAndGet();
+                return true;
+            }
+
+            @Override
+            public void forceDirectory(Path path) {}
+        };
+        ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 0, 1, authority);
+        var marker = root.resolve("selected.lrbs");
+        var original = Files.readAllBytes(marker);
+
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 2,
+                new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of()), java.util.List.of(), empty);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 1, 2, authority));
+
+        Files.delete(receipt);
+        ShelterPlacementJournal.saveCheckpoint(receipt, receiptAt(plan, 0));
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 3, expected, java.util.List.of(), source);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 1, 3, authority));
+
+        Files.delete(archive);
+        Files.delete(receipt);
+        var changed = new ShelterPlacementJournal.SavedPlan(id, plan.settlement(), new UUID(70, 71),
+                plan.approval(), WORLD, plan.requirements());
+        ShelterPlacementJournal.savePlan(archive, changed);
+        ShelterPlacementJournal.saveCheckpoint(receipt, receiptAt(changed, 1));
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 4, expected, java.util.List.of(), source);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 1, 4, authority));
+
+        Files.delete(archive);
+        Files.delete(receipt);
+        ShelterPlacementJournal.savePlan(archive, plan);
+        var intent = old.intent();
+        var differentSlot = new ShelterPlacementIntent(intent.order(), intent.settlement(), intent.worker(),
+                intent.approval(), intent.cellIndex(), intent.dimension(), intent.target(), intent.beforeBlock(),
+                intent.desiredBlock(), intent.source(), intent.slot() + 1, intent.item(), intent.beforeCount(), intent.cost());
+        ShelterPlacementJournal.saveCheckpoint(receipt,
+                new ShelterWorkReservations.AppliedCheckpoint(differentSlot, old.progress()));
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 5, expected, java.util.List.of(), source);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 1, 5, authority));
+        assertEquals(1, calls.get());
+        assertArrayEquals(original, Files.readAllBytes(marker));
+
+        Files.delete(receipt);
+        ShelterPlacementJournal.saveCheckpoint(receipt, old);
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 6, expected, java.util.List.of(), source);
+        ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 1, 6, authority);
+        assertEquals(6, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation().generation());
+
+        Files.delete(receipt);
+        var terminal = receiptAt(plan, plan.requirements().plan().cellCount() - 1);
+        ShelterPlacementJournal.saveCheckpoint(receipt, terminal);
+        var footprint = new ShelterWorkReservations.CompletedFootprint(id, WORLD,
+                plan.requirements().plan().geometry().bounds());
+        ShelterPlacementJournal.prepareRecoveryGeneration(root, 7, expected, java.util.List.of(footprint), source);
+        ShelterPlacementJournal.publishRecoveryGeneration(root, WORLD, 6, 7, authority);
+        var selected = ShelterPlacementJournal.readSelectedRecovery(root, WORLD);
+        assertEquals(7, selected.generation().generation());
+        assertEquals(terminal, selected.records().completed().getFirst().evidence().receipt().toOptional().orElseThrow());
+        assertEquals(3, calls.get());
+    }
+
+    @Test
     void publicationRejectsEvenValidCandidateReplacementAfterSaveConfirmation() throws IOException {
         var root = Files.createDirectory(directory.resolve("publication"));
         var source = Files.createDirectory(directory.resolve("source"));

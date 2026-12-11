@@ -244,6 +244,39 @@ final class SettlementArchiveTest {
     }
 
     @Test
+    void restoredFootprintRequiresEveryExactBoundaryAndAnAnchorInsideTheTerritory() {
+        var budget = budget();
+        var anchor = new BlockPoint(-1, 64, -1);
+        var min = new BlockPoint(-80, -64, -80);
+        var max = new BlockPoint(63, 319, 63);
+        var chunk = new Cuboid(min, max);
+        for (var bounds : List.of(
+                new Cuboid(new BlockPoint(-79, -64, -80), max),
+                new Cuboid(min, new BlockPoint(62, 319, 63)),
+                new Cuboid(new BlockPoint(-80, -64, -79), max),
+                new Cuboid(min, new BlockPoint(63, 319, 62)),
+                new Cuboid(new BlockPoint(-80, -63, -80), max),
+                new Cuboid(min, new BlockPoint(63, 318, 63)))) {
+            var zone = entry(FIRST, WORLD, TERRITORY, bounds, 1, 0);
+            var malformed = new SettlementArchive(new Revision(1), List.of(new SettlementArchive.Entry(zone, anchor)));
+            assertTrue(SettlementRegistry.restore(malformed, WORLDS, 2, budget)
+                    .isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
+        }
+        var zone = entry(FIRST, WORLD, TERRITORY, chunk, 1, 0);
+        var outside = new SettlementArchive(new Revision(1),
+                List.of(new SettlementArchive.Entry(zone, new BlockPoint(64, 64, -1))));
+        assertTrue(SettlementRegistry.restore(outside, WORLDS, 2, budget)
+                .isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
+        assertEquals(0, budget.peakBytes());
+        var valid = new SettlementArchive(new Revision(1), List.of(new SettlementArchive.Entry(zone, anchor)));
+        try (var registry = SettlementRegistry.restore(valid, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
+            assertEquals(valid, registry.archive());
+            assertEquals(chunk, registry.foundingBounds(WORLD, anchor).ok().toOptional().orElseThrow());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void restoreReusesSpatialValidationAndReleasesStagedIndex() {
         var budget = budget();
         var first = entry(FIRST, WORLD, TERRITORY, BOUNDS, 1, 0);
