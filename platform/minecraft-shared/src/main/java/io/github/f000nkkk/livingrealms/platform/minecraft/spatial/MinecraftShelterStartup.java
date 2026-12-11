@@ -86,6 +86,47 @@ public final class MinecraftShelterStartup {
                     records.completed(), reader::prefix, stock);
         });
     }
+    /**
+     * Cold publication bridge for an explicitly prepared generation. Read the
+     * actual saved block prefix of every cleared active and terminal record
+     * before requesting independent host confirmation of stock, logical state,
+     * approval and durability. No live world access or native save initiation.
+     * The host retains exclusive stable region/root ownership for the entire
+     * blocking operation; the prefix check alone is not proof of persistence.
+     */
+    public static void publishSavedGeneration(Path regionDirectory, int dataVersion, NamespacedId dimension,
+            Path generationRoot, long previous, long next,
+            ShelterPlacementJournal.GenerationSaveAuthority authority) throws IOException {
+        requireNonNull(authority);
+        var reader = new MinecraftSavedShelterObservation.ColdReader(regionDirectory, dataVersion, dimension);
+        ShelterPlacementJournal.publishRecoveryGeneration(generationRoot, dimension, previous, next,
+                new ShelterPlacementJournal.GenerationSaveAuthority() {
+                    @Override
+                    public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) throws IOException {
+                        var records = candidate.records();
+                        for (var order : records.incomplete()) {
+                            var progress = order.evidence().receipt().toOptional().orElseThrow().progress();
+                            var prefix = ShelterPlacementJournal.verifyPrefix(order.plan(),
+                                    progress.verifiedCells(), reader::prefix);
+                            if (prefix.observation() != ShelterPlacementJournal.PrefixObservation.MATCH) {
+                                return false;
+                            }
+                        }
+                        for (var building : records.completed()) {
+                            if (ShelterWorkReservations.verifyCompleted(building, reader::prefix).isErr()) {
+                                return false;
+                            }
+                        }
+                        return authority.confirmed(candidate);
+                    }
+
+                    @Override
+                    public void forceDirectory(Path directory) throws IOException {
+                        authority.forceDirectory(directory);
+                    }
+                });
+    }
+
     /** Attach from a host-owned selected-generation root; no fallback or native save authority. */
     public static Result<ServerSimulationLifecycle.RecoveredShelter, ShelterWorkReservations.Failure>
             attachSelectedGeneration(ServerSimulationLifecycle lifecycle,

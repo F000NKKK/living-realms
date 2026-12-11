@@ -431,7 +431,39 @@ final class MinecraftSavedShelterObservationTest {
                     directory, VERSION, WORLD, generationRoot, budget, MemoryBackend.HEAP,
                     item -> fail("unexpected stock read")));
             assertEquals(0, budget.reservedBytes());
-            ShelterPlacementJournal.selectRecoveryGeneration(generationRoot, WORLD, 0, 7);
+            var marker = generationRoot.resolve("selected.lrbs");
+            var proofCalls = new java.util.concurrent.atomic.AtomicInteger();
+            var barriers = new java.util.ArrayList<Path>();
+            var proof = new ShelterPlacementJournal.GenerationSaveAuthority() {
+                @Override
+                public boolean confirmed(ShelterPlacementJournal.SelectedRecovery candidate) {
+                    proofCalls.incrementAndGet();
+                    assertEquals(7, candidate.generation().generation());
+                    assertEquals(checkpoint.progress(), candidate.records().incomplete().getFirst()
+                            .evidence().receipt().toOptional().orElseThrow().progress());
+                    return true; // Synthetic fixture, not real native durability.
+                }
+
+                @Override
+                public void forceDirectory(Path path) {
+                    barriers.add(path);
+                }
+            };
+            assertThrows(IOException.class, () -> MinecraftShelterStartup.publishSavedGeneration(
+                    directory, VERSION - 1, WORLD, generationRoot, 0, 7, proof));
+            assertEquals(0, proofCalls.get());
+            assertTrue(barriers.isEmpty());
+            assertFalse(Files.exists(marker));
+            write(-1, 0, chunk(-1, 0, StringTag.valueOf("dirt"), null, list()));
+            assertThrows(IOException.class, () -> MinecraftShelterStartup.publishSavedGeneration(
+                    directory, VERSION, WORLD, generationRoot, 0, 7, proof));
+            assertEquals(0, proofCalls.get());
+            assertTrue(barriers.isEmpty());
+            assertFalse(Files.exists(marker));
+            Files.write(targetRegion, targetBytes);
+            MinecraftShelterStartup.publishSavedGeneration(directory, VERSION, WORLD, generationRoot, 0, 7, proof);
+            assertEquals(1, proofCalls.get());
+            assertEquals(List.of(selectedRecords, selectedDirectory, generationRoot, generationRoot), barriers);
             var attached = MinecraftShelterStartup.attachSelectedGeneration(lifecycle,
                     directory, VERSION, WORLD, generationRoot, budget, MemoryBackend.HEAP, item -> some(1000))
                     .ok().toOptional().orElseThrow();

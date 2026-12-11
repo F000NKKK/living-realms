@@ -51,6 +51,7 @@ final class ZoneOverlayProtocolTest {
     @Test
     void foundingFrameCarriesExactlyOneFullBoundaryAndClearsWithItsOwnFlag() {
         var cache = new ClientZoneOverlay();
+        org.junit.jupiter.api.Assertions.assertFalse(cache.founding());
         var preview = ZoneOverlayFrame.founding(WORLD, FRAME.overlay(), 1);
         assertEquals(preview, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(preview)));
         assertTrue(cache.acceptForDimension(preview, WORLD));
@@ -65,6 +66,23 @@ final class ZoneOverlayProtocolTest {
                 new ZoneOverlay(List.of(OUTLINE, OUTLINE)), 4));
         assertThrows(IllegalArgumentException.class, () ->
                 new ZoneOverlayFrame(WORLD, FRAME.overlay(), 4, some(UUID.randomUUID()), true));
+
+        // Identical geometry can switch between ordinary and founding mode.
+        var ordinaryGeometry = cache.geometry();
+        assertTrue(cache.acceptForDimension(ZoneOverlayFrame.founding(WORLD, FRAME.overlay(), 4), WORLD));
+        assertTrue(cache.founding());
+        org.junit.jupiter.api.Assertions.assertSame(ordinaryGeometry, cache.geometry());
+        org.junit.jupiter.api.Assertions.assertFalse(cache.acceptForDimension(
+                ZoneOverlayFrame.founding(OTHER, FRAME.overlay(), 5), WORLD));
+        assertTrue(cache.founding());
+        cache.suspend();
+        org.junit.jupiter.api.Assertions.assertFalse(cache.founding());
+        assertTrue(cache.visible().outlines().isEmpty());
+        org.junit.jupiter.api.Assertions.assertFalse(cache.acceptForDimension(preview, WORLD));
+        cache.clear();
+        assertTrue(cache.acceptForDimension(preview, WORLD));
+        cache.tick(WORLD, false);
+        org.junit.jupiter.api.Assertions.assertFalse(cache.founding());
     }
 
     private static byte[] change(byte[] input, int index, int value) {
