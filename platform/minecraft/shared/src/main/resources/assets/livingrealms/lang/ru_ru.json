@@ -1,6 +1,7 @@
 {
   "block.livingrealms.capital_block": "Блок столицы",
   "block.livingrealms.construction_scaffold": "Строительные леса",
+  "block.livingrealms.realm_scaffolding": "Строительные леса Living Realms",
   "block.livingrealms.settlement_block": "Блок поселения",
   "entity.livingrealms.citizen": "Поселенец",
   "gui.livingrealms.citizen.age": "Возрастная группа: %s",

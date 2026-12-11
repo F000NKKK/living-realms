@@ -22,6 +22,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -86,10 +87,12 @@ public final class LivingRealmsMod {
                 event.put(CitizenEntities.type(), CitizenEntity.attributes().build()));
         var blocks = DeferredRegister.create(Registries.BLOCK, LivingRealmsCore.MOD_ID);
         blocks.register(ConstructionScaffold.PATH, ConstructionScaffold::create);
+        var scaffolding = blocks.register(RealmScaffolding.PATH, RealmScaffolding::create);
         var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));
         var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), () -> FoundingBlocks.SETTLEMENT.create(zones));
         blocks.register(modBus);
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
+        var scaffoldingItem = items.register(RealmScaffolding.PATH, () -> RealmScaffolding.item(scaffolding.get()));
         var wand = items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));
         var capitalItem = items.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.item(capital.get(), zones));
         var settlementItem = items.register(FoundingBlocks.SETTLEMENT.path(),
@@ -97,7 +100,7 @@ public final class LivingRealmsMod {
         items.register(modBus);
         var tabs = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, LivingRealmsCore.MOD_ID);
         tabs.register(RealmCreativeTab.PATH, () -> RealmCreativeTab.create(CreativeModeTab.builder(), wand::get,
-                capitalItem::get, settlementItem::get));
+                capitalItem::get, settlementItem::get, scaffoldingItem::get));
         tabs.register(modBus);
         NeoForge.EVENT_BUS.addListener((BreakBlockEvent event) -> {
             if (!zones.allowFoundingBlockBreak(event.getLevel(), event.getPlayer(), event.getPos(), event.getState())) {

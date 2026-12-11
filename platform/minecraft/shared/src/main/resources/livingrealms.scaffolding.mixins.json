@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.f000nkkk.livingrealms.platform.minecraft.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["ScaffoldDescentMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

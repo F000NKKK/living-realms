@@ -24,3 +24,6 @@ side="BOTH"
 
 [[mixins]]
 config="livingrealms.client.mixins.json"
+
+[[mixins]]
+config="livingrealms.scaffolding.mixins.json"

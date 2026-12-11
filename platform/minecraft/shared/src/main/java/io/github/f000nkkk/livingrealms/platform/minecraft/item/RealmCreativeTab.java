@@ -23,16 +23,18 @@ public final class RealmCreativeTab {
     private RealmCreativeTab() {}
 
     public static CreativeModeTab create(CreativeModeTab.Builder builder, Supplier<? extends Item> wand,
-            Supplier<? extends Item> capital, Supplier<? extends Item> settlement) {
+            Supplier<? extends Item> capital, Supplier<? extends Item> settlement, Supplier<? extends Item> scaffolding) {
         requireNonNull(wand);
         requireNonNull(capital);
         requireNonNull(settlement);
+        requireNonNull(scaffolding);
         return requireNonNull(builder).title(Component.translatable(TITLE))
                 .icon(() -> new ItemStack(wand.get()))
                 .displayItems((parameters, output) -> {
                     output.accept(wand.get());
                     output.accept(capital.get());
                     output.accept(settlement.get());
+                    output.accept(scaffolding.get());
                 })
                 .build();
     }
