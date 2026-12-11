@@ -44,6 +44,7 @@ public final class ShelterPlacementJournal {
     private static final int ORDERS_MAGIC = 0x4c524249; // LRBI
     private static final int GENERATION_MAGIC = 0x4c524247; // LRBG
     private static final int SELECTION_MAGIC = 0x4c524253; // LRBS
+    private static final int SCAFFOLD_MAGIC = 0x4c525343; // LRSC
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -201,6 +202,144 @@ public final class ShelterPlacementJournal {
                 throw new IOException("Construction schedule differs from the selected identity");
             }
             return schedule;
+        });
+    }
+
+
+    /** Detached scaffold schedule and cursor, never proof of a native effect. */
+    public record SavedScaffold(BlockPoint refuge, ShelterBuildSite.Schedule schedule,
+            ShelterScaffoldOrder.Checkpoint checkpoint) {
+        public SavedScaffold {
+            requireNonNull(refuge);
+            requireNonNull(schedule);
+            requireNonNull(checkpoint);
+        }
+    }
+
+    private static ShelterScaffoldOrder validateScaffold(SavedPlan approved, Cuboid territory,
+            SavedScaffold saved) throws IOException {
+        var bound = ShelterScaffoldOrder.bind(approved, saved.refuge(), territory, saved.schedule());
+        if (bound.isErr()) throw new IOException("Invalid scaffold schedule");
+        var order = bound.ok().toOptional().orElseThrow();
+        var checkpoint = saved.checkpoint();
+        var p = checkpoint.progress();
+        int count = saved.schedule().install().size();
+        if (!order.identity().equals(checkpoint.identity()) || p == null
+                || p.installed() < 0 || p.installed() > count
+                || p.removed() < 0 || p.removed() > count
+                || (p.permanentComplete() && p.installed() != count)
+                || (!p.permanentComplete() && p.removed() != 0)) {
+            throw new IOException("Invalid scaffold checkpoint");
+        }
+        long minimum = (long) p.installed() + p.removed() + (p.permanentComplete() ? 1 : 0);
+        if (checkpoint.serial() < minimum || (p.installed() == 0 && checkpoint.serial() != 0)) {
+            throw new IOException("Invalid scaffold checkpoint serial");
+        }
+        return order;
+    }
+
+    private static byte[] scaffoldPayload(SavedPlan approved, Cuboid territory, SavedScaffold saved)
+            throws IOException {
+        var buffer = new ByteArrayOutputStream();
+        try (var data = new DataOutputStream(buffer)) {
+            data.write(fingerprintPlan(approved));
+            writePoint(data, territory.min());
+            writePoint(data, territory.max());
+            writePoint(data, saved.refuge());
+            var schedule = saved.schedule();
+            writeSupports(data, schedule.install());
+            data.writeInt(schedule.permanent().size());
+            for (var entry : schedule.permanent()) {
+                data.writeInt(entry.cellIndex());
+                writePoint(data, entry.stance());
+            }
+            writeSupports(data, schedule.remove());
+            var p = saved.checkpoint().progress();
+            data.writeInt(p.installed());
+            data.writeByte(p.permanentComplete() ? 1 : 0);
+            data.writeInt(p.removed());
+            data.writeLong(saved.checkpoint().serial());
+        }
+        return buffer.toByteArray();
+    }
+
+    private static void writeSupports(DataOutputStream data, List<ShelterBuildSite.SupportAction> actions)
+            throws IOException {
+        data.writeInt(actions.size());
+        for (var action : actions) {
+            writePoint(data, action.point());
+            writePoint(data, action.stance());
+        }
+    }
+
+    private static List<ShelterBuildSite.SupportAction> readSupports(DataInputStream data) throws IOException {
+        int count = data.readInt();
+        if (count < 1 || count > ShelterBuildSite.MAX_TEMPORARY_SUPPORTS) {
+            throw new IOException("Invalid scaffold support count");
+        }
+        var result = new ArrayList<ShelterBuildSite.SupportAction>(count);
+        for (int i = 0; i < count; i++) {
+            result.add(new ShelterBuildSite.SupportAction(readPoint(data), readPoint(data)));
+        }
+        return result;
+    }
+
+    /**
+     * Publish one immutable checkpoint file, at a new exclusively owned path.
+     * The owner must independently select the exact returned digest only after
+     * reconciling native effects, stock and durability. Never overwrite an
+     * earlier generation or infer the selected checkpoint from a directory.
+     */
+    public static String saveScaffold(Path path, SavedPlan approved, Cuboid territory, SavedScaffold saved)
+            throws IOException {
+        validateScaffold(approved, territory, saved);
+        byte[] payload = scaffoldPayload(approved, territory, saved);
+        if (payload.length > MAX_SCHEDULE_BYTES - 3 * Integer.BYTES) {
+            throw new IOException("Scaffold checkpoint exceeds record limit");
+        }
+        writeRecord(path, SCAFFOLD_MAGIC, data -> data.write(payload));
+        return HexFormat.of().formatHex(sha256(payload));
+    }
+
+    /** Read the exact independently selected record, without resuming or mutating the world. */
+    public static SavedScaffold loadScaffold(Path path, SavedPlan approved, Cuboid territory,
+            String expectedIdentity) throws IOException {
+        requireNonNull(expectedIdentity);
+        if (!expectedIdentity.matches("[0-9a-f]{64}")) throw new IOException("Invalid scaffold identity");
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Scaffold checkpoint is not an ordinary file");
+        }
+        byte[] expected = HexFormat.of().parseHex(expectedIdentity);
+        byte[] planHash = fingerprintPlan(approved);
+        return readRecord(path, SCAFFOLD_MAGIC, MAX_SCHEDULE_BYTES, in -> {
+            if (!MessageDigest.isEqual(planHash, in.readNBytes(SHA_256_BYTES))) {
+                throw new IOException("Scaffold checkpoint has a different approved plan");
+            }
+            if (!territory.min().equals(readPoint(in)) || !territory.max().equals(readPoint(in))) {
+                throw new IOException("Scaffold checkpoint has a different territory");
+            }
+            var refuge = readPoint(in);
+            var install = readSupports(in);
+            int count = in.readInt();
+            if (count < 1 || count > MAX_SHELTER_CELLS) throw new IOException("Invalid scaffold sequence size");
+            var permanent = new ArrayList<ShelterBuildPlan.Placement>(count);
+            for (int i = 0; i < count; i++) {
+                permanent.add(new ShelterBuildPlan.Placement(in.readInt(), readPoint(in)));
+            }
+            var schedule = new ShelterBuildSite.Schedule(install, permanent, readSupports(in));
+            int installed = in.readInt();
+            int complete = in.readUnsignedByte();
+            if (complete > 1) throw new IOException("Invalid scaffold completion flag");
+            var progress = new ShelterScaffoldOrder.Progress(installed, complete == 1, in.readInt());
+            var identity = new ShelterScaffoldOrder.Identity(approved.order(), approved.settlement(),
+                    approved.worker(), approved.approval(), approved.dimension());
+            var saved = new SavedScaffold(refuge, schedule,
+                    new ShelterScaffoldOrder.Checkpoint(identity, progress, in.readLong()));
+            validateScaffold(approved, territory, saved);
+            if (!MessageDigest.isEqual(expected, sha256(scaffoldPayload(approved, territory, saved)))) {
+                throw new IOException("Scaffold checkpoint differs from selected identity");
+            }
+            return saved;
         });
     }
 

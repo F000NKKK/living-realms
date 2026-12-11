@@ -1,5 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -11,6 +14,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder.*;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -204,6 +208,74 @@ final class ShelterScaffoldOrderTest {
         }
         assertEquals(Failure.STOCK_SHORTAGE,
                 order.prepare(start, 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
+    }
+
+
+    @Test
+    void persistsExactSelectedScaffoldScheduleAndResumesRepairOrCleanup(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var checkpoint = new Checkpoint(order.identity(), new Progress(2, false, 0), 3);
+        var saved = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, checkpoint);
+        var path = directory.resolve("3.lrsc");
+        String selected = ShelterPlacementJournal.saveScaffold(path, approved, SITE, saved);
+        assertEquals(64, selected.length());
+        assertEquals(saved, ShelterPlacementJournal.loadScaffold(path, approved, SITE, selected));
+        var loaded = ShelterPlacementJournal.loadScaffold(path, approved, SITE, selected);
+        var resumed = bind(approved, loaded.refuge(), SITE, loaded.schedule()).ok().toOptional().orElseThrow();
+        assertEquals(new Decision(Kind.REPAIR, some(A)),
+                resumed.prepare(loaded.checkpoint(), 1, p -> p.equals(A.point())
+                        ? Observation.ABSENT : Observation.OWNED).ok().toOptional().orElseThrow().decision());
+        var cleanup = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule,
+                new Checkpoint(order.identity(), new Progress(2, true, 1), 5));
+        var later = directory.resolve("5.lrsc");
+        String laterIdentity = ShelterPlacementJournal.saveScaffold(later, approved, SITE, cleanup);
+        assertNotEquals(selected, laterIdentity);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, SITE, laterIdentity));
+        var restored = ShelterPlacementJournal.loadScaffold(later, approved, SITE, laterIdentity);
+        assertEquals(new Decision(Kind.ACKNOWLEDGE_ABSENT, some(A)),
+                resumed.prepare(restored.checkpoint(), 0, p -> Observation.ABSENT)
+                        .ok().toOptional().orElseThrow().decision());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffold(path, approved, SITE, cleanup));
+        assertEquals(saved, ShelterPlacementJournal.loadScaffold(path, approved, SITE, selected));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, SITE, "invalid"));
+        var changedTerritory = new Cuboid(SITE.min(), new BlockPoint(15, 69, 14));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, changedTerritory, selected));
+        var changedPlan = new ShelterPlacementJournal.SavedPlan(approved.order(), approved.settlement(),
+                approved.worker(), new Revision(8), approved.dimension(), approved.requirements());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, changedPlan, SITE, selected));
+        byte[] bytes = Files.readAllBytes(path);
+        bytes[bytes.length / 2] ^= 1;
+        Files.write(path, bytes);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, SITE, selected));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(directory.resolve("missing"), approved, SITE, selected));
+    }
+
+    @Test
+    void rejectsImpossibleScaffoldCheckpointsBeforePublishing(@TempDir Path directory) {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var path = directory.resolve("invalid.lrsc");
+        var id = order.identity();
+        var stale = new Identity(id.order(), id.settlement(), id.worker(), new Revision(8), id.dimension());
+        for (var checkpoint : List.of(
+                new Checkpoint(id, new Progress(-1, false, 0), 0),
+                new Checkpoint(id, new Progress(3, false, 0), 3),
+                new Checkpoint(id, new Progress(1, true, 0), 2),
+                new Checkpoint(id, new Progress(2, false, 1), 3),
+                new Checkpoint(id, new Progress(2, true, 3), 6),
+                new Checkpoint(id, new Progress(2, true, -1), 3),
+                new Checkpoint(id, new Progress(2, true, 1), 3),
+                new Checkpoint(id, new Progress(0, false, 0), 1),
+                new Checkpoint(id, new Progress(0, false, 0), -1),
+                new Checkpoint(stale, new Progress(0, false, 0), 0))) {
+            var saved = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, checkpoint);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffold(path, approved, SITE, saved));
+            assertFalse(Files.exists(path));
+        }
     }
 
 }
