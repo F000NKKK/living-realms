@@ -441,7 +441,11 @@ final class ServerSimulationLifecycleTest {
         var layout = new io.github.f000nkkk.livingrealms.core.ecs.ArchetypeLayout(
                 io.github.f000nkkk.livingrealms.core.ecs.ArchetypeSignature.of(catalog, java.util.List.of()));
         long handle = store.tryCreateLocal(layout, 2).unwrapOrElse(error -> { throw new AssertionError(error); });
-        assertThrows(IllegalStateException.class, lifecycle::stop);
+        var worldFailure = new IllegalStateException("world close failed with a live store");
+        org.junit.jupiter.api.Assertions.assertSame(worldFailure,
+                assertThrows(IllegalStateException.class, () -> lifecycle.stop(() -> { throw worldFailure; })));
+        assertEquals(1, worldFailure.getSuppressed().length);
+        assertEquals("Simulation resources still live at server stop", worldFailure.getSuppressed()[0].getMessage());
         assertTrue(store.isLiveLocal(handle));
         assertTrue(store.destroyLocal(handle));
         lifecycle.stop();

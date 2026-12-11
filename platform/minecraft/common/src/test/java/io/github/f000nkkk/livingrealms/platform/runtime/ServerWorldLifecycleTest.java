@@ -99,6 +99,15 @@ final class ServerWorldLifecycleTest {
     }
 
     @Test
+    void identicalStartupAndCleanupFailureIsNotSelfSuppressed() {
+        var failure = new IllegalStateException("shared failure");
+        var lifecycle = new ServerWorldLifecycle<Object>(s -> { throw failure; },
+                s -> {}, () -> {}, () -> { throw failure; });
+        assertSame(failure, assertThrows(IllegalStateException.class, () -> lifecycle.start(new Object())));
+        assertEquals(0, failure.getSuppressed().length);
+    }
+
+    @Test
     void simulationStartupFailureAlsoClosesTheOpenedWorld() {
         var failure = new IllegalStateException("simulation");
         var simulation = new ServerSimulationLifecycle(() -> { throw failure; }, 1);

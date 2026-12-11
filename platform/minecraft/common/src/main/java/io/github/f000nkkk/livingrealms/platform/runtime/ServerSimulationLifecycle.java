@@ -216,11 +216,16 @@ public final class ServerSimulationLifecycle {
             try {
                 stopSimulation();
             } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) failure.addSuppressed(cleanup);
+                suppressCleanup(failure, cleanup);
             }
             throw failure;
         }
         stopSimulation();
+    }
+
+    // Shared by world and simulation shutdown; Throwable forbids self-suppression.
+    static void suppressCleanup(Throwable failure, Throwable cleanup) {
+        if (cleanup != failure) failure.addSuppressed(cleanup);
     }
 
     private void stopSimulation() {

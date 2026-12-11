@@ -49,7 +49,7 @@ public final class ServerWorldLifecycle<S> {
             try {
                 drain();
             } catch (RuntimeException | Error cleanup) {
-                if (cleanup != failure) failure.addSuppressed(cleanup);
+                ServerSimulationLifecycle.suppressCleanup(failure, cleanup);
             }
             throw failure;
         }

@@ -65,7 +65,11 @@ final class ServerDebugConfigTest {
                 error == ServerDebugConfig.Failure.READ_FAILED || error == ServerDebugConfig.Failure.CREATE_FAILED));
         assertEquals("preserve", Files.readString(parentFile));
         var tooLong = root.resolve("x".repeat(300));
-        assertTrue(ServerDebugConfig.loadOrCreate(tooLong).isErrAnd(ServerDebugConfig.Failure.READ_FAILED::equals));
+        // File-system providers differ: an overlong component may be classified
+        // as a read failure or as a missing path followed by failed creation.
+        assertTrue(ServerDebugConfig.loadOrCreate(tooLong).isErrAnd(error ->
+                error == ServerDebugConfig.Failure.READ_FAILED || error == ServerDebugConfig.Failure.CREATE_FAILED));
+        assertEquals("preserve", Files.readString(parentFile));
     }
 
     @Test
