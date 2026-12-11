@@ -372,4 +372,86 @@ final class ShelterScaffoldOrderTest {
         assertTrue(claims.reserve(approved, SITE, REFUGE, schedule).isOk());
     }
 
+
+    @Test
+    void recoversCompleteSelectedSiteBatchWithoutReleasingUnfinishedCleanup() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var first = new ShelterSiteClaims.RecoverySite(approved, SITE, REFUGE, schedule);
+        var id = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow().identity();
+        var otherWorld = new NamespacedId("minecraft", "the_nether");
+        var other = new ShelterPlacementJournal.SavedPlan(new UUID(30, 1), approved.settlement(),
+                new UUID(30, 2), approved.approval(), otherWorld, approved.requirements());
+        var otherId = bind(other, REFUGE, SITE, schedule).ok().toOptional().orElseThrow().identity();
+        var plain = new ShelterBuildSite.Schedule(List.of(), schedule.permanent(), List.of());
+        var second = new ShelterSiteClaims.RecoverySite(other, SITE, REFUGE, plain);
+        var recovered = ShelterSiteClaims.recover(List.of(id, otherId), List.of(second, first), List.of())
+                .ok().toOptional().orElseThrow();
+        assertEquals(2, recovered.leases().size());
+        assertEquals(otherId, recovered.leases().getFirst().identity());
+        assertEquals(id, recovered.leases().getLast().identity());
+        assertTrue(recovered.domain().owns(recovered.leases().getLast(), WORLD, A.point()));
+        assertEquals(ShelterSiteClaims.Failure.DUPLICATE_ORDER,
+                recovered.domain().reserve(approved, SITE, REFUGE, plain).err().toOptional().orElseThrow());
+        assertThrows(UnsupportedOperationException.class, () -> recovered.leases().clear());
+        assertTrue(ShelterSiteClaims.recover(List.of(), List.of(), List.of()).ok()
+                .toOptional().orElseThrow().leases().isEmpty());
+
+        for (var inventory : List.of(List.of(id), List.of(id, id),
+                List.of(id, new Identity(otherId.order(), otherId.settlement(), otherId.worker(),
+                        new Revision(9), otherWorld)))) {
+            assertEquals(ShelterSiteClaims.Failure.INCOMPLETE_RECOVERY,
+                    ShelterSiteClaims.recover(inventory, List.of(first, second), List.of())
+                            .err().toOptional().orElseThrow());
+        }
+        var colliding = new ShelterPlacementJournal.SavedPlan(other.order(), other.settlement(),
+                other.worker(), other.approval(), WORLD, other.requirements());
+        var collisionId = bind(colliding, REFUGE, SITE, schedule).ok().toOptional().orElseThrow().identity();
+        var collision = new ShelterSiteClaims.RecoverySite(colliding, SITE, REFUGE, schedule);
+        assertEquals(ShelterSiteClaims.Failure.OVERLAP,
+                ShelterSiteClaims.recover(List.of(id, collisionId), List.of(first, collision), List.of())
+                        .err().toOptional().orElseThrow());
+        var malformed = new ShelterSiteClaims.RecoverySite(other, SITE, REFUGE,
+                new ShelterBuildSite.Schedule(List.of(), List.of(), List.of()));
+        assertEquals(ShelterSiteClaims.Failure.INVALID_SCHEDULE,
+                ShelterSiteClaims.recover(List.of(id, otherId), List.of(first, malformed), List.of())
+                        .err().toOptional().orElseThrow());
+        assertEquals(ShelterSiteClaims.Failure.CAPACITY,
+                ShelterSiteClaims.recover(java.util.Collections.nCopies(ShelterSiteClaims.CAPACITY + 1, id),
+                        List.of(), List.of()).err().toOptional().orElseThrow());
+        assertEquals(ShelterSiteClaims.Failure.CAPACITY,
+                ShelterSiteClaims.recover(List.of(), java.util.Collections.nCopies(ShelterSiteClaims.CAPACITY + 1, first),
+                        List.of()).err().toOptional().orElseThrow());
+    }
+
+    @Test
+    void refusesRecoveryOverCompletedFootprintsAndRepairsSiteAdmissionCoverage() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var first = new ShelterSiteClaims.RecoverySite(approved, SITE, REFUGE, schedule);
+        var id = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow().identity();
+        var elsewhere = new Cuboid(new BlockPoint(50, 64, 50), new BlockPoint(54, 68, 54));
+        var distant = new ShelterWorkReservations.CompletedFootprint(new UUID(40, 1), WORLD, elsewhere);
+        var nearby = new ShelterWorkReservations.CompletedFootprint(new UUID(40, 2), WORLD, PLOT);
+        var reused = new ShelterWorkReservations.CompletedFootprint(approved.order(), WORLD, elsewhere);
+        var otherWorld = new NamespacedId("minecraft", "the_nether");
+        var parallel = new ShelterWorkReservations.CompletedFootprint(new UUID(40, 3), otherWorld, PLOT);
+        var overlap = new ShelterWorkReservations.CompletedFootprint(new UUID(40, 4), WORLD, elsewhere);
+        for (var catalog : List.of(List.of(nearby), List.of(reused), List.of(distant, distant),
+                List.of(distant, overlap))) {
+            assertEquals(ShelterSiteClaims.Failure.COMPLETED_CONFLICT,
+                    ShelterSiteClaims.recover(List.of(id), List.of(first), catalog).err().toOptional().orElseThrow());
+        }
+        assertTrue(ShelterSiteClaims.recover(List.of(id), List.of(first), List.of(distant, parallel)).isOk());
+        assertEquals(ShelterSiteClaims.Failure.CAPACITY,
+                ShelterSiteClaims.recover(List.of(), List.of(),
+                        java.util.Collections.nCopies(ShelterSiteClaims.CAPACITY + 1, distant))
+                        .err().toOptional().orElseThrow());
+
+        var claim = new ShelterSiteClaims();
+        var lease = claim.reserve(approved, SITE, REFUGE, schedule).ok().toOptional().orElseThrow();
+        assertTrue(claim.owns(lease, WORLD, SITE.min()));
+        assertTrue(claim.owns(lease, WORLD, SITE.max()));
+    }
+
 }

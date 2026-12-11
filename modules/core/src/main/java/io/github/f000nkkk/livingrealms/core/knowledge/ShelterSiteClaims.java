@@ -2,6 +2,9 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.io.IOException;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -22,7 +25,7 @@ import static java.util.Objects.requireNonNull;
 public final class ShelterSiteClaims {
     public static final int CAPACITY = ShelterWorkReservations.CAPACITY;
     public enum Failure { INVALID_SITE, INVALID_SCHEDULE, DUPLICATE_ORDER, WORKER_BUSY, OVERLAP,
-        CAPACITY, STALE_LEASE, UNVERIFIED_RELEASE }
+        CAPACITY, STALE_LEASE, UNVERIFIED_RELEASE, INCOMPLETE_RECOVERY, COMPLETED_CONFLICT }
     public enum Release { UNVERIFIED, CLEARED_AND_HANDED_OFF }
 
     /** Unforgeable within this domain; never a native mutation permit. */
@@ -98,6 +101,91 @@ public final class ShelterSiteClaims {
                 approved.worker(), approved.approval(), approved.dimension()), site);
         active[free] = lease;
         return ok(lease);
+    }
+
+
+    /**
+     * Detached already authenticated order and its original local planning
+     * grid. For scaffold orders the host must load the independently selected
+     * LRSC record; for ordinary orders authenticate both schedule and grid.
+     * Even orders with uncertain native effects must retain their site.
+     */
+    public record RecoverySite(ShelterPlacementJournal.SavedPlan approved, Cuboid site,
+            BlockPoint refuge, ShelterBuildSite.Schedule schedule) {
+        public RecoverySite {
+            requireNonNull(approved);
+            requireNonNull(site);
+            requireNonNull(refuge);
+            requireNonNull(schedule);
+        }
+    }
+
+    /** Leases in the same order as the supplied recovery records. */
+    public record Restored(ShelterSiteClaims domain, List<Lease> leases) {
+        public Restored {
+            requireNonNull(domain);
+            leases = List.copyOf(leases);
+        }
+    }
+
+    /**
+     * Cold all-or-nothing publication. The independent expected identities
+     * include every site whose handoff has not been durably confirmed, even
+     * if permanent work or scaffold cleanup is already complete. The host
+     * authenticates all inputs, supplies the complete relevant completed
+     * footprint catalog and excludes external mutation throughout recovery.
+     * This restores exclusion only, never permission to resume native writes.
+     */
+    public static Result<Restored, Failure> recover(List<ShelterScaffoldOrder.Identity> expected,
+            List<RecoverySite> records, List<ShelterWorkReservations.CompletedFootprint> completed) {
+        requireNonNull(expected);
+        requireNonNull(records);
+        requireNonNull(completed);
+        if (expected.size() > CAPACITY || records.size() > CAPACITY
+                || completed.size() > CAPACITY) return err(Failure.CAPACITY);
+        var selected = List.copyOf(expected);
+        var input = List.copyOf(records);
+        var protectedSites = List.copyOf(completed);
+        var remaining = new HashSet<>(selected);
+        if (remaining.size() != selected.size() || selected.size() != input.size()) {
+            return err(Failure.INCOMPLETE_RECOVERY);
+        }
+        // Check the independently selected inventory before publishing claims.
+        for (var entry : input) {
+            var plan = entry.approved();
+            var identity = new ShelterScaffoldOrder.Identity(plan.order(), plan.settlement(),
+                    plan.worker(), plan.approval(), plan.dimension());
+            if (!remaining.remove(identity)) return err(Failure.INCOMPLETE_RECOVERY);
+        }
+        var completedIds = new HashSet<UUID>();
+        for (int i = 0; i < protectedSites.size(); i++) {
+            var building = protectedSites.get(i);
+            if (!completedIds.add(building.order())) return err(Failure.COMPLETED_CONFLICT);
+            for (int j = 0; j < i; j++) {
+                var previous = protectedSites.get(j);
+                if (building.dimension().equals(previous.dimension())
+                        && building.bounds().intersects(previous.bounds())) {
+                    return err(Failure.COMPLETED_CONFLICT);
+                }
+            }
+            for (var entry : input) {
+                if (building.order().equals(entry.approved().order())
+                        || (building.dimension().equals(entry.approved().dimension())
+                        && building.bounds().intersects(entry.site()))) {
+                    return err(Failure.COMPLETED_CONFLICT);
+                }
+            }
+        }
+
+        // Provisional domain cannot escape if even the last admission fails.
+        var domain = new ShelterSiteClaims();
+        var leases = new ArrayList<Lease>(input.size());
+        for (var entry : input) {
+            var result = domain.reserve(entry.approved(), entry.site(), entry.refuge(), entry.schedule());
+            if (result.isErr()) return err(result.err().toOptional().orElseThrow());
+            leases.add(result.ok().toOptional().orElseThrow());
+        }
+        return ok(new Restored(domain, leases));
     }
 
     private static boolean insideBody(Cuboid site, BlockPoint feet) {
