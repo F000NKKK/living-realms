@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
@@ -24,6 +26,26 @@ public final class ShelterWorkStand {
      */
     public static Option<BlockPoint> find(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
             Cuboid territory, Predicate<BlockPoint> available) {
+        BlockPoint best = null;
+        long cost = Long.MAX_VALUE;
+        long distanceToCell = Long.MAX_VALUE;
+        for (var point : availableCells(target, workerFeet, footprint, territory, available)) {
+            long walk = Math.abs((long) point.x() - workerFeet.x()) + Math.abs((long) point.z() - workerFeet.z());
+            long reach = Math.abs((long) point.x() - target.x()) + Math.abs((long) point.z() - target.z());
+            if (walk < cost || walk == cost && (reach < distanceToCell
+                    || reach == distanceToCell && (point.x() < best.x()
+                    || point.x() == best.x() && point.z() < best.z()))) {
+                cost = walk;
+                distanceToCell = reach;
+                best = point;
+            }
+        }
+        return best == null ? none() : some(best);
+    }
+
+    /** Candidate cells only; a host must still find a route and admit the placement. */
+    public static Set<BlockPoint> availableCells(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
+            Cuboid territory, Predicate<BlockPoint> available) {
         requireNonNull(target);
         requireNonNull(workerFeet);
         requireNonNull(footprint);
@@ -35,12 +57,10 @@ public final class ShelterWorkStand {
                 || !territory.contains(footprint.max()) || !territory.contains(workerFeet)
                 || workerFeet.y() <= territory.min().y() || workerFeet.y() >= territory.max().y()
                 || height > reach) {
-            return none();
+            return Set.of();
         }
         int radius = reach - (int) height;
-        BlockPoint best = null;
-        long cost = Long.MAX_VALUE;
-        long distanceToCell = Long.MAX_VALUE;
+        var candidates = new HashSet<BlockPoint>();
         for (int dx = -radius; dx <= radius; dx++) {
             for (int dz = -radius; dz <= radius; dz++) {
                 long travel = Math.abs(dx) + Math.abs(dz);
@@ -55,14 +75,9 @@ public final class ShelterWorkStand {
                 var head = new BlockPoint(point.x(), point.y() + 1, point.z());
                 // Both body cells must be outside the construction volume.
                 if (footprint.contains(point) || footprint.contains(head) || !available.test(point)) continue;
-                long walking = Math.abs(x - workerFeet.x()) + Math.abs(z - workerFeet.z());
-                if (walking < cost || walking == cost && travel < distanceToCell) {
-                    cost = walking;
-                    distanceToCell = travel;
-                    best = point;
-                }
+                candidates.add(point);
             }
         }
-        return best == null ? none() : some(best);
+        return candidates;
     }
 }

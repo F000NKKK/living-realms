@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.Arrays;
+import java.util.Set;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -37,6 +39,9 @@ public final class CitizenPathSearch {
     /** First step of a shortest known-safe path and the number of steps to its goal. */
     public record Route(BlockPoint next, int distance) {}
 
+    /** One reached goal and the shortest observed route to it. */
+    public record GoalRoute(BlockPoint goal, Route route) {}
+
     private CitizenPathSearch() {}
 
     /**
@@ -56,8 +61,28 @@ public final class CitizenPathSearch {
         if (!window.contains(start) || !window.contains(goal)) {
             return err(Failure.OUTSIDE_WINDOW);
         }
-        if (start.equals(goal)) {
-            return ok(new Route(start, 0));
+        return search(window, start, goal::equals, budget, reader).map(GoalRoute::route);
+    }
+
+    /** Find the first reachable goal for the same bounded breadth-first search. */
+    public static Result<GoalRoute, Failure> findAny(Cuboid territory, BlockPoint start, Set<BlockPoint> goals,
+            MemoryBudget budget, Reader reader) {
+        requireNonNull(territory);
+        requireNonNull(start);
+        requireNonNull(goals);
+        requireNonNull(budget);
+        requireNonNull(reader);
+        var window = Window.clipped(territory, start);
+        if (!window.contains(start) || goals.stream().noneMatch(window::contains)) {
+            return err(Failure.OUTSIDE_WINDOW);
+        }
+        return search(window, start, goals::contains, budget, reader);
+    }
+
+    private static Result<GoalRoute, Failure> search(Window window, BlockPoint start, Predicate<BlockPoint> goal,
+            MemoryBudget budget, Reader reader) {
+        if (goal.test(start)) {
+            return ok(new GoalRoute(start, new Route(start, 0)));
         }
         var admission = budget.reserve(SCRATCH_BYTES);
         if (admission.isErr()) {
@@ -69,7 +94,6 @@ public final class CitizenPathSearch {
             int[] first = new int[MAX_CELLS];
             Arrays.fill(first, UNVISITED);
             int startIndex = window.index(start);
-            int goalIndex = window.index(goal);
             queue[0] = startIndex;
             first[startIndex] = startIndex;
             int tail = 1;
@@ -103,8 +127,8 @@ public final class CitizenPathSearch {
                                 continue;
                             }
                             first[index] = current == startIndex ? index : first[current];
-                            if (index == goalIndex) {
-                                return ok(new Route(window.point(first[index]), distance));
+                            if (goal.test(to)) {
+                                return ok(new GoalRoute(to, new Route(window.point(first[index]), distance)));
                             }
                             queue[tail++] = index;
                         }

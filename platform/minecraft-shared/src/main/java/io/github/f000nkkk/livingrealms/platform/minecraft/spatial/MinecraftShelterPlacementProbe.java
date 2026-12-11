@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -14,6 +15,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkStand;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -178,11 +180,12 @@ final class MinecraftShelterPlacementProbe {
 
     /** A loaded stand for a trusted host to route toward; movement and final write need separate admission. */
     Option<BlockPoint> workStand(UUID settlement, UUID worker, MaterializedShelter plan, int cellIndex,
-            Predicate<BlockPoint> logicallyOccupied) {
+            Set<BlockPoint> logicallyOccupied, MemoryBudget routeBudget) {
         requireNonNull(settlement);
         requireNonNull(worker);
         requireNonNull(plan);
         requireNonNull(logicallyOccupied);
+        requireNonNull(routeBudget);
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
                 || player.level() != level || player.isSpectator() || !player.mayBuild()
                 || cellIndex < 0 || cellIndex >= plan.cellCount()
@@ -195,8 +198,12 @@ final class MinecraftShelterPlacementProbe {
         var workerPosition = citizen.blockPosition();
         var feet = new BlockPoint(workerPosition.getX(), workerPosition.getY(), workerPosition.getZ());
         var terrain = new MinecraftCitizenSpawnProbe(level);
-        return ShelterWorkStand.find(cell.point(), feet, plan.bounds(), territory,
-                stand -> !logicallyOccupied.test(stand) && usableWorkStand(citizen, stand, terrain));
+        var candidates = ShelterWorkStand.availableCells(cell.point(), feet, plan.bounds(), territory,
+                stand -> !logicallyOccupied.contains(stand) && usableWorkStand(citizen, stand, terrain));
+        if (candidates.isEmpty()) return none();
+        return CitizenPathSearch.findAny(territory, feet, candidates, routeBudget,
+                new MinecraftCitizenPathProbe(level, player, logicallyOccupied))
+                .ok().map(CitizenPathSearch.GoalRoute::goal);
     }
 
     private boolean usableWorkStand(CitizenEntity citizen, BlockPoint stand, MinecraftCitizenSpawnProbe terrain) {

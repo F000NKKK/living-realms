@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -33,6 +34,26 @@ final class CitizenPathSearchTest {
                         to.equals(elevated) ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
                         .ok().toOptional().orElseThrow());
         assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void oneSearchSelectsAReachableAlternativeAndNeverChoosesAnUnknownGoal() {
+        var budget = memory();
+        var blocked = new BlockPoint(1, 64, 0);
+        var destination = new BlockPoint(0, 64, 2);
+        var outside = new BlockPoint(5, 64, 0);
+        var route = CitizenPathSearch.findAny(TERRITORY, START, Set.of(blocked, destination, outside), budget,
+                (from, to) -> to.equals(blocked) ? CitizenPathSearch.Edge.UNAVAILABLE
+                        : to.y() == START.y() ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED);
+        assertEquals(new CitizenPathSearch.GoalRoute(destination, new CitizenPathSearch.Route(
+                new BlockPoint(0, 64, 1), 2)), route.ok().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(CitizenPathSearch.findAny(TERRITORY, START, Set.of(outside), budget,
+                (from, to) -> fail("outside goal must not read terrain")).isErrAnd(
+                        CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        assertEquals(new CitizenPathSearch.GoalRoute(START, new CitizenPathSearch.Route(START, 0)),
+                CitizenPathSearch.findAny(TERRITORY, START, Set.of(START, outside), budget,
+                        (from, to) -> fail("already at goal")).ok().toOptional().orElseThrow());
     }
 
     @Test
