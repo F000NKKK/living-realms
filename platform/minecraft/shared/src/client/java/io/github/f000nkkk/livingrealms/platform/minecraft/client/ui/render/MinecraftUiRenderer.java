@@ -133,6 +133,11 @@ public final class MinecraftUiRenderer {
                 graphics.text(font, visual, x, y, color, false));
     }
 
+    /** Paint an already wrapped run owned by a scrollable form. */
+    public void measuredLine(GuiGraphicsExtractor graphics, FormattedCharSequence line, int x, int y, int color) {
+        graphics.text(font, requireNonNull(line), x, y, color, false);
+    }
+
     /** Shared rounded control used by parameter forms as well as action grids. */
     public void control(GuiGraphicsExtractor graphics, Component label, int x, int y, int width,
             int height, boolean active) {

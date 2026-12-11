@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
+import io.github.f000nkkk.livingrealms.platform.minecraft.ui.citizen.CitizenProfileDialog;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -22,8 +23,13 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.gameevent.DynamicGameEventListener;
@@ -33,6 +39,8 @@ import net.minecraft.world.level.gameevent.GameEventListener;
 import net.minecraft.world.level.gameevent.PositionSource;
 import net.minecraft.world.phys.Vec3;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -90,6 +98,27 @@ public final class CitizenEntity extends PathfinderMob {
 
     public boolean belongsToProjection(UUID settlement) {
         return requireNonNull(settlement).equals(projectionSettlement);
+    }
+
+    /**
+     * Consume interaction before Mob's generic item actions. An unbound,
+     * stale or unreachable projection cannot open a resident profile.
+     */
+    @Override
+    public InteractionResult interact(Player player, InteractionHand hand, Vec3 relativeHit) {
+        if (hand == InteractionHand.MAIN_HAND && player instanceof ServerPlayer visitor
+                && level() instanceof ServerLevel serverLevel && serverLevel.getServer().isSameThread()
+                && projectionSettlement != null && isAlive() && !isRemoved() && visitor.isAlive()
+                && !visitor.isSpectator() && visitor.level() == serverLevel
+                && serverLevel.getServer().getPlayerList().getPlayer(visitor.getUUID()) == visitor
+                && serverLevel.getEntityInAnyDimension(getUUID()) == this
+                && visitor.isWithinEntityInteractionRange(this, 0) && visitor.hasLineOfSight(this)) {
+            CitizenProfileDialog.open(visitor, hasAppearance()
+                    ? some(new CitizenProfileDialog.Appearance(visualStage(), visualSex())) : none());
+        }
+        // Never allow generic held-item fallback (names, leads, spawn eggs or
+        // equipment), including on the predicting client or a second hand.
+        return InteractionResult.CONSUME;
     }
 
     @Override
