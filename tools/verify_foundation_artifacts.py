@@ -13,9 +13,15 @@ HOST_PACKAGES = tuple(PREFIX + "platform/" + name + "/"
                       for name in ("linux", "windows", "macos", "host"))
 
 
-def verify(path, vector=False):
+def verify(path, vector=False, core=False):
     with ZipFile(path) as jar:
-        classes = {name for name in jar.namelist() if name.endswith(".class")}
+        names = jar.namelist()
+        if core or vector:
+            game = [name for name in names if name.startswith(("assets/", "data/"))
+                    or name.endswith(".mixins.json")]
+            if game:
+                raise ValueError(f"Minecraft resources in standalone Core artifact: {path}: {game[:5]}")
+        classes = {name for name in names if name.endswith(".class")}
         # Optional host diagnostics must not leak into ordinary mod/Core
         # artifacts or the vector companion, either as classes or linkage.
         for name in sorted(classes):
@@ -40,6 +46,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--require-vector", action="store_true")
+    parser.add_argument("--core", action="store_true", help="Require standalone Core resource isolation")
     args = parser.parse_args()
     jars = sorted(path for path in args.directory.glob("*.jar")
                   if not path.name.endswith(("-sources.jar", "-javadoc.jar")))
@@ -48,7 +55,7 @@ def main():
     if not normal or len(vector) != int(args.require_vector):
         raise ValueError(f"Unexpected artifact set: {jars}")
     for path in normal:
-        verify(path)
+        verify(path, core=args.core)
     for path in vector:
         verify(path, vector=True)
 

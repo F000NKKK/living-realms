@@ -20,6 +20,8 @@ jobs:
         run: |
           ./gradlew -Pplatforms=none verifyPlatformBoundaries --no-daemon
           python3 -m unittest discover -s tools -p 'test_foundation_acceptance.py'
+      - name: Validate Minecraft resource contracts independently of Core coverage
+        run: ./gradlew -Pplatforms=none :platform:minecraft-common:checkFoundingContent :platform:minecraft-common:verifyBackdropChain --no-daemon
       - name: Verify architecture guard rejects illegal dependency and source root
         run: python3 tools/test_platform_boundaries.py
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build :platform:minecraft-common:check --no-daemon
@@ -49,7 +51,7 @@ jobs:
       - name: Summarize SIMD benchmark smoke metrics
         run: python3 tools/analyze_vector_jmh.py modules/core/build/jmh/vector-smoke.json modules/core/build/jmh/vector-smoke.md --require-complete
       - name: Verify ordinary core and optional vector artifact isolation
-        run: python3 tools/verify_foundation_artifacts.py modules/core/build/libs --require-vector
+        run: python3 tools/verify_foundation_artifacts.py modules/core/build/libs --require-vector --core
       - run: ./gradlew -Pplatforms=none :modules:core:pitest :platform:minecraft-common:pitest --no-daemon
       - name: Report uncovered JaCoCo lines and branches
         if: always()

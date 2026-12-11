@@ -179,5 +179,25 @@ class ArtifactTest(unittest.TestCase):
                             verify(path, vector=vector)
 
 
+    def test_game_resources_only_allowed_in_loader_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.jar"
+            for resource in ("assets/livingrealms/lang/en_us.json",
+                             "data/livingrealms/recipe/realm_wand.json",
+                             "livingrealms.client.mixins.json"):
+                with ZipFile(path, "w") as jar:
+                    jar.writestr(SCALAR, b"scalar")
+                    jar.writestr(RUNTIME, b"runtime")
+                    jar.writestr(resource, b"{}")
+                verify(path)
+                with self.assertRaisesRegex(ValueError, "Minecraft resources"):
+                    verify(path, core=True)
+                with ZipFile(path, "w") as jar:
+                    jar.writestr(VECTOR, INCUBATOR)
+                    jar.writestr(resource, b"{}")
+                with self.assertRaisesRegex(ValueError, "Minecraft resources"):
+                    verify(path, vector=True)
+
+
 if __name__ == "__main__":
     unittest.main()

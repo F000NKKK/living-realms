@@ -10,7 +10,7 @@ import zlib
 from verify_minecraft_resources import decode_layer_png, verify_layer_png
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSET_DIR = ROOT / "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen"
+ASSET_DIR = ROOT / "platform/minecraft/shared/src/main/resources/assets/livingrealms/textures/entity/citizen"
 RENDERER = ROOT / "platform/minecraft-shared/src/client/java/io/github/f000nkkk/livingrealms/platform/minecraft/client/entity/CitizenRenderer.java"
 FACE_SIZE = 32
 ORDER = ("skin", "eyes", "face", "nose", "eyebrows", "lips", "age_marks", "beard")

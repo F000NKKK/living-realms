@@ -1,4 +1,4 @@
-package io.github.f000nkkk.livingrealms.core.knowledge;
+package io.github.f000nkkk.livingrealms.platform.resources;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
