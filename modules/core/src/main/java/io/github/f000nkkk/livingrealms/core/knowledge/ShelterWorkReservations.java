@@ -582,6 +582,22 @@ public final class ShelterWorkReservations implements AutoCloseable {
     }
 
     /**
+     * Revalidate a route's exact cell, cost and approved footprint at the
+     * actual committed standing position. No stock debit, placement hold or
+     * world access. The caller still verifies physical support and occupancy.
+     */
+    public Result<PendingStep, Failure> arrivedAtWork(RoutingTarget expected, UUID worker,
+            Revision approval, NamespacedId dimension, BlockPoint standing) {
+        requireNonNull(expected);
+        requireNonNull(standing);
+        var order = expected.pending().step().order();
+        return routingTarget(order, worker, approval, dimension).andThen(current -> {
+            if (!expected.equals(current)) return err(Admission.STALE_PREVIEW);
+            return preview(order, worker, approval, standing);
+        });
+    }
+
+    /**
      * Detached logical evidence for the host's checkpoint writer. The exact
      * intent identifies the approved cell and debit; progress includes the
      * final completed cursor even after its active claim has been retired.

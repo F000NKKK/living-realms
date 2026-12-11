@@ -214,6 +214,39 @@ final class MinecraftShelterPlacementProbe {
                 .ok().map(route -> new WorkRoute(proposal, CitizenRouteTask.start(feet, route.goal())));
     }
 
+    /**
+     * Explicit handoff after the existing motion owner has committed arrival.
+     * Both the logical and the current native position must match the original
+     * goal. A returned pending step still requires the separate journal/stock
+     * or clearance protocol; this method never places or debits a block.
+     */
+    Option<ShelterWorkReservations.PendingStep> arrivedAtWork(ShelterWorkReservations work,
+            WorkRoute proposal, BlockPoint committedFeet, Set<BlockPoint> logicallyOccupied) {
+        requireNonNull(work);
+        requireNonNull(proposal);
+        requireNonNull(committedFeet);
+        requireNonNull(logicallyOccupied);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
+                || player.level() != level || player.isSpectator() || !player.mayBuild()
+                || !proposal.route().goal().equals(committedFeet)
+                || logicallyOccupied.contains(committedFeet)) return none();
+        var target = proposal.target();
+        var step = target.pending().step();
+        var pending = work.arrivedAtWork(target, step.worker(), step.approval(),
+                MinecraftRealmZones.dimension(level), committedFeet);
+        if (pending.isErr()) return none();
+        if (!(level.getEntityInAnyDimension(step.worker()) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive()
+                || !citizen.belongsToProjection(step.settlement())
+                || !citizen.blockPosition().equals(position(committedFeet))
+                || !approved.test(step) || !permitted(step.cell().point())) return none();
+        // Recheck the footprint and every stand constraint, not merely reach.
+        var stands = ShelterWorkStand.availableRouteCells(step.cell().point(), committedFeet,
+                target.footprint(), territory, point -> point.equals(committedFeet)
+                        && usableWorkStand(citizen, point, new MinecraftCitizenSpawnProbe(level)));
+        return stands.contains(committedFeet) ? pending.ok() : none();
+    }
+
     private boolean usableWorkStand(CitizenEntity citizen, BlockPoint stand, MinecraftCitizenSpawnProbe terrain) {
         if (stand.y() == Integer.MIN_VALUE || stand.y() == Integer.MAX_VALUE) return false;
         var head = new BlockPoint(stand.x(), stand.y() + 1, stand.z());
