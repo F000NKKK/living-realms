@@ -21,6 +21,18 @@ def verifyBoundaries = tasks.register('verifyPlatformBoundaries') {
         if (actualGroups != expectedGroups) {
             throw new GradleException("Invalid platform layout: ${actualGroups}; expected ${expectedGroups}")
         }
+        // Validate physical ownership even for launchers not selected in this build.
+        def groups = ['os': ['host-common', 'linux', 'windows', 'macos'],
+                      'launchers': ['fabric', 'forge', 'neoforge'],
+                      'minecraft': ['common', 'shared']]
+        groups.each { group, children ->
+            def actual = rootProject.file("platform/${group}").listFiles()
+                    .findAll { it.isDirectory() && it.name != 'build' && !it.name.startsWith('.') }
+                    .collect { it.name } as Set
+            if (actual != (children as Set)) {
+                throw new GradleException("Invalid platform/${group} layout: ${actual}; expected ${children}")
+            }
+        }
         def owners = [(core): 'modules/core', (api): 'modules/api',
                 (common): 'platform/minecraft/common', (host): 'platform/os/host-common']
         os.each { owners[it] = "platform/os/${it.tokenize(':').last()}" }
@@ -44,10 +56,13 @@ def verifyBoundaries = tasks.register('verifyPlatformBoundaries') {
                     }
                 }
             }
-            def roots = [owned]
+            List<java.nio.file.Path> roots = new ArrayList<>()
+            roots.add(owned)
             if (path in loaders) {
-                roots += [core, api, common].collect { rootProject.file(owners[it]).canonicalFile.toPath() }
-                roots += rootProject.file('platform/minecraft/shared').canonicalFile.toPath()
+                roots.addAll([core, api, common].collect { rootProject.file(owners[it]).canonicalFile.toPath() })
+                // Path implements Iterable<Path>; Groovy += can expand it into individual segments.
+                // Explicit add preserves the entire canonical root as a single entry.
+                roots.add(rootProject.file('platform/minecraft/shared').canonicalFile.toPath())
             }
             component.extensions.getByType(SourceSetContainer).each { source ->
                 (source.allSource.srcDirs + source.java.srcDirs).each { directoryRoot ->
