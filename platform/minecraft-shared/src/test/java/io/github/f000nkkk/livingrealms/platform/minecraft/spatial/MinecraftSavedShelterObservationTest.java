@@ -373,6 +373,31 @@ final class MinecraftSavedShelterObservationTest {
             lifecycle.stop();
         }
         assertEquals(0, budget.reservedBytes());
+        // Exercise persisted independent order inventory and canonical directory.
+        var recordDirectory = Files.createDirectory(directory.resolve("orders"));
+        Files.copy(archive, recordDirectory.resolve(seed.order() + ".lrps"));
+        Files.copy(receipt, recordDirectory.resolve(seed.order() + ".lrpc"));
+        var manifest = directory.resolve("orders.lrbi");
+        var foreignManifest = directory.resolve("foreign.lrbi");
+        ShelterPlacementJournal.saveExpectedOrders(manifest,
+                new ShelterPlacementJournal.ExpectedOrders(WORLD, List.of(seed.order())));
+        ShelterPlacementJournal.saveExpectedOrders(foreignManifest,
+                new ShelterPlacementJournal.ExpectedOrders(new NamespacedId("minecraft", "the_nether"),
+                        List.of(seed.order())));
+        lifecycle.start();
+        try {
+            assertThrows(IOException.class, () -> MinecraftShelterStartup.attachManifest(lifecycle,
+                    directory, VERSION, WORLD, catalog, recordDirectory, foreignManifest, budget,
+                    MemoryBackend.HEAP, item -> fail("unexpected stock read")));
+            assertEquals(0, budget.reservedBytes());
+            var attached = MinecraftShelterStartup.attachManifest(lifecycle, directory, VERSION, WORLD,
+                    catalog, recordDirectory, manifest, budget, MemoryBackend.HEAP, item -> some(1000))
+                    .ok().toOptional().orElseThrow();
+            assertEquals(checkpoint.progress(), attached.work().progress(seed.order()).toOptional().orElseThrow());
+        } finally {
+            lifecycle.stop();
+        }
+        assertEquals(0, budget.reservedBytes());
         assertFalse(Files.exists(pending));
         assertArrayEquals(archiveBytes, Files.readAllBytes(archive));
         assertArrayEquals(receiptBytes, Files.readAllBytes(receipt));

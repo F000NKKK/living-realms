@@ -54,4 +54,20 @@ public final class MinecraftShelterStartup {
                     dimension, catalogPath, budget, backend, records.incomplete(), records.completed(), stock);
         });
     }
+    /** Read a separately published, host-authenticated order inventory before directory admission. */
+    public static Result<ServerSimulationLifecycle.RecoveredShelter, ShelterWorkReservations.Failure>
+            attachManifest(ServerSimulationLifecycle lifecycle,
+            Path regionDirectory, int dataVersion, NamespacedId dimension, Path catalogPath,
+            Path recordDirectory, Path orderInventory, MemoryBudget budget, MemoryBackend backend,
+            PlacementMaterialAvailability.Reader stock) throws IOException {
+        return requireNonNull(lifecycle).attachRecoveredShelter(() -> {
+            var expected = ShelterPlacementJournal.loadExpectedOrders(orderInventory);
+            if (!dimension.equals(expected.dimension())) {
+                throw new IOException("Order inventory outside authenticated dimension");
+            }
+            var records = ShelterRecoveryDirectory.read(recordDirectory, dimension, expected.orders());
+            return MinecraftSavedShelterObservation.recoverCatalog(regionDirectory, dataVersion,
+                    dimension, catalogPath, budget, backend, records.incomplete(), records.completed(), stock);
+        });
+    }
 }

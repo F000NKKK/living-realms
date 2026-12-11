@@ -38,6 +38,7 @@ public final class ShelterPlacementJournal {
     private static final int CHECKPOINT_MAGIC = 0x4c525043; // LRPC
     private static final int PLAN_MAGIC = 0x4c525053; // LRPS
     private static final int COMPLETED_MAGIC = 0x4c524243; // LRBC
+    private static final int ORDERS_MAGIC = 0x4c524249; // LRBI
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -138,6 +139,51 @@ public final class ShelterPlacementJournal {
                 data.writeUTF(cost.item().toString());
                 data.writeInt(cost.itemsPerCell());
             }
+        });
+    }
+
+    /**
+     * Independent host-supplied inventory of approved order identities for one
+     * dimension. Never derive it from a scan of the recovery directory or LRBC.
+     * The checksum is not authentication; the host owns completeness and trust.
+     */
+    public record ExpectedOrders(NamespacedId dimension, List<UUID> orders) {
+        public ExpectedOrders {
+            if (!new SampleBlockState(dimension, Map.of()).fitsMetadata()) {
+                throw new IllegalArgumentException("Invalid order inventory dimension");
+            }
+            requireNonNull(orders);
+            if (orders.size() > 2 * ShelterWorkReservations.CAPACITY) {
+                throw new IllegalArgumentException("Order inventory capacity");
+            }
+            orders = List.copyOf(orders);
+            if (new HashSet<>(orders).size() != orders.size()) {
+                throw new IllegalArgumentException("Duplicate order inventory identity");
+            }
+        }
+    }
+
+    /** Immutable new-file publication; the host supplies durable generation selection. */
+    public static void saveExpectedOrders(Path path, ExpectedOrders expected) throws IOException {
+        requireNonNull(expected);
+        writeRecord(path, ORDERS_MAGIC, data -> {
+            data.writeUTF(expected.dimension().toString());
+            data.writeInt(expected.orders().size());
+            for (var order : expected.orders()) writeUuid(data, order);
+        });
+    }
+
+    /** Bounded decode of an independently published order inventory. */
+    public static ExpectedOrders loadExpectedOrders(Path path) throws IOException {
+        return readRecord(path, ORDERS_MAGIC, MAX_BYTES, data -> {
+            var dimension = readId(data);
+            int count = data.readInt();
+            if (count < 0 || count > 2 * ShelterWorkReservations.CAPACITY) {
+                throw new IOException("Invalid order inventory count");
+            }
+            var ids = new ArrayList<UUID>(count);
+            for (int i = 0; i < count; i++) ids.add(readUuid(data));
+            return new ExpectedOrders(dimension, ids);
         });
     }
 

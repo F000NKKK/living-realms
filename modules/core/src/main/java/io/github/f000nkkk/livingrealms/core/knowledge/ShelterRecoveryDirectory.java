@@ -12,6 +12,8 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /**
  * Cold read-only directory admission. The independent expected order list
@@ -65,28 +67,24 @@ public final class ShelterRecoveryDirectory {
         var active = new ArrayList<ShelterPlacementJournal.ApprovedRecovery>();
         var terminal = new ArrayList<ShelterPlacementJournal.ApprovedRecovery>();
         for (var id : ids) {
-            var record = ShelterPlacementJournal.readApprovedRecovery(directory.resolve(id + ".lrps"),
-                    directory.resolve(id + ".lrpj"), directory.resolve(id + ".lrpc"));
-            if (!id.equals(record.plan().order()) || !dimension.equals(record.plan().dimension())) {
+            // Directory preflight excluded every pending path. Under the
+            // required stable host exclusion both remaining files are mandatory.
+            // loadCheckpoint reconstructs READY/COMPLETE and exact progress
+            // from the validated cursor, rather than trusting serialized status.
+            var plan = ShelterPlacementJournal.loadPlan(directory.resolve(id + ".lrps"));
+            var receipt = ShelterPlacementJournal.loadCheckpoint(directory.resolve(id + ".lrpc"));
+            if (!id.equals(plan.order()) || !dimension.equals(plan.dimension())) {
                 throw new IOException("Recovery record identity or dimension mismatch");
             }
-            if (record.evidence().pending().isSome() || record.evidence().receipt().isNone()) {
-                throw new IOException("Recovery record is not cleared");
+            if (!plan.matches(receipt.intent())
+                    || receipt.progress().totalCells() != plan.requirements().plan().cellCount()) {
+                throw new IOException("Recovery receipt differs from approved plan");
             }
-            var receipt = record.evidence().receipt().toOptional().orElseThrow();
-            var progress = receipt.progress();
-            int total = record.plan().requirements().plan().cellCount();
-            if (progress.status() == ShelterConstructionOrder.Status.COMPLETE) {
-                if (ShelterWorkReservations.completedRecoveryFailure(record).isSome()) {
-                    throw new IOException("Invalid terminal recovery record");
-                }
+            var record = new ShelterPlacementJournal.ApprovedRecovery(plan,
+                    new ShelterPlacementJournal.RecoveryEvidence(none(), some(receipt)));
+            if (receipt.progress().status() == ShelterConstructionOrder.Status.COMPLETE) {
                 terminal.add(record);
             } else {
-                if (progress.status() != ShelterConstructionOrder.Status.READY
-                        || progress.verifiedCells() != receipt.intent().cellIndex() + 1
-                        || progress.verifiedCells() >= total) {
-                    throw new IOException("Invalid incomplete recovery record");
-                }
                 active.add(record);
             }
             if (active.size() > capacity || terminal.size() > capacity) {

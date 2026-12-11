@@ -374,6 +374,91 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void independentOrderInventoryIsImmutableBoundedAndChecksummed() throws IOException {
+        var ids = new java.util.ArrayList<>(java.util.List.of(new UUID(1, 2), new UUID(3, 4)));
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, ids);
+        var path = directory.resolve("orders.lrbi");
+        ShelterPlacementJournal.saveExpectedOrders(path, expected);
+        ids.clear();
+        assertEquals(java.util.List.of(new UUID(1, 2), new UUID(3, 4)), expected.orders());
+        assertEquals(expected, ShelterPlacementJournal.loadExpectedOrders(path));
+        assertThrows(UnsupportedOperationException.class, () -> expected.orders().clear());
+        var intact = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveExpectedOrders(path, expected));
+        assertArrayEquals(intact, Files.readAllBytes(path));
+        var empty = directory.resolve("empty.lrbi");
+        var noOrders = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of());
+        ShelterPlacementJournal.saveExpectedOrders(empty, noOrders);
+        assertEquals(noOrders, ShelterPlacementJournal.loadExpectedOrders(empty));
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.ExpectedOrders(
+                WORLD, java.util.List.of(new UUID(1, 2), new UUID(1, 2))));
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.ExpectedOrders(
+                WORLD, java.util.Collections.nCopies(2 * ShelterWorkReservations.CAPACITY + 1, new UUID(1, 2))));
+        assertThrows(IllegalArgumentException.class, () -> new ShelterPlacementJournal.ExpectedOrders(
+                new NamespacedId("minecraft", "a".repeat(257)), java.util.List.of()));
+        var corrupt = intact.clone();
+        corrupt[0] ^= 1;
+        Files.write(path, corrupt);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadExpectedOrders(path));
+        int countOffset = 2 * Integer.BYTES + Short.BYTES + WORLD.toString().length();
+        for (int count : new int[]{-1, 2 * ShelterWorkReservations.CAPACITY + 1}) {
+            var bad = intact.clone();
+            ByteBuffer.wrap(bad).putInt(countOffset, count);
+            var crc = new CRC32C();
+            crc.update(bad, 0, bad.length - Integer.BYTES);
+            ByteBuffer.wrap(bad).putInt(bad.length - Integer.BYTES, (int) crc.getValue());
+            Files.write(path, bad);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadExpectedOrders(path));
+        }
+        Files.write(path, intact);
+        assertEquals(expected, ShelterPlacementJournal.loadExpectedOrders(path));
+    }
+
+    @Test
+    void recoveryDirectoryRejectsWrongReceiptsAndEitherOversizedGroup() throws IOException {
+        var seed = archivedPlan();
+        var ids = new java.util.ArrayList<UUID>();
+        for (int i = 0; i <= ShelterWorkReservations.CAPACITY; i++) {
+            var id = new UUID(42, i);
+            ids.add(id);
+            var plan = new ShelterPlacementJournal.SavedPlan(id, seed.settlement(), seed.worker(),
+                    seed.approval(), WORLD, seed.requirements());
+            var path = directory.resolve(id + ".lrpc");
+            ShelterPlacementJournal.savePlan(directory.resolve(id + ".lrps"), plan);
+            ShelterPlacementJournal.saveCheckpoint(path, receiptAt(plan, 0));
+        }
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        for (var id : ids) {
+            var plan = ShelterPlacementJournal.loadPlan(directory.resolve(id + ".lrps"));
+            var path = directory.resolve(id + ".lrpc");
+            Files.delete(path);
+            ShelterPlacementJournal.saveCheckpoint(path, receiptAt(plan, plan.requirements().plan().cellCount() - 1));
+        }
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        var id = ids.removeLast();
+        Files.delete(directory.resolve(id + ".lrps"));
+        Files.delete(directory.resolve(id + ".lrpc"));
+        assertEquals(ShelterWorkReservations.CAPACITY, ShelterRecoveryDirectory.read(directory, WORLD, ids).completed().size());
+        var firstId = ids.getFirst();
+        var path = directory.resolve(firstId + ".lrpc");
+        var plan = ShelterPlacementJournal.loadPlan(directory.resolve(firstId + ".lrps"));
+        Files.delete(path);
+        ShelterPlacementJournal.saveCheckpoint(path, receiptAt(seed, 0));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        Files.delete(path);
+        var first = receiptAt(plan, 0);
+        ShelterPlacementJournal.saveCheckpoint(path, new ShelterWorkReservations.AppliedCheckpoint(first.intent(),
+                new ShelterConstructionOrder.Progress(1, first.progress().totalCells() + 1,
+                        ShelterConstructionOrder.Status.READY)));
+        assertThrows(IOException.class, () -> ShelterRecoveryDirectory.read(directory, WORLD, ids));
+        Files.delete(path);
+        ShelterPlacementJournal.saveCheckpoint(path, first);
+        var mixed = ShelterRecoveryDirectory.read(directory, WORLD, ids);
+        assertEquals(1, mixed.incomplete().size());
+        assertEquals(ShelterWorkReservations.CAPACITY - 1, mixed.completed().size());
+    }
+
+    @Test
     void recoveryDirectoryRequiresIndependentExactClearedRecordSet() throws IOException {
         var plan = archivedPlan();
         var id = plan.order();
