@@ -90,3 +90,7 @@ priority, not a bypass of the per-action route checks. The native diagnostic
 requires a recognized full-cube material as well as an authorized allowance,
 and samples only already-loaded cells. It does not create, reserve, restore,
 or delete a temporary block in the world.
+
+An explicit diagnostic stepped-site mode expands the same connected-component scratch to the bounded volume, accounting its additional array bytes before allocation. Cardinal moves may change elevation by at most one full block, requiring both supported body cells and the extra head clearance above the lower column for ascent and descent. The no-temporary attempt still runs first; a supplied temporary cube can now be at another elevation in this mode. Every temporary installation rechecks that its original working stance remains connected after addition, just as removal checks after deletion. This is a conservative full-cube step model, not native jumping, climbing, special-block registration or an automatic scaffold shape search. A failed bounded plan is not proof of global impossibility.
+
+The delayed-wall priority uses each individual support's own elevation in stepped mode, rather than only the original refuge walking level.

@@ -115,6 +115,29 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void steppedModelCanWorkFromDifferentHeightsAndKeepsUnknownTerrainClosed() {
+        var model = model();
+        var budget = new MemoryBudget(512_000);
+        var lower = new BlockPoint(6, 64, 6);
+        ShelterBuildSite.Reader steppedTerrain = p -> p.equals(lower) ? OPEN : terrain(p);
+        // Flat search cannot leave the single low cell: all adjacent
+        // ground-level cells are solid. Stepped search can use the higher rim.
+        assertTrue(ShelterBuildSite.plan(model, SITE, lower, 1024, budget, COBBLE::equals, steppedTerrain).isErr());
+        var result = ShelterBuildSite.planWithSteppedSupports(model, SITE, lower,
+                ShelterBuildPlan.MAX_ATTEMPTS, budget, COBBLE::equals, steppedTerrain, List.of(), 0);
+        assertTrue(result.isOk(), result.toString());
+        var schedule = result.ok().toOptional().orElseThrow();
+        assertEquals(96, schedule.permanent().size());
+        assertTrue(schedule.install().isEmpty());
+        assertTrue(schedule.permanent().stream().anyMatch(placement -> placement.stance().y() > lower.y()));
+        var obstructed = ShelterBuildSite.planWithSteppedSupports(model, SITE, lower, 1024, budget,
+                COBBLE::equals, p -> p.equals(new BlockPoint(6, 66, 6)) ? OBSTRUCTION : steppedTerrain.read(p),
+                List.of(), 0);
+        assertTrue(obstructed.isErr());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void refusesUnknownOrBlockedFootprintAndDoesNotSearchAnUnverifiedSite() {
         var model = model();
         var budget = new MemoryBudget(512_000);

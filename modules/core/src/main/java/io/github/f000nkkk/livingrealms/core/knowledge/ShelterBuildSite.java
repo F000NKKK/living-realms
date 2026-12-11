@@ -68,6 +68,25 @@ public final class ShelterBuildSite {
             MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
             List<BlockPoint> supports, int availableSupports) {
+        return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
+                supports, availableSupports, false);
+    }
+
+    /** Diagnostic full-cube stair model. Each step changes one horizontal
+     * coordinate and at most one elevation; no climbing or falling edges.
+     * The same route component verifies every approach and return. */
+    public static Result<Schedule, ShelterBuildPlan.Failure> planWithSteppedSupports(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
+            List<BlockPoint> supports, int availableSupports) {
+        return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
+                supports, availableSupports, true);
+    }
+
+    private static Result<Schedule, ShelterBuildPlan.Failure> planInternal(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
+            List<BlockPoint> supports, int availableSupports, boolean stepped) {
         requireNonNull(supports);
         requireNonNull(blueprint);
         requireNonNull(site);
@@ -89,11 +108,11 @@ public final class ShelterBuildSite {
             return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         }
         // One byte per site sample, plus the single reusable connected-component scratch.
-        var reservation = budget.reserve(width * depth * (height + 5));
+        var reservation = budget.reserve(width * depth * (height + 5 * (stepped ? height : 1)));
         if (reservation.isErr()) return err(ShelterBuildPlan.Failure.MEMORY_REFUSED);
         var scratch = reservation.ok().toOptional().orElseThrow();
         try {
-            var grid = new Grid(site, (int) width, (int) depth, (int) height, refuge, terrain);
+            var grid = new Grid(site, (int) width, (int) depth, (int) height, refuge, terrain, stepped);
             if (!grid.safe(null, refuge)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
             // Keep lower walls open while the roof is still being reached. Floor
             // first means known solid cells can support later same-level stances.
@@ -107,13 +126,25 @@ public final class ShelterBuildSite {
             var install = new ArrayList<SupportAction>();
             for (var point : supports) {
                 requireNonNull(point);
-                if (blueprint.bounds().contains(point) || point.y() != refuge.y() - 1 || !grid.clear(point)) {
+                if (blueprint.bounds().contains(point) || (!stepped && point.y() != refuge.y() - 1)
+                        || !grid.clear(point)) {
                     return err(ShelterBuildPlan.Failure.INVALID_INPUT);
                 }
                 var stances = grid.stances(point, null);
                 if (stances.isEmpty()) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
                 grid.set(point, Sample.SOLID_SUPPORT);
-                install.add(new SupportAction(point, stances.getFirst()));
+                // Unlike a below-plane walkway, an elevated temporary cube
+                // can occupy the worker's body or close its approach.
+                grid.component(null);
+                BlockPoint safe = null;
+                for (var stance : stances) {
+                    if (grid.seen[grid.routeIndex(stance)]) {
+                        safe = stance;
+                        break;
+                    }
+                }
+                if (safe == null) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
+                install.add(new SupportAction(point, safe));
             }
             var planned = search(blueprint, refuge, attempts, budget, grid, supports);
             if (planned.isErr()) return err(planned.err().toOptional().orElseThrow());
@@ -131,7 +162,7 @@ public final class ShelterBuildSite {
                 BlockPoint safe = null;
                 if (reached > 0) {
                     for (var stance : candidates) {
-                        if (grid.seen[grid.horizontal(stance)]) {
+                        if (grid.seen[grid.routeIndex(stance)]) {
                             safe = stance;
                             break;
                         }
@@ -156,16 +187,17 @@ public final class ShelterBuildSite {
                     // Closing a body column next to a temporary walkway can
                     // disconnect the entire far side, even when the closure
                     // itself can be placed safely from the near side.
-                    case WALL -> closesWalkway(cell.point(), refuge.y(), supports) ? 3 : 2;
+                    case WALL -> closesWalkway(cell.point(), supports) ? 3 : 2;
                     default -> 2;
                 });
     }
 
-    private static boolean closesWalkway(BlockPoint wall, int walkingY, List<BlockPoint> supports) {
-        long offset = (long) wall.y() - walkingY;
-        if (offset < 0 || offset > 1) return false;
-        return supports.stream().anyMatch(support ->
-                Math.abs((long) wall.x() - support.x()) + Math.abs((long) wall.z() - support.z()) == 1);
+    private static boolean closesWalkway(BlockPoint wall, List<BlockPoint> supports) {
+        return supports.stream().anyMatch(support -> {
+            long offset = (long) wall.y() - support.y();
+            return offset >= 1 && offset <= 2
+                    && Math.abs((long) wall.x() - support.x()) + Math.abs((long) wall.z() - support.z()) == 1;
+        });
     }
 
     private static final class Grid implements ShelterBuildPlan.Checks {
@@ -173,18 +205,21 @@ public final class ShelterBuildSite {
         private final int width;
         private final int depth;
         private final BlockPoint refuge;
+        private final boolean stepped;
         private final byte[] blocks;
         private final int[] queue;
         private final boolean[] seen;
 
-        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain) {
+        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain, boolean stepped) {
             this.site = site;
             this.width = width;
             this.depth = depth;
             this.refuge = refuge;
+            this.stepped = stepped;
             blocks = new byte[width * depth * height];
-            queue = new int[width * depth];
-            seen = new boolean[width * depth];
+            int routeCells = width * depth * (stepped ? height : 1);
+            queue = new int[routeCells];
+            seen = new boolean[routeCells];
             for (int i = 0; i < blocks.length; i++) {
                 var point = point(i % (width * depth), site.min().y() + i / (width * depth));
                 blocks[i] = (byte) requireNonNull(terrain.read(point)).ordinal();
@@ -203,7 +238,7 @@ public final class ShelterBuildSite {
             int reached = component(before);
             var result = new ArrayList<BlockPoint>();
             for (int i = 0; i < reached; i++) {
-                var stance = point(queue[i], refuge.y());
+                var stance = routePoint(queue[i]);
                 long distance = Math.abs((long) stance.x() - target.x())
                         + Math.abs((long) stance.y() - target.y()) + Math.abs((long) stance.z() - target.z());
                 if (distance <= ShelterConstructionOrder.MAX_REACH && access(before, stance, target)) {
@@ -215,31 +250,53 @@ public final class ShelterBuildSite {
 
         @Override
         public boolean canReturn(BlockPoint stand, BlockPoint exit, ShelterBuildPlan.Overlay after) {
-            return component(after) > 0 && seen[horizontal(stand)];
+            return component(after) > 0 && seen[routeIndex(stand)];
         }
 
         private int component(ShelterBuildPlan.Overlay overlay) {
             java.util.Arrays.fill(seen, false);
             if (!safe(overlay, refuge)) return 0;
-            int first = horizontal(refuge);
+            int first = routeIndex(refuge);
             seen[first] = true;
             queue[0] = first;
             int tail = 1;
             for (int i = 0; i < tail; i++) {
-                int x = queue[i] % width;
-                int z = queue[i] / width;
+                var from = routePoint(queue[i]);
                 for (int direction = 0; direction < DX.length; direction++) {
-                    int nx = x + DX[direction];
-                    int nz = z + DZ[direction];
-                    if (nx < 0 || nx >= width || nz < 0 || nz >= depth) continue;
-                    int next = nz * width + nx;
-                    if (!seen[next] && safe(overlay, point(next, refuge.y()))) {
-                        seen[next] = true;
-                        queue[tail++] = next;
+                    long x = (long) from.x() + DX[direction];
+                    long z = (long) from.z() + DZ[direction];
+                    if (x < site.min().x() || x > site.max().x()
+                            || z < site.min().z() || z > site.max().z()) continue;
+                    int rise = stepped ? 1 : 0;
+                    for (int dy = -rise; dy <= rise; dy++) {
+                        long y = (long) from.y() + dy;
+                        if (y <= site.min().y() || y >= site.max().y()) continue;
+                        var to = new BlockPoint((int) x, (int) y, (int) z);
+                        int next = routeIndex(to);
+                        if (!seen[next] && safe(overlay, to) && stepClear(overlay, from, to)) {
+                            seen[next] = true;
+                            queue[tail++] = next;
+                        }
                     }
                 }
             }
             return tail;
+        }
+
+        /** Symmetric conservative swept head clearance on the lower column.
+         * The higher column's supporting block may occupy the lower feet level. */
+        private boolean stepClear(ShelterBuildPlan.Overlay overlay, BlockPoint from, BlockPoint to) {
+            if (from.y() == to.y()) return true;
+            var lower = from.y() < to.y() ? from : to;
+            return open(overlay, new BlockPoint(lower.x(), lower.y() + 2, lower.z()));
+        }
+
+        private int routeIndex(BlockPoint point) {
+            return horizontal(point) + (stepped ? (point.y() - site.min().y()) * width * depth : 0);
+        }
+
+        private BlockPoint routePoint(int index) {
+            return point(index % (width * depth), stepped ? site.min().y() + index / (width * depth) : refuge.y());
         }
 
         private boolean safe(ShelterBuildPlan.Overlay overlay, BlockPoint feet) {
