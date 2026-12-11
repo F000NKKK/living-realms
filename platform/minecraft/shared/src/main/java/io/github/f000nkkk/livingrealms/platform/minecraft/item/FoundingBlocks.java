@@ -148,6 +148,10 @@ public final class FoundingBlocks {
 
         @Override
         public InteractionResult place(BlockPlaceContext context) {
+            if (context.getLevel().isClientSide()) {
+                // A click can reject or only preview. Let the server send both block and stack changes.
+                return InteractionResult.SUCCESS_SERVER;
+            }
             var position = context.getClickedPos().immutable();
             if (context.getPlayer() instanceof ServerPlayer player
                     && !zones.allowFoundingBlockPlacement(player, context.getLevel(), position,
@@ -158,6 +162,12 @@ public final class FoundingBlocks {
             if (context.getPlayer() instanceof ServerPlayer player) {
                 zones.finishFoundingBlockItemPlacement(player, context.getLevel(), position, getBlock(),
                         context.getHand(), definition == CAPITAL, result.consumesAction());
+                if (result instanceof InteractionResult.Success success
+                        && success.swingSource() == InteractionResult.SwingSource.PREDICTED) {
+                    // The client has not swung. Broadcast the confirmed swing back to the placer too.
+                    return new InteractionResult.Success(InteractionResult.SwingSource.SERVER_ONLY,
+                            success.itemContext());
+                }
             }
             return result;
         }
