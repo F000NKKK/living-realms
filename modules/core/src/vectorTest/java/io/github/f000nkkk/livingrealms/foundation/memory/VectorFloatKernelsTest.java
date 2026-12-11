@@ -127,4 +127,42 @@ final class VectorFloatKernelsTest {
                 .vectorModuleResolved());
         assertTrue(VectorFloatKernels.lanes() > 0);
     }
+
+    @Test
+    void explicitProviderSelectionUsesTheSameConfinedStorage() {
+        var provider = VectorFloatKernels.provider();
+        var selected = FloatKernels.select(FloatKernels.Mode.VECTOR,
+                io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture(),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(provider))
+                .ok().toOptional().orElseThrow();
+        assertSameProvider(provider, selected);
+        int count = VectorFloatKernels.lanes() + 1;
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(2L * count * BYTES_PER_ROW);
+            try (var scope = new MemoryScope(budget, backend)) {
+                var scalar = allocate(scope, count);
+                var vector = allocate(scope, count);
+                var a = new long[count];
+                var b = new long[count];
+                for (int i = 0; i < count; i++) {
+                    a[i] = scalar.tryAcquire();
+                    b[i] = vector.tryAcquire();
+                    scalar.setFloat(a[i], 1, i);
+                    vector.setFloat(b[i], 1, i);
+                }
+                FloatKernels.scalar().add(scalar, 0, 3);
+                selected.add(vector, 0, 3);
+                FloatKernels.scalar().addScaled(scalar, 0, 1, 0.5f);
+                selected.addScaled(vector, 0, 1, 0.5f);
+                same(scalar, vector, a, b);
+                assertEquals(FloatKernels.scalar().sum(scalar, 0), selected.sum(vector, 0));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    private static void assertSameProvider(FloatKernels expected, FloatKernels actual) {
+        org.junit.jupiter.api.Assertions.assertSame(expected, actual);
+        assertEquals(FloatKernels.Mode.VECTOR, actual.mode());
+    }
 }

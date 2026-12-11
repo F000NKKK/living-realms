@@ -16,6 +16,27 @@ public final class VectorFloatKernels {
 
     private VectorFloatKernels() {}
 
+    /** Companion-only provider; obtaining it requires the explicitly resolved Vector API. */
+    public static FloatKernels provider() {
+        return Provider.INSTANCE;
+    }
+
+    private enum Provider implements FloatKernels {
+        INSTANCE;
+
+        @Override public Mode mode() { return Mode.VECTOR; }
+
+        @Override
+        public void add(GenerationalComponentStorage storage, int field, float delta) {
+            addFloat(storage, field, delta);
+        }
+
+        @Override
+        public void addScaled(GenerationalComponentStorage storage, int targetField, int sourceField, float scale) {
+            addScaledFloat(storage, targetField, sourceField, scale);
+        }
+    }
+
     public static int lanes() {
         return SPECIES.length();
     }

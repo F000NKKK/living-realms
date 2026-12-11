@@ -154,3 +154,7 @@ See [M0–M9 acceptance](foundation-acceptance.md). CI now checks completeness o
 ### JVM capability snapshot
 
 JvmCapabilities captures architecture as reported by the JVM, its available processor count, maximum heap and whether the incubator Vector API module is resolved in the boot layer. All three OS targets use the same portable JVM contract; world startup logs it once. These values are not physical CPU/RAM measurements or instruction-set detection. The optional Vector companion remains isolated and explicitly enabled; a resolved module alone does not establish that the companion is installed or that any production operation is vectorized. Production kernels and LRMS budgets remain unchanged. No additional allocator or scheduler.
+
+### Shared float kernel port
+
+FloatKernels exposes scalar and companion vector operations over existing GenerationalComponentStorage, with ordered scalar double sum for both. Trusted cold selection takes explicit mode, JVM capability snapshot and an already installed optional vector provider. Missing module, missing provider and wrong provider yield typed refusals before any mutation; scalar requires no companion. No reflection, automatic activation, mutation retry or segment escape. The companion implements the same port and the existing 32-case JMH workload selects once at setup. Normal loader operations retain scalar behavior. Tests cover refusals, HEAP/NATIVE parity, ownership/storage validation through existing paths and logical reservation balance. No speedup claim.

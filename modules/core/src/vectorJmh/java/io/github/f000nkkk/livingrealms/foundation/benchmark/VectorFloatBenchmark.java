@@ -10,6 +10,9 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.memory.VectorFloatKernels;
+import io.github.f000nkkk.livingrealms.foundation.memory.FloatKernels;
+import io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import org.openjdk.jmh.annotations.*;
 
 @BenchmarkMode(Mode.AverageTime)
@@ -34,9 +37,13 @@ public class VectorFloatBenchmark {
     private MemoryScope scope;
     private GenerationalComponentStorage storage;
     private long last;
+    private FloatKernels selected;
 
     @Setup
     public void setup() {
+        selected = FloatKernels.select(FloatKernels.Mode.valueOf(kernel.name()),
+                JvmCapabilities.capture(), some(VectorFloatKernels.provider()))
+                .unwrapOrElse(error -> { throw new IllegalStateException("Kernel unavailable: " + error); });
         int bytes = Math.multiplyExact(entities, BYTES_PER_ROW);
         budget = new MemoryBudget(bytes);
         scope = new MemoryScope(budget, backend);
@@ -55,21 +62,13 @@ public class VectorFloatBenchmark {
 
     @Benchmark
     public float add() {
-        if (kernel == Kernel.SCALAR) {
-            storage.addFloat(0, 0.001f);
-        } else {
-            VectorFloatKernels.addFloat(storage, 0, 0.001f);
-        }
+        selected.add(storage, 0, 0.001f);
         return storage.getFloat(last, 0);
     }
 
     @Benchmark
     public float integrate() {
-        if (kernel == Kernel.SCALAR) {
-            storage.addScaledFloat(0, 1, 0.05f);
-        } else {
-            VectorFloatKernels.addScaledFloat(storage, 0, 1, 0.05f);
-        }
+        selected.addScaled(storage, 0, 1, 0.05f);
         return storage.getFloat(last, 0);
     }
 
