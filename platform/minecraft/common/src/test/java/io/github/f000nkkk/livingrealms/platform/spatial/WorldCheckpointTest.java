@@ -732,4 +732,86 @@ final class WorldCheckpointTest {
                     some(parent -> fail("invalid directory"))));
         }
     }
+
+    @Test
+    void hostSyncCoversIndependentArchivesAndRejectsMismatchedDirectory() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("settlements.lrzn");
+        var citizenPath = directory.resolve("citizens.lrct");
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2) + WorldCitizenSession.ARENA_BYTES);
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(16));
+                var settlements = settlements(settlementPath, memory);
+                var citizens = WorldCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.HEAP)) {
+            var sync = some((io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync) parent -> {
+                assertEquals(directory.toAbsolutePath().normalize(), parent);
+                calls.incrementAndGet();
+                return io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED;
+            });
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging,
+                    some(settlements), some(citizens), sync);
+            var zone = create(zones);
+            checkpoint.finish();
+            assertEquals(1, calls.get());
+            capture(zones, knowledge, zone);
+            checkpoint.finish();
+            assertEquals(2, calls.get());
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            checkpoint.finish();
+            assertEquals(3, calls.get());
+            assertTrue(citizens.admit(new UUID(7, 11), ID).isOk());
+            checkpoint.finish();
+            assertEquals(4, calls.get());
+            assertFalse(zones.isDirty());
+            assertFalse(knowledge.isDirty());
+            assertFalse(settlements.isDirty());
+            assertFalse(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            var other = Files.createDirectory(directory.resolve("other"));
+            try (var outside = WorldCitizenSession.open(other.resolve("citizens.lrct"),
+                    settlements, new MemoryBudget(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP)) {
+                assertThrows(IllegalArgumentException.class, () -> new WorldCheckpoint(zones, knowledge,
+                        knowledgePath, staging, some(settlements), some(outside), sync));
+            }
+            try (var outside = settlements(other.resolve("settlements.lrzn"),
+                    new MemoryBudget(SettlementRegistry.memoryBytes(2)))) {
+                assertThrows(IllegalArgumentException.class, () -> new WorldCheckpoint(zones, knowledge,
+                        knowledgePath, staging, some(outside), none(), sync));
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void hostSyncSkipsUnpublishedWorkAndRetainsEarlierFailureOnPartialPublication() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var staging = new MemoryBudget(4096);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(16))) {
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, none(), none(),
+                    some(parent -> {
+                        calls.incrementAndGet();
+                        throw new IOException("force failed");
+                    }));
+            capture(zones, knowledge, create(zones));
+            // A directory occupying the archive path makes replacement fail.
+            Files.createDirectory(zonePath);
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.ZoneFailure));
+            assertEquals(0, calls.get());
+            Files.delete(zonePath);
+            Files.createDirectory(knowledgePath);
+            assertTrue(checkpoint.request().isOk());
+            var failure = assertInstanceOf(WorldCheckpoint.DirectoryFailure.class,
+                    checkpoint.awaitPending().err().toOptional().orElseThrow());
+            assertTrue(failure.preceding().isErrAnd(error -> error instanceof WorldCheckpoint.KnowledgeFailure));
+            assertEquals(1, calls.get());
+            assertTrue(zones.isDirty());
+            assertTrue(knowledge.isDirty());
+            assertEquals(0, staging.reservedBytes());
+        }
+    }
 }
