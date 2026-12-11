@@ -74,6 +74,10 @@ public final class ClientZoneOverlay {
         return frame == null ? none() : frame.surveyId();
     }
 
+    public boolean founding() {
+        return frame != null && frame.founding();
+    }
+
     public ZoneRenderGeometry geometry() {
         return geometry;
     }

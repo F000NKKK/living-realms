@@ -16,7 +16,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Bounded versioned S2C projection, independent of Minecraft and Netty. */
 public final class ZoneOverlayCodec {
 
-    private static final int VERSION = 4;
+    private static final int VERSION = 5;
+    private static final int FOUNDING_FLAG = 0x80;
     private static final int SURVEY_BYTES = 2 * Long.BYTES;
     private static final int MAX_DIMENSION_BYTES = 255;
     private static final int HEADER_BYTES = 3 + Long.BYTES;
@@ -35,7 +36,8 @@ public final class ZoneOverlayCodec {
         checkCount(outlines.size());
         var buffer = ByteBuffer.allocate(HEADER_BYTES + dimension.length + outlines.size() * OUTLINE_BYTES
                 + (frame.surveyId().isSome() ? SURVEY_BYTES : 0));
-        buffer.put((byte) VERSION).put((byte) dimension.length).put(dimension).put((byte) outlines.size());
+        int header = outlines.size() | (frame.founding() ? FOUNDING_FLAG : 0);
+        buffer.put((byte) VERSION).put((byte) dimension.length).put(dimension).put((byte) header);
         buffer.putLong(frame.sequence());
         for (var outline : outlines) {
             checkColor(outline.rgb());
@@ -64,7 +66,9 @@ public final class ZoneOverlayCodec {
         buffer.get(name);
         var dimension = NamespacedId.parse(new String(name, StandardCharsets.US_ASCII))
                 .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid overlay dimension: " + error); });
-        int count = Byte.toUnsignedInt(buffer.get());
+        int header = Byte.toUnsignedInt(buffer.get());
+        boolean founding = (header & FOUNDING_FLAG) != 0;
+        int count = header & ~FOUNDING_FLAG;
         checkCount(count);
         long sequence = buffer.getLong();
         int tail = buffer.remaining() - count * OUTLINE_BYTES;
@@ -79,7 +83,7 @@ public final class ZoneOverlayCodec {
             outlines.add(new ZoneOverlay.Outline(bounds, rgb));
         }
         Option<UUID> survey = tail == SURVEY_BYTES ? some(new UUID(buffer.getLong(), buffer.getLong())) : none();
-        return new ZoneOverlayFrame(dimension, new ZoneOverlay(outlines), sequence, survey);
+        return new ZoneOverlayFrame(dimension, new ZoneOverlay(outlines), sequence, survey, founding);
     }
 
     private static void checkDimension(int length) {

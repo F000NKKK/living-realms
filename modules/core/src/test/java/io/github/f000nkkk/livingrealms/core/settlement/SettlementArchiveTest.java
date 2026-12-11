@@ -28,8 +28,8 @@ final class SettlementArchiveTest {
     private static final UUID SECOND = new UUID(0, 2);
     private static final UUID FOUNDER = new UUID(0, 3);
     private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
-    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
-            new BlockPoint(100, 319, 100));
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-224, -64, -224),
+            new BlockPoint(223, 319, 223));
     private static final Map<NamespacedId, Cuboid> WORLDS = Map.of(WORLD, WORLD_BOUNDS);
     private static final Cuboid BOUNDS = new Cuboid(new BlockPoint(-16, -64, -16),
             new BlockPoint(16, 319, 16));
@@ -45,8 +45,8 @@ final class SettlementArchiveTest {
         return new SettlementArchive(revision, zones.stream().map(zone -> {
             var bounds = zone.definition().bounds();
             return new SettlementArchive.Entry(zone, new BlockPoint(
-                    bounds.min().x() + SettlementRegistry.INITIAL_RADIUS, 64,
-                    bounds.min().z() + SettlementRegistry.INITIAL_RADIUS));
+                    bounds.min().x() + SettlementRegistry.EXISTING_CENTERED_RADIUS, 64,
+                    bounds.min().z() + SettlementRegistry.EXISTING_CENTERED_RADIUS));
         }).toList());
     }
 
@@ -73,7 +73,7 @@ final class SettlementArchiveTest {
             assertEquals(first, registry.at(WORLD, CENTER).toOptional().orElseThrow());
             assertEquals(detached, registry.archive());
             assertEquals(FIRST, registry.founderMembershipAt(FOUNDER, WORLD, CENTER).toOptional().orElseThrow());
-            var second = registry.found(SECOND, FOUNDER, WORLD, new BlockPoint(33, 64, 0))
+            var second = registry.found(SECOND, FOUNDER, WORLD, new BlockPoint(144, 64, 0))
                     .ok().toOptional().orElseThrow();
             assertEquals(new Revision(2), second.revision());
             SettlementArchiveFile.save(path, registry.archive());

@@ -188,7 +188,7 @@ final class CitizenStateArchiveTest {
         var catalog = catalog();
         var budget = new MemoryBudget(ARENA_BYTES);
         try (var settlements = settlements()) {
-            var outside = new CitizenPosition.State(SECOND, some(new BlockPoint(17, 64, 0)));
+            var outside = new CitizenPosition.State(SECOND, some(new BlockPoint(80, 64, 0)));
             assertTrue(CitizenArchiveFile.restore(List.of(PLACED, outside), settlements, budget,
                     MemoryBackend.HEAP, ARENA_BYTES, 4, catalog).isErrAnd(error -> error.equals(
                             new CitizenArchiveFile.PositionRejected(CitizenPosition.Admission.OUTSIDE_TERRITORY))));

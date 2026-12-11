@@ -31,7 +31,10 @@ import static java.util.Objects.requireNonNull;
 /** Owner-confined founding and territory lookup, backed by the existing LRMS spatial index. */
 public final class SettlementRegistry implements AutoCloseable {
 
-    public static final int INITIAL_RADIUS = 16;
+    /** Four chunks on each side of the marker's chunk, inclusively. */
+    public static final int INITIAL_CHUNK_RADIUS = 4;
+    private static final int BLOCKS_PER_CHUNK = 16;
+    static final int EXISTING_CENTERED_RADIUS = 16;
     // Logical policy allowance for both metadata maps, anchor and bounded display strings.
     private static final long METADATA_BYTES_PER_SETTLEMENT = 512;
     private static final NamespacedId TERRITORY = new NamespacedId("livingrealms", "settlement_territory");
@@ -101,15 +104,10 @@ public final class SettlementRegistry implements AutoCloseable {
                 return err(ZoneMutationError.UNKNOWN_DIMENSION);
             }
             var bounds = definition.bounds();
-            if ((long) bounds.max().x() - bounds.min().x() != 2L * INITIAL_RADIUS
-                    || (long) bounds.max().z() - bounds.min().z() != 2L * INITIAL_RADIUS
-                    || bounds.min().y() != world.min().y() || bounds.max().y() != world.max().y()) {
-                return err(ZoneMutationError.OUT_OF_BOUNDS);
-            }
             var anchor = entry.anchor();
-            if (!bounds.contains(anchor)
-                    || (long) anchor.x() - bounds.min().x() != INITIAL_RADIUS
-                    || (long) anchor.z() - bounds.min().z() != INITIAL_RADIUS) {
+            if (!world.contains(anchor) || !bounds.contains(anchor)
+                    || bounds.min().y() != world.min().y() || bounds.max().y() != world.max().y()
+                    || (!matchesChunkFootprint(bounds, anchor) && !matchesExistingFootprint(bounds, anchor))) {
                 return err(ZoneMutationError.OUT_OF_BOUNDS);
             }
             if (anchors.putIfAbsent(zone.id(), anchor) != null) {
@@ -373,10 +371,10 @@ public final class SettlementRegistry implements AutoCloseable {
         if (!world.contains(anchor)) {
             return err(ZoneMutationError.OUT_OF_BOUNDS);
         }
-        long minX = (long) anchor.x() - INITIAL_RADIUS;
-        long maxX = (long) anchor.x() + INITIAL_RADIUS;
-        long minZ = (long) anchor.z() - INITIAL_RADIUS;
-        long maxZ = (long) anchor.z() + INITIAL_RADIUS;
+        long minX = chunkFirst(anchor.x());
+        long minZ = chunkFirst(anchor.z());
+        long maxX = chunkLast(minX);
+        long maxZ = chunkLast(minZ);
         if (minX < world.min().x() || maxX > world.max().x()
                 || minZ < world.min().z() || maxZ > world.max().z()) {
             return err(ZoneMutationError.OUT_OF_BOUNDS);
@@ -384,6 +382,29 @@ public final class SettlementRegistry implements AutoCloseable {
         var bounds = new Cuboid(new BlockPoint((int) minX, world.min().y(), (int) minZ),
                 new BlockPoint((int) maxX, world.max().y(), (int) maxZ));
         return ok(bounds);
+    }
+
+    private static long chunkFirst(int anchor) {
+        return ((long) Math.floorDiv(anchor, BLOCKS_PER_CHUNK) - INITIAL_CHUNK_RADIUS) * BLOCKS_PER_CHUNK;
+    }
+
+    private static long chunkLast(long start) {
+        return start + (2L * INITIAL_CHUNK_RADIUS + 1) * BLOCKS_PER_CHUNK - 1;
+    }
+
+    private static boolean matchesChunkFootprint(Cuboid bounds, BlockPoint anchor) {
+        long minX = chunkFirst(anchor.x());
+        long minZ = chunkFirst(anchor.z());
+        return bounds.min().x() == minX && bounds.max().x() == chunkLast(minX)
+                && bounds.min().z() == minZ && bounds.max().z() == chunkLast(minZ);
+    }
+
+    /** Saved areas are already authoritative. Do not silently enlarge them on load. */
+    private static boolean matchesExistingFootprint(Cuboid bounds, BlockPoint anchor) {
+        return bounds.min().x() == (long) anchor.x() - EXISTING_CENTERED_RADIUS
+                && bounds.max().x() == (long) anchor.x() + EXISTING_CENTERED_RADIUS
+                && bounds.min().z() == (long) anchor.z() - EXISTING_CENTERED_RADIUS
+                && bounds.max().z() == (long) anchor.z() + EXISTING_CENTERED_RADIUS;
     }
 
     public Option<Settlement> find(UUID id) {

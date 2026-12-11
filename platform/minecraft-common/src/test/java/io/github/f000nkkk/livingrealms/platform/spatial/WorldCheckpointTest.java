@@ -350,8 +350,8 @@ final class WorldCheckpointTest {
         assertEquals(0L, budget.reservedBytes());
     }
 
-    private static final Cuboid SETTLEMENT_WORLD = new Cuboid(new BlockPoint(-100, -64, -100),
-            new BlockPoint(100, 319, 100));
+    private static final Cuboid SETTLEMENT_WORLD = new Cuboid(new BlockPoint(-224, -64, -224),
+            new BlockPoint(223, 319, 223));
     private static final BlockPoint SETTLEMENT_CENTER = new BlockPoint(0, 64, 0);
     private static final UUID SECOND_SETTLEMENT = new UUID(0, 3);
 
@@ -419,7 +419,7 @@ final class WorldCheckpointTest {
             assertTrue(settlements.isDirty());
             assertTrue(checkpoint.request().isOk());
             assertTrue(checkpoint.requestLatest().isOk());
-            var second = settlements.foundDependent(SECOND_SETTLEMENT, OWNER, WORLD, new BlockPoint(33, 64, 0))
+            var second = settlements.foundDependent(SECOND_SETTLEMENT, OWNER, WORLD, new BlockPoint(144, 64, 0))
                     .ok().toOptional().orElseThrow();
             assertTrue(checkpoint.awaitPending().isOk());
             assertTrue(settlements.isDirty());
@@ -431,13 +431,13 @@ final class WorldCheckpointTest {
             checkpoint.finish();
             try (var restored = settlements(settlementPath, new MemoryBudget(SettlementRegistry.memoryBytes(2)))) {
                 assertTrue(restored.at(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
-                assertTrue(restored.at(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
+                assertTrue(restored.at(WORLD, new BlockPoint(144, 64, 0)).isSomeAnd(second::equals));
                 assertTrue(restored.markerAt(WORLD, SETTLEMENT_CENTER).isSomeAnd(first::equals));
                 assertTrue(restored.markerAt(new NamespacedId("test", "other_world"), SETTLEMENT_CENTER).isNone());
-                assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 64, 0)).isSomeAnd(second::equals));
-                assertTrue(restored.markerAt(WORLD, new BlockPoint(33, 65, 0)).isNone());
+                assertTrue(restored.markerAt(WORLD, new BlockPoint(144, 64, 0)).isSomeAnd(second::equals));
+                assertTrue(restored.markerAt(WORLD, new BlockPoint(144, 65, 0)).isNone());
                 assertTrue(restored.markerAt(WORLD, new BlockPoint(1, 64, 0)).isNone());
-                var dependent = new BlockPoint(33, 64, 0);
+                var dependent = new BlockPoint(144, 64, 0);
                 assertEquals(MarkerRemoval.OWNER,
                         restored.markerRemoval(WORLD, SETTLEMENT_CENTER, some(OWNER)));
                 assertEquals(MarkerRemoval.DENIED,
@@ -598,7 +598,7 @@ final class WorldCheckpointTest {
             assertEquals(2, CitizenArchiveFile.load(citizenPath).size());
             assertEquals(0, staging.reservedBytes());
             assertTrue(citizens.position(first).isNone());
-            assertTrue(citizens.place(first, WORLD, new BlockPoint(17, 64, 0)).isErr());
+            assertTrue(citizens.place(first, WORLD, new BlockPoint(80, 64, 0)).isErr());
             assertFalse(citizens.isDirty());
             assertTrue(citizens.place(first, WORLD, SETTLEMENT_CENTER).isOk());
             assertTrue(citizens.isDirty());

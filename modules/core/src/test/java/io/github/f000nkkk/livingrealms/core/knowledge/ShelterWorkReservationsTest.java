@@ -65,6 +65,31 @@ final class ShelterWorkReservationsTest {
     }
 
     @Test
+    void detachedBarrelStockCanAdmitAReservationWithoutSpendingPhysicalStock() {
+        var req = requirements();
+        assertEquals(new Cuboid(ORIGIN, new BlockPoint(7, 68, 9)), req.plan().bounds());
+        var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES + 32);
+        var fullStack = new StorageStockSnapshot.Slot(ITEM, 64, StorageStockSnapshot.Role.STORAGE);
+        var partialStack = new StorageStockSnapshot.Slot(ITEM, 63, StorageStockSnapshot.Role.STORAGE);
+        var enough = StorageStockSnapshot.capture(List.of(fullStack, fullStack, fullStack), budget)
+                .ok().toOptional().orElseThrow();
+        var shortage = StorageStockSnapshot.capture(List.of(fullStack, fullStack, partialStack), budget)
+                .ok().toOptional().orElseThrow();
+        assertEquals(0, budget.reservedBytes());
+        try (var work = ShelterWorkReservations.open(budget, MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, shortage).isErr());
+            assertEquals(0, work.reserved(ITEM));
+            assertTrue(work.progress(id(1)).isNone());
+
+            assertTrue(work.reserve(id(1), HOME, id(11), APPROVAL, dimensionFor(id(1)), req, enough).isOk());
+            assertEquals(192, work.reserved(ITEM));
+            assertEquals(some(192), enough.available(ITEM));
+            assertEquals(0, work.progress(id(1)).toOptional().orElseThrow().verifiedCells());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void debitInvariantAndMultipleDistinctItemClaims() {
         assertEquals(0, ShelterWorkReservations.subtractClaim(2, 2));
         assertEquals(3, ShelterWorkReservations.subtractClaim(5, 2));

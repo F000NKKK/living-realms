@@ -62,7 +62,7 @@ final class CitizenPositionTest {
                 assertTrue(positions.position(first).isNone());
                 assertTrue(positions.place(empty, first, WORLD, CENTER).isErrAnd(CitizenPosition.Admission.UNKNOWN_SETTLEMENT::equals));
                 assertTrue(positions.place(settlements, first, OTHER, CENTER).isErrAnd(CitizenPosition.Admission.WRONG_DIMENSION::equals));
-                assertTrue(positions.place(settlements, first, WORLD, new BlockPoint(17, 64, 0))
+                assertTrue(positions.place(settlements, first, WORLD, new BlockPoint(80, 64, 0))
                         .isErrAnd(CitizenPosition.Admission.OUTSIDE_TERRITORY::equals));
                 assertTrue(positions.position(first).isNone());
                 var origin = new BlockPoint(0, 0, 0);

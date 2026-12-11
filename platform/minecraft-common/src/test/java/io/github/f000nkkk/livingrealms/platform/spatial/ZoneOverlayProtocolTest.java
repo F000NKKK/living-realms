@@ -48,6 +48,25 @@ final class ZoneOverlayProtocolTest {
         assertEquals(0, zero[COUNT_OFFSET]);
     }
 
+    @Test
+    void foundingFrameCarriesExactlyOneFullBoundaryAndClearsWithItsOwnFlag() {
+        var cache = new ClientZoneOverlay();
+        var preview = ZoneOverlayFrame.founding(WORLD, FRAME.overlay(), 1);
+        assertEquals(preview, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(preview)));
+        assertTrue(cache.acceptForDimension(preview, WORLD));
+        assertTrue(cache.founding());
+        var clear = ZoneOverlayFrame.founding(WORLD, EMPTY, 2);
+        assertEquals(clear, ZoneOverlayCodec.decode(ZoneOverlayCodec.encode(clear)));
+        assertTrue(cache.acceptForDimension(clear, WORLD));
+        assertTrue(cache.geometry().boxes().isEmpty());
+        assertTrue(cache.acceptForDimension(new ZoneOverlayFrame(WORLD, FRAME.overlay(), 3), WORLD));
+        org.junit.jupiter.api.Assertions.assertFalse(cache.founding());
+        assertThrows(IllegalArgumentException.class, () -> ZoneOverlayFrame.founding(WORLD,
+                new ZoneOverlay(List.of(OUTLINE, OUTLINE)), 4));
+        assertThrows(IllegalArgumentException.class, () ->
+                new ZoneOverlayFrame(WORLD, FRAME.overlay(), 4, some(UUID.randomUUID()), true));
+    }
+
     private static byte[] change(byte[] input, int index, int value) {
         var copy = input.clone();
         copy[index] = (byte) value;

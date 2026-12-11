@@ -27,8 +27,8 @@ final class SettlementRegistryTest {
     private static final UUID FOUNDER = new UUID(0, 3);
     private static final UUID GUEST = new UUID(0, 4);
     private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
-    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
-            new BlockPoint(100, 319, 100));
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-224, -64, -224),
+            new BlockPoint(223, 319, 223));
     private static final Map<NamespacedId, Cuboid> WORLDS = Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS);
 
     @Test
@@ -42,11 +42,11 @@ final class SettlementRegistryTest {
             assertEquals(first.revision(), registry.revision());
             assertEquals(1, registry.count());
             assertEquals(new SettlementRegistry.Settlement(FIRST, FOUNDER, WORLD,
-                    new Cuboid(new BlockPoint(-16, -64, -16), new BlockPoint(16, 319, 16)), new Revision(1)), first);
+                    new Cuboid(new BlockPoint(-64, -64, -64), new BlockPoint(79, 319, 79)), new Revision(1)), first);
             assertEquals(first, registry.find(FIRST).toOptional().orElseThrow());
             assertEquals(first, registry.at(WORLD, first.territory().min()).toOptional().orElseThrow());
             assertEquals(first, registry.at(WORLD, first.territory().max()).toOptional().orElseThrow());
-            assertTrue(registry.at(WORLD, new BlockPoint(17, 64, 0)).isNone());
+            assertTrue(registry.at(WORLD, new BlockPoint(80, 64, 0)).isNone());
             assertTrue(registry.at(OTHER, CENTER).isNone());
             assertTrue(registry.find(SECOND).isNone());
             assertTrue(registry.founderMembershipAt(GUEST, WORLD, CENTER).isNone());
@@ -60,7 +60,7 @@ final class SettlementRegistryTest {
             assertTrue(registry.found(FIRST, GUEST, OTHER, CENTER).isErrAnd(ZoneMutationError.DUPLICATE_ID::equals));
             assertEquals(new Revision(2), registry.found(SECOND, GUEST, OTHER, CENTER)
                     .ok().toOptional().orElseThrow().revision());
-            assertTrue(registry.found(new UUID(0, 5), FOUNDER, WORLD, new BlockPoint(33, 64, 0))
+            assertTrue(registry.found(new UUID(0, 5), FOUNDER, WORLD, new BlockPoint(144, 64, 0))
                     .isErrAnd(ZoneMutationError.CAPACITY_EXCEEDED::equals));
             assertEquals(2, registry.count());
             assertEquals(new Revision(2), registry.revision());
@@ -70,17 +70,30 @@ final class SettlementRegistryTest {
     }
 
     @Test
+    void fullInitialClaimStartsAtChunkEdgesEvenForNegativeCoordinates() {
+        var budget = new MemoryBudget(SettlementRegistry.memoryBytes(1));
+        try (var registry = SettlementRegistry.create(WORLDS, 1, budget).ok().toOptional().orElseThrow()) {
+            var low = registry.foundingBounds(WORLD, new BlockPoint(-16, 40, -1)).ok().toOptional().orElseThrow();
+            var high = registry.foundingBounds(WORLD, new BlockPoint(-1, 200, -16)).ok().toOptional().orElseThrow();
+            assertEquals(low, high);
+            assertEquals(new BlockPoint(-80, -64, -80), low.min());
+            assertEquals(new BlockPoint(63, 319, 63), low.max());
+            assertEquals(Revision.INITIAL, registry.revision());
+        }
+    }
+
+    @Test
     void rejectsUnknownDimensionAndAllWorldEdgesBeforePublication() {
         var budget = new MemoryBudget(SettlementRegistry.memoryBytes(1));
         try (var registry = SettlementRegistry.create(WORLDS, 1, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.found(FIRST, FOUNDER, UNKNOWN, CENTER)
                     .isErrAnd(ZoneMutationError.UNKNOWN_DIMENSION::equals));
-            for (var point : new BlockPoint[]{new BlockPoint(0, 320, 0), new BlockPoint(-85, 64, 0),
-                    new BlockPoint(85, 64, 0), new BlockPoint(0, 64, -85), new BlockPoint(0, 64, 85)}) {
+            for (var point : new BlockPoint[]{new BlockPoint(0, 320, 0), new BlockPoint(-210, 64, 0),
+                    new BlockPoint(210, 64, 0), new BlockPoint(0, 64, -210), new BlockPoint(0, 64, 210)}) {
                 assertTrue(registry.found(FIRST, FOUNDER, WORLD, point).isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
             }
             assertTrue(registry.find(FIRST).isNone());
-            var value = registry.found(FIRST, FOUNDER, WORLD, new BlockPoint(84, 319, 84))
+            var value = registry.found(FIRST, FOUNDER, WORLD, new BlockPoint(144, 319, 144))
                     .ok().toOptional().orElseThrow();
             assertEquals(WORLD_BOUNDS.max(), value.territory().max());
             assertEquals(new Revision(1), value.revision());
@@ -96,8 +109,8 @@ final class SettlementRegistryTest {
     @Test
     void markerMiningAndRestorationRequireExactOwnerAndKindWithoutMutatingRegistry() {
         var budget = new MemoryBudget(SettlementRegistry.memoryBytes(3));
-        var dependent = new BlockPoint(33, 64, 0);
-        var diagnostic = new BlockPoint(-33, 64, 0);
+        var dependent = new BlockPoint(144, 64, 0);
+        var diagnostic = new BlockPoint(-144, 64, 0);
         try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).isOk());
             assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, dependent).isOk());
@@ -132,8 +145,8 @@ final class SettlementRegistryTest {
     @Test
     void markerInspectionIsReadOnlyAndRestrictedToExactOwnerAndKind() {
         var budget = new MemoryBudget(SettlementRegistry.memoryBytes(3));
-        var dependent = new BlockPoint(33, 64, 0);
-        var diagnostic = new BlockPoint(-33, 64, 0);
+        var dependent = new BlockPoint(144, 64, 0);
+        var diagnostic = new BlockPoint(-144, 64, 0);
         try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
             var first = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
             var second = registry.foundDependent(SECOND, FOUNDER, WORLD, dependent).ok().toOptional().orElseThrow();
@@ -163,8 +176,8 @@ final class SettlementRegistryTest {
         var capitalId = new UUID(0, 10);
         var otherCapital = new UUID(0, 20);
         var diagnosticId = new UUID(0, 30);
-        var dependent = new BlockPoint(33, 64, 0);
-        var diagnostic = new BlockPoint(-33, 64, 0);
+        var dependent = new BlockPoint(144, 64, 0);
+        var diagnostic = new BlockPoint(-144, 64, 0);
         try (var registry = SettlementRegistry.create(WORLDS, 5, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.foundCapital(capitalId, FOUNDER, WORLD, CENTER).isOk());
             assertEquals(List.of(new SettlementRegistry.PolityMember(capitalId, WORLD, CENTER, "")),
@@ -199,7 +212,7 @@ final class SettlementRegistryTest {
         var diagnosticId = new UUID(0, 5);
         try (var registry = SettlementRegistry.create(WORLDS, 3, budget).ok().toOptional().orElseThrow()) {
             assertTrue(registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).isOk());
-            assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(33, 64, 0)).isOk());
+            assertTrue(registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(144, 64, 0)).isOk());
             assertTrue(registry.found(diagnosticId, FOUNDER, OTHER, CENTER).isOk());
             var town = SettlementRegistry.NameTarget.SETTLEMENT;
             var state = SettlementRegistry.NameTarget.POLITY;
@@ -241,7 +254,7 @@ final class SettlementRegistryTest {
         var budget = new MemoryBudget(SettlementRegistry.memoryBytes(2));
         try (var registry = SettlementRegistry.create(WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
             var capital = registry.foundCapital(FIRST, FOUNDER, WORLD, CENTER).ok().toOptional().orElseThrow();
-            var dependent = registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(33, 64, 0))
+            var dependent = registry.foundDependent(SECOND, FOUNDER, WORLD, new BlockPoint(144, 64, 0))
                     .ok().toOptional().orElseThrow();
             var town = SettlementRegistry.NameTarget.SETTLEMENT;
             var state = SettlementRegistry.NameTarget.POLITY;

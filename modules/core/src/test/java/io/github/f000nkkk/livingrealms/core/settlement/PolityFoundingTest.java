@@ -33,9 +33,9 @@ final class PolityFoundingTest {
     private static final UUID DIAGNOSTIC = new UUID(0, 6);
     private static final UUID UNKNOWN = new UUID(0, 7);
     private static final BlockPoint CENTER = new BlockPoint(0, 64, 0);
-    private static final BlockPoint NEXT = new BlockPoint(33, 64, 0);
-    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
-            new BlockPoint(100, 319, 100));
+    private static final BlockPoint NEXT = new BlockPoint(144, 64, 0);
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-224, -64, -224),
+            new BlockPoint(223, 319, 223));
     private static final Map<NamespacedId, Cuboid> WORLDS = Map.of(WORLD, WORLD_BOUNDS, OTHER, WORLD_BOUNDS);
     private static final int CAPACITY = 4;
 
@@ -69,7 +69,7 @@ final class PolityFoundingTest {
             assertTrue(registry.foundCapital(UNKNOWN, OWNER, OTHER, CENTER).isErrAnd(ZoneMutationError.FORBIDDEN::equals));
             assertTrue(registry.foundDependent(CHILD, GUEST, WORLD, NEXT).isErrAnd(ZoneMutationError.NOT_FOUND::equals));
             assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, CENTER).isErrAnd(ZoneMutationError.OVERLAP::equals));
-            var childAnchor = new BlockPoint(33, 72, 0);
+            var childAnchor = new BlockPoint(144, 72, 0);
             assertTrue(registry.foundDependent(CHILD, OWNER, WORLD, childAnchor).isOk());
             assertEquals(CHILD, registry.markerAt(WORLD, childAnchor).toOptional().orElseThrow().id());
             assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
@@ -87,7 +87,7 @@ final class PolityFoundingTest {
         try (var registry = SettlementArchiveFile.open(path, WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
             assertEquals(FIRST, registry.capitalOf(OWNER).toOptional().orElseThrow());
             assertEquals(FIRST, registry.polityOf(CHILD).toOptional().orElseThrow());
-            assertEquals(CHILD, registry.markerAt(WORLD, new BlockPoint(33, 72, 0)).toOptional().orElseThrow().id());
+            assertEquals(CHILD, registry.markerAt(WORLD, new BlockPoint(144, 72, 0)).toOptional().orElseThrow().id());
             assertTrue(registry.markerAt(WORLD, NEXT).isNone());
             assertEquals(OTHER_CAPITAL, registry.capitalOf(GUEST).toOptional().orElseThrow());
             assertTrue(registry.polityOf(DIAGNOSTIC).isNone());
@@ -104,28 +104,28 @@ final class PolityFoundingTest {
             assertEquals(ZoneMutationError.NOT_FOUND,
                     registry.previewFounding(OWNER, WORLD, CENTER, false).err().toOptional().orElseThrow());
             var preview = registry.previewFounding(OWNER, WORLD, CENTER, true).ok().toOptional().orElseThrow();
-            assertEquals(new BlockPoint(-16, -64, -16), preview.min());
-            assertEquals(new BlockPoint(16, 319, 16), preview.max());
+            assertEquals(new BlockPoint(-64, -64, -64), preview.min());
+            assertEquals(new BlockPoint(79, 319, 79), preview.max());
             assertEquals(0, registry.count());
             assertEquals(Revision.INITIAL, registry.revision());
             assertEquals(preview, registry.foundCapital(FIRST, OWNER, WORLD, CENTER).ok().toOptional().orElseThrow().territory());
             assertEquals(ZoneMutationError.FORBIDDEN,
                     registry.previewFounding(OWNER, OTHER, CENTER, true).err().toOptional().orElseThrow());
             assertEquals(ZoneMutationError.OVERLAP,
-                    registry.previewFounding(OWNER, WORLD, new BlockPoint(32, 64, 0), false).err().toOptional().orElseThrow());
+                    registry.previewFounding(OWNER, WORLD, new BlockPoint(128, 64, 0), false).err().toOptional().orElseThrow());
             assertEquals(ZoneMutationError.OVERLAP,
                     registry.previewFounding(GUEST, WORLD, CENTER, true).err().toOptional().orElseThrow());
-            var overlapping = new BlockPoint(32, 64, 0);
+            var overlapping = new BlockPoint(128, 64, 0);
             var candidate = registry.foundingBounds(WORLD, overlapping).ok().toOptional().orElseThrow();
-            assertEquals(new BlockPoint(16, -64, -16), candidate.min());
-            assertEquals(new BlockPoint(48, 319, 16), candidate.max());
-            var adjacent = new BlockPoint(33, 64, 0);
+            assertEquals(new BlockPoint(64, -64, -64), candidate.min());
+            assertEquals(new BlockPoint(207, 319, 79), candidate.max());
+            var adjacent = new BlockPoint(144, 64, 0);
             assertEquals(registry.foundingBounds(WORLD, adjacent),
                     registry.previewFounding(OWNER, WORLD, adjacent, false));
             assertTrue(registry.previewFounding(OWNER, WORLD, NEXT, false).isOk());
             assertTrue(registry.previewFounding(GUEST, OTHER, CENTER, true).isOk());
             assertEquals(ZoneMutationError.OUT_OF_BOUNDS,
-                    registry.previewFounding(GUEST, WORLD, new BlockPoint(100, 64, 0), true).err().toOptional().orElseThrow());
+                    registry.previewFounding(GUEST, WORLD, new BlockPoint(220, 64, 0), true).err().toOptional().orElseThrow());
             assertEquals(ZoneMutationError.UNKNOWN_DIMENSION,
                     registry.previewFounding(GUEST, new NamespacedId("test", "missing"), CENTER, true).err().toOptional().orElseThrow());
             assertEquals(1, registry.count());
@@ -166,13 +166,13 @@ final class PolityFoundingTest {
         return new SettlementArchive(revision, zones.stream().map(zone -> {
             var bounds = zone.definition().bounds();
             return new SettlementArchive.Entry(zone, new BlockPoint(
-                    bounds.min().x() + SettlementRegistry.INITIAL_RADIUS, 64,
-                    bounds.min().z() + SettlementRegistry.INITIAL_RADIUS));
+                    bounds.min().x() + SettlementRegistry.EXISTING_CENTERED_RADIUS, 64,
+                    bounds.min().z() + SettlementRegistry.EXISTING_CENTERED_RADIUS));
         }).toList());
     }
 
     private static SpatialZone entry(UUID id, UUID founder, NamespacedId type, BlockPoint center, long revision) {
-        int radius = SettlementRegistry.INITIAL_RADIUS;
+        int radius = SettlementRegistry.EXISTING_CENTERED_RADIUS;
         var bounds = new Cuboid(new BlockPoint(center.x() - radius, WORLD_BOUNDS.min().y(), center.z() - radius),
                 new BlockPoint(center.x() + radius, WORLD_BOUNDS.max().y(), center.z() + radius));
         return new SpatialZone(id, founder, new ZoneDefinition(WORLD, type, bounds),
@@ -183,7 +183,7 @@ final class PolityFoundingTest {
     void rejectedFoundingDoesNotConsumeIdentityOrRevision() {
         var budget = budget();
         try (var registry = SettlementRegistry.create(WORLDS, CAPACITY, budget).ok().toOptional().orElseThrow()) {
-            assertTrue(registry.foundCapital(FIRST, OWNER, WORLD, new BlockPoint(100, 64, 0))
+            assertTrue(registry.foundCapital(FIRST, OWNER, WORLD, new BlockPoint(220, 64, 0))
                     .isErrAnd(ZoneMutationError.OUT_OF_BOUNDS::equals));
             assertTrue(registry.capitalOf(OWNER).isNone());
             assertEquals(Revision.INITIAL, registry.revision());

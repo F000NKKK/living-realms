@@ -120,6 +120,11 @@ For each development increment, update this file in the same commit, split the a
 - [ ] Review and fix known UI edge cases discovered during in-game validation; keep each defect in TODO.
 - [x] User-reported gameplay acceptance: spatial zones survive leaving and re-entering the world (2026-12-08). Loader, exact revision and crash behavior not specified; sample persistence remains a separate acceptance scenario.
 
+## Founding territory boundary
+
+- [x] New claims use four chunks on each side of the marker chunk (9×9, 144×144 blocks). Keep saved territories unchanged and reject overlapping or out-of-bounds new claims.
+- [x] Founding preview uses four translucent vertical faces from the bottom to the top of the dimension. Fabric native green preview, red conflict preview, and new-world confirmation verified; other loaders remain to verify.
+
 ## Citizen hairline and in-place recovery
 
 - [x] Close temple and rear seams in all seven voxel volumes. Keep the existing crown height, open sight line, and long-lock animation.
@@ -127,7 +132,6 @@ For each development increment, update this file in the same commit, split the a
 - [x] Keep the bound citizen entity when an interrupted step can settle at the saved rest or a safe nearby replacement. Recheck the authorized loaded swept volume and keep occupancy and archive checks. If no safe correction is available, retain the projection for a later bounded reconciliation instead of deleting it.
 - [x] Fabric 26.3: four founders remain present when removing a bottom slab mid-step; the tagged native entity is retained and returns to the saved rest. Before correction the tag disappeared because the entity was replaced. Removing the slab underneath the same settled entity lowered its saved rest in place; the tag and all four entities remained. Verify complex obstructed corridors and the other loaders separately.
 - [x] Experimental tread animation: prepare the lift before the boot reaches the riser and keep rear contact until the lead foot lands. Full boot-envelope regression at 3/16–8/16 block rises. Fabric 26.3 showed no sampled intersection on a half slab and a closed bottom trapdoor, in the same live scale-0.86 comparison.
-- [ ] Remove the remaining modeled boot intrusion on larger profiles and verify irregular treads, higher climbs and native step/recovery on all loaders.
 
 ## Foundation / engineering acceptance still outstanding
 
@@ -833,4 +837,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] P1d.10bk CI repair: runs 48797122370 and 48798269872 fail Core JaCoCo for CitizenBodyShape/StandingBoots and CitizenAscentRehearsal. Latest run passed all three loader and both native OS jobs. Add exact standing-boot dimensions, independent scale and max-axis regressions; exercise staged tread interpolation, planted contacts, joint lengths, fallback and exact reach thresholds. No runtime logic or coverage threshold change; verification pending.
 - [ ] P1d.10ba Establish authoritative complete records and native durability/exclusion before invoking the explicit bridge from loader startup; automatic completion publication and lifecycle integration beyond bounded domain; explicitly account reference metadata before scale claims.
 - [ ] P1d.10au Run real saved-world smoke on all loader/OS combinations after explicit EULA acceptance; establish actual live native save/exclusion and logical authority, portable directory durability and terminal reconciliation before enabling gameplay.
+- [x] Experimental shelter admission reads a loaded owner-authorized barrel and reserves exact material counts without touching inventory. Still requires an authenticated host, safe placement, and durable save/recovery before the loop can run in ordinary play.
 - [ ] P1d.10 First useful autonomous work loop: safe job assignment, material acquisition/reservation, shelter and approved road placement, player-visible results and cancellation. Migration and diplomacy remain dependent on this loop.

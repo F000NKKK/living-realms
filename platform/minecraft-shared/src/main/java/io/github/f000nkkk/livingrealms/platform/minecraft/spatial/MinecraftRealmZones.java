@@ -962,11 +962,7 @@ public final class MinecraftRealmZones {
     }
 
     private static ZoneOverlay.Outline foundingOutline(FoundingPreview preview) {
-        var min = preview.territory().min();
-        var max = preview.territory().max();
-        int y = preview.anchor().y();
-        var footprint = new Cuboid(new BlockPoint(min.x(), y, min.z()), new BlockPoint(max.x(), y, max.z()));
-        return new ZoneOverlay.Outline(footprint,
+        return new ZoneOverlay.Outline(preview.territory(),
                 preview.overlaps() ? ZoneOverlay.CONFLICT_COLOR : ZoneOverlay.PLACEMENT_COLOR);
     }
 

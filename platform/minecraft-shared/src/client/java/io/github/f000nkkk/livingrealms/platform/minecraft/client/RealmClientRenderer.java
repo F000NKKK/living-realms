@@ -11,9 +11,11 @@ import io.github.f000nkkk.livingrealms.platform.spatial.ZoneRenderGeometry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.state.level.LevelRenderState;
+import net.minecraft.core.Direction;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /** Tick-owned native cache; detailed markers use a verified same-thread frame hook when available. */
 final class RealmClientRenderer {
@@ -21,6 +23,10 @@ final class RealmClientRenderer {
     private static final int SURVEY_FILL_ALPHA = 0x24000000;
     private static final int RGB_MASK = 0x00ffffff;
     private static final float SURVEY_STROKE_WIDTH = 2.0f;
+    private static final int WALL_FILL_ALPHA = 0x0c000000;
+    private static final int WALL_CHUNK_LINE_ALPHA = 0x59000000;
+    private static final int CHUNK_BLOCKS = 16;
+    private static final int MAX_CHUNK_DIVISIONS_PER_AXIS = 8;
 
     private record NativeBox(AABB bounds, GizmoStyle style, int strokeArgb) {
 
@@ -38,6 +44,54 @@ final class RealmClientRenderer {
         }
     }
 
+    private record TerritoryWalls(Vec3 northWest, Vec3 northEast, Vec3 southWest,
+            Vec3 northEastTop, Vec3 southWestTop, Vec3 southEastTop, GizmoStyle style,
+            java.util.List<WallLine> chunkLines, int chunkLineArgb) {
+        void draw() {
+            Gizmos.rect(northWest, northEastTop, Direction.NORTH, style);
+            Gizmos.rect(southWest, southEastTop, Direction.SOUTH, style);
+            Gizmos.rect(northWest, southWestTop, Direction.WEST, style);
+            Gizmos.rect(northEast, southEastTop, Direction.EAST, style);
+            for (var line : chunkLines) Gizmos.line(line.bottom(), line.top(), chunkLineArgb, 1);
+        }
+    }
+
+    private record WallLine(Vec3 bottom, Vec3 top) {
+        static WallLine at(double x, double z, ZoneRenderGeometry.Box bounds) {
+            return new WallLine(new Vec3(x, bounds.minY(), z), new Vec3(x, bounds.maxY(), z));
+        }
+    }
+
+    private static TerritoryWalls projectWalls(ZoneRenderGeometry.Box box) {
+        var lines = new java.util.ArrayList<WallLine>(4 * MAX_CHUNK_DIVISIONS_PER_AXIS);
+        // Fixed world-space seams give a reference when the camera moves;
+        // never scale work with the dimensions of a received outline.
+        double x = (Math.floor(box.minX() / CHUNK_BLOCKS) + 1) * CHUNK_BLOCKS;
+        double z = (Math.floor(box.minZ() / CHUNK_BLOCKS) + 1) * CHUNK_BLOCKS;
+        for (int i = 0; i < MAX_CHUNK_DIVISIONS_PER_AXIS; i++, x += CHUNK_BLOCKS, z += CHUNK_BLOCKS) {
+            if (x < box.maxX()) {
+                lines.add(WallLine.at(x, box.minZ(), box));
+                lines.add(WallLine.at(x, box.maxZ(), box));
+            }
+            if (z < box.maxZ()) {
+                lines.add(WallLine.at(box.minX(), z, box));
+                lines.add(WallLine.at(box.maxX(), z, box));
+            }
+        }
+        int rgb = box.strokeArgb() & RGB_MASK;
+        return new TerritoryWalls(
+                new Vec3(box.minX(), box.minY(), box.minZ()),
+                new Vec3(box.maxX(), box.minY(), box.minZ()),
+                new Vec3(box.minX(), box.minY(), box.maxZ()),
+                new Vec3(box.maxX(), box.maxY(), box.minZ()),
+                new Vec3(box.minX(), box.maxY(), box.maxZ()),
+                new Vec3(box.maxX(), box.maxY(), box.maxZ()),
+                GizmoStyle.strokeAndFill(box.strokeArgb(), box.strokeWidth(), WALL_FILL_ALPHA | rgb),
+                java.util.List.copyOf(lines), WALL_CHUNK_LINE_ALPHA | rgb);
+    }
+
+    private final RenderProjectionCache<TerritoryWalls> wallsCache =
+            new RenderProjectionCache<>(RealmClientRenderer::projectWalls);
     private final RenderProjectionCache<NativeBox> cache = new RenderProjectionCache<>(RealmClientRenderer::project);
     private final RenderProjectionCache<NativeBox> previewCache = new RenderProjectionCache<>(RealmClientRenderer::project);
 
@@ -56,12 +110,27 @@ final class RealmClientRenderer {
         RealmSurveyFrameBridge.clear();
         cache.clear();
         previewCache.clear();
+        wallsCache.clear();
         surveyCache.clear();
     }
 
     void submit(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview) {
         surveyCache.clear();
         submitPrepared(client, geometry, preview, none());
+    }
+
+    /** Founding is drawn as four translucent side planes, not a capped cuboid. */
+    void submitFounding(Minecraft client, ZoneRenderGeometry geometry) {
+        cache.clear();
+        previewCache.clear();
+        surveyCache.clear();
+        surveyPublication = null;
+        RealmSurveyFrameBridge.clearSource();
+        if (client.level == null || wallsCache.discardIfEmpty(geometry)
+                || !client.level.tickRateManager().runsNormally()) return;
+        try (var ignored = client.collectPerTickGizmos()) {
+            for (var walls : wallsCache.prepare(geometry)) walls.draw();
+        }
     }
 
     /** Survey caller owns live connection/world/feature validation. */
@@ -78,6 +147,7 @@ final class RealmClientRenderer {
 
     private void submitPrepared(Minecraft client, ZoneRenderGeometry geometry, ZoneRenderGeometry preview,
             Option<SurveyViewWindow.Window> visible) {
+        wallsCache.clear();
         if (client.level == null) {
             clear();
             return;

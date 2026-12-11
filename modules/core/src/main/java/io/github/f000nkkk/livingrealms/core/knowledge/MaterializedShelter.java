@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Set;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -90,6 +91,11 @@ public final class MaterializedShelter {
             }
         }
         return ok(new MaterializedShelter(plan, palettes));
+    }
+
+    /** Inclusive approved footprint without exposing the internal plan implementation. */
+    public Cuboid bounds() {
+        return plan.bounds();
     }
 
     ShelterPlan geometry() {

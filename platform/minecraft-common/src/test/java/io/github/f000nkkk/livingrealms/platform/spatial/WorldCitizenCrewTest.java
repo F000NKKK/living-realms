@@ -36,8 +36,8 @@ final class WorldCitizenCrewTest {
     private static final UUID SECOND = new UUID(13, 17);
     private static final UUID OWNER = new UUID(19, 23);
     private static final UUID UNKNOWN = new UUID(29, 31);
-    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-100, -64, -100),
-            new BlockPoint(100, 319, 100));
+    private static final Cuboid WORLD_BOUNDS = new Cuboid(new BlockPoint(-224, -64, -224),
+            new BlockPoint(223, 319, 223));
 
     @TempDir
     Path directory;
@@ -49,7 +49,7 @@ final class WorldCitizenCrewTest {
     private WorldSettlementSession settlements(MemoryBudget budget) throws IOException {
         var world = WorldSettlementSession.open(directory.resolve("settlements.lrzn"), Map.of(WORLD, WORLD_BOUNDS), 2, budget);
         assertTrue(world.found(FIRST, OWNER, WORLD, new BlockPoint(0, 64, 0)).isOk());
-        assertTrue(world.found(SECOND, OWNER, WORLD, new BlockPoint(33, 64, 0)).isOk());
+        assertTrue(world.found(SECOND, OWNER, WORLD, new BlockPoint(144, 64, 0)).isOk());
         return world;
     }
 
@@ -486,7 +486,7 @@ final class WorldCitizenCrewTest {
                 var first = citizens.admit(new UUID(0, 1), FIRST).ok().toOptional().orElseThrow();
                 assertTrue(citizens.admit(new UUID(0, 2), FIRST).isOk());
                 assertTrue(citizens.place(first, WORLD, new BlockPoint(0, 64, 0)).isOk());
-                assertTrue(citizens.place(last, WORLD, new BlockPoint(33, 64, 0)).isOk());
+                assertTrue(citizens.place(last, WORLD, new BlockPoint(144, 64, 0)).isOk());
                 var turn = citizens.projectionTurn(0);
                 assertEquals(1, turn.nextIndex());
                 assertEquals(FIRST, turn.candidate().toOptional().orElseThrow().settlement().id());
@@ -537,8 +537,8 @@ final class WorldCitizenCrewTest {
             assertTrue(settlements.previewFounding(new UUID(0, 12345), WORLD, origin, true).isErr());
             var candidate = settlements.foundingBounds(WORLD, origin).ok().toOptional().orElseThrow();
             assertTrue(candidate.intersects(first.territory()));
-            assertEquals(33, candidate.max().x() - candidate.min().x() + 1);
-            assertEquals(33, candidate.max().z() - candidate.min().z() + 1);
+            assertEquals(144, candidate.max().x() - candidate.min().x() + 1);
+            assertEquals(144, candidate.max().z() - candidate.min().z() + 1);
             assertEquals(revision, settlements.registry().revision());
         }
         assertEquals(0, memory.reservedBytes());
@@ -691,22 +691,22 @@ final class WorldCitizenCrewTest {
                 var citizens = WorldCitizenSession.open(directory.resolve("step-boundary.lrct"),
                         settlements, memory, MemoryBackend.HEAP)) {
             var foreign = citizens.admit(new UUID(0, 1), SECOND).ok().toOptional().orElseThrow();
-            assertTrue(citizens.place(foreign, WORLD, new BlockPoint(17, 64, 0)).isOk());
+            assertTrue(citizens.place(foreign, WORLD, new BlockPoint(80, 64, 0)).isOk());
             assertTrue(citizens.admit(new UUID(0, 2), FIRST).isOk());
             var moverId = new UUID(0, 3);
             var mover = citizens.admit(moverId, FIRST).ok().toOptional().orElseThrow();
-            var boundary = new BlockPoint(16, 64, 0);
+            var boundary = new BlockPoint(79, 64, 0);
             assertTrue(citizens.place(mover, WORLD, boundary).isOk());
             try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
                 citizens.acknowledgeCheckpoint(checkpoint.write());
             }
             assertEquals(WorldCitizenSession.StepFailure.OUTSIDE_TERRITORY,
-                    citizens.step(moverId, WORLD, boundary, new BlockPoint(17, 64, 0)).err().toOptional().orElseThrow());
+                    citizens.step(moverId, WORLD, boundary, new BlockPoint(80, 64, 0)).err().toOptional().orElseThrow());
             assertFalse(citizens.isDirty());
-            var inside = new BlockPoint(15, 64, 0);
+            var inside = new BlockPoint(78, 64, 0);
             assertEquals(inside, citizens.step(moverId, WORLD, boundary, inside).ok().toOptional().orElseThrow());
             assertTrue(citizens.isDirty());
-            assertEquals(new BlockPoint(17, 64, 0), citizens.position(foreign).toOptional().orElseThrow());
+            assertEquals(new BlockPoint(80, 64, 0), citizens.position(foreign).toOptional().orElseThrow());
             assertEquals(3, citizens.count());
         }
         assertEquals(0, memory.reservedBytes());

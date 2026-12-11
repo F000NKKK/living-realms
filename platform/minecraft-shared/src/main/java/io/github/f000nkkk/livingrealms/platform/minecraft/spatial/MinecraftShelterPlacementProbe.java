@@ -1,17 +1,23 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
+import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
@@ -42,6 +48,11 @@ import static java.util.Objects.requireNonNull;
 final class MinecraftShelterPlacementProbe {
 
     enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK, STALE_INTENT }
+    sealed interface ReservationFailure permits StockAdmission, StockCaptureRejected, WorkRejected {}
+    enum StockAdmission implements ReservationFailure { DENIED, UNAVAILABLE, SOURCE, WORKER, SITE }
+    record StockCaptureRejected(MinecraftStorageSnapshots.Failure cause) implements ReservationFailure {}
+    record WorkRejected(ShelterWorkReservations.Failure cause) implements ReservationFailure {}
+
     private static final int CHUNK_BLOCKS = 16;
     private static final int BARREL_SLOTS = 27;
 
@@ -74,6 +85,67 @@ final class MinecraftShelterPlacementProbe {
         var pos = position(point);
         return territory.contains(point) && level.getWorldBorder().isWithinBounds(pos)
                 && level.mayInteract(player, pos);
+    }
+
+    /**
+     * Explicit experimental handoff for a trusted host owning the work domain.
+     * The caller authenticates the order, settlement, exact plan/costs, approval
+     * revision, and stock source, retaining source authority across the order.
+     * This only records the bounded logical claim: no journal, block write,
+     * stock withdrawal, automatic startup or guarantee of later placement.
+     */
+    Result<ShelterConstructionOrder.Progress, ReservationFailure> reserveFromBarrel(ShelterWorkReservations work,
+            UUID order, UUID settlement, UUID worker, Revision approval, ShelterMaterialRequirements requirements,
+            BlockPoint source, MemoryBudget budget) {
+        requireNonNull(work);
+        requireNonNull(order);
+        requireNonNull(settlement);
+        requireNonNull(worker);
+        requireNonNull(approval);
+        requireNonNull(requirements);
+        requireNonNull(source);
+        requireNonNull(budget);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
+                || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return err(StockAdmission.DENIED);
+        }
+        var bounds = requirements.plan().bounds();
+        if (!permitted(bounds.min()) || !permitted(bounds.max()) || bounds.contains(source)) {
+            return err(StockAdmission.SITE);
+        }
+        if (!(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(settlement)) {
+            return err(StockAdmission.WORKER);
+        }
+        return captureStock(source, budget).andThen(stock -> work.reserve(order, settlement, worker, approval,
+                MinecraftRealmZones.dimension(level), requirements, stock).<ReservationFailure>mapErr(WorkRejected::new));
+    }
+
+    /**
+     * Read one exact, authorized source for a logical shelter reservation.
+     * Use the same physical source rules as placement preflight and return
+     * only a detached LRMS-budgeted snapshot, never a container reference.
+     * A missing, locked or unavailable barrel is not known zero stock.
+     * Consumption still requires fresh exact-slot and native write admission.
+     */
+    private Result<StorageStockSnapshot, ReservationFailure> captureStock(BlockPoint source, MemoryBudget budget) {
+        requireNonNull(source);
+        requireNonNull(budget);
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator()
+                || !player.mayBuild() || !permitted(source) || !extractionAuthorized.test(source)) {
+            return err(StockAdmission.DENIED);
+        }
+        var chunk = loaded(source);
+        if (chunk == null) {
+            return err(StockAdmission.UNAVAILABLE);
+        }
+        var barrel = ordinaryBarrel(chunk, position(source));
+        if (barrel == null) {
+            return err(StockAdmission.SOURCE);
+        }
+        return MinecraftStorageSnapshots.capture(barrel, budget)
+                .<ReservationFailure>mapErr(StockCaptureRejected::new)
+                .map(stock -> stock.snapshot());
     }
 
     Result<ShelterPlacementIntent, Failure> prepare(ShelterWorkReservations.PendingStep pending,
@@ -250,7 +322,9 @@ final class MinecraftShelterPlacementProbe {
         if (chunk.getBlockState(pos).getBlock() != Blocks.BARREL) {
             return null;
         }
-        var container = level.getBlockEntity(pos);
+        // A regular lookup can promote pending NBT or create a missing entity.
+        // Observe only the already materialized vanilla container.
+        var container = chunk.getBlockEntities().get(pos);
         if (!(container instanceof BarrelBlockEntity barrel) || barrel.getClass() != BarrelBlockEntity.class
                 || barrel.isRemoved() || barrel.getLevel() != level || barrel.isLocked()
                 || barrel.getLootTable() != null || barrel.getContainerSize() != BARREL_SLOTS) {

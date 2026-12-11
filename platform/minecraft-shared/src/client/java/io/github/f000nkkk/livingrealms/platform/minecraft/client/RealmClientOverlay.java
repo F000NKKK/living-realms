@@ -29,6 +29,9 @@ public final class RealmClientOverlay {
             return;
         }
         enterWorld(client);
+        if (frame.founding() != FoundingBlocks.holdingMarker(client.player)) {
+            return;
+        }
         NamespacedId.parse(client.level.dimension().identifier().toString()).match(
                 id -> {
                     var previous = overlay.surveyId();
@@ -108,10 +111,14 @@ public final class RealmClientOverlay {
                     ? screen.coordinatePreview(id) : WandCoordinatePreview.EMPTY;
             if (FoundingBlocks.holdingMarker(client.player)) {
                 clearSurvey();
+                renderer.submitFounding(client, overlay.founding() ? overlay.geometry() : WandCoordinatePreview.EMPTY);
             } else {
+                if (overlay.founding()) {
+                    overlay.suspend();
+                }
                 survey.tick(client, ui, overlay);
+                renderer.submit(client, overlay.geometry(), preview, survey);
             }
-            renderer.submit(client, overlay.geometry(), preview, survey);
             return true;
         }, error -> {
             suspend();
