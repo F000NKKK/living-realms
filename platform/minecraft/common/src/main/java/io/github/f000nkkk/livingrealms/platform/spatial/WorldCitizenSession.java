@@ -263,17 +263,23 @@ public final class WorldCitizenSession implements AutoCloseable {
         requireNonNull(child);
         requireNonNull(mother);
         requireNonNull(father);
-        if (population.referenceFor(child).isSome()) return err(BirthAdmission.DUPLICATE_CHILD);
-        var maternal = population.referenceFor(mother);
-        var paternal = population.referenceFor(father);
-        if (maternal.isNone() || paternal.isNone()) return err(BirthAdmission.UNKNOWN_PARENT);
-        var first = birthParent(maternal.toOptional().orElseThrow());
-        var second = birthParent(paternal.toOptional().orElseThrow());
-        if (first.isNone() || second.isNone()) return err(BirthAdmission.INCOMPLETE_PARENT);
-        return CitizenBirthPlanner.plan(seed, day, child, first.toOptional().orElseThrow(),
-                second.toOptional().orElseThrow(), resourcesAvailable,
-                id -> { var reference = population.referenceFor(id); return reference.isNone() ? none() : lineages.lineage(reference.toOptional().orElseThrow()); })
-                .<BirthFailure>mapErr(BirthPlanning::new);
+        // All reads below are synchronous on the owner. No admission or
+        // removal is allowed between index capture and completion of planning.
+        return population.referenceIndex().<BirthFailure>mapErr(BirthPopulation::new).andThen(index -> {
+            if (index.containsKey(child)) return err(BirthAdmission.DUPLICATE_CHILD);
+            var maternal = index.get(mother);
+            var paternal = index.get(father);
+            if (maternal == null || paternal == null) return err(BirthAdmission.UNKNOWN_PARENT);
+            var first = birthParent(maternal);
+            var second = birthParent(paternal);
+            if (first.isNone() || second.isNone()) return err(BirthAdmission.INCOMPLETE_PARENT);
+            return CitizenBirthPlanner.plan(seed, day, child, first.toOptional().orElseThrow(),
+                    second.toOptional().orElseThrow(), resourcesAvailable,
+                    id -> {
+                        var reference = index.get(id);
+                        return reference == null ? none() : lineages.lineage(reference);
+                    }).<BirthFailure>mapErr(BirthPlanning::new);
+        });
     }
 
     private Option<CitizenBirthPlanner.Parent> birthParent(EntityRef reference) {

@@ -79,3 +79,5 @@ Owner-local prepared queries now expose add, scaled-add and ordered double sum o
 ### Population aggregation
 
 Settlement population and logical placement counters now aggregate directly over the citizen identity query and archetype membership. They do not build a sorted snapshot of citizen identities, genomes, life profiles, lineage or block positions. Counts reflect live rows after admission, relocation and removal; no additional persisted state or cache invalidation protocol is introduced. The existing first-slice 256-citizen admission bound remains in force. This reduces unnecessary work for demographic and settlement overview callers; it is not a measured 100,000-citizen production implementation.
+
+Birth planning now captures a bounded operation-local UUID-to-EntityRef index from live ECS rows. Parent resolution, duplicate-child detection and ancestry lookup use that same read-only index rather than repeating full scans. Duplicate UUIDs and over-capacity stores reject planning; the index is discarded before admission or rollback. It is not a persistent cross-partition index and adds no archive fields.

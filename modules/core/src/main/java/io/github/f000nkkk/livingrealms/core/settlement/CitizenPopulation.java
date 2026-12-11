@@ -179,6 +179,31 @@ public final class CitizenPopulation {
         return ok(List.copyOf(values));
     }
 
+    /**
+     * Cold, operation-local UUID index. Build once for multi-identity queries
+     * such as ancestry checks. References are borrowed identities, not a
+     * persistent cache; discard the index before changing population membership.
+     * Reject ambiguous identity data rather than choosing an arbitrary citizen.
+     */
+    public Result<Map<UUID, EntityRef>, Admission> referenceIndex() {
+        int count = citizens.count();
+        if (count > MAX_ADMISSION_ROWS) {
+            return err(Admission.CAPACITY);
+        }
+        var references = new HashMap<UUID, EntityRef>(count);
+        citizens.forEachChunk(chunk -> {
+            for (int row = 0; row < chunk.size(); row++) {
+                var id = new UUID(chunk.getLong(row, component, CITIZEN_HIGH),
+                        chunk.getLong(row, component, CITIZEN_LOW));
+                references.put(id, storage.referenceLocal(chunk.handleAt(row)).toOptional().orElseThrow());
+            }
+        });
+        if (references.size() != count) {
+            return err(Admission.DUPLICATE);
+        }
+        return ok(Map.copyOf(references));
+    }
+
     /** Cold bounded lookup by persistent identity; the qualified reference is resolved after traversal. */
     public Option<EntityRef> referenceFor(UUID citizen) {
         requireNonNull(citizen);

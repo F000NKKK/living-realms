@@ -57,6 +57,7 @@ final class CitizenPopulationTest {
                         .isErrAnd(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT::equals));
                 assertEquals(0, store.size());
                 assertEquals(Map.of(), population.countBySettlement().ok().toOptional().orElseThrow());
+                assertEquals(Map.of(), population.referenceIndex().ok().toOptional().orElseThrow());
                 assertTrue(population.referenceFor(CITIZEN).isNone());
                 assertThrows(NullPointerException.class, () -> population.referenceFor(null));
                 var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
@@ -85,6 +86,9 @@ final class CitizenPopulationTest {
                 assertTrue(population.identity(other).isNone());
                 var counts = population.countBySettlement().ok().toOptional().orElseThrow();
                 assertEquals(Map.of(SETTLEMENT, 3), counts);
+                var index = population.referenceIndex().ok().toOptional().orElseThrow();
+                assertEquals(Map.of(CITIZEN, first, SECOND, second, THIRD, third), index);
+                assertThrows(UnsupportedOperationException.class, () -> index.remove(CITIZEN));
                 assertThrows(UnsupportedOperationException.class, () -> counts.put(UNKNOWN, 1));
                 assertTrue(store.destroyLocal(first.handle()));
                 assertTrue(population.identity(first).isNone());
@@ -92,6 +96,10 @@ final class CitizenPopulationTest {
                 assertEquals(Map.of(SETTLEMENT, 2), population.countBySettlement().ok().toOptional().orElseThrow());
                 var restored = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertNotEquals(first, restored);
+                assertEquals(first, index.get(CITIZEN));
+                assertFalse(store.isLive(index.get(CITIZEN)));
+                assertEquals(Map.of(CITIZEN, restored, SECOND, second, THIRD, third),
+                        population.referenceIndex().ok().toOptional().orElseThrow());
                 assertEquals(restored, population.referenceFor(CITIZEN).toOptional().orElseThrow());
                 assertEquals(new CitizenPopulation.Identity(CITIZEN, SETTLEMENT),
                         population.identity(restored).toOptional().orElseThrow());
@@ -130,8 +138,32 @@ final class CitizenPopulationTest {
             store.tryCreateLocal(new ArchetypeLayout(ArchetypeSignature.of(catalog,
                     List.of(CitizenPopulation.SCHEMA.id()))), 1).ok().toOptional().orElseThrow();
             assertTrue(population.countBySettlement().isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
+            assertTrue(population.referenceIndex().isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
         }
         assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void indexRejectsAmbiguousPersistentIds() {
+        var catalog = catalog();
+        var budget = new MemoryBudget(4096);
+        for (var backend : MemoryBackend.values()) {
+            try (var store = EcsStorage.open(budget, backend, 4096, 4, catalog).ok().toOptional().orElseThrow()) {
+                var layout = new ArchetypeLayout(ArchetypeSignature.of(catalog, List.of(CitizenPopulation.SCHEMA.id())));
+                long first = store.tryCreateLocal(layout, 2).ok().toOptional().orElseThrow();
+                long second = store.tryCreateLocal(layout, 2).ok().toOptional().orElseThrow();
+                for (long handle : new long[]{first, second}) {
+                    store.setLong(handle, 0, 0, CITIZEN.getMostSignificantBits());
+                    store.setLong(handle, 0, 1, CITIZEN.getLeastSignificantBits());
+                }
+                var population = new CitizenPopulation(store, catalog);
+                assertTrue(population.referenceIndex().isErrAnd(CitizenPopulation.Admission.DUPLICATE::equals));
+                assertTrue(store.destroyLocal(second));
+                assertEquals(Map.of(CITIZEN, store.referenceLocal(first).toOptional().orElseThrow()),
+                        population.referenceIndex().ok().toOptional().orElseThrow());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
     }
 
     @Test
