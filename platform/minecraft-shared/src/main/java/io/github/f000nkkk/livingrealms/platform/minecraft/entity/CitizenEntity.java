@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
@@ -40,7 +41,6 @@ public final class CitizenEntity extends PathfinderMob {
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
     private static final int REHEARSAL_HEIGHT_BITS = 11;
     private static final int REHEARSAL_DIRECTION_SHIFT = 32 + REHEARSAL_HEIGHT_BITS;
-    public static final int REHEARSAL_TICKS = 40;
 
     private static final int UNKNOWN_PROFILE = -1;
     private static final int STAGE_BITS = 3;
@@ -131,7 +131,7 @@ public final class CitizenEntity extends PathfinderMob {
     public StepRehearsal visualStepRehearsal() {
         long packed = entityData.get(REHEARSAL);
         int age = (int) level().getGameTime() - (int) packed;
-        if (packed == 0 || age < 0 || age >= REHEARSAL_TICKS) return null;
+        if (packed == 0 || age < 0 || age >= CitizenAscentRehearsal.VISUAL_REHEARSAL_TICKS) return null;
         var source = BlockPos.of(entityData.get(REHEARSAL_ORIGIN));
         if (getX() != source.getX() + 0.5 || getY() != source.getY() || getZ() != source.getZ() + 0.5) {
             return null;

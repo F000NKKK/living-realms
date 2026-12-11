@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.List;
+import java.util.function.DoubleFunction;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport.Feet;
@@ -24,6 +25,8 @@ public final class CitizenAscentRehearsal {
 
     // Each interval stays within a monotone part of the swing on every axis.
     private static final int SWING_INTERVALS = 8;
+
+    public static final int VISUAL_REHEARSAL_TICKS = 60;
 
     public enum Mode { STEP, CLIMB }
 
@@ -67,21 +70,17 @@ public final class CitizenAscentRehearsal {
          * The observer supplies lateral placement and the actual boot envelope.
          */
         public boolean clearsWalkingSwing(double legLength, Predicate<Sweep> boot) {
+            return clearsSwing(progress -> walkingPose(progress, legLength), SWING_INTERVALS, boot);
+        }
+
+        /** Check the short, flat approach from the actual rest position to the riser. */
+        public boolean clearsWalkingApproach(double legLength, Predicate<Sweep> boot) {
             requireNonNull(boot);
-            var initial = walkingPose(0, legLength).toOptional();
-            if (initial.isEmpty()) return false;
-            var previous = initial.orElseThrow().feet();
-            for (int i = 1; i <= SWING_INTERVALS; i++) {
-                var sample = walkingPose((double) i / SWING_INTERVALS, legLength).toOptional();
-                if (sample.isEmpty()) return false;
-                var next = sample.orElseThrow().feet();
-                boolean lead = i <= SWING_INTERVALS / 2;
-                var sweep = new Sweep(lead ? previous.lead() : previous.trail(),
-                        lead ? next.lead() : next.trail());
-                if (!boot.test(sweep)) return false;
-                previous = next;
-            }
-            return true;
+            if (mode != Mode.STEP) return false;
+            var source = sweeps.getFirst().from();
+            var target = sweeps.getLast().to();
+            return clearsSwing(progress -> approachPose(source, target, progress, legLength),
+                    SWING_INTERVALS / 2, boot);
         }
 
         /** Reverse the same phases for rollback clearance, not for admitting a forward descent. */
@@ -105,24 +104,59 @@ public final class CitizenAscentRehearsal {
 
     public record StepPose(Feet hip, StepFeet feet, Feet leadKnee, Feet trailKnee) {}
 
-    /** A local sagittal projection of the same solver, for synchronized visual rehearsals. */
+    /** Local approach and riser transfer, in the same coordinates used by the renderer. */
     public static Option<StepPose> visualPose(double rise, double progress, double legLength) {
-        if (!(Math.abs(rise) <= 0.5)) return none();
-        return walkingPose(new Feet(0, 0, 0), new Feet(1, rise, 0), progress, legLength);
+        if (!(Math.abs(rise) <= 0.5) || !(progress >= 0 && progress <= 1)) return none();
+        var source = new Feet(0, 0, 0);
+        var target = new Feet(1, rise, 0);
+        double scaled = progress * 3;
+        return scaled <= 1 ? approachPose(source, target, scaled, legLength)
+                : walkingPose(source, target, (scaled - 1) / 2, legLength);
+    }
+
+    private static boolean clearsSwing(DoubleFunction<Option<StepPose>> pose, int intervals, Predicate<Sweep> boot) {
+        requireNonNull(boot);
+        var initial = pose.apply(0).toOptional();
+        if (initial.isEmpty()) return false;
+        var previous = initial.orElseThrow().feet();
+        for (int i = 1; i <= intervals; i++) {
+            var sample = pose.apply((double) i / intervals).toOptional();
+            if (sample.isEmpty()) return false;
+            var next = sample.orElseThrow().feet();
+            boolean lead = i <= intervals / 2;
+            var sweep = new Sweep(lead ? previous.lead() : previous.trail(),
+                    lead ? next.lead() : next.trail());
+            if (!boot.test(sweep)) return false;
+            previous = next;
+        }
+        return true;
+    }
+
+    private static Option<StepPose> approachPose(Feet source, Feet target, double progress, double legLength) {
+        double dx = target.x() - source.x();
+        double dz = target.z() - source.z();
+        var edge = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
+        return transferPose(source, edge, dx, dz, progress, legLength, 1 - 0.01 * smooth(progress));
     }
 
     private static Option<StepPose> walkingPose(Feet source, Feet target, double progress, double legLength) {
-        if (!(progress >= 0 && progress <= 1) || !(legLength > 0 && legLength <= 1)) return none();
+        if (!(progress >= 0 && progress <= 1)) return none();
         double dx = target.x() - source.x();
         double dz = target.z() - source.z();
         var rear = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
         var front = new Feet(source.x() + dx * 0.66, target.y(), source.z() + dz * 0.66);
+        return transferPose(rear, front, dx, dz, progress, legLength, .99);
+    }
+
+    private static Option<StepPose> transferPose(Feet rear, Feet front, double dx, double dz,
+            double progress, double legLength, double reachRatio) {
+        if (!(legLength > 0 && legLength <= 1)) return none();
         var lead = swing(rear, front, Math.min(1, progress * 2));
         var trail = swing(rear, front, Math.max(0, progress * 2 - 1));
-        double across = 0.34 + 0.32 * smooth(progress);
-        double x = source.x() + dx * across;
-        double z = source.z() + dz * across;
-        double reach = legLength * 0.99;
+        double travel = smooth(progress);
+        double x = rear.x() + (front.x() - rear.x()) * travel;
+        double z = rear.z() + (front.z() - rear.z()) * travel;
+        double reach = legLength * reachRatio;
         double leadReach = reachHeight(lead, x, z, reach);
         double trailReach = reachHeight(trail, x, z, reach);
         double hipY = Math.min(leadReach, trailReach);
@@ -136,7 +170,7 @@ public final class CitizenAscentRehearsal {
         double vertical = sole.y() - hip.y();
         double forward = (sole.x() - hip.x()) * dx + (sole.z() - hip.z()) * dz;
         double distance = Math.hypot(forward, vertical);
-        double bend = Math.sqrt((legLength * legLength - distance * distance) / 4);
+        double bend = Math.sqrt(Math.max(0, legLength * legLength - distance * distance) / 4);
         double kneeForward = forward / 2 - vertical * bend / distance;
         return new Feet(hip.x() + dx * kneeForward, (hip.y() + sole.y()) / 2 + forward * bend / distance,
                 hip.z() + dz * kneeForward);

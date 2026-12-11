@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.UUID;
 import java.util.function.BiPredicate;
+import java.util.function.Predicate;
 import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
@@ -169,14 +170,17 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var front = terminal.orElseThrow().feet().lead();
         double lateralX = (target.feet().z() - source.feet().z()) * box.getXsize() * 0.2;
         double lateralZ = (source.feet().x() - target.feet().x()) * box.getZsize() * 0.2;
-        return clearsSoles(territory, projection, source, rear, lateralX, lateralZ)
+        Predicate<CitizenFootSupport.Sweep> boot = sweep -> {
+            double radius = MinecraftCitizenFootProbe.SOLE_RADIUS;
+            var envelope = contactBox(sweep.from(), radius).minmax(contactBox(sweep.to(), radius));
+            return clearExtent(territory, projection, envelope.move(lateralX, 0, lateralZ))
+                    && clearExtent(territory, projection, envelope.move(-lateralX, 0, -lateralZ));
+        };
+        return clearsSoles(territory, projection, source, source.feet(), lateralX, lateralZ)
+                && clearsSoles(territory, projection, source, rear, lateralX, lateralZ)
                 && clearsSoles(territory, projection, target, front, lateralX, lateralZ)
-                && plan.clearsWalkingSwing(legLength, sweep -> {
-                    double radius = MinecraftCitizenFootProbe.SOLE_RADIUS;
-                    var envelope = contactBox(sweep.from(), radius).minmax(contactBox(sweep.to(), radius));
-                    return clearExtent(territory, projection, envelope.move(lateralX, 0, lateralZ))
-                            && clearExtent(territory, projection, envelope.move(-lateralX, 0, -lateralZ));
-                });
+                && plan.clearsWalkingApproach(legLength, boot)
+                && plan.clearsWalkingSwing(legLength, boot);
     }
 
     private boolean clearsSoles(Cuboid territory, CitizenEntity projection, CitizenFootSupport support,

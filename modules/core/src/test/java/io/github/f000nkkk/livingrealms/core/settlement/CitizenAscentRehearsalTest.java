@@ -179,11 +179,26 @@ final class CitizenAscentRehearsalTest {
     void localVisualPoseUsesTheSameSolverAndRejectsUnsupportedRises() {
         var nativePose = CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, .5), 1.8, .6, .6)
                 .toOptional().orElseThrow().walkingPose(.5, .76).toOptional().orElseThrow();
-        var local = CitizenAscentRehearsal.visualPose(.5, .5, .76).toOptional().orElseThrow();
+        var local = CitizenAscentRehearsal.visualPose(.5, 2.0 / 3, .76).toOptional().orElseThrow();
         assertEquals(nativePose.hip().x() - .5, local.hip().x(), 1e-10);
         assertEquals(nativePose.hip().y() - 64, local.hip().y(), 1e-10);
         assertTrue(CitizenAscentRehearsal.visualPose(.51, .5, .76).isNone());
         assertTrue(CitizenAscentRehearsal.visualPose(Double.NaN, .5, .76).isNone());
+    }
+
+    @Test
+    void sourceApproachChecksEachBootBeforeReachingTheRiser() {
+        var plan = CitizenAscentRehearsal.plan(BASE, surface(1, 64, 0, .5), 1.8, .6, .6)
+                .toOptional().orElseThrow();
+        var seen = new ArrayList<CitizenFootSupport.Sweep>();
+        assertTrue(plan.clearsWalkingApproach(.75, seen::add));
+        assertEquals(4, seen.size());
+        assertEquals(BASE.feet(), seen.getFirst().from());
+        assertEquals(plan.walkingPose(0, .75).toOptional().orElseThrow().feet().trail(), seen.getLast().to());
+        assertFalse(plan.clearsWalkingApproach(.75, sweep -> false));
+        var climb = CitizenAscentRehearsal.plan(BASE, surface(1, 65, 0, 0), 1.8, .6, .6)
+                .toOptional().orElseThrow();
+        assertFalse(climb.clearsWalkingApproach(.75, sweep -> fail("climb requested a walking approach")));
     }
 
     @Test
