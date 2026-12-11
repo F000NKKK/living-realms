@@ -66,7 +66,9 @@ public final class ShelterBuildPlan {
         requireNonNull(refuge);
         requireNonNull(budget);
         requireNonNull(checks);
-        if (blueprint.bounds().contains(refuge) || attemptLimit <= 0 || attemptLimit > MAX_ATTEMPTS) {
+        if (refuge.y() == Integer.MAX_VALUE || blueprint.bounds().contains(refuge)
+                || blueprint.bounds().contains(new BlockPoint(refuge.x(), refuge.y() + 1, refuge.z()))
+                || attemptLimit <= 0 || attemptLimit > MAX_ATTEMPTS) {
             return err(Failure.INVALID_INPUT);
         }
         var admission = budget.reserve(SCRATCH_BYTES);
@@ -86,11 +88,13 @@ public final class ShelterBuildPlan {
         var indexed = new HashMap<BlockPoint, Integer>();
         for (int i = 0; i < count; i++) {
             var cell = blueprint.cellAt(i);
+            // A permanent target must also be initially clear and approved.
+            // Do not defer this to the first successful approach or let a
+            // late obstruction turn an otherwise valid schedule into work.
+            if (!checks.clear(cell.point())) return err(Failure.CLEARANCE_UNVERIFIED);
             if (cell.block().isSome()) {
                 indexed.put(cell.point(), i);
                 solids.add(i);
-            } else if (!checks.clear(cell.point())) {
-                return err(Failure.CLEARANCE_UNVERIFIED);
             }
         }
         var indices = Map.copyOf(indexed);

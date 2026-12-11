@@ -223,6 +223,28 @@ final class ShelterWorkStandTest {
     }
 
     @Test
+    void routeWindowAndTerritoryEdgesCannotAdmitOutsideStands() {
+        for (int sign : new int[]{-1, 1}) {
+            for (boolean xAxis : new boolean[]{false, true}) {
+                var min = new BlockPoint(0, 60, 0);
+                var max = new BlockPoint(10, 70, 10);
+                var territory = new Cuboid(min, max);
+                int edge = sign < 0 ? 0 : 10;
+                var point = new BlockPoint(xAxis ? edge : 5, 64, xAxis ? 5 : edge);
+                var footprint = new Cuboid(point, point);
+                var worker = new BlockPoint(xAxis ? edge : 5, 64, xAxis ? 5 : edge);
+                var candidates = ShelterWorkStand.availableRouteCells(point, worker, footprint, territory,
+                        candidate -> { assertTrue(territory.contains(candidate)); return true; });
+                assertFalse(candidates.isEmpty());
+            }
+        }
+        // At the far edge of the horizontal routing window on Z, only
+        // the nearer portion of the Manhattan ball is admissible.
+        var far = new BlockPoint(10, 64, 14);
+        assertFalse(ShelterWorkStand.availableRouteCells(TARGET, far, FOOTPRINT, TERRITORY, p -> true).isEmpty());
+    }
+
+    @Test
     void retreatObstructionOnlyCountsTheExactBodyColumnAndHeight() {
         var start = new BlockPoint(5, 64, 5);
         var refuge = new BlockPoint(7, 64, 5);

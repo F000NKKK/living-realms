@@ -8,8 +8,9 @@ gameplay and does not authorize or modify a journal, inventory, or world.
 ## No-scaffold search
 
 1. A trusted host supplies one detached terrain and worker snapshot, one known
-   refuge outside the blueprint, and deterministic candidate stands. Clearance
-   cells, including the entrance, must already be clear and approved. The host
+   refuge whose feet and head are outside the blueprint, and deterministic candidate
+   stands. Every initial blueprint cell, including permanent targets and entrance
+   clearance, must already be clear and approved before route search. The host
    must verify that the permanent target is buildable from each proposed stance.
 2. Candidates are considered in canonical geometry-index order. For each
    candidate, verify a way from the refuge to a working stance, virtually add
@@ -39,3 +40,5 @@ block. A player may break a section in one action without drops. That edit
 invalidates a route or plan that depended on it; rebuilding must be authorized,
 needed, safe and stocked. Cleanup cannot delete a support or route in use. No
 such temporary blocks or vertical behavior are enabled by this implementation.
+
+The canonical preflight and the separate alternative-order search remain cold primitives. Both are included in mutation-test selection along with work-stand checks. Full synthetic route success does not establish physical support or native climb behavior. The alternative search still delegates actual swept-body and support admission to a trusted detached terrain adapter and has no persisted execution identity.

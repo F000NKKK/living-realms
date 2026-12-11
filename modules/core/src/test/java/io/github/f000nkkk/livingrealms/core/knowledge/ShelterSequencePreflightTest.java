@@ -39,6 +39,48 @@ final class ShelterSequencePreflightTest {
     }
 
     @Test
+    void completeSyntheticRouteVerifiesAllCellsAndReturnsAnOutsideRefuge() {
+        var plan = plan();
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        var fixture = new Cuboid(new BlockPoint(-2, 62, -2), new BlockPoint(4, 70, 5));
+        var reads = new java.util.HashSet<BlockPoint>();
+        // Synthetic directed terrain oracle, not a claim that this geometry
+        // represents real Minecraft support or climbing behavior.
+        var model = terrain(p -> reads.add(p), p -> true,
+                (from, to) -> fixture.contains(to)
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED);
+        var report = ShelterSequencePreflight.verify(plan, TERRITORY, fixture.min(), budget, model)
+                .ok().toOptional().orElseThrow();
+        assertEquals(plan.cellCount(), report.verifiedCells());
+        assertEquals(new BlockPoint(3, 69, 2), report.exit());
+        assertEquals(plan.cellCount(), reads.size());
+        assertFalse(plan.bounds().contains(report.exit()));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void invalidTerritoryAndUnsupportedStartNeverInspectFootprint() {
+        var plan = plan();
+        var budget = new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        var never = terrain(p -> fail("invalid start must not read targets"), p -> false,
+                (from, to) -> fail("invalid start must not route"));
+        for (var bounds : List.of(
+                new Cuboid(new BlockPoint(1, 58, -8), TERRITORY.max()),
+                new Cuboid(TERRITORY.min(), new BlockPoint(3, 76, 12)))) {
+            assertEquals(ShelterSequencePreflight.Cause.INVALID_START,
+                    ShelterSequencePreflight.verify(plan, bounds, START, budget, never)
+                            .err().toOptional().orElseThrow().cause());
+        }
+        for (var start : List.of(new BlockPoint(-9, 64, 0), new BlockPoint(-1, 58, 0),
+                new BlockPoint(-1, 76, 0), new BlockPoint(0, 63, 0), START)) {
+            assertEquals(ShelterSequencePreflight.Cause.INVALID_START,
+                    ShelterSequencePreflight.verify(plan, TERRITORY, start, budget, never)
+                            .err().toOptional().orElseThrow().cause());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsLateObstructionBeforeAnyRouteOrPlacement() {
         var plan = plan();
         var reads = new java.util.ArrayList<BlockPoint>();

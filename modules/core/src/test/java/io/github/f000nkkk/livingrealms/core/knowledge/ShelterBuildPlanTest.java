@@ -77,7 +77,7 @@ final class ShelterBuildPlanTest {
         var order = ShelterBuildPlan.search(model, REFUGE, 512, budget, checks).ok().toOptional().orElseThrow();
         assertEquals(96, order.size());
         assertFalse(rejected.isEmpty());
-        assertEquals(29, checks.clearances);
+        assertEquals(model.cellCount(), checks.clearances);
         assertEquals(1, order.getFirst().cellIndex());
         assertEquals(0, order.get(1).cellIndex());
         var indices = new HashSet<Integer>();
@@ -170,6 +170,34 @@ final class ShelterBuildPlanTest {
             @Override public boolean clear(BlockPoint cell) { throw new IllegalStateException("unknown"); }
         };
         assertThrows(IllegalStateException.class, () -> ShelterBuildPlan.search(model, REFUGE, 512, budget, broken));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void preflightRejectsLatePermanentObstructionBeforeSearchingAndRefugeBodyInsidePlan() {
+        var model = blueprint();
+        var budget = new MemoryBudget(ShelterBuildPlan.SCRATCH_BYTES);
+        var last = model.cellAt(model.cellCount() - 1).point();
+        var checks = new Checks() {
+            @Override public boolean clear(BlockPoint cell) {
+                clearances++;
+                return !cell.equals(last);
+            }
+        };
+        assertEquals(ShelterBuildPlan.Failure.CLEARANCE_UNVERIFIED,
+                ShelterBuildPlan.search(model, REFUGE, 512, budget, checks).err().toOptional().orElseThrow());
+        assertEquals(model.cellCount(), checks.clearances);
+        assertEquals(0, checks.approaches);
+        var untouched = new Checks() {};
+        for (var refuge : List.of(new BlockPoint(8, 63, 8), new BlockPoint(7, Integer.MAX_VALUE, 10))) {
+            assertEquals(ShelterBuildPlan.Failure.INVALID_INPUT,
+                    ShelterBuildPlan.search(model, refuge, 512, budget, untouched).err().toOptional().orElseThrow());
+        }
+        assertEquals(0, untouched.clearances);
+        assertThrows(NullPointerException.class, () -> ShelterBuildPlan.search(null, REFUGE, 512, budget, untouched));
+        assertThrows(NullPointerException.class, () -> ShelterBuildPlan.search(model, null, 512, budget, untouched));
+        assertThrows(NullPointerException.class, () -> ShelterBuildPlan.search(model, REFUGE, 512, null, untouched));
+        assertThrows(NullPointerException.class, () -> ShelterBuildPlan.search(model, REFUGE, 512, budget, null));
         assertEquals(0, budget.reservedBytes());
     }
 
