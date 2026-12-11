@@ -141,6 +141,10 @@ final class ShelterSavedScheduleTest {
                 new ShelterPlacementJournal.SavedSchedule(REFUGE, choices.subList(1, choices.size()))));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveSchedule(out, archive,
                 new ShelterPlacementJournal.SavedSchedule(new BlockPoint(8,63,8), choices)));
+        for (var refuge : List.of(ORIGIN, new BlockPoint(7, Integer.MAX_VALUE, 10))) {
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.saveSchedule(out, archive,
+                    new ShelterPlacementJournal.SavedSchedule(refuge, choices)));
+        }
         assertFalse(Files.exists(out));
     }
 

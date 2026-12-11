@@ -233,7 +233,7 @@ public final class ShelterPlacementJournal {
         return ShelterRecoveryDirectory.digest("SHA-256").digest(input);
     }
 
-    private static void validateSchedule(SavedPlan approved, SavedSchedule schedule) throws IOException {
+    static void validateSchedule(SavedPlan approved, SavedSchedule schedule) throws IOException {
         requireNonNull(approved);
         requireNonNull(schedule);
         var plan = approved.requirements().plan();

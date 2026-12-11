@@ -1,0 +1,147 @@
+package io.github.f000nkkk.livingrealms.core.knowledge;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder.*;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class ShelterScaffoldOrderTest {
+    private static final BlockPoint ORIGIN = new BlockPoint(8, 64, 8);
+    private static final BlockPoint REFUGE = new BlockPoint(7, 65, 10);
+    private static final Cuboid PLOT = new Cuboid(ORIGIN, new BlockPoint(12, 68, 12));
+    private static final Cuboid SITE = new Cuboid(new BlockPoint(6, 63, 6), new BlockPoint(14, 69, 14));
+    private static final NamespacedId COBBLE = new NamespacedId("minecraft", "cobblestone");
+    private static final NamespacedId FAMILY = new NamespacedId("livingrealms", "stone");
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final ShelterBuildSite.SupportAction A =
+            new ShelterBuildSite.SupportAction(new BlockPoint(7, 64, 9), REFUGE);
+    private static final ShelterBuildSite.SupportAction B =
+            new ShelterBuildSite.SupportAction(new BlockPoint(7, 64, 11), REFUGE);
+
+    private static ShelterPlacementJournal.SavedPlan approved() {
+        var geometry = ShelterPlan.create(ORIGIN, 5, 5, 3, PLOT).ok().toOptional().orElseThrow();
+        var preference = new MaterializedShelter.Preference(FAMILY, Set.of());
+        var plan = MaterializedShelter.create(geometry, preference, preference, preference,
+                List.of(new ConstructionPalette.Candidate(COBBLE, FAMILY, Set.of(
+                        new NamespacedId("livingrealms", "construction/floor"),
+                        new NamespacedId("livingrealms", "construction/wall"),
+                        new NamespacedId("livingrealms", "construction/roof")), 96, true)))
+                .ok().toOptional().orElseThrow();
+        var requirements = ShelterMaterialRequirements.resolve(plan,
+                state -> some(new PlacementMaterialDemand.Cost(COBBLE, 1)), new MemoryBudget(512_000))
+                .ok().toOptional().orElseThrow();
+        return new ShelterPlacementJournal.SavedPlan(new UUID(1,2), new UUID(3,4), new UUID(5,6),
+                new Revision(7), WORLD, requirements);
+    }
+
+    private static ShelterBuildSite.Schedule schedule(ShelterPlacementJournal.SavedPlan approved) {
+        var permanent = ShelterBuildSite.plan(approved.requirements().plan(), SITE, REFUGE, 512,
+                new MemoryBudget(512_000), COBBLE::equals,
+                p -> p.y() == 63 || (p.y() == 64 && !PLOT.contains(p))
+                        ? ShelterBuildSite.Sample.SOLID_SUPPORT : ShelterBuildSite.Sample.OPEN)
+                .ok().toOptional().orElseThrow();
+        return new ShelterBuildSite.Schedule(List.of(A, B), permanent, List.of(B, A));
+    }
+
+    @Test
+    void repairsMissingRequiredSupportBeforeBuildingAndNeverRepairsDuringCleanup() {
+        var approved = approved();
+        var order = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();
+        var id = order.identity();
+        assertEquals(approved.order(), id.order());
+        assertEquals(approved.settlement(), id.settlement());
+        assertEquals(approved.worker(), id.worker());
+        assertEquals(approved.approval(), id.approval());
+        assertEquals(approved.dimension(), id.dimension());
+        assertEquals(new Decision(Kind.INSTALL, some(A)),
+                order.next(id, new Progress(0, false, 0), 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow());
+        assertEquals(Failure.STOCK_SHORTAGE,
+                order.next(id, new Progress(0, false, 0), 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
+        assertEquals(new Decision(Kind.INSTALL, some(B)),
+                order.next(id, new Progress(1, false, 0), 1,
+                        p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT).ok().toOptional().orElseThrow());
+        assertEquals(new Decision(Kind.REPAIR, some(A)),
+                order.next(id, new Progress(2, false, 0), 1,
+                        p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED).ok().toOptional().orElseThrow());
+        assertEquals(Failure.STOCK_SHORTAGE,
+                order.next(id, new Progress(2, false, 0), 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
+        assertEquals(Kind.BUILD, order.next(id, new Progress(2, false, 0), 0,
+                p -> Observation.OWNED).ok().toOptional().orElseThrow().kind());
+        assertEquals(new Decision(Kind.REMOVE, some(B)),
+                order.next(id, new Progress(2, true, 0), 0, p -> Observation.OWNED).ok().toOptional().orElseThrow());
+        assertEquals(new Decision(Kind.ACKNOWLEDGE_ABSENT, some(A)),
+                order.next(id, new Progress(2, true, 1), 0, p -> Observation.ABSENT).ok().toOptional().orElseThrow());
+        assertEquals(Kind.COMPLETE, order.next(id, new Progress(2, true, 2), 0,
+                p -> fail("completed order must not read terrain")).ok().toOptional().orElseThrow().kind());
+        for (var observation : List.of(Observation.UNKNOWN, Observation.FOREIGN)) {
+            for (var progress : List.of(new Progress(0, false, 0), new Progress(1, false, 0),
+                    new Progress(2, true, 0))) {
+                assertEquals(Failure.UNVERIFIED, order.next(id, progress, 2, p -> observation)
+                        .err().toOptional().orElseThrow());
+            }
+        }
+        assertEquals(Failure.UNVERIFIED, order.next(id, new Progress(0, false, 0), 2, p -> Observation.OWNED)
+                .err().toOptional().orElseThrow());
+        var stale = new Identity(id.order(), id.settlement(), id.worker(), new Revision(8), id.dimension());
+        assertEquals(Failure.STALE_ORDER, order.next(stale, new Progress(0, false, 0), 2,
+                p -> fail("stale identity")).err().toOptional().orElseThrow());
+        for (var invalid : List.of(new Progress(-1, false, 0), new Progress(3, false, 0),
+                new Progress(2, true, -1), new Progress(2, true, 3), new Progress(1, true, 0),
+                new Progress(2, false, 1))) {
+            assertEquals(Failure.INVALID_PROGRESS, order.next(id, invalid, 2, p -> fail("invalid progress"))
+                    .err().toOptional().orElseThrow());
+        }
+        assertEquals(Failure.INVALID_PROGRESS, order.next(id, new Progress(0, false, 0), -1,
+                p -> fail("negative stock")).err().toOptional().orElseThrow());
+    }
+
+    @Test
+    void refusesInvalidGeometryAndPartialCleanupBeforeCreatingAnOrder() {
+        var approved = approved();
+        var good = schedule(approved);
+        var permanent = good.permanent();
+        for (var invalid : List.of(new ShelterBuildSite.Schedule(List.of(), permanent, List.of()),
+                new ShelterBuildSite.Schedule(List.of(A, B), permanent, List.of(A)),
+                new ShelterBuildSite.Schedule(List.of(A, B), permanent, List.of(A, B)),
+                new ShelterBuildSite.Schedule(List.of(A, A), permanent, List.of(A, A)),
+                new ShelterBuildSite.Schedule(java.util.Collections.nCopies(17, A), permanent,
+                        java.util.Collections.nCopies(17, A)),
+                new ShelterBuildSite.Schedule(List.of(A), List.of(), List.of(A)),
+                new ShelterBuildSite.Schedule(List.of(A), permanent.subList(1, permanent.size()), List.of(A)))) {
+            assertEquals(Failure.INVALID_SCHEDULE, bind(approved, REFUGE, SITE, invalid).err().toOptional().orElseThrow());
+        }
+        for (var action : List.of(
+                new ShelterBuildSite.SupportAction(ORIGIN, REFUGE),
+                new ShelterBuildSite.SupportAction(new BlockPoint(5, 64, 10), REFUGE),
+                new ShelterBuildSite.SupportAction(A.point(), new BlockPoint(5, 65, 9)),
+                new ShelterBuildSite.SupportAction(A.point(), new BlockPoint(7, 63, 9)),
+                new ShelterBuildSite.SupportAction(A.point(), new BlockPoint(7, 69, 9)),
+                new ShelterBuildSite.SupportAction(A.point(), new BlockPoint(14, 65, 14)),
+                new ShelterBuildSite.SupportAction(A.point(), A.point()))) {
+            var invalid = new ShelterBuildSite.Schedule(List.of(action), permanent, List.of(action));
+            assertEquals(Failure.INVALID_SCHEDULE, bind(approved, REFUGE, SITE, invalid).err().toOptional().orElseThrow());
+        }
+        for (var site : List.of(new Cuboid(new BlockPoint(9, 63, 6), SITE.max()),
+                new Cuboid(SITE.min(), new BlockPoint(11, 69, 14)), PLOT)) {
+            assertEquals(Failure.INVALID_SCHEDULE, bind(approved, REFUGE, site, good).err().toOptional().orElseThrow());
+        }
+        var invalidRemove = new ShelterBuildSite.Schedule(List.of(A), permanent,
+                List.of(new ShelterBuildSite.SupportAction(A.point(), A.point())));
+        assertEquals(Failure.INVALID_SCHEDULE, bind(approved, REFUGE, SITE, invalidRemove).err().toOptional().orElseThrow());
+        assertThrows(NullPointerException.class, () -> bind(null, REFUGE, SITE, good));
+        assertThrows(NullPointerException.class, () -> bind(approved, null, SITE, good));
+        assertThrows(NullPointerException.class, () -> bind(approved, REFUGE, null, good));
+        assertThrows(NullPointerException.class, () -> bind(approved, REFUGE, SITE, null));
+    }
+}
