@@ -582,6 +582,13 @@ public final class MinecraftRealmZones {
                                         .executes(context -> rehearseCitizenRoute(context.getSource().getPlayerOrException(),
                                                 IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
                                                 BlockPosArgument.getBlockPos(context, "destination"))))))
+                .then(Commands.literal("settlement_walk_step")
+                        .requires(source -> ExperimentalFeatures.enabled())
+                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                .then(Commands.argument("destination", BlockPosArgument.blockPos())
+                                        .executes(context -> moveCitizenTerrainStep(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                                BlockPosArgument.getBlockPos(context, "destination"))))))
                 .then(Commands.literal("settlement_step")
                         .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                 .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
@@ -1454,6 +1461,26 @@ public final class MinecraftRealmZones {
         }
     }
 
+    /** Explicit single terrain step, using the same reservations, tick lifecycle and rollback as flat steps. */
+    private int moveCitizenTerrainStep(ServerPlayer player, int index, BlockPos destination) {
+        return withOwnedFoundingMarker(player, (settlement, anchor) -> {
+            if (settlements.isDirty() || citizens.isDirty()) return settlementFeedback(player, "projection_pending_save");
+            var snapshot = citizens.positionedCitizens(settlement.id());
+            if (index >= snapshot.size()) return settlementFeedback(player, "route_index", snapshot.size());
+            var state = snapshot.get(index);
+            var citizen = state.identity().citizen();
+            if (activeCitizenSteps.containsKey(citizen) || activeCitizenRoutes.containsKey(citizen)) {
+                return settlementFeedback(player, "busy");
+            }
+            var adapter = citizenProjectionAdapter(player, settlement, anchor);
+            var from = state.rest().toOptional().orElseThrow();
+            var target = new BlockPoint(destination.getX(), destination.getY(), destination.getZ());
+            return adapter.terrainMotion(from, target).match(
+                    motion -> startCitizenMotion(player, settlement, anchor, citizen, adapter, motion),
+                    () -> settlementFeedback(player, "step_blocked"));
+        });
+    }
+
     private int moveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State state,
             BlockPoint start, CitizenPathSearch.Route route) {
@@ -1467,7 +1494,12 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "step_blocked");
         }
         var motion = plannedMotion.ok().toOptional().orElseThrow();
-        var adapter = citizenProjectionAdapter(player, settlement, anchor);
+        return startCitizenMotion(player, settlement, anchor, citizen,
+                citizenProjectionAdapter(player, settlement, anchor), motion);
+    }
+
+    private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion) {
         var projection = adapter.movable(citizen, settlement.id(), motion, 0);
         if (projection == null) {
             return settlementFeedback(player, "step_blocked");
@@ -1512,8 +1544,8 @@ public final class MinecraftRealmZones {
             if (sample.arrived()) {
                 // Commit only at the final sample. Failed or interrupted motion
                 // leaves the saved starting cell intact.
-                var result = citizens.step(active.citizen(), active.settlement().dimension(),
-                        active.motion().start(), active.motion().end());
+                var result = citizens.stepRest(active.citizen(), active.settlement().dimension(),
+                        active.motion().startRest(), active.motion().endRest());
                 if (result.isErr()) {
                     settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
                     return;
@@ -1548,7 +1580,7 @@ public final class MinecraftRealmZones {
                 requestSave();
                 // Reconcile even if native publication failed after logical commit.
                 if (!active.projection().isAlive()
-                        || !MinecraftCitizenProjection.atFlatRest(active.projection(), active.motion().end())) {
+                        || !MinecraftCitizenProjection.atFeet(active.projection(), active.motion().endRest().feet())) {
                     retireInterruptedCitizen(server, active);
                 }
             } else if (!renewed) {

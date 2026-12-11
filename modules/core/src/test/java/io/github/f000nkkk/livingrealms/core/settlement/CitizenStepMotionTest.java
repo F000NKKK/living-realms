@@ -51,6 +51,36 @@ final class CitizenStepMotionTest {
     }
 
     @Test
+    void terrainSamplesFollowTheSweptBodyPhasesAndLandAtExactRestHeight() {
+        var lower = new CitizenPosition.Rest(new BlockPoint(0, 64, 0), 0);
+        var higher = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 512);
+        var climb = CitizenStepMotion.onTerrain(lower, higher).ok().toOptional().orElseThrow();
+        var descent = CitizenStepMotion.onTerrain(higher, lower).ok().toOptional().orElseThrow();
+        assertTrue(climb.terrain());
+        assertFalse(CitizenStepMotion.between(lower.point(), higher.point()).ok().toOptional().orElseThrow().terrain());
+        assertEquals(lower, climb.startRest());
+        assertEquals(higher, climb.endRest());
+        for (int tick = 0; tick <= CitizenStepMotion.TERRAIN_TICKS; tick++) {
+            var out = climb.sample(tick).ok().toOptional().orElseThrow();
+            var back = descent.sample(CitizenStepMotion.TERRAIN_TICKS - tick).ok().toOptional().orElseThrow();
+            assertEquals(out.x(), back.x());
+            assertEquals(out.y(), back.y());
+            assertEquals(out.z(), back.z());
+            if (tick <= CitizenStepMotion.TERRAIN_TICKS / 2) assertEquals(.5, out.x());
+            if (tick >= CitizenStepMotion.TERRAIN_TICKS / 2) assertEquals(64.5, out.y());
+        }
+        assertEquals(new CitizenStepMotion.Sample(1.5, 64.5, .5, true),
+                climb.sample(CitizenStepMotion.TERRAIN_TICKS).ok().toOptional().orElseThrow());
+        assertTrue(climb.sample(CitizenStepMotion.TERRAIN_TICKS + 1).isErr());
+        assertTrue(CitizenStepMotion.onTerrain(lower, lower).isErr());
+        assertTrue(CitizenStepMotion.onTerrain(lower, new CitizenPosition.Rest(higher.point(), 513)).isErr());
+        var level = CitizenStepMotion.onTerrain(new CitizenPosition.Rest(lower.point(), 512), higher)
+                .ok().toOptional().orElseThrow();
+        assertEquals(new CitizenStepMotion.Sample(1, 64.5, .5, false),
+                level.sample(CitizenStepMotion.TERRAIN_TICKS / 2).ok().toOptional().orElseThrow());
+    }
+
+    @Test
     void rejectsUnsupportedStepsAndDoesNotWrapIntegerCoordinates() {
         var start = new BlockPoint(Integer.MAX_VALUE, 64, Integer.MIN_VALUE);
         var end = new BlockPoint(Integer.MAX_VALUE - 1, 64, Integer.MIN_VALUE);

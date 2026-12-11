@@ -10,6 +10,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenAscentRehearsal;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBodyShape;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFootSupport;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
@@ -273,10 +274,6 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 && level.getEntities(projection, extent, candidate -> true).isEmpty();
     }
 
-    static boolean atFlatRest(CitizenEntity projection, BlockPoint point) {
-        return atFeet(projection, CitizenFootSupport.flatRest(point));
-    }
-
     static boolean atFeet(CitizenEntity projection, CitizenFootSupport.Feet feet) {
         return feet.matches(projection.getX(), projection.getY(), projection.getZ());
     }
@@ -310,18 +307,43 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         return true;
     }
 
+    Option<CitizenStepMotion> terrainMotion(Rest from, BlockPoint destination) {
+        if (!ExperimentalFeatures.enabled() || !current()
+                || Math.abs((long) destination.x() - from.point().x())
+                        + Math.abs((long) destination.z() - from.point().z()) != 1
+                || Math.abs((long) destination.y() - from.point().y()) > 1) return none();
+        return routeSupport(territory, destination).andThen(support -> {
+            double units = support.offset() * CitizenPosition.REST_UNITS_PER_BLOCK;
+            if (units != Math.rint(units)) return none();
+            return CitizenStepMotion.onTerrain(from, new Rest(destination, (int) units)).ok();
+        });
+    }
+
+    private boolean clearsTerrainMotion(CitizenEntity projection, CitizenStepMotion motion,
+            CitizenStepMotion.Sample sample) {
+        if (!ExperimentalFeatures.enabled()) return false;
+        var from = motion.startRest();
+        var to = motion.endRest();
+        var source = routeSupport(territory, from.point()).toOptional().orElse(null);
+        var target = routeSupport(territory, to.point()).toOptional().orElse(null);
+        if (source == null || target == null || !source.feet().equals(from.feet())
+                || !target.feet().equals(to.feet())) return false;
+        var sampled = new CitizenFootSupport.Feet(sample.x(), sample.y(), sample.z());
+        var box = relative(projection.getBoundingBox(), sampled, source.feet());
+        return CitizenAscentRehearsal.plan(source, target, box.getYsize(), box.getXsize(), box.getZsize())
+                .isSomeAnd(plan -> plan.mode() == CitizenAscentRehearsal.Mode.STEP
+                        && clearsTransfer(territory, projection, box, source, target, plan));
+    }
+
     /**
      * Resolve the exact bound projection at an expected interpolation sample.
      * Both endpoint sites and the whole swept corridor are checked again every
      * tick, including the path back to the authoritative starting cell.
      */
     CitizenEntity movable(UUID citizen, UUID settlement, CitizenStepMotion motion, int tick) {
-        var from = new Rest(motion.start(), 0);
-        var to = new Rest(motion.end(), 0);
+        var from = motion.startRest();
         var expected = motion.sample(tick).ok().toOptional().orElseThrow();
-        if (!current() || !authorized.test(citizen, from)
-                || site(settlement, from) != CitizenProjectionBatch.Site.READY
-                || site(settlement, to) != CitizenProjectionBatch.Site.READY) {
+        if (!current() || !authorized.test(citizen, from)) {
             return null;
         }
         var existing = level.getEntityInAnyDimension(citizen);
@@ -330,20 +352,25 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 || !atSample(projection, expected)) {
             return null;
         }
-        double x0 = from.point().x() + 0.5 - expected.x();
-        double z0 = from.point().z() + 0.5 - expected.z();
-        double x1 = to.point().x() + 0.5 - expected.x();
-        double z1 = to.point().z() + 0.5 - expected.z();
-        var box = projection.getBoundingBox();
-        var swept = new AABB(box.minX + Math.min(x0, x1), box.minY, box.minZ + Math.min(z0, z1),
-                box.maxX + Math.max(x0, x1), box.maxY, box.maxZ + Math.max(z0, z1));
-        if (!level.noCollision(projection, swept)
-                || !level.getEntities(projection, swept, candidate -> true).isEmpty()) {
-            return null;
-        }
+        boolean clear = motion.terrain() ? clearsTerrainMotion(projection, motion, expected)
+                : clearsFlatMotion(settlement, projection, motion, expected);
+        if (!clear) return null;
         return current() && authorized.test(citizen, from)
                 && level.getEntityInAnyDimension(citizen) == projection
                 && projection.isAlive() && atSample(projection, expected) ? projection : null;
+    }
+
+    private boolean clearsFlatMotion(UUID settlement, CitizenEntity projection, CitizenStepMotion motion,
+            CitizenStepMotion.Sample sample) {
+        if (site(settlement, motion.startRest()) != CitizenProjectionBatch.Site.READY
+                || site(settlement, motion.endRest()) != CitizenProjectionBatch.Site.READY) return false;
+        var current = new CitizenFootSupport.Feet(sample.x(), sample.y(), sample.z());
+        var box = projection.getBoundingBox();
+        var start = relative(box, current, motion.startRest().feet());
+        var end = relative(box, current, motion.endRest().feet());
+        var swept = start.minmax(end);
+        return level.noCollision(projection, swept)
+                && level.getEntities(projection, swept, candidate -> true).isEmpty();
     }
 
     private static boolean atSample(CitizenEntity projection, CitizenStepMotion.Sample sample) {

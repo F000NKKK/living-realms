@@ -665,6 +665,17 @@ public final class WorldCitizenSession implements AutoCloseable {
      */
     public Result<BlockPoint, StepFailure> step(UUID citizen, NamespacedId dimension,
             BlockPoint expected, BlockPoint destination) {
+        return commitStep(citizen, dimension, new CitizenPosition.Rest(expected, 0),
+                new CitizenPosition.Rest(destination, 0), false).map(CitizenPosition.Rest::point);
+    }
+
+    public Result<CitizenPosition.Rest, StepFailure> stepRest(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination) {
+        return commitStep(citizen, dimension, expected, destination, true);
+    }
+
+    private Result<CitizenPosition.Rest, StepFailure> commitStep(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination, boolean terrain) {
         requireNonNull(citizen);
         requireNonNull(dimension);
         requireNonNull(expected);
@@ -674,24 +685,25 @@ public final class WorldCitizenSession implements AutoCloseable {
             return err(StepFailure.UNKNOWN_CITIZEN);
         }
         var handle = reference.toOptional().orElseThrow();
-        if (!positions.rest(handle).isSomeAnd(new CitizenPosition.Rest(expected, 0)::equals)) {
+        if (!positions.rest(handle).isSomeAnd(expected::equals)) {
             return err(StepFailure.STALE_POSITION);
         }
-        long horizontal = Math.abs((long) destination.x() - expected.x())
-                + Math.abs((long) destination.z() - expected.z());
-        long vertical = Math.abs((long) destination.y() - expected.y());
-        if (horizontal != 1 || vertical > 1) {
+        var from = expected.point();
+        var to = destination.point();
+        long horizontal = Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z());
+        double maxRise = terrain ? 0.5 : 1;
+        if (horizontal != 1 || Math.abs(destination.feet().y() - expected.feet().y()) > maxRise) {
             return err(StepFailure.INVALID_STEP);
         }
         var identity = population.identity(handle).toOptional().orElseThrow();
         var settlement = settlements.registry().find(identity.settlement()).toOptional().orElseThrow();
-        if (!settlement.dimension().equals(dimension) || !settlement.territory().contains(destination)) {
+        if (!settlement.dimension().equals(dimension) || !settlement.territory().contains(to)) {
             return err(StepFailure.OUTSIDE_TERRITORY);
         }
         for (var state : positions.snapshot().ok().toOptional().orElseThrow()) {
             if (state.identity().settlement().equals(identity.settlement())
                     && !state.identity().citizen().equals(citizen)
-                    && state.position().isSomeAnd(destination::equals)) {
+                    && state.position().isSomeAnd(to::equals)) {
                 return err(StepFailure.OCCUPIED);
             }
         }
@@ -699,7 +711,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         // On this owner thread there are no intervening callbacks or structural
         // changes, so place only overwrites existing primitive columns. A refusal
         // here would violate the validated ECS invariant, not be a normal outcome.
-        return ok(place(handle, dimension, destination).ok().toOptional().orElseThrow());
+        return ok(placeRest(handle, dimension, destination).ok().toOptional().orElseThrow());
     }
 
     /** Trusted server recovery: no identity is destroyed and only an actual removal dirties the archive. */

@@ -628,6 +628,28 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void terrainStepCommitsMeasuredRestAndRejectsOversizeOrStaleSteps() throws IOException {
+        var memory = memory();
+        try (var settlements = settlements(memory);
+             var citizens = WorldCitizenSession.open(directory.resolve("terrain-step.lrct"), settlements,
+                     memory, MemoryBackend.HEAP)) {
+            var id = new UUID(0, 1);
+            var ref = citizens.admit(id, FIRST).ok().toOptional().orElseThrow();
+            var lower = new CitizenPosition.Rest(new BlockPoint(0, 64, 0), 0);
+            var slab = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 512);
+            assertTrue(citizens.placeRest(ref, WORLD, lower).isOk());
+            assertTrue(citizens.stepRest(id, WORLD, lower, new CitizenPosition.Rest(slab.point(), 513))
+                    .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
+            assertEquals(slab, citizens.stepRest(id, WORLD, lower, slab).ok().toOptional().orElseThrow());
+            assertEquals(slab, citizens.positionedCitizens(FIRST).getFirst().rest().toOptional().orElseThrow());
+            assertTrue(citizens.stepRest(id, WORLD, lower, slab)
+                    .isErrAnd(WorldCitizenSession.StepFailure.STALE_POSITION::equals));
+            assertEquals(lower, citizens.stepRest(id, WORLD, slab, lower).ok().toOptional().orElseThrow());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void stepRejectsTerritoryBoundaryAndIgnoresForeignAndUnplacedRows() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
