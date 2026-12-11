@@ -43,7 +43,7 @@ final class CitizenStateArchiveTest {
     private static final int ARENA_BYTES = 65536;
     private static final int ENVELOPE_BYTES = 5 * Integer.BYTES + Long.BYTES;
     private static final int FLAG_OFFSET = 3 * Integer.BYTES + 4 * Long.BYTES;
-    private static final int PLACED_BYTES = 4 * Long.BYTES + 4 * Byte.BYTES + 3 * Integer.BYTES;
+    private static final int PLACED_BYTES = 4 * Long.BYTES + 4 * Byte.BYTES + 3 * Integer.BYTES + Short.BYTES;
     private static final int UNPLACED_BYTES = 4 * Long.BYTES + 4 * Byte.BYTES;
 
     @TempDir
@@ -101,11 +101,47 @@ final class CitizenStateArchiveTest {
     }
 
     @Test
+    void fractionalRestRoundTripsThroughTheCheckpointAndEcs() throws IOException {
+        var path = directory.resolve("fractional.lrct");
+        var state = new CitizenPosition.State(FIRST, some(ORIGIN), none(), none(), none(), 512);
+        assertEquals(ORIGIN.y() + .5, state.rest().toOptional().orElseThrow().feet().y());
+        assertTrue(UNPLACED.rest().isNone());
+        assertThrows(IllegalArgumentException.class,
+                () -> new CitizenPosition.State(FIRST, none(), none(), none(), none(), 1));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPosition.Rest(ORIGIN, -1));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPosition.Rest(ORIGIN, 1024));
+        CitizenArchiveFile.save(path, List.of(state));
+        var loaded = CitizenArchiveFile.load(path);
+        assertEquals(List.of(state), loaded);
+        var budget = new MemoryBudget(ARENA_BYTES);
+        var catalog = catalog();
+        try (var settlements = settlements();
+             var store = CitizenArchiveFile.restore(loaded, settlements, budget, MemoryBackend.HEAP,
+                     ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+            var positions = new CitizenPosition(store, catalog);
+            var ref = new CitizenPopulation(store, catalog).referenceFor(FIRST.citizen()).toOptional().orElseThrow();
+            assertEquals(state.rest(), positions.rest(ref));
+            assertTrue(positions.place(settlements, ref, WORLD, ORIGIN).isOk());
+            assertEquals(0, positions.rest(ref).toOptional().orElseThrow().offset());
+        }
+        assertEquals(0, budget.reservedBytes());
+
+        byte[] invalid = Files.readAllBytes(path);
+        ByteBuffer.wrap(invalid).putShort(FLAG_OFFSET + 1 + 3 * Integer.BYTES, (short) 1024);
+        var checksum = new CRC32C();
+        checksum.update(invalid, 0, invalid.length - Integer.BYTES);
+        ByteBuffer.wrap(invalid).putInt(invalid.length - Integer.BYTES, (int) checksum.getValue());
+        Files.write(path, invalid);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        assertArrayEquals(invalid, Files.readAllBytes(path));
+    }
+
+    @Test
     void obsoleteAndUnknownVersionsRefuseWithoutRewriting() throws IOException {
         var path = directory.resolve("citizens.lrct");
         CitizenArchiveFile.save(path, List.of(UNPLACED));
         var valid = Files.readAllBytes(path);
-        for (int version : new int[]{1, 3}) {
+        for (int version : new int[]{1, 3, 6}) {
             var bytes = valid.clone();
             ByteBuffer.wrap(bytes).putInt(Integer.BYTES, version);
             Files.write(path, bytes);

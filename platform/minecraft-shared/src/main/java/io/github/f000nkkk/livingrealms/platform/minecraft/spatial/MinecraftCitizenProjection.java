@@ -262,7 +262,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         return atFeet(projection, CitizenFootSupport.flatRest(point));
     }
 
-    private static boolean atFeet(CitizenEntity projection, CitizenFootSupport.Feet feet) {
+    static boolean atFeet(CitizenEntity projection, CitizenFootSupport.Feet feet) {
         return feet.matches(projection.getX(), projection.getY(), projection.getZ());
     }
 

@@ -46,7 +46,7 @@ final class CitizenPositionTest {
 
     @Test
     void assignAndUpdateKeepIdentityAcrossArchetypeRelocation() {
-        assertEquals(12, CitizenPosition.SCHEMA.rowBytes());
+        assertEquals(16, CitizenPosition.SCHEMA.rowBytes());
         for (var backend : MemoryBackend.values()) {
             var catalog = catalog(CitizenPosition.SCHEMA);
             var budget = new MemoryBudget(2L * ARENA_BYTES);
@@ -180,7 +180,7 @@ final class CitizenPositionTest {
             var missing = new ComponentTypeRegistry.Builder();
             assertTrue(missing.register(CitizenPopulation.SCHEMA).isOk());
             assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, missing.build(Revision.INITIAL)));
-            var incompatible = catalog(new ComponentSchema(CitizenPosition.SCHEMA.id(), 2, CitizenPosition.SCHEMA.fields()));
+            var incompatible = catalog(new ComponentSchema(CitizenPosition.SCHEMA.id(), 1, CitizenPosition.SCHEMA.fields()));
             assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, incompatible));
             assertThrows(IllegalArgumentException.class, () -> new CitizenPosition(store, catalog(CitizenPosition.SCHEMA)));
             assertThrows(NullPointerException.class, () -> new CitizenPosition(null, catalog));

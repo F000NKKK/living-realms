@@ -77,6 +77,10 @@ public final class CitizenProjectionBatch {
                 skipped++;
                 continue;
             }
+            if (state.restOffset() != 0) {
+                deferred++;
+                continue;
+            }
             var citizen = state.identity().citizen();
             var point = state.position().toOptional().orElseThrow();
             var identity = requireNonNull(adapter.identity(citizen, settlement, point));

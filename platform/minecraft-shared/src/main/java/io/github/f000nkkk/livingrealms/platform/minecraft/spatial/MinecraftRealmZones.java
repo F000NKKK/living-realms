@@ -1711,9 +1711,9 @@ public final class MinecraftRealmZones {
                 // A collision with an unrelated or unbound entity is never authorization to delete it.
                 if (!(existing instanceof CitizenEntity projection) || !projection.belongsToProjection(value.id())
                         || !projection.isAlive()) return;
-                var rest = candidate.state().position().toOptional();
+                var rest = candidate.state().rest().toOptional();
                 if (rest.isEmpty() || !value.dimension().equals(dimension(projection.level()))
-                        || !MinecraftCitizenProjection.atFlatRest(projection, rest.orElseThrow())) {
+                        || !MinecraftCitizenProjection.atFeet(projection, rest.orElseThrow().feet())) {
                     projection.discard();
                     return; // Retry only after vanilla has retired the old entity.
                 }

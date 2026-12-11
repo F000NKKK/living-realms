@@ -641,8 +641,13 @@ public final class WorldCitizenSession implements AutoCloseable {
 
     /** Trusted logical placement; physical terrain safety is a separate adapter contract. */
     public Result<BlockPoint, CitizenPosition.Failure> place(EntityRef reference, NamespacedId dimension, BlockPoint point) {
+        return placeRest(reference, dimension, new CitizenPosition.Rest(point, 0)).map(CitizenPosition.Rest::point);
+    }
+
+    public Result<CitizenPosition.Rest, CitizenPosition.Failure> placeRest(EntityRef reference, NamespacedId dimension,
+            CitizenPosition.Rest rest) {
         var next = revision.next().ok().toOptional().orElseThrow();
-        return positions.place(settlements.registry(), reference, dimension, point).map(value -> {
+        return positions.placeRest(settlements.registry(), reference, dimension, rest).map(value -> {
             revision = next;
             return value;
         });
@@ -669,7 +674,7 @@ public final class WorldCitizenSession implements AutoCloseable {
             return err(StepFailure.UNKNOWN_CITIZEN);
         }
         var handle = reference.toOptional().orElseThrow();
-        if (!positions.position(handle).isSomeAnd(expected::equals)) {
+        if (!positions.rest(handle).isSomeAnd(new CitizenPosition.Rest(expected, 0)::equals)) {
             return err(StepFailure.STALE_POSITION);
         }
         long horizontal = Math.abs((long) destination.x() - expected.x())

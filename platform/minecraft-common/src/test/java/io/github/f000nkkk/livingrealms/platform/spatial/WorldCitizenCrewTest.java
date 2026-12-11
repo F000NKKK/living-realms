@@ -601,6 +601,33 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void fractionalRestPersistsAndRejectsAnOldIntegerMovementRequest() throws IOException {
+        var memory = memory();
+        var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+        var path = directory.resolve("fractional-rest.lrct");
+        var id = new UUID(0, 1);
+        var source = new BlockPoint(0, 64, 0);
+        var rest = new CitizenPosition.Rest(source, 512);
+        try (var settlements = settlements(memory)) {
+            try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
+                var ref = citizens.admit(id, FIRST).ok().toOptional().orElseThrow();
+                assertEquals(rest, citizens.placeRest(ref, WORLD, rest).ok().toOptional().orElseThrow());
+                try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                    citizens.acknowledgeCheckpoint(checkpoint.write());
+                }
+            }
+            try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
+                assertEquals(rest, restored.positionedCitizens(FIRST).getFirst().rest().toOptional().orElseThrow());
+                assertEquals(WorldCitizenSession.StepFailure.STALE_POSITION, restored.step(id, WORLD,
+                        source, new BlockPoint(1, 64, 0)).err().toOptional().orElseThrow());
+                assertFalse(restored.isDirty());
+            }
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, staging.reservedBytes());
+    }
+
+    @Test
     void stepRejectsTerritoryBoundaryAndIgnoresForeignAndUnplacedRows() throws IOException {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());

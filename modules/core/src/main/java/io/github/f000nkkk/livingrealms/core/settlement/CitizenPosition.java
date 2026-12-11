@@ -29,15 +29,23 @@ public final class CitizenPosition {
     private static final int X = 0;
     private static final int Y = 1;
     private static final int Z = 2;
+    private static final int REST_OFFSET = 3;
+    public static final int REST_UNITS_PER_BLOCK = 1024;
 
     public static final ComponentSchema SCHEMA = new ComponentSchema(
-            new NamespacedId("livingrealms", "citizen_position"), 1, List.of(
+            new NamespacedId("livingrealms", "citizen_position"), 2, List.of(
                     new ComponentField(new NamespacedId("livingrealms", "position_x"), ArenaColumnType.INT),
                     new ComponentField(new NamespacedId("livingrealms", "position_y"), ArenaColumnType.INT),
-                    new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT)));
+                    new ComponentField(new NamespacedId("livingrealms", "position_z"), ArenaColumnType.INT),
+                    new ComponentField(new NamespacedId("livingrealms", "rest_offset"), ArenaColumnType.INT)));
 
     public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
-            Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life, Option<CitizenLineage> lineage) {
+            Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life,
+            Option<CitizenLineage> lineage, int restOffset) {
+        public State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
+                Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life, Option<CitizenLineage> lineage) {
+            this(identity, position, genome, life, lineage, 0);
+        }
         public State(CitizenPopulation.Identity identity, Option<BlockPoint> position, Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life) {
             this(identity, position, genome, life, none());
         }
@@ -54,6 +62,31 @@ public final class CitizenPosition {
             requireNonNull(genome);
             requireNonNull(life);
             requireNonNull(lineage);
+            checkRestOffset(restOffset);
+            if (restOffset != 0 && position.isNone()) {
+                throw new IllegalArgumentException("Unplaced citizen cannot have a rest offset");
+            }
+        }
+        public Option<Rest> rest() {
+            return position.map(point -> new Rest(point, restOffset));
+        }
+    }
+
+    private static void checkRestOffset(int units) {
+        if (units < 0 || units >= REST_UNITS_PER_BLOCK) {
+            throw new IllegalArgumentException("Invalid citizen rest offset");
+        }
+    }
+
+    public record Rest(BlockPoint point, int offset) {
+        public Rest {
+            requireNonNull(point);
+            checkRestOffset(offset);
+        }
+
+        public CitizenFootSupport.Feet feet() {
+            return new CitizenFootSupport.Feet(point.x() + 0.5,
+                    point.y() + (double) offset / REST_UNITS_PER_BLOCK, point.z() + 0.5);
         }
     }
 
@@ -102,9 +135,14 @@ public final class CitizenPosition {
      */
     public Result<BlockPoint, Failure> place(SettlementRegistry settlements, EntityRef reference,
             NamespacedId dimension, BlockPoint point) {
+        return placeRest(settlements, reference, dimension, new Rest(point, 0)).map(Rest::point);
+    }
+
+    public Result<Rest, Failure> placeRest(SettlementRegistry settlements, EntityRef reference,
+            NamespacedId dimension, Rest rest) {
         requireNonNull(settlements);
         requireNonNull(dimension);
-        requireNonNull(point);
+        var point = requireNonNull(rest).point();
         if (!(population.identity(reference) instanceof Some<CitizenPopulation.Identity>(var identity))) {
             return err(Admission.NOT_CITIZEN);
         }
@@ -127,7 +165,8 @@ public final class CitizenPosition {
                     storage.setInt(handle, component, X, point.x());
                     storage.setInt(handle, component, Y, point.y());
                     storage.setInt(handle, component, Z, point.z());
-                    return point;
+                    storage.setInt(handle, component, REST_OFFSET, rest.offset());
+                    return rest;
                 });
     }
 
@@ -151,7 +190,9 @@ public final class CitizenPosition {
                 chunk.signature().contains(component)
                         ? some(new BlockPoint(chunk.getInt(row, component, X),
                                 chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
-                        : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row), snapshotLineage(chunk, row)), Comparator.comparing(state -> state.identity().citizen()));
+                        : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row), snapshotLineage(chunk, row),
+                chunk.signature().contains(component) ? chunk.getInt(row, component, REST_OFFSET) : 0),
+                Comparator.comparing(state -> state.identity().citizen()));
     }
 
     private Option<CitizenGenetics.Genome> snapshotGenome(
@@ -181,11 +222,16 @@ public final class CitizenPosition {
 
     /** Detached block position; never return zero-filled coordinates for an absent component. */
     public Option<BlockPoint> position(EntityRef reference) {
+        return rest(reference).map(Rest::point);
+    }
+
+    public Option<Rest> rest(EntityRef reference) {
         if (population.identity(reference).isNone() || !storage.hasComponent(reference.handle(), component)) {
             return none();
         }
         long handle = reference.handle();
-        return some(new BlockPoint(storage.getInt(handle, component, X),
-                storage.getInt(handle, component, Y), storage.getInt(handle, component, Z)));
+        return some(new Rest(new BlockPoint(storage.getInt(handle, component, X),
+                storage.getInt(handle, component, Y), storage.getInt(handle, component, Z)),
+                storage.getInt(handle, component, REST_OFFSET)));
     }
 }

@@ -74,6 +74,18 @@ final class CitizenProjectionBatchTest {
     }
 
     @Test
+    void fractionalRestIsDeferredInsteadOfSpawningAtTheIntegerCell() {
+        var flat = row(1);
+        var fractional = new CitizenPosition.State(flat.identity(), flat.position(), none(), none(), none(), 512);
+        var host = new Host();
+        var report = CitizenProjectionBatch.reconcile(List.of(fractional), SETTLEMENT, 0, host)
+                .ok().toOptional().orElseThrow();
+        assertEquals(1, report.deferred());
+        assertTrue(host.queries.isEmpty());
+        assertEquals(0, host.attempts);
+    }
+
+    @Test
     void boundedContinuationDefersUncertainIdentityAndNeverReplacesConflicts() {
         var host = new Host();
         var rows = List.of(row(1), row(2), row(3), row(4), row(5), row(6), row(7));

@@ -101,7 +101,7 @@ final class CitizenArchiveFileTest {
         assertTrue(CitizenArchiveFile.load(path).isEmpty());
         CitizenArchiveFile.save(path, states(List.of(FIRST, SECOND)));
         byte[] valid = Files.readAllBytes(path);
-        assertEquals(6, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
+        assertEquals(7, ByteBuffer.wrap(valid).getInt(Integer.BYTES));
         byte[] legacy = valid.clone();
         ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 2);
         Files.write(path, legacy);
@@ -223,7 +223,7 @@ final class CitizenArchiveFileTest {
                 io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new CitizenLineage.Founder())),
                 new CitizenPosition.State(SECOND, none()));
         CitizenArchiveFile.save(path, states);
-        assertEquals(6, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
+        assertEquals(7, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(Integer.BYTES));
         assertEquals(states, CitizenArchiveFile.load(path));
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(ARENA_BYTES);

@@ -35,7 +35,7 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 6;
+    private static final int VERSION = 7;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
@@ -84,7 +84,8 @@ public final class CitizenArchiveFile {
                 var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
                 var position = readPosition(data);
                 var genome = readGenome(data);
-                values.add(new CitizenPosition.State(identity, position, genome, readLife(data), readLineage(data)));
+                values.add(new CitizenPosition.State(identity, position.map(CitizenPosition.Rest::point), genome,
+                        readLife(data), readLineage(data), position.map(CitizenPosition.Rest::offset).unwrapOr(0)));
             }
             long day = data.readLong();
             int birthCount = data.readInt();
@@ -129,7 +130,7 @@ public final class CitizenArchiveFile {
             for (var state : values) {
                 writeUuid(data, state.identity().citizen());
                 writeUuid(data, state.identity().settlement());
-                writePosition(data, state.position());
+                writePosition(data, state);
                 writeGenome(data, state.genome());
                 writeLife(data, state.life());
                 writeLineage(data, state.lineage());
@@ -175,8 +176,8 @@ public final class CitizenArchiveFile {
                             }
                             if (state.position() instanceof Some<BlockPoint>(var point)) {
                                 var home = settlements.find(identity.settlement()).toOptional().orElseThrow();
-                                var placed = positions.place(settlements, admission.ok().toOptional().orElseThrow(),
-                                        home.dimension(), point);
+                                var placed = positions.placeRest(settlements, admission.ok().toOptional().orElseThrow(),
+                                        home.dimension(), new CitizenPosition.Rest(point, state.restOffset()));
                                 if (placed instanceof Err(var failure)) {
                                     return err(new PositionRejected(failure));
                                 }
@@ -266,20 +267,26 @@ public final class CitizenArchiveFile {
         }
     }
 
-    private static Option<BlockPoint> readPosition(DataInputStream data) throws IOException {
+    private static Option<CitizenPosition.Rest> readPosition(DataInputStream data) throws IOException {
         return switch (data.readUnsignedByte()) {
             case UNPLACED -> none();
-            case PLACED -> some(new BlockPoint(data.readInt(), data.readInt(), data.readInt()));
+            case PLACED -> {
+                var point = new BlockPoint(data.readInt(), data.readInt(), data.readInt());
+                int offset = data.readUnsignedShort();
+                if (offset >= CitizenPosition.REST_UNITS_PER_BLOCK) throw new IOException("Invalid citizen rest offset");
+                yield some(new CitizenPosition.Rest(point, offset));
+            }
             default -> throw new IOException("Invalid citizen position flag");
         };
     }
 
-    private static void writePosition(DataOutputStream data, Option<BlockPoint> position) throws IOException {
-        if (position instanceof Some<BlockPoint>(var point)) {
+    private static void writePosition(DataOutputStream data, CitizenPosition.State state) throws IOException {
+        if (state.position() instanceof Some<BlockPoint>(var point)) {
             data.writeByte(PLACED);
             data.writeInt(point.x());
             data.writeInt(point.y());
             data.writeInt(point.z());
+            data.writeShort(state.restOffset());
         } else {
             data.writeByte(UNPLACED);
         }
