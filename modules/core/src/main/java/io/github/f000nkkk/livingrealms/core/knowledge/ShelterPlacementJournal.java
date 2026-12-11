@@ -8,10 +8,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,6 +39,7 @@ public final class ShelterPlacementJournal {
     private static final int MAGIC = 0x4c52504a; // LRPJ
     private static final int CHECKPOINT_MAGIC = 0x4c525043; // LRPC
     private static final int PLAN_MAGIC = 0x4c525053; // LRPS
+    private static final int SCHEDULE_MAGIC = 0x4c525351; // LRSQ
     private static final int COMPLETED_MAGIC = 0x4c524243; // LRBC
     private static final int ORDERS_MAGIC = 0x4c524249; // LRBI
     private static final int GENERATION_MAGIC = 0x4c524247; // LRBG
@@ -46,6 +49,8 @@ public final class ShelterPlacementJournal {
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
     public static final int MAX_BYTES = 4096;
     public static final int MAX_PLAN_BYTES = 32768;
+    public static final int MAX_SCHEDULE_BYTES = 16_384;
+    private static final int SHA_256_BYTES = 32;
     private static final List<ShelterPlan.Role> SOLID_ROLES = List.of(
             ShelterPlan.Role.FLOOR, ShelterPlan.Role.WALL, ShelterPlan.Role.ROOF);
 
@@ -115,33 +120,145 @@ public final class ShelterPlacementJournal {
     /** Cold immutable archive; the host owns an exclusive path per order/revision. */
     public static void savePlan(Path path, SavedPlan saved) throws IOException {
         requireNonNull(saved);
-        writeRecord(path, PLAN_MAGIC, data -> {
-            writeUuid(data, saved.order());
-            writeUuid(data, saved.settlement());
-            writeUuid(data, saved.worker());
-            data.writeLong(saved.approval().value());
-            data.writeUTF(saved.dimension().toString());
-            var plan = saved.requirements().plan();
-            var bounds = plan.geometry().bounds();
-            writePoint(data, bounds.min());
-            data.writeInt(bounds.max().x() - bounds.min().x() + 1);
-            data.writeInt(bounds.max().z() - bounds.min().z() + 1);
-            data.writeInt(bounds.max().y() - bounds.min().y() - 1);
-            for (var role : SOLID_ROLES) {
-                var palette = plan.palettes().get(role);
-                data.writeInt(palette.size());
-                for (var allocation : palette) {
-                    data.writeUTF(allocation.block().toString());
-                    data.writeInt(allocation.count());
-                }
+        writeRecord(path, PLAN_MAGIC, data -> writePlanData(data, saved));
+    }
+
+    private static void writePlanData(DataOutputStream data, SavedPlan saved) throws IOException {
+        writeUuid(data, saved.order());
+        writeUuid(data, saved.settlement());
+        writeUuid(data, saved.worker());
+        data.writeLong(saved.approval().value());
+        data.writeUTF(saved.dimension().toString());
+        var plan = saved.requirements().plan();
+        var bounds = plan.geometry().bounds();
+        writePoint(data, bounds.min());
+        data.writeInt(bounds.max().x() - bounds.min().x() + 1);
+        data.writeInt(bounds.max().z() - bounds.min().z() + 1);
+        data.writeInt(bounds.max().y() - bounds.min().y() - 1);
+        for (var role : SOLID_ROLES) {
+            var palette = plan.palettes().get(role);
+            data.writeInt(palette.size());
+            for (var allocation : palette) {
+                data.writeUTF(allocation.block().toString());
+                data.writeInt(allocation.count());
             }
-            // Sorted unique block IDs define the cost order.
-            for (var row : plan.blockCounts()) {
-                var cost = saved.requirements().costFor(row.block());
-                data.writeUTF(cost.item().toString());
-                data.writeInt(cost.itemsPerCell());
+        }
+        // Sorted unique block IDs define the cost order.
+        for (var row : plan.blockCounts()) {
+            var cost = saved.requirements().costFor(row.block());
+            data.writeUTF(cost.item().toString());
+            data.writeInt(cost.itemsPerCell());
+        }
+    }
+
+    /** Complete alternative order. Its ordinal never reinterprets a legacy journal cursor. */
+    public record SavedSchedule(BlockPoint refuge, List<ShelterBuildPlan.Placement> placements) {
+        public SavedSchedule {
+            requireNonNull(refuge);
+            requireNonNull(placements);
+            if (placements.isEmpty() || placements.size() > MAX_SHELTER_CELLS) {
+                throw new IllegalArgumentException("Invalid construction schedule size");
             }
+            placements = List.copyOf(placements);
+        }
+    }
+
+    /**
+     * Write a new independently selected sequence record. The caller must
+     * authenticate its layout and approval, retain exclusive path ownership,
+     * and retain the returned identity independently before later loading.
+     * This record is not a permission to start or resume world writes.
+     */
+    public static String saveSchedule(Path path, SavedPlan approved, SavedSchedule schedule) throws IOException {
+        validateSchedule(approved, schedule);
+        byte[] payload = schedulePayload(approved, schedule);
+        String identity = HexFormat.of().formatHex(sha256(payload));
+        writeRecord(path, SCHEDULE_MAGIC, out -> out.write(payload));
+        return identity;
+    }
+
+    /** No scanning, no fallback to another schedule and no legacy cursor migration. */
+    public static SavedSchedule loadSchedule(Path path, SavedPlan approved, String expectedIdentity)
+            throws IOException {
+        requireNonNull(expectedIdentity);
+        if (!expectedIdentity.matches("[0-9a-f]{64}")) throw new IOException("Invalid approved schedule identity");
+        byte[] expected = HexFormat.of().parseHex(expectedIdentity);
+        byte[] planHash = fingerprintPlan(approved);
+        return readRecord(path, SCHEDULE_MAGIC, MAX_SCHEDULE_BYTES, in -> {
+            if (!MessageDigest.isEqual(planHash, in.readNBytes(SHA_256_BYTES))) {
+                throw new IOException("Construction schedule has a different approved plan");
+            }
+            var refuge = readPoint(in);
+            int count = in.readInt();
+            if (count < 1 || count > MAX_SHELTER_CELLS) throw new IOException("Invalid construction schedule size");
+            var placements = new ArrayList<ShelterBuildPlan.Placement>(count);
+            for (int i = 0; i < count; i++) {
+                placements.add(new ShelterBuildPlan.Placement(in.readInt(), readPoint(in)));
+            }
+            var schedule = new SavedSchedule(refuge, placements);
+            validateSchedule(approved, schedule);
+            if (!MessageDigest.isEqual(expected, sha256(schedulePayload(approved, schedule)))) {
+                throw new IOException("Construction schedule differs from the selected identity");
+            }
+            return schedule;
         });
+    }
+
+    private static byte[] fingerprintPlan(SavedPlan plan) throws IOException {
+        requireNonNull(plan);
+        var buffer = new ByteArrayOutputStream();
+        try (var data = new DataOutputStream(buffer)) {
+            data.writeInt(PLAN_MAGIC);
+            data.writeInt(VERSION);
+            writePlanData(data, plan);
+        }
+        return sha256(buffer.toByteArray());
+    }
+
+    private static byte[] schedulePayload(SavedPlan approved, SavedSchedule schedule) throws IOException {
+        var buffer = new ByteArrayOutputStream();
+        try (var data = new DataOutputStream(buffer)) {
+            data.write(fingerprintPlan(approved));
+            writePoint(data, schedule.refuge());
+            data.writeInt(schedule.placements().size());
+            for (var entry : schedule.placements()) {
+                data.writeInt(entry.cellIndex());
+                writePoint(data, entry.stance());
+            }
+        }
+        return buffer.toByteArray();
+    }
+
+    private static byte[] sha256(byte[] input) throws IOException {
+        return ShelterRecoveryDirectory.digest("SHA-256").digest(input);
+    }
+
+    private static void validateSchedule(SavedPlan approved, SavedSchedule schedule) throws IOException {
+        requireNonNull(approved);
+        requireNonNull(schedule);
+        var plan = approved.requirements().plan();
+        var refuge = schedule.refuge();
+        if (refuge.y() == Integer.MAX_VALUE || plan.bounds().contains(refuge)
+                || plan.bounds().contains(new BlockPoint(refuge.x(), refuge.y() + 1, refuge.z()))) {
+            throw new IOException("Construction refuge is not outside the approved plan");
+        }
+        int paid = plan.blockCounts().stream().mapToInt(MaterializedShelter.BlockCount::count).sum();
+        if (schedule.placements().size() != paid) throw new IOException("Incomplete construction schedule");
+        var solids = new HashSet<BlockPoint>(paid);
+        for (var placement : schedule.placements()) {
+            int index = placement.cellIndex();
+            if (index < 0 || index >= plan.cellCount()) throw new IOException("Invalid construction schedule index");
+            var cell = plan.cellAt(index);
+            var point = cell.point();
+            if (cell.block().isNone() || !solids.add(point)) throw new IOException("Duplicate or unpaid scheduled cell");
+            var feet = placement.stance();
+            long distance = Math.abs((long) feet.x() - point.x()) + Math.abs((long) feet.y() - point.y())
+                    + Math.abs((long) feet.z() - point.z());
+            if (distance > ShelterConstructionOrder.MAX_REACH || feet.y() == Integer.MAX_VALUE
+                    || solids.contains(feet) || solids.contains(new BlockPoint(feet.x(), feet.y() + 1, feet.z()))) {
+                throw new IOException("Invalid or obstructed scheduled construction stance");
+            }
+        }
     }
 
     /**

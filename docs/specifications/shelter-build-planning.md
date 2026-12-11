@@ -62,3 +62,21 @@ Minecraft adapter is opt-in and read-only; it is not installed as a gameplay
 command, and the trusted host still supplies permission and occupancy. No
 support assumptions about hatches, arbitrary modded blocks, steps or
 temporary scaffolding are added here.
+
+## Persisting an independently selected order
+
+The opt-in LRSQ record stores an immutable refuge and complete ordered list of
+solid geometry indices and stances. It carries a SHA-256 fingerprint of the
+unchanged canonical LRPS blueprint payload (order, worker, settlement, approval,
+dimension, materials and costs). Loading requires both the matching approved
+plan and an independently retained digest of the selected sequence, so even a
+different valid sequence of the same approved building is not silently selected.
+The record has its own magic and the existing bounded CRC32C envelope.
+This is content binding, not host authentication or proof of native durability.
+
+The validator rejects partial sequences, duplicate or clearance-only indices,
+and stances that conflict with an already placed cell or are out of reach.
+Terrain, physical reach and escape must still be revalidated against live state.
+No existing journal cursor, recovery directory schema or default loader is
+changed; keep the sequence outside the canonical recovery directory until a
+versioned execution and recovery path owns it.
