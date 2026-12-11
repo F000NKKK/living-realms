@@ -9,27 +9,18 @@ import static java.util.Objects.requireNonNull;
 
 /**
  * Blocking file metadata barrier for an exclusive, pre-existing local journal
- * directory. Successful directory forcing is necessary but not a proof of
- * native world durability. The supplied proof must be detached, independently
- * established by the host, and cover the exact checkpoint's physical and
- * logical effects. Unsupported filesystems must fail closed.
+ * directory. Successful directory forcing does not prove native world
+ * durability; the file writer requires separate proof before publication.
+ * Unsupported filesystems must fail closed.
  */
 public final class ShelterPlacementDurability implements ShelterPlacementFiles.Durability {
-    @FunctionalInterface
-    public interface CheckpointProof {
-        boolean confirmed(ShelterWorkReservations.AppliedCheckpoint checkpoint);
-    }
-
     private final Path pendingDirectory;
     private final Path receiptDirectory;
-    private final CheckpointProof proof;
     private final DirectorySync directorySync;
 
-    public ShelterPlacementDurability(Path pendingPath, Path receiptPath, CheckpointProof proof,
-            DirectorySync directorySync) {
+    public ShelterPlacementDurability(Path pendingPath, Path receiptPath, DirectorySync directorySync) {
         pendingDirectory = parent(pendingPath);
         receiptDirectory = parent(receiptPath);
-        this.proof = requireNonNull(proof);
         this.directorySync = requireNonNull(directorySync);
     }
 
@@ -46,12 +37,7 @@ public final class ShelterPlacementDurability implements ShelterPlacementFiles.D
         switch (requireNonNull(request)) {
             case ShelterPlacementDispatch.SaveIntent ignored -> force(pendingDirectory);
             case ShelterPlacementDispatch.RemoveIntent ignored -> force(pendingDirectory);
-            case ShelterPlacementDispatch.SaveCheckpoint(var checkpoint) -> {
-                if (!proof.confirmed(checkpoint)) {
-                    throw new IOException("Physical and logical shelter checkpoint is not confirmed");
-                }
-                force(receiptDirectory);
-            }
+            case ShelterPlacementDispatch.SaveCheckpoint ignored -> force(receiptDirectory);
         }
     }
 

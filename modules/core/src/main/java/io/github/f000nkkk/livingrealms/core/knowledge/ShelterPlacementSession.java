@@ -26,11 +26,10 @@ public final class ShelterPlacementSession {
     private record Active(ShelterPlacementDispatch dispatch, ShelterPlacementIo io, Option<SaveProof> proof) {}
 
     /** One transaction only; reference identity prevents stale or reconstructed acknowledgements. */
-    private static final class SaveProof implements ShelterPlacementDurability.CheckpointProof {
+    private static final class SaveProof {
         private volatile ShelterWorkReservations.AppliedCheckpoint saved;
 
-        @Override
-        public boolean confirmed(ShelterWorkReservations.AppliedCheckpoint checkpoint) {
+        boolean confirmed(ShelterWorkReservations.AppliedCheckpoint checkpoint) {
             return saved == checkpoint;
         }
 
@@ -83,7 +82,7 @@ public final class ShelterPlacementSession {
         }
         var proof = new SaveProof();
         var writer = new ShelterPlacementFiles(pendingPath, receiptPath, approved, intent, previous,
-                new ShelterPlacementDurability(pendingPath, receiptPath, proof, directorySync));
+                proof::confirmed, new ShelterPlacementDurability(pendingPath, receiptPath, directorySync));
         return ShelterPlacementDispatch.begin(work, expected, intent, dimension, actor, approval, standing,
                 proof::confirmed).map(dispatch -> {
                     active = new Active(dispatch, new ShelterPlacementIo(dispatch, writer), some(proof));

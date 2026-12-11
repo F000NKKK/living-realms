@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 
@@ -17,7 +18,7 @@ import static java.util.Objects.requireNonNull;
 public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
     @FunctionalInterface
     public interface Durability {
-        /** Confirm the required directory metadata and, for a checkpoint, physical and logical durability. */
+        /** Force the required directory metadata after the file operation. */
         void confirm(ShelterPlacementDispatch.Request request) throws IOException;
     }
 
@@ -26,6 +27,7 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
     private final ShelterPlacementJournal.SavedPlan approved;
     private final ShelterPlacementIntent intent;
     private final Option<ShelterWorkReservations.AppliedCheckpoint> previous;
+    private final Predicate<ShelterWorkReservations.AppliedCheckpoint> checkpointProof;
     private final Durability durability;
     private enum Stage { NEW, INTENT_DURABLE, RECEIPT_DURABLE, CLOSED, UNCERTAIN }
     private Stage stage = Stage.NEW;
@@ -33,13 +35,14 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
 
     public ShelterPlacementFiles(Path pendingPath, Path receiptPath, ShelterPlacementJournal.SavedPlan approved,
             ShelterPlacementIntent intent, Option<ShelterWorkReservations.AppliedCheckpoint> previous,
-            Durability durability) {
+            Predicate<ShelterWorkReservations.AppliedCheckpoint> checkpointProof, Durability durability) {
         this.pendingPath = requireNonNull(pendingPath).toAbsolutePath().normalize();
         this.receiptPath = requireNonNull(receiptPath).toAbsolutePath().normalize();
         this.approved = requireNonNull(approved);
         this.intent = requireNonNull(intent);
         this.previous = requireNonNull(previous);
         this.retainedReceipt = previous;
+        this.checkpointProof = requireNonNull(checkpointProof);
         this.durability = requireNonNull(durability);
         if (this.pendingPath.equals(this.receiptPath)) {
             throw new IllegalArgumentException("Placement paths must be distinct");
@@ -49,7 +52,8 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
     /**
      * Called only for a request issued by the exclusive dispatcher. All
      * ordinary storage failures become uncertainty, including a failed
-     * durability barrier after a successful write. Never compensate or retry.
+     * durability barrier after a successful write. The detached proof is
+     * checked before publishing an applied receipt. Never compensate or retry.
      */
     @Override
     public synchronized ShelterPlacementDispatch.Persistence write(ShelterPlacementDispatch.Request request) {
@@ -75,6 +79,12 @@ public final class ShelterPlacementFiles implements ShelterPlacementIo.Writer {
                     verifyPredecessor();
                     if (!ShelterPlacementJournal.load(pendingPath).equals(intent)) {
                         throw new IOException("Pending placement changed");
+                    }
+                    // An unconfirmed receipt must never become visible, even
+                    // if a caller bypasses the owner's checkpoint scheduling gate.
+                    stage = Stage.UNCERTAIN;
+                    if (!checkpointProof.test(checkpoint)) {
+                        throw new IOException("Physical and logical shelter checkpoint is not confirmed");
                     }
                     if (previous.isSome()) {
                         ShelterPlacementJournal.advanceCheckpoint(receiptPath, pendingPath, approved,

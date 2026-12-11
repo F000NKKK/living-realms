@@ -944,7 +944,7 @@ final class ShelterWorkReservationsTest {
                 var intent = journalIntent(step);
                 var dispatch = ShelterPlacementDispatch.begin(work, step, intent, plan.dimension(), id(11), APPROVAL,
                         standing).ok().toOptional().orElseThrow();
-                var files = new ShelterPlacementFiles(pendingPath, receiptPath, approved, intent, previous, request -> {
+                var files = new ShelterPlacementFiles(pendingPath, receiptPath, approved, intent, previous, checkpoint -> true, request -> {
                     assertNotSame(owner, Thread.currentThread());
                     confirmations.incrementAndGet(); // fixture barrier, not actual world durability
                 });
