@@ -28,6 +28,13 @@ public final class CitizenAscentRehearsal {
 
     public static final int VISUAL_REHEARSAL_TICKS = 60;
 
+    private static final double LOW_TREAD_RISE = 3.0 / 16;
+    private static final double HALF_BLOCK = .5;
+    private static final double LIMITED_FULL_BOOT_REACH_RATIO = .82;
+    private static final double LEADING_TREAD_CONTACT = .65;
+    private static final VisualSwing LOW_TREAD = new VisualSwing(.16, .15, .78, .23, .045, 0);
+    private static final VisualSwing HALF_TREAD = new VisualSwing(.12, .18, 1, .19, .046, -.16);
+
     public enum Mode { STEP, CLIMB }
 
     /** Inward grasp points on a shared ledge, one for each arm. */
@@ -130,11 +137,45 @@ public final class CitizenAscentRehearsal {
         var source = new Feet(0, 0, 0);
         var target = new Feet(1, rise, 0);
         double scaled = progress * 4;
+        if (rise >= LOW_TREAD_RISE && rise <= legLength * LIMITED_FULL_BOOT_REACH_RATIO) {
+            var profile = LOW_TREAD.blend(HALF_TREAD, (rise - LOW_TREAD_RISE) / (HALF_BLOCK - LOW_TREAD_RISE));
+            return stagedTreadPose(source, target, scaled, legLength, profile);
+        }
         if (scaled <= 1) return approachPose(source, target, scaled, legLength);
         if (scaled >= 3) return departurePose(source, target, scaled - 3, legLength);
         // Leave the original visual curve in place near the joint's reach limit.
         boolean tallVisualRise = rise > .55 * legLength && rise <= .83 * legLength;
         return walkingPose(source, target, (scaled - 1) / 2, legLength, tallVisualRise);
+    }
+
+    /** Render-only: leave room for the entire rotating boot, not only its sole.
+     * Keep each terrain contact stationary until the other foot has landed. */
+    private static Option<StepPose> stagedTreadPose(Feet source, Feet target, double scaled,
+            double legLength, VisualSwing profile) {
+        var rear = new Feet(profile.rear(), source.y(), source.z());
+        var front = new Feet(LEADING_TREAD_CONTACT, target.y(), target.z());
+        if (scaled <= 1) {
+            return transferPose(source, rear, 1, 0, scaled, legLength, 1 - .01 * smooth(scaled));
+        }
+        if (scaled >= 3) {
+            double progress = scaled - 3;
+            return transferPose(front, target, 1, 0, progress, legLength, .99 + .01 * smooth(progress));
+        }
+        return transferPose(rear, front, 1, 0, (scaled - 1) / 2, legLength, .99, false, profile);
+    }
+
+    private record VisualSwing(double rear, double forwardStart, double forwardEnd,
+            double raisedAt, double lift, double hipShift) {
+        VisualSwing blend(VisualSwing other, double amount) {
+            return new VisualSwing(mix(rear, other.rear, amount),
+                    mix(forwardStart, other.forwardStart, amount), mix(forwardEnd, other.forwardEnd, amount),
+                    mix(raisedAt, other.raisedAt, amount), mix(lift, other.lift, amount),
+                    mix(hipShift, other.hipShift, amount));
+        }
+
+        private static double mix(double first, double last, double amount) {
+            return first + (last - first) * amount;
+        }
     }
 
     private static boolean clearsSwing(DoubleFunction<Option<StepPose>> pose, int intervals, Predicate<Sweep> boot) {
@@ -190,11 +231,20 @@ public final class CitizenAscentRehearsal {
 
     private static Option<StepPose> transferPose(Feet rear, Feet front, double dx, double dz,
             double progress, double legLength, double reachRatio, boolean tallVisualRise) {
+        return transferPose(rear, front, dx, dz, progress, legLength, reachRatio, tallVisualRise, null);
+    }
+
+    private static Option<StepPose> transferPose(Feet rear, Feet front, double dx, double dz,
+            double progress, double legLength, double reachRatio, boolean tallVisualRise, VisualSwing profile) {
         if (!(legLength > 0 && legLength <= 1)) return none();
-        var lead = swing(rear, front, Math.min(1, progress * 2), tallVisualRise);
-        var trail = swing(rear, front, Math.max(0, progress * 2 - 1), tallVisualRise);
+        var lead = swing(rear, front, Math.min(1, progress * 2), tallVisualRise, profile);
+        var trail = swing(rear, front, Math.max(0, progress * 2 - 1), tallVisualRise, profile);
         double travel = smooth(progress);
         double x = rear.x() + (front.x() - rear.x()) * travel;
+        if (profile != null) {
+            double bias = Math.sin(Math.PI * progress);
+            x += profile.hipShift() * bias * bias;
+        }
         double z = rear.z() + (front.z() - rear.z()) * travel;
         double reach = legLength * reachRatio;
         double leadReach = reachHeight(lead, x, z, reach);
@@ -223,12 +273,20 @@ public final class CitizenAscentRehearsal {
     }
 
     private static Feet swing(Feet source, Feet target, double progress) {
-        return swing(source, target, progress, false);
+        return swing(source, target, progress, false, null);
     }
 
-    private static Feet swing(Feet source, Feet target, double progress, boolean tallVisualRise) {
+    private static Feet swing(Feet source, Feet target, double progress, boolean tallVisualRise, VisualSwing profile) {
         if (progress == 0) return source;
         if (progress == 1) return target;
+        if (profile != null) {
+            double along = smooth(Math.clamp((progress - profile.forwardStart())
+                    / (profile.forwardEnd() - profile.forwardStart()), 0, 1));
+            double height = smooth(Math.clamp(progress / profile.raisedAt(), 0, 1));
+            return new Feet(source.x() + along * (target.x() - source.x()),
+                    source.y() + height * (target.y() - source.y()) + Math.sin(Math.PI * progress) * profile.lift(),
+                    source.z() + along * (target.z() - source.z()));
+        }
         // On tall rendered steps, overlap lift and advance. Keeping the ankle
         // behind the hip until it is fully raised can roll the shin past
         // horizontal and send the proximal boot edge into the riser.

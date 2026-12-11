@@ -126,7 +126,8 @@ For each development increment, update this file in the same commit, split the a
 - [ ] Verify all silhouettes in a native Minecraft client from front and rear three-quarter angles. Record loader scope separately.
 - [x] Keep the bound citizen entity when an interrupted step can settle at the saved rest or a safe nearby replacement. Recheck the authorized loaded swept volume and keep occupancy and archive checks. If no safe correction is available, retain the projection for a later bounded reconciliation instead of deleting it.
 - [x] Fabric 26.3: four founders remain present when removing a bottom slab mid-step; the tagged native entity is retained and returns to the saved rest. Before correction the tag disappeared because the entity was replaced. Removing the slab underneath the same settled entity lowered its saved rest in place; the tag and all four entities remained. Verify complex obstructed corridors and the other loaders separately.
-- [ ] Extend the experimental terrain pose to clear the entire boot on both the half slab and the closed bottom trapdoor. Preserve the supported rear foot until the leading foot lands. Verify native step and recovery on every loader.
+- [x] Experimental tread animation: prepare the lift before the boot reaches the riser and keep rear contact until the lead foot lands. Full boot-envelope regression at 3/16–8/16 block rises. Fabric 26.3 showed no sampled intersection on a half slab and a closed bottom trapdoor, in the same live scale-0.86 comparison.
+- [ ] Remove the remaining modeled boot intrusion on larger profiles and verify irregular treads, higher climbs and native step/recovery on all loaders.
 
 ## Foundation / engineering acceptance still outstanding
 

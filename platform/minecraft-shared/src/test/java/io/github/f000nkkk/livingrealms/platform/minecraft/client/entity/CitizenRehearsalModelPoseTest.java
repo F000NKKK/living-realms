@@ -35,8 +35,8 @@ final class CitizenRehearsalModelPoseTest {
     void livePoseCancelsServerRootTranslationWithoutMovingEitherPlantedFoot() {
         var pose = CitizenRehearsalModelPose.terrain(.5, 8, 1, 1, 0, .5);
         assertNotNull(pose);
-        assertBoot(pose, pose.leadHip(), pose.leadKnee(), 1, .66, 0);
-        assertBoot(pose, pose.trailHip(), pose.trailKnee(), 1, .34, -.5);
+        assertBoot(pose, pose.leadHip(), pose.leadKnee(), 1, .65, 0);
+        assertBoot(pose, pose.trailHip(), pose.trailKnee(), 1, .12, -.5);
         var arrived = CitizenRehearsalModelPose.terrain(.5, 16, 1, 1, 1, .5);
         assertNotNull(arrived);
         assertSole(arrived, arrived.leadHip(), arrived.leadKnee(), 0, 0);
@@ -113,6 +113,88 @@ final class CitizenRehearsalModelPoseTest {
                         "scale=" + scale + " phase=" + age + " x=" + lowestX + " y=" + lowestY);
             }
         }
+    }
+
+    @Test
+    void bothFullBootsLimitIntrusionDuringPositiveTerrainSteps() {
+        for (int riseUnits : new int[]{3, 4, 5, 6, 7, 8}) {
+            double rise = riseUnits / 16.0;
+            for (float scale : new float[]{.82F, .86F, .93F, 1.04F, 1.08F, 1.13F}) {
+                double limit = riseUnits == 3 ? .00015 : .003;
+                for (int tick = 0; tick <= 320; tick++) {
+                    var pose = CitizenRehearsalModelPose.terrain(rise, tick / 20F, scale, 1, .23, .1);
+                    assertNotNull(pose, "rise=" + rise + " scale=" + scale + " sample=" + tick);
+                    assertTrue(bootIntrusion(pose, pose.leadHip(), pose.leadKnee(), scale, rise) < limit,
+                            "leading boot: rise=" + rise + " scale=" + scale + " sample=" + tick);
+                    assertTrue(bootIntrusion(pose, pose.trailHip(), pose.trailKnee(), scale, rise) < limit,
+                            "trailing boot: rise=" + rise + " scale=" + scale + " sample=" + tick);
+                }
+            }
+        }
+    }
+
+    @Test
+    void keepsTheRearSolePlantedUntilTheLeadingSoleReachesTheNewTread() {
+        for (double rise : new double[]{3.0 / 16, .5}) {
+            double rear = rise == .5 ? .12 : .16;
+            for (int tick = 80; tick <= 160; tick++) {
+                var pose = CitizenRehearsalModelPose.terrain(rise, tick / 20F, .93F, 1, .23, .1);
+                assertNotNull(pose);
+                assertBoot(pose, pose.trailHip(), pose.trailKnee(), .93F, rear - .23, -.1);
+            }
+            var planted = CitizenRehearsalModelPose.terrain(rise, 8, .93F, 1, .23, .1);
+            assertBoot(planted, planted.leadHip(), planted.leadKnee(), .93F, .65 - .23, rise - .1);
+        }
+    }
+
+    private record BootPoint(double forward, double height) {
+        double coordinate(boolean horizontal) {
+            return horizontal ? forward : height;
+        }
+    }
+
+    private static double bootIntrusion(CitizenRehearsalModelPose pose, double hip, double knee,
+            float scale, double rise) {
+        double unit = scale / 16.0;
+        double lower = hip + knee;
+        double kneeX = .23 - (pose.back() + 6 * Math.sin(hip)) * unit;
+        double kneeY = .1 + (12 - pose.down() - 6 * Math.cos(hip)) * unit;
+        var points = new java.util.ArrayList<BootPoint>(4);
+        for (int corner = 0; corner < 4; corner++) {
+            double y = corner < 2 ? 0 : 6.38;
+            double z = corner == 0 || corner == 3 ? -2.38 : 2.38;
+            double x = kneeX - (y * Math.sin(lower) + z * Math.cos(lower)) * unit;
+            double height = kneeY - (y * Math.cos(lower) - z * Math.sin(lower) - .38) * unit;
+            points.add(new BootPoint(x, height));
+        }
+        var clipped = clip(clip(clip(points, .501, true, true), .001, false, true), rise - .001, false, false);
+        double area = 0;
+        for (int i = 0; i < clipped.size(); i++) {
+            var a = clipped.get(i);
+            var b = clipped.get((i + 1) % clipped.size());
+            area += a.forward() * b.height() - b.forward() * a.height();
+        }
+        return Math.abs(area) / 2;
+    }
+
+    private static java.util.List<BootPoint> clip(java.util.List<BootPoint> polygon,
+            double boundary, boolean horizontal, boolean above) {
+        if (polygon.isEmpty()) return polygon;
+        var out = new java.util.ArrayList<BootPoint>(polygon.size() + 1);
+        var previous = polygon.getLast();
+        for (var point : polygon) {
+            double a = previous.coordinate(horizontal);
+            double b = point.coordinate(horizontal);
+            boolean inside = above ? b >= boundary : b <= boundary;
+            if (inside != (above ? a >= boundary : a <= boundary)) {
+                double t = (boundary - a) / (b - a);
+                out.add(new BootPoint(previous.forward() + (point.forward() - previous.forward()) * t,
+                        previous.height() + (point.height() - previous.height()) * t));
+            }
+            if (inside) out.add(point);
+            previous = point;
+        }
+        return out;
     }
 
     private static void assertBoot(CitizenRehearsalModelPose pose, double hip, double knee,
