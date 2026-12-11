@@ -109,7 +109,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                     support.feet().equals(rest.feet()) && permittedSupport(territory, support))
                     ? CitizenProjectionBatch.Site.READY : CitizenProjectionBatch.Site.BLOCKED;
         }
-        var observation = probe.read(point);
+        var observation = probe.readTravel(point);
         if (observation == CitizenSpawnSearch.Observation.UNAVAILABLE) {
             return CitizenProjectionBatch.Site.UNAVAILABLE;
         }

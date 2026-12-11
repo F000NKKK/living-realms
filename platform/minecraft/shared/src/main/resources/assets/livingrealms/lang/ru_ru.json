@@ -336,6 +336,7 @@
   "message.livingrealms.realm.settlement_walk_cancelled": "Маршрут жителя отменён.",
   "message.livingrealms.realm.settlement_walk_cancelled_many": "Отменено ваших маршрутов жителей: %s.",
   "message.livingrealms.realm.settlement_walk_started": "Житель %s направляется в фиксированную клетку %s. Освободите цель, оставаясь в поселении.",
+  "message.livingrealms.realm.settlement_walk_started_normal": "Житель направляется к цели. Оставьте место свободным.",
   "message.livingrealms.realm.settlement_walk_stopped": "Маршрут жителя остановлен или исчерпан лимит.",
   "message.livingrealms.realm.storage_busy": "Обследование хранилищ уже выполняется.",
   "message.livingrealms.realm.storage_cancelled": "Обследование хранилищ отменено.",

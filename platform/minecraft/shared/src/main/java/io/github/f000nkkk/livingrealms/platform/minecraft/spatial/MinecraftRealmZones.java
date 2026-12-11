@@ -1462,8 +1462,12 @@ public final class MinecraftRealmZones {
         }
         interruptIdleStep(citizen);
         activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick));
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
-                citizen.toString(), task.goal().toString()));
+        if (debug.messages()) {
+            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
+                    citizen.toString(), task.goal().toString()));
+        } else {
+            settlementFeedback(player, "walk_started_normal");
+        }
         return 1;
     }
 
@@ -1624,7 +1628,7 @@ public final class MinecraftRealmZones {
         activeCitizenSteps.put(citizen, new ActiveCitizenStep(player, settlement, anchor, citizen,
                 projection, motion, 0, reservation.ok().toOptional().orElseThrow(), idle));
         projection.beginStepVisual(motion);
-        if (!idle) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
+        if (!idle && debug.messages()) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
                 citizen.toString(), motion.end().toString()));
         return 1;
     }
@@ -1676,7 +1680,7 @@ public final class MinecraftRealmZones {
             }
             if (sample.arrived()) {
                 citizenArrivalFacing.remember(active.citizen(), active.settlement().id(), active.motion().end(), yaw);
-                if (!active.idle()) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
+                if (!active.idle() && debug.messages()) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
                         active.citizen().toString(), active.motion().end().toString()));
             } else {
                 activeCitizenSteps.put(active.citizen(), new ActiveCitizenStep(player, active.settlement(), active.anchor(),

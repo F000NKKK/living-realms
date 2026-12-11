@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
@@ -26,6 +27,15 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
 
     @Override
     public CitizenSpawnSearch.Observation read(BlockPoint feet) {
+        return observe(feet, false);
+    }
+
+    /** Existing residents can cross full-cube scaffolds, but founders need permanent ground. */
+    CitizenSpawnSearch.Observation readTravel(BlockPoint feet) {
+        return observe(feet, true);
+    }
+
+    private CitizenSpawnSearch.Observation observe(BlockPoint feet, boolean travel) {
         requireNonNull(feet);
         if (!level.getServer().isSameThread()
                 || (long) feet.y() - 1 < level.getMinY()
@@ -40,7 +50,8 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
         var floor = chunk.getBlockState(position.set(feet.x(), feet.y() - 1, feet.z())).getBlock();
         var body = chunk.getBlockState(position.set(feet.x(), feet.y(), feet.z())).getBlock();
         var head = chunk.getBlockState(position.set(feet.x(), feet.y() + 1, feet.z())).getBlock();
-        return isSupport(floor) && isClear(body) && isClear(head)
+        boolean supported = isSupport(floor) || (travel && floor.builtInRegistryHolder().is(ConstructionScaffold.KEY));
+        return supported && isClear(body) && isClear(head)
                 ? CitizenSpawnSearch.Observation.CANDIDATE : CitizenSpawnSearch.Observation.BLOCKED;
     }
 

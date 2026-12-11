@@ -39,8 +39,8 @@ final class MinecraftCitizenPathProbe implements CitizenPathSearch.Reader {
                 + Math.abs((long) from.z() - to.z()) != 1) {
             return CitizenPathSearch.Edge.BLOCKED;
         }
-        var source = terrain.read(from);
-        var destination = terrain.read(to);
+        var source = terrain.readTravel(from);
+        var destination = terrain.readTravel(to);
         if (source == CitizenSpawnSearch.Observation.BLOCKED || destination == CitizenSpawnSearch.Observation.BLOCKED) {
             return CitizenPathSearch.Edge.BLOCKED;
         }
