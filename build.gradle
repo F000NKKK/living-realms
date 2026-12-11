@@ -31,3 +31,6 @@ tasks.named('check') {
 tasks.named('assemble') {
     dependsOn selected.collect { ":platform:${it}:assemble" }
 }
+
+// Architecture is checked independently of test coverage and native runtime.
+apply from: rootProject.file('gradle/platform-boundaries.gradle')

@@ -1,0 +1,64 @@
+// Explicit first-order dependency policy, independent of the selected host or loader.
+def core = ':modules:core'
+def api = ':modules:api'
+def common = ':platform:minecraft-common'
+def host = ':platform:host-common'
+def os = ['linux', 'windows', 'macos'].collect { ":platform:${it}".toString() }
+def loaders = ['fabric', 'forge', 'neoforge'].collect { ":platform:${it}".toString() }
+def allowed = [(core): [], (api): [], (common): [core, host], (host): [core] + os]
+os.each { allowed[it] = [core] }
+loaders.each { allowed[it] = [core, api, common] }
+
+// Run after configuration, before any compilation or quality-gate work.
+def verifyBoundaries = tasks.register('verifyPlatformBoundaries') {
+    group = 'verification'
+    description = 'Reject reverse, cross-OS and cross-loader project dependencies and misplaced source roots.'
+    doLast {
+        def expectedGroups = ['os', 'launchers', 'minecraft'] as Set
+        def actualGroups = rootProject.file('platform').listFiles()
+                .findAll { it.isDirectory() && it.name != 'build' && !it.name.startsWith('.') }
+                .collect { it.name } as Set
+        if (actualGroups != expectedGroups) {
+            throw new GradleException("Invalid platform layout: ${actualGroups}; expected ${expectedGroups}")
+        }
+        def owners = [(core): 'modules/core', (api): 'modules/api',
+                (common): 'platform/minecraft/common', (host): 'platform/os/host-common']
+        os.each { owners[it] = "platform/os/${it.tokenize(':').last()}" }
+        loaders.each { owners[it] = "platform/launchers/${it.tokenize(':').last()}" }
+        owners.each { path, directory ->
+            def component = rootProject.findProject(path)
+            if (component == null) return // an intentionally unselected loader
+            def owned = rootProject.file(directory).canonicalFile.toPath()
+            if (component.projectDir.canonicalFile.toPath() != owned) {
+                throw new GradleException("Incorrect project directory for ${path}: ${component.projectDir}")
+            }
+            component.configurations.each { configuration ->
+                configuration.dependencies.withType(ProjectDependency).each { dependency ->
+                    def target = dependency.path
+                    if (!(target in allowed[path])) {
+                        throw new GradleException("Forbidden dependency ${path} -> ${target} (${configuration.name})")
+                    }
+                    // Host diagnostics are not shipped in the common production runtime.
+                    if (path == common && target == host && !configuration.name.startsWith('jmh')) {
+                        throw new GradleException("Host diagnostics must remain on the JMH classpath: ${configuration.name}")
+                    }
+                }
+            }
+            def roots = [owned]
+            if (path in loaders) {
+                roots += [core, api, common].collect { rootProject.file(owners[it]).canonicalFile.toPath() }
+                roots += rootProject.file('platform/minecraft/shared').canonicalFile.toPath()
+            }
+            component.extensions.getByType(SourceSetContainer).each { source ->
+                (source.allSource.srcDirs + source.java.srcDirs).each { directoryRoot ->
+                    def candidate = directoryRoot.canonicalFile.toPath()
+                    if (!roots.any { candidate.startsWith(it) }) {
+                        throw new GradleException("Forbidden source root ${path}:${source.name}: ${candidate}")
+                    }
+                }
+            }
+        }
+        logger.lifecycle('Verified platform layout and project dependency/source boundaries')
+    }
+}
+tasks.named('check') { dependsOn verifyBoundaries }

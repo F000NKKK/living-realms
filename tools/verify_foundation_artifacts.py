@@ -9,11 +9,19 @@ SCALAR = PREFIX + "foundation/memory/DenseFloatOperations.class"
 VECTOR = PREFIX + "foundation/memory/VectorFloatKernels.class"
 RUNTIME = PREFIX + "core/ecs/SimulationSession.class"
 INCUBATOR = b"jdk/incubator/vector"
+HOST_PACKAGES = tuple(PREFIX + "platform/" + name + "/"
+                      for name in ("linux", "windows", "macos", "host"))
 
 
 def verify(path, vector=False):
     with ZipFile(path) as jar:
         classes = {name for name in jar.namelist() if name.endswith(".class")}
+        # Optional host diagnostics must not leak into ordinary mod/Core
+        # artifacts or the vector companion, either as classes or linkage.
+        for name in sorted(classes):
+            data = jar.read(name)
+            if any(name.startswith(prefix) or prefix.encode() in data for prefix in HOST_PACKAGES):
+                raise ValueError(f"Unexpected host adapter in {path}: {name}")
         if vector:
             if VECTOR not in classes or SCALAR in classes or RUNTIME in classes:
                 raise ValueError(f"Invalid standalone vector companion: {path}")

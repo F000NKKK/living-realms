@@ -16,6 +16,10 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Verify architecture and artifact verifier regressions
+        run: |
+          ./gradlew -Pplatforms=none verifyPlatformBoundaries --no-daemon
+          python3 -m unittest discover -s tools -p 'test_foundation_acceptance.py'
       - run: ./gradlew -Pplatforms=none :modules:core:build :modules:api:build :platform:minecraft-common:check --no-daemon
       - run: ./gradlew -Pplatforms=none :modules:core:vectorCoverage :modules:core:vectorJar :modules:core:jmhVectorSmoke --no-daemon
       - name: Validate benchmark report and artifact tools
@@ -177,7 +181,7 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew -Pplatforms=${{ matrix.loader }} :platform:${{ matrix.loader }}:build --no-daemon
+      - run: ./gradlew -Pplatforms=${{ matrix.loader }} verifyPlatformBoundaries :platform:${{ matrix.loader }}:build --no-daemon
       - name: Verify scalar loader artifact isolation
         run: python3 tools/verify_foundation_artifacts.py platform/launchers/${{ matrix.loader }}/build/libs
       - name: Verify packaged Minecraft resources

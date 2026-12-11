@@ -61,3 +61,7 @@ Shared loader-independent infrastructure supplies typed Result/Option, identity,
 ## Physical platform layout
 
 `platform/os/` owns Linux, Windows, macOS and host-common adapters; `platform/launchers/` owns Fabric, Forge and NeoForge; `platform/minecraft/` owns common and shared Minecraft integration. OS modules implement Core contracts; loader modules integrate Minecraft. Gradle projectDir maps these real directories to the existing logical task names; no old directories or duplicate source trees are retained.
+
+### Enforced platform boundaries
+
+`verifyPlatformBoundaries` validates physical project directories, direct Gradle project dependencies in every configuration and canonical source roots. Core and API cannot depend on platform projects; OS adapters depend only on Core; host-common composes OS adapters; Minecraft common may consume host-common only in diagnostic JMH configurations. A loader may compile the shared Core/API and Minecraft sources but not other launchers or OS adapter sources. The existing binary artifact verifier additionally rejects optional host adapter classes or bytecode references in normal Core/loader and vector artifacts. This is a declared dependency and artifact isolation guard, not a complete bytecode architecture proof. Run it before coverage and for every selected loader in CI.

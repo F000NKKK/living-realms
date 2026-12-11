@@ -9,7 +9,7 @@ from zipfile import ZipFile
 from analyze_vector_jmh import EXPECTED, summarize
 from analyze_platform_spatial_jmh import EXPECTED as SPATIAL_EXPECTED, PARAMETERS, summarize as summarize_spatial
 from analyze_knowledge_jmh import EXPECTED as KNOWLEDGE_EXPECTED, summarize as summarize_knowledge
-from verify_foundation_artifacts import INCUBATOR, RUNTIME, SCALAR, VECTOR, verify
+from verify_foundation_artifacts import HOST_PACKAGES, INCUBATOR, RUNTIME, SCALAR, VECTOR, verify
 
 
 def rows():
@@ -160,6 +160,23 @@ class ArtifactTest(unittest.TestCase):
             write({SCALAR: b"scalar"})
             with self.assertRaises(ValueError):
                 verify(path)
+
+
+    def test_host_adapters_cannot_leak_into_core_or_loader_artifacts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.jar"
+            for package in HOST_PACKAGES:
+                for entries, vector in (
+                    ({SCALAR: b"scalar", RUNTIME: b"runtime", package + "Adapter.class": b"adapter"}, False),
+                    ({SCALAR: package.encode() + b"Adapter", RUNTIME: b"runtime"}, False),
+                    ({VECTOR: INCUBATOR + package.encode() + b"Adapter"}, True),
+                ):
+                    with self.subTest(package=package, vector=vector):
+                        with ZipFile(path, "w") as jar:
+                            for name, value in entries.items():
+                                jar.writestr(name, value)
+                        with self.assertRaisesRegex(ValueError, "Unexpected host adapter"):
+                            verify(path, vector=vector)
 
 
 if __name__ == "__main__":
