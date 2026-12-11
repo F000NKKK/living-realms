@@ -82,3 +82,11 @@ changed; keep the sequence outside the canonical recovery directory until a
 versioned execution and recovery path owns it.
 
 The flat-site adapter now has a no-support-first fallback over a host-ordered list of at most 16 temporary full-cube walkway supports and a separate available support count. Only NO_SCHEDULE or SEARCH_LIMIT permits trying the fallback. Each support must initially be open, outside the blueprint, one block below the refuge walking plane, and reachable for placement. After the complete permanent sequence, the private grid models all permanent solids and checks each temporary removal in reverse order, choosing a working stance reachable before removal and still connected to refuge afterward. It returns immutable install/build/remove lists only on complete success. The snapshot is discarded on any failure. This does not search arbitrary scaffold geometries, account actual stock, register the special block, climb, or execute native mutations; the host must authorize the cells and independently validate every actual action. The no-support attempt and fallback each have the same explicit search budget.
+
+The temporary-support pass delays wall cells at feet and head height directly
+beside a proposed walkway. Otherwise an individually safe wall placement can
+cut the whole far side off while work remains there. This is a deterministic
+priority, not a bypass of the per-action route checks. The native diagnostic
+requires a recognized full-cube material as well as an authorized allowance,
+and samples only already-loaded cells. It does not create, reserve, restore,
+or delete a temporary block in the world.

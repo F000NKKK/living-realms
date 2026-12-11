@@ -97,7 +97,7 @@ public final class ShelterBuildSite {
             if (!grid.safe(null, refuge)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
             // Keep lower walls open while the roof is still being reached. Floor
             // first means known solid cells can support later same-level stances.
-            var ordinary = search(blueprint, refuge, attempts, budget, grid);
+            var ordinary = search(blueprint, refuge, attempts, budget, grid, List.of());
             if (ordinary.isOk()) return ordinary.map(order -> new Schedule(List.of(), order, List.of()));
             var refusal = ordinary.err().toOptional().orElseThrow();
             if (refusal != ShelterBuildPlan.Failure.NO_SCHEDULE && refusal != ShelterBuildPlan.Failure.SEARCH_LIMIT) {
@@ -115,7 +115,7 @@ public final class ShelterBuildSite {
                 grid.set(point, Sample.SOLID_SUPPORT);
                 install.add(new SupportAction(point, stances.getFirst()));
             }
-            var planned = search(blueprint, refuge, attempts, budget, grid);
+            var planned = search(blueprint, refuge, attempts, budget, grid, supports);
             if (planned.isErr()) return err(planned.err().toOptional().orElseThrow());
             var permanent = planned.ok().toOptional().orElseThrow();
             for (var placement : permanent) {
@@ -147,13 +147,25 @@ public final class ShelterBuildSite {
     }
 
     private static Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> search(
-            MaterializedShelter blueprint, BlockPoint refuge, int attempts, MemoryBudget budget, Grid grid) {
+            MaterializedShelter blueprint, BlockPoint refuge, int attempts, MemoryBudget budget, Grid grid,
+            List<BlockPoint> supports) {
         return ShelterBuildPlan.search(blueprint, refuge, attempts, budget, grid,
                 cell -> switch (cell.role()) {
                     case FLOOR -> 0;
                     case ROOF -> 1;
+                    // Closing a body column next to a temporary walkway can
+                    // disconnect the entire far side, even when the closure
+                    // itself can be placed safely from the near side.
+                    case WALL -> closesWalkway(cell.point(), refuge.y(), supports) ? 3 : 2;
                     default -> 2;
                 });
+    }
+
+    private static boolean closesWalkway(BlockPoint wall, int walkingY, List<BlockPoint> supports) {
+        long offset = (long) wall.y() - walkingY;
+        if (offset < 0 || offset > 1) return false;
+        return supports.stream().anyMatch(support ->
+                Math.abs((long) wall.x() - support.x()) + Math.abs((long) wall.z() - support.z()) == 1);
     }
 
     private static final class Grid implements ShelterBuildPlan.Checks {

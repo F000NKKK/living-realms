@@ -31,6 +31,36 @@ final class MinecraftShelterBuildSnapshot {
             ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
             Predicate<BlockPoint> authorized, Set<BlockPoint> occupied) {
+        return inspectSchedule(level, player, ownedTerritory, site, refuge, blueprint, attempts, budget,
+                authorized, occupied, List.of(), 0).map(ShelterBuildSite.Schedule::permanent);
+    }
+
+    /**
+     * The owner supplies authorized candidate cells and a separate allowance
+     * for the verified full support material. This is still only a diagnostic:
+     * it does not reserve stock, select an order, create blocks or permit cleanup.
+     */
+    static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectWithSupports(
+            ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
+            BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
+            Predicate<BlockPoint> authorized, Set<BlockPoint> occupied, NamespacedId temporaryMaterial,
+            List<BlockPoint> supportCandidates, int availableSupports) {
+        requireNonNull(temporaryMaterial);
+        if (!level.getServer().isSameThread() || !ordinarySupport(temporaryMaterial)) {
+            return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        }
+        if (supportCandidates.size() > ShelterBuildSite.MAX_TEMPORARY_SUPPORTS) {
+            return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        }
+        return inspectSchedule(level, player, ownedTerritory, site, refuge, blueprint, attempts, budget,
+                authorized, occupied, List.copyOf(supportCandidates), availableSupports);
+    }
+
+    private static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectSchedule(
+            ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
+            BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
+            Predicate<BlockPoint> authorized, Set<BlockPoint> occupied,
+            List<BlockPoint> supportCandidates, int availableSupports) {
         requireNonNull(authorized);
         requireNonNull(occupied);
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
@@ -40,7 +70,7 @@ final class MinecraftShelterBuildSnapshot {
         }
         // The trusted host supplies occupancy and its protection policy. This
         // does not grant authorization or replace live revalidation.
-        return ShelterBuildSite.plan(blueprint, site, refuge, attempts, budget,
+        return ShelterBuildSite.planWithSupports(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport, point -> {
                     var pos = new BlockPos(point.x(), point.y(), point.z());
                     if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
@@ -53,7 +83,7 @@ final class MinecraftShelterBuildSnapshot {
                     var block = chunk.getBlockState(pos).getBlock();
                     if (MinecraftCitizenSpawnProbe.isClear(block)) return OPEN;
                     return MinecraftCitizenSpawnProbe.isSupport(block) ? SOLID_SUPPORT : OBSTRUCTION;
-                });
+                }, supportCandidates, availableSupports);
     }
 
     private static boolean ordinarySupport(NamespacedId id) {

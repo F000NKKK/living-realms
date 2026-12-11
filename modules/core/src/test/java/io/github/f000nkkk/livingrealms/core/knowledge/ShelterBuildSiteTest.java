@@ -97,6 +97,10 @@ final class ShelterBuildSiteTest {
         assertEquals(96, schedule.permanent().size());
         assertEquals(List.of(bridge), schedule.install().stream().map(ShelterBuildSite.SupportAction::point).toList());
         assertEquals(List.of(bridge), schedule.remove().stream().map(ShelterBuildSite.SupportAction::point).toList());
+        var lastTwo = schedule.permanent().subList(94, 96).stream()
+                .map(action -> model.cellAt(action.cellIndex()).point()).collect(java.util.stream.Collectors.toSet());
+        assertEquals(Set.of(new BlockPoint(8, 65, 10), new BlockPoint(8, 66, 10)), lastTwo,
+                "keep the access column beside the walkway open until other blocks are done");
         assertNotEquals(new BlockPoint(7, 65, 10), schedule.remove().getFirst().stance());
         assertThrows(UnsupportedOperationException.class, () -> schedule.install().clear());
         assertTrue(ShelterBuildSite.planWithSupports(model, SITE, refuge, 1024, budget,
