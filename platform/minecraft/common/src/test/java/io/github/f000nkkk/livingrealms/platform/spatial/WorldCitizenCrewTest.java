@@ -402,6 +402,19 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void failureToAllocateIdentityIndexClosesBothPreviouslyAllocatedArenas() throws IOException {
+        var memory = new MemoryBudget(SettlementRegistry.memoryBytes(2) + WorldCitizenSession.ARENA_BYTES
+                - io.github.f000nkkk.livingrealms.core.settlement.CitizenIdentityIndex.MEMORY_BYTES);
+        try (var settlements = settlements(memory)) {
+            long baseline = memory.reservedBytes();
+            assertThrows(IOException.class, () -> WorldCitizenSession.open(directory.resolve("identity-memory.lrct"),
+                    settlements, memory, MemoryBackend.HEAP));
+            assertEquals(baseline, memory.reservedBytes());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void pairingBudgetAndMaternalCooldownAreEnforced() throws IOException {
         var memory = memory();
         try (var settlements = settlements(memory);

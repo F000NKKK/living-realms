@@ -17,6 +17,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdentityIndex;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
@@ -56,7 +57,8 @@ public final class WorldCitizenSession implements AutoCloseable {
     public static final int CAPACITY = CitizenPopulation.MAX_ADMISSION_ROWS;
     public static final int BIRTH_CAPACITY = CitizenBirthQueue.MAX_PENDING;
     private static final int ECS_BYTES = 65536;
-    public static final int ARENA_BYTES = ECS_BYTES + CitizenBirthQueue.memoryBytes(BIRTH_CAPACITY);
+    public static final int ARENA_BYTES = ECS_BYTES + CitizenBirthQueue.memoryBytes(BIRTH_CAPACITY)
+            + CitizenIdentityIndex.MEMORY_BYTES;
     public static final int INITIAL_CREW = CitizenLifeProfile.FOUNDER_COUNT;
     private static final String INITIAL_ID_PREFIX = "livingrealms:initial_citizen:v1:";
 
@@ -66,6 +68,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     private final WorldSettlementSession settlements;
     private final EcsStorage storage;
     private final CitizenPopulation population;
+    private final CitizenIdentityIndex identities;
     private final CitizenPosition positions;
     private final CitizenGenomeStorage genomes;
     private final CitizenLifeStorage lives;
@@ -77,7 +80,8 @@ public final class WorldCitizenSession implements AutoCloseable {
     private Revision savedRevision = Revision.INITIAL;
 
     private WorldCitizenSession(Path path, WorldSettlementSession settlements, EcsStorage storage,
-            ComponentTypeRegistry catalog, MemoryScope birthScope, CitizenBirthQueue births, long day) {
+            ComponentTypeRegistry catalog, MemoryScope birthScope, CitizenBirthQueue births,
+            CitizenIdentityIndex identities, long day) {
         this.birthScope = birthScope;
         this.births = births;
         this.day = day;
@@ -85,6 +89,8 @@ public final class WorldCitizenSession implements AutoCloseable {
         this.settlements = settlements;
         this.storage = storage;
         population = new CitizenPopulation(storage, catalog);
+        this.identities = identities;
+        population.referenceIndex().ok().toOptional().orElseThrow().forEach(this::publishIdentity);
         positions = new CitizenPosition(storage, catalog);
         genomes = new CitizenGenomeStorage(storage, catalog);
         lives = new CitizenLifeStorage(storage, catalog);
@@ -132,7 +138,11 @@ public final class WorldCitizenSession implements AutoCloseable {
                 // Archive validation already proves uniqueness and partition capacity.
                 queue.schedule(event).ok().toOptional().orElseThrow();
             }
-            var session = new WorldCitizenSession(path, settlements, store, catalog, scope, queue, snapshot.day());
+            var identityArena = scope.allocateArena(CitizenIdentityIndex.MEMORY_BYTES);
+            if (identityArena.isErr()) throw new IOException("Cannot allocate citizen identity index");
+            var identities = CitizenIdentityIndex.allocate(identityArena.ok().toOptional().orElseThrow())
+                    .ok().toOptional().orElseThrow();
+            var session = new WorldCitizenSession(path, settlements, store, catalog, scope, queue, identities, snapshot.day());
             retained = true;
             return session;
         } finally {
@@ -140,6 +150,14 @@ public final class WorldCitizenSession implements AutoCloseable {
                 try { scope.close(); } finally { store.close(); }
             }
         }
+    }
+
+    private void publishIdentity(UUID citizen, EntityRef reference) {
+        identities.publish(citizen, reference.handle());
+    }
+
+    private Option<EntityRef> referenceFor(UUID citizen) {
+        return storage.referenceLocal(identities.handle(citizen));
     }
 
     /** Trusted server action; this session is the only structural admission owner. */
@@ -150,6 +168,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         if (availableAdmissionSlots() == 0) return err(CitizenPopulation.Admission.CAPACITY);
         var next = revision.next().ok().toOptional().orElseThrow();
         return population.admit(settlements.registry(), citizen, settlement).map(reference -> {
+            publishIdentity(citizen, reference);
             revision = next;
             return reference;
         });
@@ -198,7 +217,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         // genomes are authoritative and are never regenerated on retry.
         for (int index = 0; index < INITIAL_CREW; index++) {
             var id = initialIdentity(settlement, index);
-            var reference = population.referenceFor(id).toOptional().orElseThrow();
+            var reference = referenceFor(id).toOptional().orElseThrow();
             if (genomes.genome(reference).isNone()) {
                 var next = revision.next().ok().toOptional().orElseThrow();
                 var initialized = genomes.initialize(reference,
@@ -212,7 +231,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         }
         for (int index = 0; index < INITIAL_CREW; index++) {
             var id = initialIdentity(settlement, index);
-            var reference = population.referenceFor(id).toOptional().orElseThrow();
+            var reference = referenceFor(id).toOptional().orElseThrow();
             if (lives.profile(reference).isNone()) {
                 var next = revision.next().ok().toOptional().orElseThrow();
                 var initialized = lives.initialize(reference, CitizenLifeProfile.founder(id, index, day));
@@ -224,7 +243,7 @@ public final class WorldCitizenSession implements AutoCloseable {
             }
         }
         for (int index = 0; index < INITIAL_CREW; index++) {
-            var reference = population.referenceFor(initialIdentity(settlement, index)).toOptional().orElseThrow();
+            var reference = referenceFor(initialIdentity(settlement, index)).toOptional().orElseThrow();
             if (lineages.lineage(reference).isNone()) {
                 var next = revision.next().ok().toOptional().orElseThrow();
                 var initialized = lineages.initialize(reference, new CitizenLineage.Founder());
@@ -263,23 +282,17 @@ public final class WorldCitizenSession implements AutoCloseable {
         requireNonNull(child);
         requireNonNull(mother);
         requireNonNull(father);
-        // All reads below are synchronous on the owner. No admission or
-        // removal is allowed between index capture and completion of planning.
-        return population.referenceIndex().<BirthFailure>mapErr(BirthPopulation::new).andThen(index -> {
-            if (index.containsKey(child)) return err(BirthAdmission.DUPLICATE_CHILD);
-            var maternal = index.get(mother);
-            var paternal = index.get(father);
-            if (maternal == null || paternal == null) return err(BirthAdmission.UNKNOWN_PARENT);
-            var first = birthParent(maternal);
-            var second = birthParent(paternal);
-            if (first.isNone() || second.isNone()) return err(BirthAdmission.INCOMPLETE_PARENT);
-            return CitizenBirthPlanner.plan(seed, day, child, first.toOptional().orElseThrow(),
-                    second.toOptional().orElseThrow(), resourcesAvailable,
-                    id -> {
-                        var reference = index.get(id);
-                        return reference == null ? none() : lineages.lineage(reference);
-                    }).<BirthFailure>mapErr(BirthPlanning::new);
-        });
+        if (referenceFor(child).isSome()) return err(BirthAdmission.DUPLICATE_CHILD);
+        var maternal = referenceFor(mother);
+        var paternal = referenceFor(father);
+        if (maternal.isNone() || paternal.isNone()) return err(BirthAdmission.UNKNOWN_PARENT);
+        var first = birthParent(maternal.toOptional().orElseThrow());
+        var second = birthParent(paternal.toOptional().orElseThrow());
+        if (first.isNone() || second.isNone()) return err(BirthAdmission.INCOMPLETE_PARENT);
+        return CitizenBirthPlanner.plan(seed, day, child, first.toOptional().orElseThrow(),
+                second.toOptional().orElseThrow(), resourcesAvailable,
+                id -> referenceFor(id).andThen(lineages::lineage))
+                .<BirthFailure>mapErr(BirthPlanning::new);
     }
 
     private Option<CitizenBirthPlanner.Parent> birthParent(EntityRef reference) {
@@ -303,6 +316,7 @@ public final class WorldCitizenSession implements AutoCloseable {
                         if (life instanceof Err(var failure)) return err(new BirthLife(failure));
                         var lineage = lineages.initialize(reference, child.lineage());
                         if (lineage instanceof Err(var failure)) return err(new BirthLineage(failure));
+                        publishIdentity(child.id(), reference);
                         revision = next;
                         committed = true;
                         return ok(child);
@@ -472,7 +486,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     /** Read-only projection data. Incomplete profiles are never fabricated. */
     public Option<CitizenAppearance> appearance(UUID citizen) {
         requireNonNull(citizen);
-        var reference = population.referenceFor(citizen);
+        var reference = referenceFor(citizen);
         if (reference.isNone()) return none();
         var entity = reference.toOptional().orElseThrow();
         var genome = genomes.genome(entity);
@@ -494,7 +508,7 @@ public final class WorldCitizenSession implements AutoCloseable {
     /** Caller supplies the authoritative household and resource decision. */
     public Result<CitizenBirthEvent, ScheduleFailure> scheduleBirth(long seed, UUID mother, UUID father,
             boolean resourcesAvailable) {
-        var maternal = population.referenceFor(mother);
+        var maternal = referenceFor(mother);
         if (maternal.isNone()) return err(new SchedulePlanning(BirthAdmission.UNKNOWN_PARENT));
         var identity = population.identity(maternal.toOptional().orElseThrow()).toOptional().orElseThrow();
         if (mother.equals(father)) return err(new SchedulePlanning(new BirthPlanning(CitizenBirthPlanner.Failure.SAME_PARENT)));
@@ -588,7 +602,7 @@ public final class WorldCitizenSession implements AutoCloseable {
                 break;
             }
             var point = candidate.ok().toOptional().orElseThrow();
-            var reference = population.referenceFor(citizen).toOptional().orElseThrow();
+            var reference = referenceFor(citizen).toOptional().orElseThrow();
             if (place(reference, territory.dimension(), point).isErr()) {
                 break;
             }
@@ -692,7 +706,7 @@ public final class WorldCitizenSession implements AutoCloseable {
         requireNonNull(dimension);
         requireNonNull(expected);
         requireNonNull(destination);
-        var reference = population.referenceFor(citizen);
+        var reference = referenceFor(citizen);
         if (reference.isNone()) {
             return err(StepFailure.UNKNOWN_CITIZEN);
         }
