@@ -581,6 +581,16 @@ public final class ShelterWorkReservations implements AutoCloseable {
                         claim.requirements().plan().bounds()));
     }
 
+    /** Require the exact archived layout and costs before a selected approach can be routed. */
+    Result<RoutingTarget, Failure> routingTarget(ShelterPlacementJournal.SavedPlan approved) {
+        requireNonNull(approved);
+        return routingTarget(approved.order(), approved.worker(), approved.approval(), approved.dimension())
+                .andThen(target -> {
+                    var requirements = claims[find(approved.order())].requirements();
+                    return requirements.samePlan(approved.requirements()) ? ok(target) : err(Admission.STALE_PREVIEW);
+                });
+    }
+
     /**
      * Revalidate a route's exact cell, cost and approved footprint at the
      * actual committed standing position. No stock debit, placement hold or

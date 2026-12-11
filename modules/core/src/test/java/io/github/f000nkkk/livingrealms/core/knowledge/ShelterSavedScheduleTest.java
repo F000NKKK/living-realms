@@ -33,10 +33,16 @@ final class ShelterSavedScheduleTest {
     @TempDir Path temp;
 
     private static ShelterPlacementJournal.SavedPlan approval(long revision, int quantity) {
-        var shape = ShelterPlan.create(ORIGIN, 5, 5, 3, PLOT).ok().toOptional().orElseThrow();
+        return approvalAt(revision, quantity, ORIGIN, COBBLE);
+    }
+
+    private static ShelterPlacementJournal.SavedPlan approvalAt(long revision, int quantity,
+            BlockPoint origin, NamespacedId block) {
+        var plot = new Cuboid(origin, new BlockPoint(origin.x() + 4, origin.y() + 4, origin.z() + 4));
+        var shape = ShelterPlan.create(origin, 5, 5, 3, plot).ok().toOptional().orElseThrow();
         var preference = new MaterializedShelter.Preference(STONE, Set.of());
         var model = MaterializedShelter.create(shape, preference, preference, preference,
-                List.of(new ConstructionPalette.Candidate(COBBLE, STONE, Set.of(
+                List.of(new ConstructionPalette.Candidate(block, STONE, Set.of(
                         new NamespacedId("livingrealms", "construction/floor"),
                         new NamespacedId("livingrealms", "construction/wall"),
                         new NamespacedId("livingrealms", "construction/roof")), 96, true)))
@@ -58,6 +64,65 @@ final class ShelterSavedScheduleTest {
     }
 
     @Test
+    void selectedRouteCannotSkipAnUnacknowledgedCellOrReinterpretTheOldCursor() throws IOException {
+        var archive = approval(7, 1);
+        var schedule = plan(archive);
+        var path = temp.resolve("route.lrsq");
+        var identity = ShelterPlacementJournal.saveSchedule(path, archive, schedule);
+        var budget = new MemoryBudget(512_000);
+        // Load a separately decoded but structurally identical plan to exercise exact comparison.
+        var selected = ShelterSelectedApproach.load(path, approval(7, 1), identity);
+        try (var work = ShelterWorkReservations.open(budget,
+                io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(selected.next(work, 0, WORLD).isErr());
+            assertTrue(work.reserve(archive.order(), archive.settlement(), archive.worker(), archive.approval(), WORLD,
+                    archive.requirements(), item -> some(96)).isOk());
+            var approach = selected.next(work, 0, WORLD).ok().toOptional().orElseThrow();
+            assertEquals(schedule.placements().getFirst().stance(), approach.stance());
+            assertEquals(REFUGE, approach.refuge());
+            assertEquals(0, approach.target().pending().step().index());
+            assertEquals(96, work.reserved(COBBLE));
+            assertTrue(selected.next(work, 1, WORLD).isErrAnd(ShelterSelectedApproach.Rejected.STALE_PLAN::equals));
+            assertTrue(selected.next(work, 25, WORLD).isErrAnd(ShelterSelectedApproach.Rejected.SEQUENCE_DIVERGES::equals));
+            assertTrue(selected.next(work, -1, WORLD).isErrAnd(ShelterSelectedApproach.Rejected.SEQUENCE_DIVERGES::equals));
+            assertTrue(selected.next(work, 0, new NamespacedId("minecraft", "the_nether"))
+                    .isErrAnd(ShelterSelectedApproach.Rejected.STALE_PLAN::equals));
+            assertTrue(work.advance(archive.order(), archive.worker(), archive.approval(), approach.stance(),
+                    (step, cost) -> ShelterConstructionOrder.Outcome.COMMITTED).isOk());
+            assertTrue(selected.next(work, 0, WORLD).isErrAnd(ShelterSelectedApproach.Rejected.STALE_PLAN::equals));
+            assertEquals(1, selected.next(work, 1, WORLD).ok().toOptional().orElseThrow().target().pending().step().index());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void sameOrderCannotSwapFrozenCostsOrSettlementOnSelectedRoute() throws IOException {
+        var archive = approval(7, 1);
+        var path = temp.resolve("bound.lrsq");
+        var identity = ShelterPlacementJournal.saveSchedule(path, archive, plan(archive));
+        var selected = ShelterSelectedApproach.load(path, archive, identity);
+        var budget = new MemoryBudget(512_000);
+        for (var different : List.of(approval(7, 2),
+                approvalAt(7, 1, new BlockPoint(ORIGIN.x() + 1, ORIGIN.y(), ORIGIN.z()), COBBLE),
+                approvalAt(7, 1, ORIGIN, new NamespacedId("minecraft", "andesite")))) {
+            try (var work = ShelterWorkReservations.open(budget,
+                    io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+                assertTrue(work.reserve(archive.order(), archive.settlement(), archive.worker(), archive.approval(), WORLD,
+                        different.requirements(), item -> some(192)).isOk());
+                assertTrue(selected.next(work, 0, WORLD).isErrAnd(new ShelterSelectedApproach.WorkRejected(
+                        ShelterWorkReservations.Admission.STALE_PREVIEW)::equals));
+            }
+        }
+        try (var work = ShelterWorkReservations.open(budget,
+                io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            assertTrue(work.reserve(archive.order(), new UUID(6, 8), archive.worker(), archive.approval(), WORLD,
+                    archive.requirements(), item -> some(96)).isOk());
+            assertTrue(selected.next(work, 0, WORLD).isErrAnd(ShelterSelectedApproach.Rejected.STALE_PLAN::equals));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void savedScheduleRejectsEmptyOversizedAndNullInputsAndDetachesTheList() {
         var entry = new ShelterBuildPlan.Placement(0, REFUGE);
         assertThrows(IllegalArgumentException.class,
@@ -73,6 +138,35 @@ final class ShelterSavedScheduleTest {
         assertEquals(List.of(entry), schedule.placements());
         assertEquals(maximum, new ShelterPlacementJournal.SavedSchedule(
                 REFUGE, Collections.nCopies(maximum, entry)).placements().size());
+    }
+
+    @Test
+    void canonicalPaidOrderDoesNotConvertUnpaidClearanceToPlacement() throws IOException {
+        var archive = approval(7, 1);
+        var plan = archive.requirements().plan();
+        var paid = new ArrayList<ShelterBuildPlan.Placement>();
+        for (int index = 0; index < plan.cellCount(); index++) {
+            var cell = plan.cellAt(index);
+            if (cell.block().isSome()) {
+                var point = cell.point();
+                paid.add(new ShelterBuildPlan.Placement(index,
+                        new BlockPoint(point.x(), point.y() + 1, point.z())));
+            }
+        }
+        var path = temp.resolve("canonical-paid.lrsq");
+        var identity = ShelterPlacementJournal.saveSchedule(path, archive,
+                new ShelterPlacementJournal.SavedSchedule(REFUGE, paid));
+        var selected = ShelterSelectedApproach.load(path, archive, identity);
+        var budget = new MemoryBudget(512_000);
+        try (var work = ShelterWorkReservations.open(budget,
+                io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend.HEAP).ok().toOptional().orElseThrow()) {
+            // The final paid entry is valid despite interspersed unpaid cells,
+            // but still cannot be routed until its live work cursor arrives.
+            assertTrue(selected.next(work, paid.size() - 1, WORLD).isErrAnd(new ShelterSelectedApproach.WorkRejected(
+                    ShelterWorkReservations.Admission.UNKNOWN_ORDER)::equals));
+            assertTrue(selected.next(work, paid.size(), WORLD)
+                    .isErrAnd(ShelterSelectedApproach.Rejected.SEQUENCE_DIVERGES::equals));
+        }
     }
 
     @Test

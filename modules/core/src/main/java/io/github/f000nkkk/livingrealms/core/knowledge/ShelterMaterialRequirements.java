@@ -58,6 +58,11 @@ public final class ShelterMaterialRequirements {
                 .map(row -> new PlacementMaterialDemand.ItemCount(row.getKey(), row.getValue())).toList(), costs);
     }
 
+    boolean samePlan(ShelterMaterialRequirements other) {
+        return plan.bounds().equals(other.plan.bounds())
+                && plan.palettes().equals(other.plan.palettes()) && costs.equals(other.costs);
+    }
+
     PlacementMaterialDemand.Cost costFor(NamespacedId block) {
         return requireNonNull(costs.get(block));
     }

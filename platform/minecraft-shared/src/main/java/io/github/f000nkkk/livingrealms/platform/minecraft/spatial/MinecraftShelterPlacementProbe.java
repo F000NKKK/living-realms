@@ -13,6 +13,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirement
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkStand;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
@@ -180,6 +181,62 @@ final class MinecraftShelterPlacementProbe {
     }
 
     record WorkRoute(ShelterWorkReservations.RoutingTarget target, CitizenRouteTask route) {}
+
+    /** Exact selected stage. The caller must retain this handle through motion arrival. */
+    record SelectedWorkRoute(ShelterSelectedApproach selected, int ordinal,
+            ShelterSelectedApproach.Approach approach, CitizenRouteTask route) {}
+
+    /** Read actual terrain to reach only the independently selected stance, never an alternative. */
+    Option<SelectedWorkRoute> selectedWorkStand(ShelterWorkReservations work, ShelterSelectedApproach selected,
+            int ordinal, Set<BlockPoint> occupied, MemoryBudget routeBudget) {
+        requireNonNull(selected);
+        requireNonNull(occupied);
+        requireNonNull(routeBudget);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
+                || player.level() != level || player.isSpectator() || !player.mayBuild()) return none();
+        var proposal = selected.next(work, ordinal, MinecraftRealmZones.dimension(level)).ok();
+        if (proposal.isNone()) return none();
+        var approach = proposal.toOptional().orElseThrow();
+        var step = approach.target().pending().step();
+        var stance = approach.stance();
+        if (!(level.getEntityInAnyDimension(step.worker()) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(step.settlement())
+                || !approved.test(step) || !permitted(step.cell().point()) || !permitted(approach.refuge())
+                || occupied.contains(stance) || !usableWorkStand(citizen, stance, new MinecraftCitizenSpawnProbe(level))) {
+            return none();
+        }
+        var p = citizen.blockPosition();
+        var feet = new BlockPoint(p.getX(), p.getY(), p.getZ());
+        return CitizenPathSearch.find(territory, feet, stance, routeBudget,
+                new MinecraftCitizenPathProbe(level, player, occupied)).ok()
+                .map(route -> new SelectedWorkRoute(selected, ordinal, approach, CitizenRouteTask.start(feet, stance)));
+    }
+
+    /** Recheck selected identity, the live cursor, exact committed feet and current escape path. */
+    Option<ShelterWorkReservations.PendingStep> arrivedAtSelectedWork(ShelterWorkReservations work,
+            SelectedWorkRoute proposal, BlockPoint committedFeet, Set<BlockPoint> occupied, MemoryBudget routeBudget) {
+        requireNonNull(proposal);
+        requireNonNull(committedFeet);
+        requireNonNull(occupied);
+        requireNonNull(routeBudget);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread()
+                || player.level() != level || player.isSpectator() || !player.mayBuild()
+                || !proposal.route().goal().equals(committedFeet)
+                || !proposal.approach().stance().equals(committedFeet) || occupied.contains(committedFeet)) return none();
+        var current = proposal.selected().next(work, proposal.ordinal(), MinecraftRealmZones.dimension(level)).ok();
+        if (!current.isSomeAnd(proposal.approach()::equals)) return none();
+        var approach = proposal.approach();
+        var step = approach.target().pending().step();
+        if (!(level.getEntityInAnyDimension(step.worker()) instanceof CitizenEntity citizen)
+                || citizen.level() != level || !citizen.isAlive() || !citizen.belongsToProjection(step.settlement())
+                || !citizen.blockPosition().equals(position(committedFeet)) || !approved.test(step)
+                || !permitted(step.cell().point())
+                || !usableWorkStand(citizen, committedFeet, new MinecraftCitizenSpawnProbe(level))
+                || !canRetreat(step.worker(), committedFeet, step.cell().point(),
+                        new Retreat(approach.refuge(), occupied, routeBudget))) return none();
+        return work.arrivedAtWork(approach.target(), step.worker(), step.approval(),
+                MinecraftRealmZones.dimension(level), committedFeet).ok();
+    }
 
     /** Route proposal from the exact live reservation, never a caller-selected cell index. */
     Option<WorkRoute> workStand(ShelterWorkReservations work, UUID order, UUID worker, Revision approval,
