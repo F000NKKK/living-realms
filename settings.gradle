@@ -18,3 +18,11 @@ if (!supported.containsAll(selected)) {
     throw new GradleException("Unknown platform: ${selection}")
 }
 selected.each { include "platform:${it}" }
+
+// Physical source ownership is independent from stable Gradle task names.
+['linux', 'windows', 'macos', 'host-common'].each {
+    project(":platform:${it}").projectDir = file("platform/os/${it}")
+}
+(['minecraft-common'] + selected).each {
+    project(":platform:${it}").projectDir = file("platform/launchers/${it}")
+}

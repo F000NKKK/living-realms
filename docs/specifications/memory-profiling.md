@@ -29,7 +29,7 @@ On the same dedicated host and Java 25 runtime, record the environment and commi
 ```sh
 ./gradlew -Pplatforms=none :modules:core:jmhSpatial :platform:minecraft-common:jmhSpatial --no-daemon
 python3 tools/analyze_spatial_jmh.py modules/core/build/jmh/spatial-results.json modules/core/build/jmh/spatial-results.md
-python3 tools/analyze_platform_spatial_jmh.py platform/minecraft-common/build/jmh/spatial-results.json platform/minecraft-common/build/jmh/spatial-results.md
+python3 tools/analyze_platform_spatial_jmh.py platform/launchers/minecraft-common/build/jmh/spatial-results.json platform/launchers/minecraft-common/build/jmh/spatial-results.md
 ```
 
 Keep both raw JSON files and reports per commit. The platform report requires 42 cases; dense index measurements are retained in the raw JSON. The paired checksums compare the same exact results through different APIs. Capture uses three zones per visible candidate (visible, hidden and foreign). The changed-frame fixture can share some equal outlines; partial-frame changes exactly one. Native projection is a synthetic factory wrapper, not actual AABB/GizmoStyle construction. For retained heap, use a separate instrumented process/heap dump after warmup and again after registry close and reference release, compare dominators and LRMS reservation baselines; do not infer retained heap from JMH B/op. Actual Minecraft client/server JFR, NMT and RSS measurements remain separate acceptance work.
@@ -91,3 +91,5 @@ The Build workflow has independent axes. Core / shared quality gates runs the ex
 ### Host adapter source boundaries
 
 Core declares HostMemoryDiagnostics only. Gradle projects platform:linux, platform:windows and platform:macos depend on modules:core and implement the existing resident-memory capture capability with their own OS-specific commands or filesystem paths. platform:host-common composes these implementations and selects the actual host, explicitly rejecting unsupported names. The headless spatial diagnostic uses this composition via its JMH classpath; shared bounded command execution and HotSpot NMT remain in the diagnostic coordinator. The game loader artifacts do not package these optional diagnostic adapters. No OS-specific ECS, LRMS or simulation fork is introduced. Java FFM and portable Java file operations remain in Core; future OS-specific capabilities should follow the same dependency direction. Synthetic adapter contract tests and the independent real-host CI matrix verify the split; full game runtime integration and portable directory durability are separate tasks.
+
+Physical source directories are now `platform/os/{linux,windows,macos,host-common}` and `platform/launchers/minecraft-common`. Gradle project names are mapped explicitly in settings.gradle; diagnostic tasks keep their existing command names.

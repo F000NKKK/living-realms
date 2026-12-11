@@ -35,9 +35,9 @@ jobs:
       - name: Exercise real spatial registry lifecycle (headless)
         run: |
           set -o pipefail
-          mkdir -p platform/minecraft-common/build/jmh
-          ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=128 -PspatialProfileCycles=3 | tee platform/minecraft-common/build/jmh/spatial-profile-smoke.log
-          python3 tools/analyze_spatial_profile.py platform/minecraft-common/build/jmh/spatial-profile-smoke.log --zones 128 --cycles 3
+          mkdir -p platform/launchers/minecraft-common/build/jmh
+          ./gradlew -Pplatforms=none :platform:minecraft-common:profileSpatialMemory --no-daemon --console=plain -PspatialProfileZones=128 -PspatialProfileCycles=3 | tee platform/launchers/minecraft-common/build/jmh/spatial-profile-smoke.log
+          python3 tools/analyze_spatial_profile.py platform/launchers/minecraft-common/build/jmh/spatial-profile-smoke.log --zones 128 --cycles 3
       - name: Validate native profile evidence verifier
         run: python3 -m unittest discover -s tools -p 'test_native_profile.py'
       - name: Summarize SIMD benchmark smoke metrics
@@ -85,21 +85,21 @@ jobs:
       - name: Summarize spatial query smoke metrics
         run: python3 tools/analyze_spatial_jmh.py modules/core/build/jmh/smoke.json modules/core/build/jmh/spatial-smoke.md
       - name: Summarize platform spatial benchmark smoke metrics
-        run: python3 tools/analyze_platform_spatial_jmh.py platform/minecraft-common/build/jmh/smoke.json platform/minecraft-common/build/jmh/spatial-smoke.md
+        run: python3 tools/analyze_platform_spatial_jmh.py platform/launchers/minecraft-common/build/jmh/smoke.json platform/launchers/minecraft-common/build/jmh/spatial-smoke.md
       - name: Summarize knowledge capture smoke metrics
-        run: python3 tools/analyze_knowledge_jmh.py platform/minecraft-common/build/jmh/smoke.json platform/minecraft-common/build/jmh/knowledge-smoke.md
+        run: python3 tools/analyze_knowledge_jmh.py platform/launchers/minecraft-common/build/jmh/smoke.json platform/launchers/minecraft-common/build/jmh/knowledge-smoke.md
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: core-quality-reports
           path: |
             modules/core/build/reports/
-            platform/minecraft-common/build/reports/
+            platform/launchers/minecraft-common/build/reports/
             modules/core/build/test-results/
             modules/core/build/libs/*-vector.jar
             modules/core/build/jmh/
-            platform/minecraft-common/build/jmh/
-            platform/minecraft-common/build/test-results/
+            platform/launchers/minecraft-common/build/jmh/
+            platform/launchers/minecraft-common/build/test-results/
           if-no-files-found: warn
   host-platforms:
     name: ${{ matrix.label }} / Core integration
@@ -142,7 +142,7 @@ jobs:
         shell: pwsh
         run: |
           $wrapper = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
-          $root = Join-Path $PWD 'platform/minecraft-common/build/jmh'
+          $root = Join-Path $PWD 'platform/launchers/minecraft-common/build/jmh'
           New-Item -ItemType Directory -Force -Path $root | Out-Null
           $profile = Join-Path $root 'native-profile-smoke'
           $log = Join-Path $root 'native-profile-smoke.log'
@@ -157,10 +157,10 @@ jobs:
         with:
           name: host-${{ matrix.host }}-core-reports
           path: |
-            platform/minecraft-common/build/jmh/native-profile-smoke*
+            platform/launchers/minecraft-common/build/jmh/native-profile-smoke*
             modules/core/build/test-results/
-            platform/minecraft-common/build/test-results/
-            platform/host-common/build/test-results/
+            platform/launchers/minecraft-common/build/test-results/
+            platform/os/host-common/build/test-results/
             modules/core/build/libs/*.jar
           if-no-files-found: warn
   platforms:
@@ -179,13 +179,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew -Pplatforms=${{ matrix.loader }} :platform:${{ matrix.loader }}:build --no-daemon
       - name: Verify scalar loader artifact isolation
-        run: python3 tools/verify_foundation_artifacts.py platform/${{ matrix.loader }}/build/libs
+        run: python3 tools/verify_foundation_artifacts.py platform/launchers/${{ matrix.loader }}/build/libs
       - name: Verify packaged Minecraft resources
-        run: python3 tools/verify_minecraft_resources.py platform/${{ matrix.loader }}/build/libs
+        run: python3 tools/verify_minecraft_resources.py platform/launchers/${{ matrix.loader }}/build/libs
       - uses: actions/upload-artifact@v4
         with:
           name: living-realms-${{ matrix.loader }}-mc26.3
           path: |
-            platform/${{ matrix.loader }}/build/libs/*.jar
-            !platform/${{ matrix.loader }}/build/libs/*-sources.jar
+            platform/launchers/${{ matrix.loader }}/build/libs/*.jar
+            !platform/launchers/${{ matrix.loader }}/build/libs/*-sources.jar
           if-no-files-found: error

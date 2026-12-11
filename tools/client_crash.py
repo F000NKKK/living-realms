@@ -72,7 +72,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="New report file (will not overwrite).")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
-    run = args.run_dir if args.run_dir is not None else root / "platform" / args.loader / "run"
+    run = args.run_dir if args.run_dir is not None else root / "platform" / "launchers" / args.loader / "run"
     report, found = collect(run, args.loader, checkout_revision(root))
     if not found:
         parser.exit(1, "No client evidence found; check --run-dir and launch the game first.\n")

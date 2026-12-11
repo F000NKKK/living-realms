@@ -57,3 +57,7 @@ Read the detailed [specifications](README.md) for product requirements, proposed
 ## Foundation
 
 Shared loader-independent infrastructure supplies typed Result/Option, identity, registries, commands/queries, domain-owned repository contracts, lifecycle, diagnostics, async jobs and numerical kernels. See [Foundation specification](specifications/foundation.md). Rust-inspired semantics are implemented in idiomatic Java, with Java naming and formatting.
+
+## Physical platform layout
+
+`platform/os/` owns Linux, Windows, macOS and host-common adapters; `platform/launchers/` owns Fabric, Forge, NeoForge, minecraft-common and minecraft-shared. OS modules implement Core contracts; loader modules integrate Minecraft. Gradle projectDir maps these real directories to the existing logical task names; no old directories or duplicate source trees are retained.

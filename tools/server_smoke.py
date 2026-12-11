@@ -217,7 +217,7 @@ def verify_shelter_result(result):
 
 def verify_saved_shelter(checkout, loader, world, transcript, timeout, phase):
     expected = SHELTER_EXPECTED[phase]
-    result = checkout / "platform" / loader / "build" / "test-results" / "test"
+    result = checkout / "platform" / "launchers" / loader / "build" / "test-results" / "test"
     # The isolated checkout is private. Remove previous test XML before every run
     # so a successful but skipped Gradle task cannot reuse a prior report.
     if result.exists():
@@ -251,7 +251,7 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
                         str(repo), str(checkout)], check=True)
         subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet", "--detach",
                         commit], check=True)
-        run = checkout / "platform" / loader / "run"
+        run = checkout / "platform" / "launchers" / loader / "run"
         run.mkdir(parents=True, exist_ok=False)
         (run / "eula.txt").write_text("eula=true\n", encoding="utf-8")
         (run / "server.properties").write_text(PROPERTIES, encoding="utf-8")

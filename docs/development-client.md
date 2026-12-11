@@ -22,7 +22,7 @@ Choose one command, not all three. Replace runClient with runServer for a dedica
 - All debug configurations intentionally share local port 5005: run only one debug JVM at a time. Normal non-debug clients do not use that port.
 - Each loader has separate Client, Server and Build tasks. Core Checks is independent. Read and accept the Minecraft EULA locally before running a dedicated development server. Never commit personal run directories, world saves or logs.
 - ModDevGradle automatic IDE run generation is disabled for these two runs: repository-owned configurations use Gradle preparation rather than machine-specific absolute arg-file paths.
-- ForgeGradle may generate Eclipse `run*.launch` descriptors in `platform/forge/` during IDE import (including test runs). They contain local cache and workspace paths and are ignored by Git. Leave them local; VS Code uses only the tracked `.vscode/launch.json` and `.vscode/tasks.json`. Do not force-add generated descriptors.
+- ForgeGradle may generate Eclipse `run*.launch` descriptors in `platform/launchers/forge/` during IDE import (including test runs). They contain local cache and workspace paths and are ignored by Git. Leave them local; VS Code uses only the tracked `.vscode/launch.json` and `.vscode/tasks.json`. Do not force-add generated descriptors.
 
 Terminal debug equivalents (choose one):
 
@@ -57,11 +57,11 @@ Check the approved B texture. With the wand held, right-click a block, then snea
 
 Expect a cyan owned-zone outline and translucent fill on each supported loader (verify in game). Keep the zone within the local 16-block interest cube. Test clearing the hand, changing dimension, selecting negative coordinates, and /realm clear. Use /realm inspect with the UUID printed by create, /realm edit <uuid> <revision> <type> after selecting two new corners, /realm update <uuid> <revision>, and /realm erase <uuid> <revision>. Inspect again after each edit to obtain the fresh revision. Erase deletes metadata only. Look into the air and sneak-right-click the wand to cycle Create → View → Edit → Create. In View, block clicks must not change the stored corners; return to Create to see the same preview. Sneak-right-click on a block must still select the second corner in Create/Edit rather than cycle the mode. Confirm each mode message and test both hands. The Advanced UI also provides mode/type/layer selectors; verify mouse selection, R/T/L shortcuts, scrolling and closing without accidental actions.
 
-Verify normal save and quit/reopen in the same world, and autosave after 1200 running server ticks (~60 seconds at 20 TPS). The archive should be in the actual world root as livingrealms-zones.lrzn. Test with a throwaway world, not a valuable save; do not corrupt a real save. The usual run directory is platform/<loader>/run; logs/latest.log is useful for client startup failures. Record exact commit, loader, JDK, GPU, logs, screenshots and unexpected behavior. Do not claim a visual/runtime pass merely because Gradle build succeeded.
+Verify normal save and quit/reopen in the same world, and autosave after 1200 running server ticks (~60 seconds at 20 TPS). The archive should be in the actual world root as livingrealms-zones.lrzn. Test with a throwaway world, not a valuable save; do not corrupt a real save. The usual run directory is platform/launchers/<loader>/run; logs/latest.log is useful for client startup failures. Record exact commit, loader, JDK, GPU, logs, screenshots and unexpected behavior. Do not claim a visual/runtime pass merely because Gradle build succeeded.
 
 ## Wand HUD appearance
 
-After the first visible wand HUD, edit `config/livingrealms-hud.properties` inside the active game directory (for development, usually `platform/<loader>/run`). Example:
+After the first visible wand HUD, edit `config/livingrealms-hud.properties` inside the active game directory (for development, usually `platform/launchers/<loader>/run`). Example:
 
 ```properties
 hud.scale=0.5
@@ -266,7 +266,7 @@ Found a real marker on safe terrain; ensure logical coordinates via /realm settl
 
 ### Stabilization S1 — create-world crash triage
 
-The F2b mannequin adapter and /realm settlement_project are withdrawn because CI #470 did not compile on Minecraft 26.3. Existing logical citizen positions, marker blocks and save formats are retained. The reported crash when opening Create New World in an Experimental Client is a separate unresolved runtime failure; build errors are not evidence of its cause. Reproduce in a disposable world with the exact loader and commit, first without experimental, then with experimental, and retain platform/<loader>/run/logs/latest.log and the newest crash-reports entry. If a custom run directory is used, collect files there. Record the first exception and its Caused by chain, not only Gradle's exit code. Check main menu → Singleplayer → Create New World → creation → save → reopen; compare logs. Do not delete real saves or disable ownership protections to bypass the crash. No client runtime pass is claimed by this patch.
+The F2b mannequin adapter and /realm settlement_project are withdrawn because CI #470 did not compile on Minecraft 26.3. Existing logical citizen positions, marker blocks and save formats are retained. The reported crash when opening Create New World in an Experimental Client is a separate unresolved runtime failure; build errors are not evidence of its cause. Reproduce in a disposable world with the exact loader and commit, first without experimental, then with experimental, and retain platform/launchers/<loader>/run/logs/latest.log and the newest crash-reports entry. If a custom run directory is used, collect files there. Record the first exception and its Caused by chain, not only Gradle's exit code. Check main menu → Singleplayer → Create New World → creation → save → reopen; compare logs. Do not delete real saves or disable ownership protections to bypass the crash. No client runtime pass is claimed by this patch.
 
 ### Stabilization S2 — isolate experimental survey rendering
 
@@ -278,7 +278,7 @@ From the repository root, after reproducing the crash, run `python3 tools/client
 
 ### Stabilization S4 — loader artifact resource checks
 
-After building a loader, run `python3 tools/verify_minecraft_resources.py platform/fabric/build/libs` (replace loader as needed). The same check now runs on each loader artifact before upload. It checks JSON syntax and duplicate keys, required founding/wand recipes and rewards, loot and mining tags, local model and texture references, localized item/block names and client mixin class presence. It does not validate Minecraft's full codec rules, texture contents, mixin injection targets or runtime compatibility. A PASS is packaging evidence, not proof the Create New World screen works. Continue to capture client crash evidence using the S3 procedure.
+After building a loader, run `python3 tools/verify_minecraft_resources.py platform/launchers/fabric/build/libs` (replace loader as needed). The same check now runs on each loader artifact before upload. It checks JSON syntax and duplicate keys, required founding/wand recipes and rewards, loot and mining tags, local model and texture references, localized item/block names and client mixin class presence. It does not validate Minecraft's full codec rules, texture contents, mixin injection targets or runtime compatibility. A PASS is packaging evidence, not proof the Create New World screen works. Continue to capture client crash evidence using the S3 procedure.
 
 ### Citizen logical recovery (F2c)
 
