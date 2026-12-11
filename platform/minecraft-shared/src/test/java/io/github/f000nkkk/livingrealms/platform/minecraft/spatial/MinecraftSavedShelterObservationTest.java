@@ -419,6 +419,28 @@ final class MinecraftSavedShelterObservationTest {
             lifecycle.stop();
         }
         assertEquals(0, budget.reservedBytes());
+        var generationRoot = Files.createDirectory(directory.resolve("generations"));
+        var selectedDirectory = Files.createDirectory(generationRoot.resolve("7"));
+        var selectedRecords = Files.createDirectory(selectedDirectory.resolve("records"));
+        Files.copy(generationPath, selectedDirectory.resolve("generation.lrbg"));
+        Files.copy(archive, selectedRecords.resolve(seed.order() + ".lrps"));
+        Files.copy(receipt, selectedRecords.resolve(seed.order() + ".lrpc"));
+        lifecycle.start();
+        try {
+            assertThrows(IOException.class, () -> MinecraftShelterStartup.attachSelectedGeneration(lifecycle,
+                    directory, VERSION, WORLD, generationRoot, budget, MemoryBackend.HEAP,
+                    item -> fail("unexpected stock read")));
+            assertEquals(0, budget.reservedBytes());
+            ShelterPlacementJournal.selectRecoveryGeneration(generationRoot, WORLD, 0, 7);
+            var attached = MinecraftShelterStartup.attachSelectedGeneration(lifecycle,
+                    directory, VERSION, WORLD, generationRoot, budget, MemoryBackend.HEAP, item -> some(1000))
+                    .ok().toOptional().orElseThrow();
+            assertEquals(checkpoint.progress(), attached.work().progress(seed.order()).toOptional().orElseThrow());
+            assertEquals(requirements.demand().getFirst().count() - first.cost(), attached.work().reserved(STONE));
+        } finally {
+            lifecycle.stop();
+        }
+        assertEquals(0, budget.reservedBytes());
         assertFalse(Files.exists(pending));
         assertArrayEquals(archiveBytes, Files.readAllBytes(archive));
         assertArrayEquals(receiptBytes, Files.readAllBytes(receipt));

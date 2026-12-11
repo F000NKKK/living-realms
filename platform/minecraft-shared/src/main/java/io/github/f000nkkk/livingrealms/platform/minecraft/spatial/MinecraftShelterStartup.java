@@ -86,4 +86,18 @@ public final class MinecraftShelterStartup {
                     records.completed(), reader::prefix, stock);
         });
     }
+    /** Attach from a host-owned selected-generation root; no fallback or native save authority. */
+    public static Result<ServerSimulationLifecycle.RecoveredShelter, ShelterWorkReservations.Failure>
+            attachSelectedGeneration(ServerSimulationLifecycle lifecycle,
+            Path regionDirectory, int dataVersion, NamespacedId dimension, Path generationRoot,
+            MemoryBudget budget, MemoryBackend backend, PlacementMaterialAvailability.Reader stock)
+            throws IOException {
+        return requireNonNull(lifecycle).attachRecoveredShelter(() -> {
+            var selected = ShelterPlacementJournal.readSelectedRecovery(generationRoot, dimension);
+            var records = selected.records();
+            var reader = new MinecraftSavedShelterObservation.ColdReader(regionDirectory, dataVersion, dimension);
+            return ShelterWorkReservations.recoverDomain(budget, backend, records.incomplete(),
+                    records.completed(), reader::prefix, stock);
+        });
+    }
 }

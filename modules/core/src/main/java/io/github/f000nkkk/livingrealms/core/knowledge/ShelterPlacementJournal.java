@@ -40,6 +40,7 @@ public final class ShelterPlacementJournal {
     private static final int COMPLETED_MAGIC = 0x4c524243; // LRBC
     private static final int ORDERS_MAGIC = 0x4c524249; // LRBI
     private static final int GENERATION_MAGIC = 0x4c524247; // LRBG
+    private static final int SELECTION_MAGIC = 0x4c524253; // LRBS
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -284,6 +285,88 @@ public final class ShelterPlacementJournal {
         }
         verifyGeneration(snapshot);
         return snapshot;
+    }
+
+    /** Detached, validated records from the explicitly selected generation. */
+    public record SelectedRecovery(RecoveryGeneration generation, ShelterRecoveryDirectory.Records records) {}
+
+    private record Selection(long generation, NamespacedId dimension, String digest) {
+        private Selection {
+            if (generation <= 0) throw new IllegalArgumentException("Invalid selected generation");
+            requireNonNull(dimension);
+            if (!requireNonNull(digest).matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("Invalid selected generation digest");
+            }
+        }
+    }
+
+    private static Selection readSelection(Path root, NamespacedId dimension) throws IOException {
+        var selection = readRecord(root.resolve("selected.lrbs"), SELECTION_MAGIC, MAX_BYTES, data ->
+                new Selection(data.readLong(), readId(data), data.readUTF()));
+        if (!dimension.equals(selection.dimension())) throw new IOException("Foreign selected dimension");
+        return selection;
+    }
+
+    private static Path generationDirectory(Path root, long generation) {
+        return root.resolve(Long.toString(generation));
+    }
+
+    private static String generationDigest(Path path) throws IOException {
+        var digest = ShelterRecoveryDirectory.digest("SHA-256");
+        ShelterRecoveryDirectory.fingerprintRecord(digest, path, MAX_PLAN_BYTES);
+        return java.util.HexFormat.of().formatHex(digest.digest());
+    }
+
+    /**
+     * Select a prepared immutable generation in an exclusively owned root.
+     * Each positive decimal generation directory contains generation.lrbg and
+     * records/. A previous value of zero means no selection may exist.
+     * Validate the entire candidate before atomically replacing selected.lrbs.
+     * The host must authenticate approvals and completeness, establish native
+     * durability and exclusion, and synchronize directories as appropriate.
+     * This is a logical commit marker, not a crash-durability guarantee.
+     * No scanning for newer generations, automatic fallback or deletion.
+     */
+    public static void selectRecoveryGeneration(Path root, NamespacedId dimension, long previous, long next)
+            throws IOException {
+        requireNonNull(root);
+        requireNonNull(dimension);
+        if (previous < 0 || next <= previous) throw new IOException("Non-increasing recovery generation");
+        var marker = root.resolve("selected.lrbs");
+        if (previous == 0) {
+            if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Recovery generation already selected");
+            }
+        } else if (readSelection(root, dimension).generation() != previous) {
+            throw new IOException("Stale recovery generation selection");
+        }
+        var directory = generationDirectory(root, next);
+        var path = directory.resolve("generation.lrbg");
+        var generation = loadRecoveryGeneration(path, next, dimension);
+        ShelterRecoveryDirectory.readGeneration(directory.resolve("records"), generation);
+        var selected = new Selection(next, dimension, generationDigest(path));
+        replaceRecord(marker, SELECTION_MAGIC, data -> {
+            data.writeLong(selected.generation());
+            data.writeUTF(selected.dimension().toString());
+            data.writeUTF(selected.digest());
+        });
+    }
+
+    /**
+     * Load only the named committed generation; fail closed if marker, LRBG,
+     * or its exact archive bytes disagree. Caller supplies trusted dimension
+     * and stable exclusive ownership throughout read and native admission.
+     */
+    public static SelectedRecovery readSelectedRecovery(Path root, NamespacedId dimension) throws IOException {
+        var selected = readSelection(root, requireNonNull(dimension));
+        var directory = generationDirectory(root, selected.generation());
+        var path = directory.resolve("generation.lrbg");
+        if (!selected.digest().equals(generationDigest(path))) {
+            throw new IOException("Selected generation content mismatch");
+        }
+        var snapshot = loadRecoveryGeneration(path, selected.generation(), dimension);
+        var records = ShelterRecoveryDirectory.readGeneration(directory.resolve("records"), snapshot);
+        return new SelectedRecovery(snapshot, records);
     }
 
     /**

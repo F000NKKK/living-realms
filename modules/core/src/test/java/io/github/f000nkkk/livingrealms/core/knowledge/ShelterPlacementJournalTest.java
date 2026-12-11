@@ -426,6 +426,83 @@ final class ShelterPlacementJournalTest {
     }
 
     @Test
+    void selectionCommitsOnlyValidatedGenerationAndNeverFallsBack() throws IOException {
+        var root = Files.createDirectory(directory.resolve("generations"));
+        var firstDirectory = Files.createDirectory(root.resolve("1"));
+        var secondDirectory = Files.createDirectory(root.resolve("2"));
+        var firstRecords = Files.createDirectory(firstDirectory.resolve("records"));
+        var secondRecords = Files.createDirectory(secondDirectory.resolve("records"));
+        var plan = archivedPlan();
+        var id = plan.order();
+        var expected = new ShelterPlacementJournal.ExpectedOrders(WORLD, java.util.List.of(id));
+        for (var records : java.util.List.of(firstRecords, secondRecords)) {
+            ShelterPlacementJournal.savePlan(records.resolve(id + ".lrps"), plan);
+            ShelterPlacementJournal.saveCheckpoint(records.resolve(id + ".lrpc"), receiptAt(plan, 0));
+        }
+        var first = new ShelterPlacementJournal.RecoveryGeneration(1, expected, java.util.List.of(),
+                ShelterRecoveryDirectory.fingerprint(firstRecords, expected));
+        var second = new ShelterPlacementJournal.RecoveryGeneration(2, expected, java.util.List.of(),
+                ShelterRecoveryDirectory.fingerprint(secondRecords, expected));
+        var firstPath = firstDirectory.resolve("generation.lrbg");
+        var secondPath = secondDirectory.resolve("generation.lrbg");
+        ShelterPlacementJournal.saveRecoveryGeneration(firstPath, first);
+        var marker = root.resolve("selected.lrbs");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, WORLD));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, -1, 1));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 0, 0));
+        ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 0, 1);
+        assertEquals(first, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+        var originalMarker = Files.readAllBytes(marker);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 0, 2));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 1));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 2, 3));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 2));
+        assertArrayEquals(originalMarker, Files.readAllBytes(marker));
+        ShelterPlacementJournal.saveRecoveryGeneration(secondPath, second);
+        var secondReceipt = secondRecords.resolve(id + ".lrpc");
+        var receiptBytes = Files.readAllBytes(secondReceipt);
+        Files.delete(secondReceipt);
+        ShelterPlacementJournal.saveCheckpoint(secondReceipt, receiptAt(plan, 1));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 2));
+        assertArrayEquals(originalMarker, Files.readAllBytes(marker));
+        assertEquals(first, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+        Files.write(secondReceipt, receiptBytes);
+        var foreign = new NamespacedId("minecraft", "the_nether");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, foreign));
+        ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 1, 2);
+        var selected = ShelterPlacementJournal.readSelectedRecovery(root, WORLD);
+        assertEquals(second, selected.generation());
+        assertEquals(1, selected.records().incomplete().size());
+        assertEquals(first, ShelterPlacementJournal.loadRecoveryGeneration(firstPath, 1, WORLD));
+        var selectedMarker = Files.readAllBytes(marker);
+        var secondBytes = Files.readAllBytes(secondPath);
+        Files.write(secondPath, Files.readAllBytes(firstPath));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, WORLD));
+        Files.write(secondPath, secondBytes);
+        Files.delete(secondReceipt);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, WORLD));
+        Files.write(secondReceipt, receiptBytes);
+        var damaged = selectedMarker.clone();
+        damaged[0] ^= 1;
+        Files.write(marker, damaged);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, WORLD));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.selectRecoveryGeneration(root, WORLD, 2, 3));
+        // Valid CRC but invalid selected generation or digest still fails.
+        for (int field : new int[]{0, 1}) {
+            var malformed = selectedMarker.clone();
+            if (field == 0) ByteBuffer.wrap(malformed).putLong(2 * Integer.BYTES, 0L);
+            else malformed[malformed.length - Integer.BYTES - 1] = 'z';
+            var crc = new CRC32C();
+            crc.update(malformed, 0, malformed.length - Integer.BYTES);
+            ByteBuffer.wrap(malformed).putInt(malformed.length - Integer.BYTES, (int) crc.getValue());
+            Files.write(marker, malformed);
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.readSelectedRecovery(root, WORLD));
+        }
+        Files.write(marker, selectedMarker);
+        assertEquals(second, ShelterPlacementJournal.readSelectedRecovery(root, WORLD).generation());
+    }
+
+    @Test
     void selectedGenerationRejectsChangedValidReceiptAndPlanBytes() throws IOException {
         var plan = archivedPlan();
         var id = plan.order();
