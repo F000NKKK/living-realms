@@ -48,6 +48,35 @@ public final class CitizenAscentRehearsal {
             return some(new StepFeet(lead, trail));
         }
 
+        /**
+         * A single transfer across the riser. Keep the two planted sole centers
+         * close to the edge, so both can be reached by the same pelvis.
+         * Coordinates are sagittal and measured in blocks.
+         */
+        public Option<StepPose> walkingPose(double progress, double legLength) {
+            if (mode != Mode.STEP || !(progress >= 0 && progress <= 1)
+                    || !(legLength > 0 && legLength <= 1)) return none();
+            var source = sweeps.getFirst().from();
+            var target = sweeps.getLast().to();
+            double dx = target.x() - source.x();
+            double dz = target.z() - source.z();
+            var rear = new Feet(source.x() + dx * 0.34, source.y(), source.z() + dz * 0.34);
+            var front = new Feet(source.x() + dx * 0.66, target.y(), source.z() + dz * 0.66);
+            var lead = swing(rear, front, Math.min(1, progress * 2));
+            var trail = swing(rear, front, Math.max(0, progress * 2 - 1));
+            double across = 0.34 + 0.32 * smooth(progress);
+            double x = source.x() + dx * across;
+            double z = source.z() + dz * across;
+            double reach = legLength * 0.99;
+            double leadReach = reachHeight(lead, x, z, reach);
+            double trailReach = reachHeight(trail, x, z, reach);
+            double hipY = Math.min(leadReach, trailReach);
+            if (!(hipY > Math.max(lead.y(), trail.y()))) return none();
+            var hip = new Feet(x, hipY, z);
+            return some(new StepPose(hip, new StepFeet(lead, trail),
+                    knee(hip, lead, dx, dz, legLength), knee(hip, trail, dx, dz, legLength)));
+        }
+
         /** Reverse the same phases for rollback clearance, not for admitting a forward descent. */
         public boolean clears(Predicate<Sweep> body, Predicate<Grasp> ledge) {
             requireNonNull(body);
@@ -66,6 +95,24 @@ public final class CitizenAscentRehearsal {
 
     /** Sagittal sole centers before applying left/right spacing. */
     public record StepFeet(Feet lead, Feet trail) {}
+
+    public record StepPose(Feet hip, StepFeet feet, Feet leadKnee, Feet trailKnee) {}
+
+    private static Feet knee(Feet hip, Feet sole, double dx, double dz, double legLength) {
+        double vertical = sole.y() - hip.y();
+        double forward = (sole.x() - hip.x()) * dx + (sole.z() - hip.z()) * dz;
+        double distance = Math.hypot(forward, vertical);
+        double bend = Math.sqrt((legLength * legLength - distance * distance) / 4);
+        double kneeForward = forward / 2 - vertical * bend / distance;
+        return new Feet(hip.x() + dx * kneeForward, (hip.y() + sole.y()) / 2 + forward * bend / distance,
+                hip.z() + dz * kneeForward);
+    }
+
+    private static double reachHeight(Feet sole, double x, double z, double reach) {
+        double dx = sole.x() - x;
+        double dz = sole.z() - z;
+        return sole.y() + Math.sqrt(reach * reach - dx * dx - dz * dz);
+    }
 
     private static Feet swing(Feet source, Feet target, double progress) {
         if (progress == 0) return source;

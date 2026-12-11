@@ -110,6 +110,30 @@ final class CitizenAscentRehearsalTest {
     }
 
     @Test
+    void pelvisStaysWithinLegReachDuringTransferAndRejectsImpossiblePoses() {
+        var upper = surface(1, 64, 0, 0.5);
+        var plan = CitizenAscentRehearsal.plan(BASE, upper, 1.8, .6, .6).toOptional().orElseThrow();
+        assertTrue(plan.walkingPose(-.01, .7).isNone());
+        assertTrue(plan.walkingPose(.5, Double.NaN).isNone());
+        assertTrue(plan.walkingPose(.5, .2).isNone());
+        var start = plan.walkingPose(0, .7).toOptional().orElseThrow();
+        var end = plan.walkingPose(1, .7).toOptional().orElseThrow();
+        for (int i = 0; i <= 100; i++) {
+            var pose = plan.walkingPose(i / 100.0, .7).toOptional().orElseThrow();
+            assertEquals(.35, sagittalDistance(pose.hip(), pose.leadKnee()), 1e-10);
+            assertEquals(.35, sagittalDistance(pose.feet().lead(), pose.leadKnee()), 1e-10);
+            assertEquals(.35, sagittalDistance(pose.hip(), pose.trailKnee()), 1e-10);
+            assertEquals(.35, sagittalDistance(pose.feet().trail(), pose.trailKnee()), 1e-10);
+            if (i <= 50) assertEquals(start.feet().trail(), pose.feet().trail());
+            if (i >= 50) assertEquals(end.feet().lead(), pose.feet().lead());
+        }
+    }
+
+    private static double sagittalDistance(CitizenFootSupport.Feet from, CitizenFootSupport.Feet to) {
+        return Math.hypot(from.x() - to.x(), from.y() - to.y());
+    }
+
+    @Test
     void eachCardinalLedgeHasTwoGripsAndDistinctApproachLiftAndPullPhases() {
         for (var target : List.of(surface(1, 65, 0, 0), surface(-1, 65, 0, 0),
                 surface(0, 65, 1, 0), surface(0, 65, -1, 0))) {
