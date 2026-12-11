@@ -23,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageDiscovery;
@@ -94,6 +95,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMotionReservations;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
@@ -1298,7 +1300,8 @@ public final class MinecraftRealmZones {
             var start = state.position().toOptional().orElseThrow();
             var level = player.level();
             return CitizenPathSearch.find(value.territory(), start, goal,
-                    activeWorldBudget, new MinecraftCitizenPathProbe(level, player)).match(route -> {
+                    activeWorldBudget, new MinecraftCitizenPathProbe(level, player,
+                            occupiedRouteCells(snapshot, state.identity().citizen(), start))).match(route -> {
                 if (move) {
                     return moveCitizenStep(player, value, anchor, state, start, route);
                 }
@@ -1307,6 +1310,22 @@ public final class MinecraftRealmZones {
                 return 1;
             }, error -> settlementFeedback(player, "route_rejected", error.toString()));
         });
+    }
+
+    /** Include logically placed citizens even when their native projection is absent or displaced. */
+    static Set<BlockPoint> occupiedRouteCells(List<CitizenPosition.State> snapshot, UUID walker, BlockPoint start) {
+        var occupied = new HashSet<BlockPoint>();
+        for (var state : snapshot) {
+            if (state.identity().citizen().equals(walker)) continue;
+            var point = state.position().toOptional().orElse(null);
+            if (point != null
+                    && Math.abs((long) point.x() - start.x()) <= CitizenPathSearch.HORIZONTAL_RADIUS
+                    && Math.abs((long) point.z() - start.z()) <= CitizenPathSearch.HORIZONTAL_RADIUS
+                    && Math.abs((long) point.y() - start.y()) <= CitizenPathSearch.VERTICAL_RADIUS) {
+                occupied.add(point);
+            }
+        }
+        return occupied;
     }
 
     /** Snapshot the founder's current cell as a fixed goal, not a moving player reference. */
@@ -1435,7 +1454,8 @@ public final class MinecraftRealmZones {
                 continue;
             }
             // Never silently retarget a route to an index that has changed.
-            var state = citizens.positionedCitizens(route.settlement().id()).stream()
+            var snapshot = citizens.positionedCitizens(route.settlement().id());
+            var state = snapshot.stream()
                     .filter(row -> row.identity().citizen().equals(route.citizen())
                             && row.position().isSomeAnd(route.task().expected()::equals)).findFirst();
             if (state.isEmpty()) {
@@ -1448,7 +1468,8 @@ public final class MinecraftRealmZones {
             activeCitizenRoutes.put(route.citizen(), route);
             lastCitizenPathTick = uiTick;
             var result = CitizenPathSearch.find(route.settlement().territory(), route.task().expected(),
-                    route.task().goal(), activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player));
+                    route.task().goal(), activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player,
+                            occupiedRouteCells(snapshot, route.citizen(), route.task().expected())));
             if (result.isErr()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());

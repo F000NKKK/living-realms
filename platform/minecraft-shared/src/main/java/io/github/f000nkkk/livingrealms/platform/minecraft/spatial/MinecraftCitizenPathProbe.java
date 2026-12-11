@@ -7,6 +7,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.Set;
+
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -19,11 +21,13 @@ final class MinecraftCitizenPathProbe implements CitizenPathSearch.Reader {
     private final ServerLevel level;
     private final ServerPlayer player;
     private final MinecraftCitizenSpawnProbe terrain;
+    private final Set<BlockPoint> occupied;
 
-    MinecraftCitizenPathProbe(ServerLevel level, ServerPlayer player) {
+    MinecraftCitizenPathProbe(ServerLevel level, ServerPlayer player, Set<BlockPoint> occupied) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         terrain = new MinecraftCitizenSpawnProbe(level);
+        this.occupied = requireNonNull(occupied);
     }
 
     @Override
@@ -31,7 +35,7 @@ final class MinecraftCitizenPathProbe implements CitizenPathSearch.Reader {
         if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
             return CitizenPathSearch.Edge.UNAVAILABLE;
         }
-        if (from.y() != to.y() || Math.abs((long) from.x() - to.x())
+        if (occupied.contains(to) || from.y() != to.y() || Math.abs((long) from.x() - to.x())
                 + Math.abs((long) from.z() - to.z()) != 1) {
             return CitizenPathSearch.Edge.BLOCKED;
         }
