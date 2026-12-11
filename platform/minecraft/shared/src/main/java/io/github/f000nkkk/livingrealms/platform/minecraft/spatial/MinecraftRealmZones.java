@@ -339,7 +339,10 @@ public final class MinecraftRealmZones {
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             var host = io.github.f000nkkk.livingrealms.platform.host.RuntimeHost.current();
-            LOGGER.info("Living Realms persistence host: {} (Windows directory force unavailable)", host.name());
+            var capabilities = io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture();
+            LOGGER.info("Living Realms host: {}, arch={}, JVM processors={}, maxHeapBytes={}, vectorModuleResolved={}, productionKernels=scalar",
+                    host.name(), capabilities.architecture(), capabilities.availableProcessors(),
+                    capabilities.maxHeapBytes(), capabilities.vectorModuleResolved());
             checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES + SETTLEMENT_CHECKPOINT_BYTES
                             + WorldCitizenSession.checkpointMemoryBytes()),

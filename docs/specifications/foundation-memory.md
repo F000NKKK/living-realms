@@ -150,3 +150,7 @@ The existing GenerationalComponentStorage float methods now prevalidate owner, l
 ## M9.3 foundation acceptance
 
 See [M0–M9 acceptance](foundation-acceptance.md). CI now checks completeness of all 32 vector cases, scalar/vector ratios, binary isolation of core and loader artifacts and separate optional vector packaging. Python regression tests cover report validation and artifact rejection. No timing threshold or coverage gate change. Final CI and controlled physical profiling remain required.
+
+### JVM capability snapshot
+
+JvmCapabilities captures architecture as reported by the JVM, its available processor count, maximum heap and whether the incubator Vector API module is resolved in the boot layer. All three OS targets use the same portable JVM contract; world startup logs it once. These values are not physical CPU/RAM measurements or instruction-set detection. The optional Vector companion remains isolated and explicitly enabled; a resolved module alone does not establish that the companion is installed or that any production operation is vectorized. Production kernels and LRMS budgets remain unchanged. No additional allocator or scheduler.

@@ -120,4 +120,11 @@ final class VectorFloatKernelsTest {
             assertThrows(IllegalStateException.class, () -> VectorFloatKernels.addScaledFloat(storage, 0, 0, 1));
         }
     }
+
+    @Test
+    void explicitVectorJvmReportsResolvedModuleWithoutChangingScalarContract() {
+        assertTrue(io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture()
+                .vectorModuleResolved());
+        assertTrue(VectorFloatKernels.lanes() > 0);
+    }
 }
