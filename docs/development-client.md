@@ -75,17 +75,21 @@ Scale range: 0.25–1.0; panel opacity and backdrop strength ranges: 0.0–1.0 (
 
 With a wand in hotbar slot 1, select 2 then 1 using number keys, both slowly and rapidly. Repeat with wheel selection, main/off hand, inventory cursor transfer, drop/pickup, disconnect and dimension change. HUD must hide when neither hand holds the wand and return without inventory interaction or repeated `ui_wand_required` messages; explicit invalid actions must still be rejected. Check dedicated server with latency and each loader, stale/late responses and no duplicated mutations. Record timing and logs if reacquisition still fails. Automated timing tests alone do not prove this runtime bug is fixed.
 
-## Experimental mode (all loaders)
+## Standard mode and compatibility opt-outs (all loaders)
 
-All unfinished runtime features must use the shared Foundation ExperimentalFeatures gate. Default off. In a regular game JVM set `-Dlivingrealms.experimental=true` in the launcher JVM arguments. For development runs use the Gradle project property (the shared run configuration forwards it into the game JVM, not just Gradle):
+Ordinary client and server launches enable the former experimental runtime
+features. No JVM property or special VS Code task is needed. The old named
+Experimental launch tasks are retained for existing developer workflows.
 
-```sh
-./gradlew -Pplatforms=fabric -Plivingrealms.experimental=true :platform:fabric:runClient
-./gradlew -Pplatforms=neoforge -Plivingrealms.experimental=true :platform:neoforge:runClient
-./gradlew -Pplatforms=forge -Plivingrealms.experimental=true :platform:forge:runClient
-```
-
-Replace runClient with runServer for a dedicated server, and add --debug-jvm for debugger attach. In VS Code use Run and Debug → Living Realms: <loader> Experimental Debug Client / Server → F5, or Tasks: Run Task → Living Realms: <loader> Experimental Client / Server. Normal run/debug profiles stay unchanged. Windows uses the existing gradlew.bat override. Only one debug JVM on port 5005; use disposable worlds (the experimental tasks use the same run directories as the ordinary tasks). A flag does not bypass permission checks, LRMS limits, protocol compatibility or runtime prerequisites. The old backdrop-only switch and the obsolete surveySnapshots switch do not enable experimental mode. The shared Experimental Client profiles enable gameplay experiments but keep the unvalidated survey GPU path off by default. To test that path explicitly add `-Plivingrealms.experimental.surveyGpu=true` to the experimental Gradle client command (or `-Dlivingrealms.experimental.surveyGpu=true` to game JVM arguments). Both flags must be true. Survey snapshot preparation, shader observation, compilation and GPU consumer share that gate; standard Gizmos remain available. Hardware capability and diagnostic settings are independent of experimental mode.
+For a reproducible compatibility run, set `-Dlivingrealms.experimental=false`
+on the game JVM, or use `-Plivingrealms.experimental=false` on a Gradle launch.
+To test the ordinary Gizmos fallback without the native survey GPU pass, use
+`-Dlivingrealms.experimental.surveyGpu=false` or the matching `-P` option.
+The historical backdrop-only and surveySnapshots flags do not override these
+settings. Either compatibility switch preserves permission checks, LRMS limits
+and resource validation. Loading or mutating an existing save still requires
+normal authority and all runtime prerequisites. This default does not register
+unconnected construction code or replace physical and persistence checks.
 
 ## Local backdrop (S4, enabled by default)
 

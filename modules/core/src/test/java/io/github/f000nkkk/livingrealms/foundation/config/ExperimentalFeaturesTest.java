@@ -9,11 +9,11 @@ import static org.junit.jupiter.api.Assertions.*;
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 final class ExperimentalFeaturesTest {
     @Test
-    void defaultsOffAndOnlyExplicitTrueEnablesMode() {
+    void defaultBuildEnablesFeaturesAndExplicitFalseStillOptsOut() {
         String previous = System.getProperty(ExperimentalFeatures.PROPERTY);
         try {
             System.clearProperty(ExperimentalFeatures.PROPERTY);
-            assertFalse(ExperimentalFeatures.enabled());
+            assertTrue(ExperimentalFeatures.enabled());
             for (String value : new String[]{"", "false", "FALSE", "1", "yes", "on", " true ", "unexpected"}) {
                 System.setProperty(ExperimentalFeatures.PROPERTY, value);
                 assertFalse(ExperimentalFeatures.enabled(), value);
@@ -32,19 +32,20 @@ final class ExperimentalFeaturesTest {
     }
 
     @Test
-    void surveyGpuRequiresBothExplicitFlagsAndDefaultsOff() {
+    void surveyGpuIsStandardAndEitherExplicitOptOutDisablesIt() {
         String previousMode = System.getProperty(ExperimentalFeatures.PROPERTY);
         String previousGpu = System.getProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
         try {
             System.clearProperty(ExperimentalFeatures.PROPERTY);
             System.clearProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
-            assertFalse(ExperimentalFeatures.surveyGpuEnabled());
+            assertTrue(ExperimentalFeatures.surveyGpuEnabled());
+            System.setProperty(ExperimentalFeatures.PROPERTY, "false");
             System.setProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY, "true");
             assertFalse(ExperimentalFeatures.surveyGpuEnabled());
             System.setProperty(ExperimentalFeatures.PROPERTY, "true");
             assertTrue(ExperimentalFeatures.surveyGpuEnabled());
             System.clearProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY);
-            assertFalse(ExperimentalFeatures.surveyGpuEnabled());
+            assertTrue(ExperimentalFeatures.surveyGpuEnabled());
             assertTrue(ExperimentalFeatures.enabled());
             for (String invalid : new String[]{"", "false", "1", " true "}) {
                 System.setProperty(ExperimentalFeatures.SURVEY_GPU_PROPERTY, invalid);
@@ -67,7 +68,7 @@ final class ExperimentalFeaturesTest {
     }
 
     @Test
-    void obsoleteFeatureFlagsCannotEnableExperimentalMode() {
+    void obsoleteFlagsCannotOverrideTheExplicitCompatibilityOptOut() {
         for (String legacy : new String[]{"livingrealms.backdrop.experimental", "livingrealms.experimental.surveySnapshots"}) {
             assertLegacyFlagIgnored(legacy);
         }
@@ -77,7 +78,7 @@ final class ExperimentalFeaturesTest {
         String prior = System.getProperty(legacy);
         String previous = System.getProperty(ExperimentalFeatures.PROPERTY);
         try {
-            System.clearProperty(ExperimentalFeatures.PROPERTY);
+            System.setProperty(ExperimentalFeatures.PROPERTY, "false");
             System.setProperty(legacy, "true");
             assertFalse(ExperimentalFeatures.enabled());
         } finally {

@@ -1,19 +1,24 @@
 package io.github.f000nkkk.livingrealms.foundation.config;
 
-/** Process-wide opt-in for unfinished features. Read once during feature initialization. */
+/** Legacy runtime switches. Standard clients and servers run with the features enabled. */
 public final class ExperimentalFeatures {
     public static final String PROPERTY = "livingrealms.experimental";
     public static final String SURVEY_GPU_PROPERTY = "livingrealms.experimental.surveyGpu";
 
     private ExperimentalFeatures() {}
 
-    /** Only the explicit case-insensitive value true enables experimental mode. */
+    /** The old master flag is retained as a compatibility opt-out. */
     public static boolean enabled() {
-        return Boolean.getBoolean(PROPERTY);
+        return enabledByDefault(PROPERTY);
     }
 
-    /** Unvalidated graphics path requires independent opt-in; gameplay experiments do not need it. */
+    /** The GPU path can still be disabled separately on a driver that needs the fallback. */
     public static boolean surveyGpuEnabled() {
-        return enabled() && Boolean.getBoolean(SURVEY_GPU_PROPERTY);
+        return enabled() && enabledByDefault(SURVEY_GPU_PROPERTY);
+    }
+
+    private static boolean enabledByDefault(String key) {
+        String value = System.getProperty(key);
+        return value == null || Boolean.parseBoolean(value);
     }
 }
