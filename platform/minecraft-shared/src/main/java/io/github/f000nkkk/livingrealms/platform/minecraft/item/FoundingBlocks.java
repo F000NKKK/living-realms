@@ -1,11 +1,14 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.item;
 
+import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftRealmZones;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
@@ -17,6 +20,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.entity.player.Player;
@@ -87,8 +91,15 @@ public final class FoundingBlocks {
         }
 
         public Item item(Block block, MinecraftRealmZones zones) {
-            return new FoundingItem(requireNonNull(block),
-                    new Item.Properties().setId(itemKey).useBlockDescriptionPrefix(), requireNonNull(zones), this);
+            var hint = "tooltip.livingrealms.founding.";
+            var lore = new ItemLore(List.of(
+                    Component.translatable(hint + path),
+                    Component.translatable(hint + "preview", Component.keybind("key.use")),
+                    Component.translatable(hint + "confirm", Component.keybind("key.sneak"),
+                            Component.keybind("key.use"))));
+            var properties = new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()
+                    .component(DataComponents.LORE, lore);
+            return new FoundingItem(requireNonNull(block), properties, requireNonNull(zones), this);
         }
     }
 

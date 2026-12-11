@@ -73,8 +73,10 @@ def fixture():
     add("data/minecraft/tags/block/mineable/pickaxe.json",
         {"replace": False, "values": ["livingrealms:" + marker for marker in MARKERS]})
     for lang in ("en_us", "ru_ru"):
-        add(ASSETS + f"lang/{lang}.json",
-            {("block" if item in MARKERS else "item") + ".livingrealms." + item: item for item in ITEMS})
+        labels = {("block" if item in MARKERS else "item") + ".livingrealms." + item: item for item in ITEMS}
+        labels.update({"tooltip.livingrealms.founding." + suffix: suffix
+                       for suffix in (*MARKERS, "preview", "confirm")})
+        add(ASSETS + f"lang/{lang}.json", labels)
     for variant in CITIZEN_SKINS:
         files[ASSETS + f"textures/entity/citizen/{variant}.png"] = SKIN_HEADER
     for variant in CITIZEN_LAYERS:
@@ -341,6 +343,14 @@ class ResourceTest(unittest.TestCase):
                     self.assertNotIn("%", message)
                     messages.add(message)
             self.assertEqual(len(reasons), len(messages))
+
+    def test_missing_founding_tooltip_fails_packaged_resource_check(self):
+        files = fixture()
+        path = ASSETS + "lang/ru_ru.json"
+        labels = json.loads(files[path])
+        del labels["tooltip.livingrealms.founding.confirm"]
+        files[path] = json.dumps(labels)
+        self.check(files, "missing translation ru_ru:tooltip.livingrealms.founding.confirm")
 
     def test_missing_translation_and_bad_tag(self):
         files = fixture()

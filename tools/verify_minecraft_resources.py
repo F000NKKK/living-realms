@@ -322,6 +322,10 @@ def verify(path):
                 key = f"{prefix}.livingrealms.{item}"
                 if not isinstance(translations.get(key), str) or not translations[key].strip():
                     raise ValueError(f"{path}: missing translation {language}:{key}")
+            for suffix in (*MARKERS, "preview", "confirm"):
+                key = "tooltip.livingrealms.founding." + suffix
+                if not isinstance(translations.get(key), str) or not translations[key].strip():
+                    raise ValueError(f"{path}: missing translation {language}:{key}")
         config = document(MIXINS)
         package = config["package"].replace(".", "/") + "/"
         if not config.get("client"):
