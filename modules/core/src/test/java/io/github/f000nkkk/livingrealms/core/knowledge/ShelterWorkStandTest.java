@@ -32,6 +32,17 @@ final class ShelterWorkStandTest {
     }
 
     @Test
+    void rejectsGoalsOutsideTheWorkersRouteWindowBeforeReadingTerrain() {
+        var edge = new BlockPoint(7, 64, 10);
+        assertEquals(edge, ShelterWorkStand.find(TARGET, new BlockPoint(3, 64, 10), FOOTPRINT, TERRITORY,
+                point -> { assertEquals(edge, point); return true; }).toOptional().orElseThrow());
+        assertTrue(ShelterWorkStand.find(TARGET, new BlockPoint(2, 64, 10), FOOTPRINT, TERRITORY,
+                point -> fail("outside the routing window must not read terrain")).isNone());
+        assertTrue(ShelterWorkStand.find(TARGET, new BlockPoint(10, 64, 2), FOOTPRINT, TERRITORY,
+                point -> fail("outside the routing window on Z must not read terrain")).isNone());
+    }
+
+    @Test
     void rejectsHeadInsideFootprintAndReducesReachByVerticalDistance() {
         var worker = new BlockPoint(10, 63, 10);
         var read = new ArrayList<BlockPoint>();

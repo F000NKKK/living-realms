@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.function.Predicate;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -17,7 +18,8 @@ public final class ShelterWorkStand {
 
     /**
      * Propose a same-level stance outside the approved footprint and within
-     * reach of this exact cell. The reader supplies loaded terrain and live
+     * reach of this exact cell, inside the worker's local routing window.
+     * The reader supplies loaded terrain and live
      * occupancy admission; it must not load chunks or edit terrain.
      */
     public static Option<BlockPoint> find(BlockPoint target, BlockPoint workerFeet, Cuboid footprint,
@@ -46,7 +48,9 @@ public final class ShelterWorkStand {
                 long x = (long) target.x() + dx;
                 long z = (long) target.z() + dz;
                 if (x < territory.min().x() || x > territory.max().x()
-                        || z < territory.min().z() || z > territory.max().z()) continue;
+                        || z < territory.min().z() || z > territory.max().z()
+                        || Math.abs(x - workerFeet.x()) > CitizenPathSearch.HORIZONTAL_RADIUS
+                        || Math.abs(z - workerFeet.z()) > CitizenPathSearch.HORIZONTAL_RADIUS) continue;
                 var point = new BlockPoint((int) x, workerFeet.y(), (int) z);
                 var head = new BlockPoint(point.x(), point.y() + 1, point.z());
                 // Both body cells must be outside the construction volume.
