@@ -233,10 +233,14 @@ final class CitizenAscentRehearsalTest {
 
     @Test
     void stagedTreadBlendsContactsAndPreservesPlantedFeetThroughoutTheTransfer() {
-        double length = .75;
+        assertStagedContacts(.675, new double[]{.16, .14, .12});
+        assertStagedContacts(.75, new double[]{.16, .11, .06});
+        assertStagedContacts(.3525, new double[]{.25});
+    }
+
+    private static void assertStagedContacts(double length, double[] rearContacts) {
         double[] rises = {3.0 / 16, 11.0 / 32, .5};
-        double[] rearContacts = {.16, .14, .12};
-        for (int index = 0; index < rises.length; index++) {
+        for (int index = 0; index < rearContacts.length; index++) {
             double rise = rises[index];
             double rear = rearContacts[index];
             var source = new CitizenFootSupport.Feet(0, 0, 0);
@@ -271,8 +275,10 @@ final class CitizenAscentRehearsalTest {
             assertTrue(lifted.feet().lead().x() < .65);
             assertTrue(lifted.feet().lead().y() > rise);
         }
-        var midpoint = terrainPose(.5, .5, length);
-        assertEquals(.225, midpoint.hip().x(), 1e-10);
+        if (rearContacts.length == rises.length) {
+            var midpoint = terrainPose(.5, .5, length);
+            assertEquals(length == .75 ? .195 : .225, midpoint.hip().x(), 1e-10);
+        }
     }
 
     @Test

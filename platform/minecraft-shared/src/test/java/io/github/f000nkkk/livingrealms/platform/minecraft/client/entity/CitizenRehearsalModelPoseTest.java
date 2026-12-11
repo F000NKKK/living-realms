@@ -36,7 +36,7 @@ final class CitizenRehearsalModelPoseTest {
         var pose = CitizenRehearsalModelPose.terrain(.5, 8, 1, 1, 0, .5);
         assertNotNull(pose);
         assertBoot(pose, pose.leadHip(), pose.leadKnee(), 1, .65, 0);
-        assertBoot(pose, pose.trailHip(), pose.trailKnee(), 1, .12, -.5);
+        assertBoot(pose, pose.trailHip(), pose.trailKnee(), 1, .06, -.5);
         var arrived = CitizenRehearsalModelPose.terrain(.5, 16, 1, 1, 1, .5);
         assertNotNull(arrived);
         assertSole(arrived, arrived.leadHip(), arrived.leadKnee(), 0, 0);
@@ -138,12 +138,32 @@ final class CitizenRehearsalModelPoseTest {
         for (double rise : new double[]{3.0 / 16, .5}) {
             double rear = rise == .5 ? .12 : .16;
             for (int tick = 80; tick <= 160; tick++) {
-                var pose = CitizenRehearsalModelPose.terrain(rise, tick / 20F, .93F, 1, .23, .1);
+                var pose = CitizenRehearsalModelPose.terrain(rise, tick / 20F, .86F, 1, .23, .1);
                 assertNotNull(pose);
-                assertBoot(pose, pose.trailHip(), pose.trailKnee(), .93F, rear - .23, -.1);
+                assertBoot(pose, pose.trailHip(), pose.trailKnee(), .86F, rear - .23, -.1);
             }
-            var planted = CitizenRehearsalModelPose.terrain(rise, 8, .93F, 1, .23, .1);
-            assertBoot(planted, planted.leadHip(), planted.leadKnee(), .93F, .65 - .23, rise - .1);
+            var planted = CitizenRehearsalModelPose.terrain(rise, 8, .86F, 1, .23, .1);
+            assertBoot(planted, planted.leadHip(), planted.leadKnee(), .86F, .65 - .23, rise - .1);
+        }
+    }
+
+    @Test
+    void theTallestResidentLiftsTheFullLeadBootClearOfAHalfBlock() {
+        for (int tick = 0; tick <= 640; tick++) {
+            var pose = CitizenRehearsalModelPose.terrain(.5, tick / 40F, 1, 1, .23, .1);
+            assertNotNull(pose, "sample=" + tick);
+            assertTrue(bootIntrusion(pose, pose.leadHip(), pose.leadKnee(), 1, .5) < .00001,
+                    "tall leading boot at sample " + tick);
+            assertTrue(bootIntrusion(pose, pose.trailHip(), pose.trailKnee(), 1, .5) < .00001,
+                    "tall trailing boot at sample " + tick);
+        }
+    }
+
+    @Test
+    void aShorterChildKeepsAContinuousPoseOnTheLowTread() {
+        for (int tick = 0; tick <= 320; tick++) {
+            assertNotNull(CitizenRehearsalModelPose.terrain(3.0 / 16, tick / 20F, .5F, .8F, .23, .1),
+                    "short child at sample " + tick);
         }
     }
 
