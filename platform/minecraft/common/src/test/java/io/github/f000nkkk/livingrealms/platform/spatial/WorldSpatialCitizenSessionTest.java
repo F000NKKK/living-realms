@@ -676,6 +676,76 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void adultIndexAppliesExactTransitionsAndSkippedAgeIntervals() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("adult-transitions-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var first = new UUID(3, 1);
+                var elder = new UUID(3, 2);
+                var second = new UUID(3, 3);
+                var later = new UUID(3, 4);
+                var future = new UUID(3, 5);
+                var ancient = new UUID(3, 6);
+                int adult = CitizenLifeProfile.ADULT_AGE_DAYS;
+                int old = CitizenLifeProfile.ELDER_AGE_DAYS;
+                var lineage = some((CitizenLineage) new CitizenLineage.Founder());
+                java.util.function.BiFunction<UUID, CitizenLifeProfile, CitizenPosition.State> row = (id, life) ->
+                        new CitizenPosition.State(new CitizenPopulation.Identity(id, HOME), none(),
+                                some(CitizenGenetics.founder(42, id)), some(life), lineage);
+                CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(
+                                row.apply(first, new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 1L - adult)),
+                                row.apply(elder, new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, 3L - old)),
+                                row.apply(second, new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 4L - adult)),
+                                row.apply(later, new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, 4L - adult)),
+                                row.apply(future, new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, Long.MAX_VALUE)),
+                                row.apply(ancient, new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -old)))))));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    var visited = new java.util.ArrayList<List<UUID>>();
+                    java.util.function.BiPredicate<UUID, UUID> reject = (a, b) -> {
+                        visited.add(List.of(a, b));
+                        return false;
+                    };
+                    assertEquals(0, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    long retained = session.demographicSnapshotReservedBytes();
+                    assertTrue(retained > 0);
+                    session.advanceDemography(42, 1, 0, id -> true);
+                    assertEquals(1, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    assertEquals(List.of(List.of(first, elder)), visited);
+                    visited.clear();
+                    session.advanceDemography(42, 2, 0, id -> true);
+                    assertEquals(1, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    assertEquals(List.of(List.of(first, elder)), visited);
+                    assertEquals(retained, session.demographicSnapshotReservedBytes());
+                    visited.clear();
+                    session.advanceDemography(42, 3, 0, id -> true);
+                    assertEquals(0, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    assertTrue(visited.isEmpty());
+                    session.advanceDemography(42, 4, 0, id -> true);
+                    assertEquals(2, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    assertEquals(List.of(List.of(first, later), List.of(second, later)), visited);
+                    visited.clear();
+                    session.releaseDemographicSnapshot();
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        assertEquals(2, session.planFamilies(42, 16, reject, id -> true).inspected());
+                        assertEquals(List.of(List.of(first, later), List.of(second, later)), visited);
+                        assertEquals(0, session.demographicSnapshotReservedBytes());
+                    }
+                    visited.clear();
+                    assertEquals(2, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    session.advanceDemography(42, 4L + old, 0, id -> true);
+                    visited.clear();
+                    assertEquals(0, session.planFamilies(42, 16, reject, id -> true).inspected());
+                    assertTrue(visited.isEmpty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void incompleteProfilesCannotParticipateInDemographyUntilEligible() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

@@ -10,6 +10,8 @@ public record CitizenLifeProfile(Sex sex, long birthDay) {
     public static final int FOUNDER_COUNT = 4;
     public static final int FOUNDERS_PER_SEX = 2;
     public static final int DAYS_PER_YEAR = 365;
+    public static final int ADULT_AGE_DAYS = 18 * DAYS_PER_YEAR;
+    public static final int ELDER_AGE_DAYS = 65 * DAYS_PER_YEAR;
     public static final int MIN_FOUNDER_YEARS = 20;
     public static final int MAX_FOUNDER_YEARS = 35;
     private static final long AGE_DOMAIN = 0x4147455f56315f31L;
@@ -42,11 +44,11 @@ public record CitizenLifeProfile(Sex sex, long birthDay) {
     }
 
     public Stage stage(long currentDay) {
-        long years = ageDays(currentDay) / DAYS_PER_YEAR;
-        if (years < 2) return Stage.INFANT;
-        if (years < 12) return Stage.CHILD;
-        if (years < 18) return Stage.ADOLESCENT;
-        if (years < 65) return Stage.ADULT;
+        long days = ageDays(currentDay);
+        if (days < 2L * DAYS_PER_YEAR) return Stage.INFANT;
+        if (days < 12L * DAYS_PER_YEAR) return Stage.CHILD;
+        if (days < ADULT_AGE_DAYS) return Stage.ADOLESCENT;
+        if (days < ELDER_AGE_DAYS) return Stage.ADULT;
         return Stage.ELDER;
     }
 
