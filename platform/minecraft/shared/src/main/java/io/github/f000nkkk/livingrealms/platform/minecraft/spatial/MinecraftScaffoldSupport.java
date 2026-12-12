@@ -30,6 +30,43 @@ final class MinecraftScaffoldSupport {
         return connected(x, y, z, scaffold);
     }
 
+    /**
+     * Resolve the exact dry state for a free target from the loaded snapshot.
+     * Cached distances select a candidate, but cannot prove a supporting
+     * anchor (including between a block change and the next vanilla tick).
+     * This never writes the world or claims ownership of an existing block.
+     */
+    BlockState dryPlacement(int x, int y, int z, ScaffoldingBlock block) {
+        var target = states.read(cursor.set(x, y, z));
+        if (target == null || !MinecraftCitizenSpawnProbe.isClear(target.getBlock())
+                || y == Integer.MIN_VALUE) return null;
+        var below = states.read(cursor.set(x, y - 1, z));
+        if (below == null) return null;
+        int distance = ScaffoldingBlock.STABILITY_MAX_DISTANCE;
+        boolean column = below.is(block);
+        if (column) {
+            distance = below.getValue(ScaffoldingBlock.DISTANCE);
+        } else if (!below.getBlock().hasDynamicShape()
+                && below.isFaceSturdy(EmptyBlockGetter.INSTANCE, cursor.set(x, y - 1, z), Direction.UP)) {
+            distance = 0;
+        }
+        for (var side : Direction.Plane.HORIZONTAL) {
+            if (distance <= 1) break;
+            long nx = (long) x + side.getStepX(), nz = (long) z + side.getStepZ();
+            if (nx < Integer.MIN_VALUE || nx > Integer.MAX_VALUE
+                    || nz < Integer.MIN_VALUE || nz > Integer.MAX_VALUE) continue;
+            var adjacent = states.read(cursor.set((int) nx, y, (int) nz));
+            if (adjacent != null && adjacent.is(block)) {
+                distance = Math.min(distance, adjacent.getValue(ScaffoldingBlock.DISTANCE) + 1);
+            }
+        }
+        if (distance == ScaffoldingBlock.STABILITY_MAX_DISTANCE) return null;
+        var placed = block.defaultBlockState().setValue(ScaffoldingBlock.DISTANCE, distance)
+                .setValue(ScaffoldingBlock.BOTTOM, distance > 0 && !column)
+                .setValue(ScaffoldingBlock.WATERLOGGED, false);
+        return confirmed(x, y, z, placed) ? placed : null;
+    }
+
     private boolean connected(int x, int y, int z, BlockState scaffold) {
         int distance = scaffold.getValue(ScaffoldingBlock.DISTANCE);
         if (y == Integer.MIN_VALUE) return false;
@@ -43,7 +80,10 @@ final class MinecraftScaffoldSupport {
         if (distance == 0) return false;
         for (var side : Direction.Plane.HORIZONTAL) {
             if (remaining == 0) break;
-            int nx = x + side.getStepX(), nz = z + side.getStepZ();
+            long nextX = (long) x + side.getStepX(), nextZ = (long) z + side.getStepZ();
+            if (nextX < Integer.MIN_VALUE || nextX > Integer.MAX_VALUE
+                    || nextZ < Integer.MIN_VALUE || nextZ > Integer.MAX_VALUE) continue;
+            int nx = (int) nextX, nz = (int) nextZ;
             var adjacent = read(nx, y, nz);
             if (sameFamily(adjacent, scaffold) && adjacent.getValue(ScaffoldingBlock.DISTANCE) == distance - 1
                     && connected(nx, y, nz, adjacent)) return true;

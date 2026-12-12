@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -14,6 +15,7 @@ import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -26,6 +28,7 @@ import net.minecraft.world.phys.AABB;
 
 import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite.Sample.*;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
 /** Read-only diagnostic adapter. It neither places blocks nor creates an order or loads a chunk. */
@@ -73,7 +76,43 @@ final class MinecraftShelterBuildSnapshot {
         if (!canInspect(level, player, ownedTerritory, site)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         return ShelterBuildSite.planWithScaffolding(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
-                terrainReader(level, player, site, point -> true, occupied), possibleSupports);
+                terrainReader(level, player, site, point -> true, occupied), possibleSupports)
+                .andThen(schedule -> prepareScaffolds(level, player, ownedTerritory, site, schedule)
+                        .map(ignored -> schedule));
+    }
+
+    record PreparedScaffold(ShelterBuildSite.SupportAction action, BlockState state) {}
+
+    /** Read-only native replay before showing the complete plan, with exact
+     * custom block states available for a later authorized placement step.
+     * The overlay is local, so a failed predecessor cannot enable its successor. */
+    static Result<List<PreparedScaffold>, ShelterBuildPlan.Failure> prepareScaffolds(
+            ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
+            ShelterBuildSite.Schedule schedule) {
+        if (!canInspect(level, player, ownedTerritory, site)
+                || schedule.install().size() > ShelterBuildSite.MAX_TEMPORARY_SUPPORTS) {
+            return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        }
+        if (schedule.install().isEmpty()) return ok(List.of());
+        if (!(BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold)) {
+            return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        }
+        var overlay = new HashMap<BlockPoint, BlockState>();
+        var support = new MinecraftScaffoldSupport(position -> {
+            var point = new BlockPoint(position.getX(), position.getY(), position.getZ());
+            if (!site.contains(point)) return null;
+            var staged = overlay.get(point);
+            return staged != null ? staged : loadedState(level, player, site::contains, position, point);
+        });
+        var placements = new ArrayList<PreparedScaffold>(schedule.install().size());
+        for (var action : schedule.install()) {
+            var point = action.point();
+            var state = support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
+            if (state == null) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
+            overlay.put(point, state);
+            placements.add(new PreparedScaffold(action, state));
+        }
+        return ok(List.copyOf(placements));
     }
 
     private static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectSchedule(

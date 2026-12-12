@@ -17,6 +17,8 @@ import static io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch
 import static io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftCitizenSpawnProbe.Usage.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class MinecraftCitizenWorkDeckTest {
@@ -84,6 +86,47 @@ final class MinecraftCitizenWorkDeckTest {
         });
         assertFalse(support.confirmed(0, 300, 0, scaffold(0)));
         assertEquals(128, reads[0]);
+    }
+
+    @Test
+    void dryPlacementComputesVanillaStatesAndRefusesLostAnchorsOrBlockedTargets() {
+        var world = new HashMap<BlockPos, BlockState>();
+        var support = new MinecraftScaffoldSupport(world::get);
+        var family = (ScaffoldingBlock) Blocks.SCAFFOLDING;
+        var origin = new BlockPos(0, 60, 0);
+        var air = Blocks.AIR.defaultBlockState();
+        world.put(origin.below(), Blocks.STONE.defaultBlockState());
+        world.put(origin, air);
+        var anchor = support.dryPlacement(0, 60, 0, family);
+        assertNotNull(anchor);
+        assertEquals(0, anchor.getValue(ScaffoldingBlock.DISTANCE));
+        assertFalse(anchor.getValue(ScaffoldingBlock.BOTTOM));
+        world.put(origin, anchor);
+        for (int x = 1; x <= 6; x++) {
+            var tile = new BlockPos(x, 60, 0);
+            world.put(tile, air);
+            world.put(tile.below(), air);
+            var deck = support.dryPlacement(x, 60, 0, family);
+            assertNotNull(deck);
+            assertEquals(x, deck.getValue(ScaffoldingBlock.DISTANCE));
+            assertTrue(deck.getValue(ScaffoldingBlock.BOTTOM));
+            world.put(tile, deck);
+        }
+        world.put(new BlockPos(7, 60, 0), air);
+        world.put(new BlockPos(7, 59, 0), air);
+        assertNull(support.dryPlacement(7, 60, 0, family));
+        var top = new BlockPos(6, 61, 0);
+        world.put(top, air);
+        var upstairs = support.dryPlacement(6, 61, 0, family);
+        assertNotNull(upstairs);
+        assertEquals(6, upstairs.getValue(ScaffoldingBlock.DISTANCE));
+        assertFalse(upstairs.getValue(ScaffoldingBlock.BOTTOM));
+        world.put(top, Blocks.WATER.defaultBlockState());
+        assertNull(support.dryPlacement(6, 61, 0, family));
+        world.put(top, air);
+        world.put(origin.below(), air);
+        assertNull(support.dryPlacement(6, 61, 0, family));
+        assertEquals(air, world.get(top), "planning must not change the snapshot");
     }
 
     private static BlockState scaffold(int distance) {
