@@ -907,6 +907,7 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Add an exclusive, verified journal for one exact slot transfer, including native item bytes and round-trip component checks. Refuse truncated, replaced, or insufficiently durable records.
 - [x] Prepare the detached intent from exact loaded Minecraft endpoints and selected slots without changing inventories; revalidate before a future write.
 - [x] Apply one full native stack using a one-use durable intent and exact live slot checks; distinguish an in-memory move from a partial or uncertain effect.
+- [x] Confirm a journalled stack transfer in quiescent Anvil storage: verify both endpoints and double-chest halves, force the matching regions, and reread exact effects.
 - [ ] Relocate eligible obstructing storage outside the active construction site: new verified destination, journalled exact item transfer, no source removal before verified empty, reject concurrent storage edits.
 - [ ] Bind the section prefetch to real world updates and revalidate live access and claims before making any change.
 - [ ] Split long construction orders into verified work sections linked by shared refuges and live scaffold access. Prove a safe return per section, keep shared supports until dependants leave and replan only uncommitted sections.

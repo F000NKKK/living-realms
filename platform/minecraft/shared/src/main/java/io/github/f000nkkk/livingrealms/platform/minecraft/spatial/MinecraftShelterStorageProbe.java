@@ -284,7 +284,7 @@ final class MinecraftShelterStorageProbe {
         }
     }
 
-    private static boolean exactStack(ItemStack item, ShelterStorageRelocation.Stack expected,
+    static boolean exactStack(ItemStack item, ShelterStorageRelocation.Stack expected,
             HolderLookup.Provider registries) {
         return verifiedStackTag(item, expected, registries).isSome();
     }

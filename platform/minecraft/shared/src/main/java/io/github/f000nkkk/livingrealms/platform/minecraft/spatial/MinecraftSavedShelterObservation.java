@@ -21,6 +21,8 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -34,6 +36,11 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClai
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilChunkPayload;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.world.ItemStackWithSlot;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilSectionPalette;
 import net.minecraft.nbt.ByteTag;
@@ -61,6 +68,7 @@ final class MinecraftSavedShelterObservation {
     private static final int BARREL_SLOTS = 27;
     private static final long NBT_QUOTA = 32L * 1024 * 1024;
     private static final String BARREL = "minecraft:barrel";
+    private static final String CHEST = "minecraft:chest";
 
     private MinecraftSavedShelterObservation() {}
 
@@ -185,6 +193,142 @@ final class MinecraftSavedShelterObservation {
         forceRegions(regionDirectory, before.toOptional().orElseThrow().chunks(), directorySync);
         var after = observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath, selected, current);
         return before.equals(after) ? after : none();
+    }
+
+    /** Exact matching endpoint observations, not evidence that the game saved or flushed them. */
+    record StorageSaveEvidence(ShelterStorageTransferJournal.Selection selection, String identity,
+            Set<ShelterPlacementSaveCoverage.Chunk> chunks) {
+        StorageSaveEvidence {
+            chunks = Set.copyOf(chunks);
+        }
+    }
+
+    /** Cannot be obtained from read-only observations or constructed by a caller. */
+    static final class StoragePhysicalEvidence {
+        private final StorageSaveEvidence saved;
+
+        private StoragePhysicalEvidence(StorageSaveEvidence saved) { this.saved = saved; }
+
+        StorageSaveEvidence saved() { return saved; }
+    }
+
+    /**
+     * Off-tick only, with authenticated region directory, frozen registries and native
+     * writes excluded by the host. A missing chunk or partial save cannot confirm a move.
+     */
+    static Option<StorageSaveEvidence> observeStorageSave(Path regions, int dataVersion, NamespacedId dimension,
+            Path pending, ShelterStorageTransferJournal.Selection current, String identity,
+            HolderLookup.Provider registries) throws IOException {
+        if (!dimension.equals(current.dimension())) return none();
+        var move = current.move();
+        var journalStack = ShelterStorageTransferJournal.load(pending, current, identity);
+        if (MinecraftShelterStorageProbe.decodeStack(journalStack, move.expected(), registries).isNone()) return none();
+        var reader = new ColdReader(regions, dataVersion, dimension);
+        if (savedStorageSlot(reader, move.source(), move.sourceSlot()) != null) return none();
+        var saved = savedStorageSlot(reader, move.target(), move.targetSlot());
+        if (saved == null || MinecraftShelterStorageProbe.fingerprint(saved).isNone()) return none();
+        var decoded = ItemStackWithSlot.CODEC.parse(RegistryOps.create(NbtOps.INSTANCE, registries), saved).result();
+        if (decoded.isEmpty() || !MinecraftShelterStorageProbe.exactStack(
+                decoded.orElseThrow().stack(), move.expected(), registries)) return none();
+        var chunks = java.util.stream.Stream.of(move.source().footprint().min(), move.source().footprint().max(),
+                        move.target().footprint().min(), move.target().footprint().max())
+                .map(point -> ShelterPlacementSaveCoverage.chunkAt(dimension, point))
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        return some(new StorageSaveEvidence(current, identity, chunks));
+    }
+
+    /** Force every matching endpoint region plus its directory and reread the same journal and slots. */
+    static Option<StoragePhysicalEvidence> forceStoragePhysicalSave(Path regions, int dataVersion, NamespacedId dimension,
+            Path pending, ShelterStorageTransferJournal.Selection current, String identity,
+            HolderLookup.Provider registries, DirectorySync host) throws IOException {
+        var before = observeStorageSave(regions, dataVersion, dimension, pending, current, identity, registries);
+        if (before.isNone()) return none();
+        forceRegions(regions, before.toOptional().orElseThrow().chunks(), host);
+        var after = observeStorageSave(regions, dataVersion, dimension, pending, current, identity, registries);
+        return before.equals(after) ? after.map(StoragePhysicalEvidence::new) : none();
+    }
+
+    private record SavedChest(Direction facing, String type) {}
+
+    private static CompoundTag savedStorageSlot(ColdReader reader, ShelterStorageRelocation.Site site, int slot)
+            throws IOException {
+        var first = site.footprint().min();
+        var last = site.footprint().max();
+        var actual = reader.chunk(first);
+        var state = paletteEntry(actual, first);
+        var name = site.kind().toString();
+        if (name.equals(BARREL) && first.equals(last) && site.slots() == BARREL_SLOTS && isBarrelState(state)) {
+            return savedStack(ordinaryStorage(actual, first, BARREL), slot);
+        }
+        if (!name.equals(CHEST)) throw new IOException("Unsupported saved storage kind");
+        var leftOrRight = savedChest(state);
+        var initial = ordinaryStorage(actual, first, CHEST);
+        if (first.equals(last) && site.slots() == BARREL_SLOTS && leftOrRight.type().equals("single")) {
+            return savedStack(initial, slot);
+        }
+        if (first.equals(last) || site.slots() != 2 * BARREL_SLOTS || !connected(first, leftOrRight).equals(last)) {
+            throw new IOException("Wrong saved chest shape");
+        }
+        var remote = reader.chunk(last);
+        var partner = savedChest(paletteEntry(remote, last));
+        var opposite = ordinaryStorage(remote, last, CHEST);
+        if (partner.facing() != leftOrRight.facing() || partner.type().equals(leftOrRight.type())
+                || !connected(last, partner).equals(first)) {
+            throw new IOException("Mismatched saved chest partner");
+        }
+        // Vanilla compound slot order is RIGHT, then LEFT, not position order.
+        boolean firstHalf = (slot < BARREL_SLOTS) == leftOrRight.type().equals("right");
+        var initialSlot = savedStack(initial, firstHalf ? slot % BARREL_SLOTS : -1);
+        var oppositeSlot = savedStack(opposite, firstHalf ? -1 : slot % BARREL_SLOTS);
+        return firstHalf ? initialSlot : oppositeSlot;
+    }
+
+    private static SavedChest savedChest(Tag state) throws IOException {
+        if (state instanceof CompoundTag tag && matchesId(tag.getStringOr("id", ""), CHEST)) {
+            var properties = tag.getCompound("properties").orElseThrow(() -> new IOException("Missing chest properties"));
+            var facing = Direction.byName(properties.getStringOr("facing", ""));
+            var type = properties.getStringOr("type", "");
+            if (facing != null && facing.getAxis().isHorizontal()
+                    && (type.equals("single") || type.equals("left") || type.equals("right"))) {
+                return new SavedChest(facing, type);
+            }
+        }
+        throw new IOException("Invalid persisted chest state");
+    }
+
+    private static BlockPoint connected(BlockPoint point, SavedChest chest) {
+        var facing = chest.facing();
+        var next = switch (chest.type()) {
+            case "left" -> facing.getClockWise();
+            case "right" -> facing.getCounterClockWise();
+            default -> null;
+        };
+        return next == null ? point : new BlockPoint(point.x() + next.getStepX(), point.y(), point.z() + next.getStepZ());
+    }
+
+    private static CompoundTag ordinaryStorage(CompoundTag root, BlockPoint point, String kind) throws IOException {
+        var entity = blockEntity(root, point);
+        if (entity == null || !matchesId(entity.getStringOr("id", ""), kind) || packed(entity)
+                || entity.contains("lock") || entity.contains("Lock") || entity.contains("LootTable")
+                || entity.contains("loot_table") || entity.contains("CustomName") || entity.contains("custom_name")
+                || nonordinaryComponents(entity)) throw new IOException("Saved storage is not ordinary");
+        return entity;
+    }
+
+    private static CompoundTag savedStack(CompoundTag storage, int selected) throws IOException {
+        var entries = list(storage, "Items");
+        if (entries.size() > BARREL_SLOTS) throw new IOException("Oversized saved storage");
+        int seen = 0;
+        CompoundTag found = null;
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = compound(entries, i);
+            if (!(entry.get("Slot") instanceof ByteTag marker)) throw new IOException("Invalid saved slot type");
+            int slot = Byte.toUnsignedInt(marker.value());
+            if (slot >= BARREL_SLOTS || (seen & (1 << slot)) != 0) throw new IOException("Invalid or duplicate saved slot");
+            seen |= 1 << slot;
+            if (slot == selected) found = entry;
+        }
+        return found;
     }
 
     private static void forceRegions(Path regionDirectory, Set<ShelterPlacementSaveCoverage.Chunk> chunks,

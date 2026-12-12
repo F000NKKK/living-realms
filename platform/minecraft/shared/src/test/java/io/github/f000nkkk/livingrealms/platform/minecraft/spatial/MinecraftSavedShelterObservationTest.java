@@ -22,10 +22,8 @@ import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
-import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
-import net.minecraft.nbt.NbtOps;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
@@ -48,6 +46,23 @@ import net.minecraft.nbt.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.ItemStackWithSlot;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.*;
@@ -59,6 +74,93 @@ final class MinecraftSavedShelterObservationTest {
     private static final NamespacedId STONE = new NamespacedId("minecraft", "stone");
     private static final NamespacedId AIR = new NamespacedId("minecraft", "air");
     @TempDir Path directory;
+
+    @Test
+    void savedStorageRequiresBothChestHalvesAndExactTargetComponents() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var pickaxe = Items.DIAMOND_PICKAXE.builtInRegistryHolder();
+        pickaxe.bindComponents(DataComponentMap.builder()
+                .set(DataComponents.MAX_STACK_SIZE, 1)
+                .set(DataComponents.MAX_DAMAGE, 1561).set(DataComponents.DAMAGE, 0).build());
+        var item = new ItemStack(pickaxe, 1);
+        item.setDamageValue(7);
+        item.set(DataComponents.CUSTOM_NAME, Component.literal("Survey pick"));
+        var registries = RegistryAccess.fromRegistryOfRegistries(
+                BuiltInRegistries.REGISTRY);
+        var left = new BlockPoint(-1, 64, 0);
+        var right = new BlockPoint(0, 64, 0);
+        var to = new BlockPoint(512, 64, 0);
+        var origin = new ShelterStorageRelocation.Site(
+                new NamespacedId("minecraft", "chest"), Cuboid.between(left, right), 54);
+        var dest = new ShelterStorageRelocation.Site(
+                new NamespacedId("minecraft", "barrel"), Cuboid.between(to, to), 27);
+        var source = new SimpleContainer(54);
+        source.setItem(2, item);
+        var selected = ShelterStorageRelocation.prepareSlotMove(
+                MinecraftShelterStorageProbe.contents(origin, source, registries).toOptional().orElseThrow(), 2,
+                MinecraftShelterStorageProbe.contents(dest, new SimpleContainer(27), registries)
+                        .toOptional().orElseThrow(), 5).toOptional().orElseThrow();
+        var order = new ShelterStorageTransferJournal.Selection(
+                new UUID(0, 5), new Revision(1), WORLD, 0, selected);
+        var pending = directory.resolve("pending.lrst");
+        var receipt = MinecraftShelterStorageProbe.prepareSlots(order, source, new SimpleContainer(27), registries)
+                .toOptional().orElseThrow().publish(pending, DirectorySync::forceNio);
+        var ops = RegistryOps.create(NbtOps.INSTANCE, registries);
+        var finished = (CompoundTag) ItemStackWithSlot.CODEC.encodeStart(ops,
+                new ItemStackWithSlot(5, item)).getOrThrow();
+        var held = (CompoundTag) ItemStackWithSlot.CODEC.encodeStart(ops,
+                new ItemStackWithSlot(2, item)).getOrThrow();
+        write(-1, 0, chunk(-1, 0, chestState("left"), null, list(chest(left, list(held)))));
+        write(0, 0, chunk(0, 0, chestState("right"), null, list(chest(right, list(held)))));
+        write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(to, list(finished)))));
+        assertTrue(MinecraftSavedShelterObservation.observeStorageSave(directory, VERSION, WORLD, pending,
+                order, receipt.identity(), registries).isNone()); // Duplicate across saved endpoints.
+        write(0, 0, chunk(0, 0, chestState("right"), null, list(chest(right, list()))));
+        var evidence = MinecraftSavedShelterObservation.forceStoragePhysicalSave(directory, VERSION, WORLD, pending,
+                order, receipt.identity(), registries, DirectorySync::forceNio).toOptional().orElseThrow().saved();
+        assertEquals(java.util.Set.of(ShelterPlacementSaveCoverage.chunkAt(WORLD, left),
+                ShelterPlacementSaveCoverage.chunkAt(WORLD, right), ShelterPlacementSaveCoverage.chunkAt(WORLD, to)),
+                evidence.chunks());
+        assertTrue(Files.isRegularFile(pending));
+        assertEquals(order, evidence.selection());
+        assertEquals(receipt.identity(), evidence.identity());
+
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceStoragePhysicalSave(
+                directory, VERSION, WORLD, pending, order, receipt.identity(), registries, ignored -> DirectorySync.Outcome.UNSUPPORTED));
+        assertTrue(MinecraftSavedShelterObservation.forceStoragePhysicalSave(directory, VERSION, WORLD, pending,
+                order, receipt.identity(), registries, path -> {
+                    write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(to, list()))));
+                    return DirectorySync.Outcome.FORCED;
+                }).isNone()); // Effect changed between first inspection and reread.
+
+        item.setDamageValue(8);
+        var different = (CompoundTag) ItemStackWithSlot.CODEC.encodeStart(ops,
+                new ItemStackWithSlot(5, item)).getOrThrow();
+        write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(to, list(different)))));
+        assertTrue(MinecraftSavedShelterObservation.observeStorageSave(directory, VERSION, WORLD, pending,
+                order, receipt.identity(), registries).isNone());
+        write(-1, 0, chunk(-1, 0, chestState("right"), null, list(chest(left, list()))));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.observeStorageSave(directory,
+                VERSION, WORLD, pending, order, receipt.identity(), registries));
+    }
+
+    private static CompoundTag chestState(String type) {
+        var state = new CompoundTag();
+        state.putString("id", "minecraft:chest");
+        var properties = new CompoundTag();
+        properties.putString("facing", "north");
+        properties.putString("type", type);
+        properties.putString("waterlogged", "false");
+        state.put("properties", properties);
+        return state;
+    }
+
+    private static CompoundTag chest(BlockPoint point, ListTag items) {
+        var value = barrel(point, items);
+        value.putString("id", "minecraft:chest");
+        return value;
+    }
 
     private static ShelterPlacementIntent intent(BlockPoint source, int before, int cost) {
         return new ShelterPlacementIntent(new UUID(0, 1), new UUID(0, 2), new UUID(0, 3),
@@ -473,7 +575,7 @@ final class MinecraftSavedShelterObservationTest {
     @Test
     void archivedRecoveryChecksSavedPrefixBeforePendingAndNeverMutatesRecords() throws IOException {
         var origin = new BlockPoint(-16, 64, 0);
-        var plot = new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(origin, new BlockPoint(-9, 74, 10));
+        var plot = new Cuboid(origin, new BlockPoint(-9, 74, 10));
         var geometry = ShelterPlan.create(origin, 6, 7, 4, plot).ok().toOptional().orElseThrow();
         var family = new NamespacedId("livingrealms", "material/mineral");
         var pref = new MaterializedShelter.Preference(family, java.util.Set.of());
