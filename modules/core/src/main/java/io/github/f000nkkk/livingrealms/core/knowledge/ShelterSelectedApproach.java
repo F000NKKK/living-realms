@@ -5,10 +5,13 @@ import java.nio.file.Path;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /** One authenticated schedule leased by the trusted host; not a world-write authority. */
@@ -19,14 +22,20 @@ public final class ShelterSelectedApproach {
 
     public record Approach(ShelterWorkReservations.RoutingTarget target, BlockPoint stance, BlockPoint refuge) {}
 
+    /** A placement's identity within one already verified sequence; not evidence of progress. */
+    public record ScheduledPlacement(String sequenceIdentity, int ordinal, ShelterBuildPlan.Placement placement,
+            Option<Integer> predecessorCellIndex) {}
+
     private final ShelterPlacementJournal.SavedPlan approved;
     private final ShelterPlacementJournal.SavedSchedule schedule;
     private final int canonicalPrefix;
+    private final String sequenceIdentity;
 
     private ShelterSelectedApproach(ShelterPlacementJournal.SavedPlan approved,
-            ShelterPlacementJournal.SavedSchedule schedule) {
+            ShelterPlacementJournal.SavedSchedule schedule, String sequenceIdentity) {
         this.approved = approved;
         this.schedule = schedule;
+        this.sequenceIdentity = sequenceIdentity;
         int prefix = 0;
         var plan = approved.requirements().plan();
         for (int index = 0; index < plan.cellCount(); index++) {
@@ -40,7 +49,20 @@ public final class ShelterSelectedApproach {
     /** Cold load only; the host supplies the independent approved digest. */
     public static ShelterSelectedApproach load(Path path, ShelterPlacementJournal.SavedPlan approved,
             String expectedIdentity) throws IOException {
-        return new ShelterSelectedApproach(approved, ShelterPlacementJournal.loadSchedule(path, approved, expectedIdentity));
+        return new ShelterSelectedApproach(approved, ShelterPlacementJournal.loadSchedule(path, approved, expectedIdentity),
+                expectedIdentity);
+    }
+
+    /**
+     * Describe any ordinal in this independently approved sequence, including
+     * those beyond the canonical prefix. The predecessor is the previous paid
+     * cell in this sequence, not a confirmed placement or a legacy index minus one.
+     */
+    public Option<ScheduledPlacement> scheduledPlacement(int ordinal) {
+        if (ordinal < 0 || ordinal >= schedule.placements().size()) return none();
+        Option<Integer> predecessor = ordinal == 0 ? none()
+                : some(schedule.placements().get(ordinal - 1).cellIndex());
+        return some(new ScheduledPlacement(sequenceIdentity, ordinal, schedule.placements().get(ordinal), predecessor));
     }
 
     /**

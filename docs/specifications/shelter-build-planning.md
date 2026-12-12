@@ -147,6 +147,23 @@ The detached geometric preview can reuse a confirmed existing dry scaffold as to
 
 Native preview acceptance (isolated Fabric 26.3, a 5 × 5 prepared plot): the same player-facing preview from an existing Realm scaffold reported 96 distinct permanent placements and no additional temporary supports. Removing the anchor invalidated the same forecast before the cached distance updated. Neither preview changed any plan cell or the existing deck. This is a geometric schedule only; material admission and actual construction are separate.
 
+### Selected-order placement identity
+
+An authenticated selected schedule can describe each paid ordinal using the
+verified schedule digest, its exact geometry cell and its preceding paid
+cell. The first entry has no predecessor. This is a read-only description,
+not proof that either block was placed. The canonical routing adapter still
+refuses the first divergent ordinal; it never converts a selected ordinal
+into a canonical cursor.
+
+Native regression (isolated Fabric 26.3, default feature settings): on a
+prepared 5 × 5 starter plot, the owner-facing forecast found 96 permanent
+placements and needed no new supports. After the same first 25 floor blocks,
+the selected sequence put roof cell index 100 before wall cell index 25.
+The cold-read selected record reported the correct predecessor (index 24),
+while canonical routing refused this divergent entry. The forecast placed no
+blocks, reserved no items, and did not start a build.
+
 ### Whole-shelter material check
 
 The trusted Minecraft host can compare all permanent costs of an exact materialized shelter with one loaded authorized ordinary barrel. The check shares worker, footprint, foundation, source and registry-cost admission with the actual reservation. It reports required, unclaimed available and missing quantities for each item; existing claims in the same reservation domain reduce the available quantity. An unknown source never becomes an invented zero. A completed check allocates no site or stock claim, consumes nothing, and is not authority to execute a geometric preview.

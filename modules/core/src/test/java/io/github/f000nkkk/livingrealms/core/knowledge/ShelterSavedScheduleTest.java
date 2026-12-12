@@ -96,6 +96,33 @@ final class ShelterSavedScheduleTest {
     }
 
     @Test
+    void selectedPlacementIdentifiesTheActualPredecessorBeyondTheCanonicalPrefix() throws IOException {
+        var archive = approval(7, 1);
+        var schedule = plan(archive);
+        var path = temp.resolve("selected-placement.lrsq");
+        var identity = ShelterPlacementJournal.saveSchedule(path, archive, schedule);
+        var selected = ShelterSelectedApproach.load(path, archive, identity);
+        assertTrue(selected.scheduledPlacement(-1).isNone());
+        assertTrue(selected.scheduledPlacement(schedule.placements().size()).isNone());
+        for (int ordinal = 0; ordinal < schedule.placements().size(); ordinal++) {
+            var step = selected.scheduledPlacement(ordinal).toOptional().orElseThrow();
+            assertEquals(identity, step.sequenceIdentity());
+            assertEquals(ordinal, step.ordinal());
+            assertEquals(schedule.placements().get(ordinal), step.placement());
+            if (ordinal == 0) {
+                assertTrue(step.predecessorCellIndex().isNone());
+            } else {
+                assertEquals(some(schedule.placements().get(ordinal - 1).cellIndex()), step.predecessorCellIndex());
+            }
+        }
+        var divergence = selected.scheduledPlacement(25).toOptional().orElseThrow();
+        assertNotEquals(25, divergence.placement().cellIndex());
+        assertEquals(some(24), divergence.predecessorCellIndex());
+        var next = selected.scheduledPlacement(26).toOptional().orElseThrow();
+        assertEquals(some(divergence.placement().cellIndex()), next.predecessorCellIndex());
+    }
+
+    @Test
     void sameOrderCannotSwapFrozenCostsOrSettlementOnSelectedRoute() throws IOException {
         var archive = approval(7, 1);
         var path = temp.resolve("bound.lrsq");
