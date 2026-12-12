@@ -232,7 +232,23 @@ final class CitizenPositionTest {
                 assertTrue(locations.get(1).position().isNone());
                 assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
                 assertThrows(UnsupportedOperationException.class, locations::clear);
+                var local = positions.positionedSnapshot(SETTLEMENT).ok().toOptional().orElseThrow();
+                assertEquals(List.of(SECOND), local.stream().map(state -> state.identity().citizen()).toList());
+                assertEquals(CENTER, local.getFirst().position().toOptional().orElseThrow());
+                assertEquals(List.of(FOUNDER), positions.positionedSnapshot(otherSettlement).ok().toOptional().orElseThrow()
+                        .stream().map(state -> state.identity().citizen()).toList());
+                var family = positions.familySnapshot(SETTLEMENT).ok().toOptional().orElseThrow();
+                assertEquals(List.of(CITIZEN, SECOND), family.stream().map(state -> state.identity().citizen()).toList());
+                assertTrue(family.stream().allMatch(state -> state.position().isNone() && state.genome().isNone()
+                        && state.life().isNone() && state.lineage().isNone()));
+                assertTrue(positions.familySnapshot(new UUID(99, 99)).ok().toOptional().orElseThrow().isEmpty());
+                assertThrows(UnsupportedOperationException.class, local::clear);
+                assertThrows(NullPointerException.class, () -> positions.positionedSnapshot(null));
+                assertThrows(NullPointerException.class, () -> positions.familySnapshot(null));
                 assertTrue(positions.place(settlements, second, WORLD, east).isOk());
+                assertEquals(CENTER, local.getFirst().position().toOptional().orElseThrow());
+                assertEquals(east, positions.positionedSnapshot(SETTLEMENT).ok().toOptional().orElseThrow()
+                        .getFirst().position().toOptional().orElseThrow());
                 assertFalse(positions.occupiedByOther(SETTLEMENT, CENTER, CITIZEN));
                 assertTrue(positions.occupiedByOther(SETTLEMENT, east, CITIZEN));
                 assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
