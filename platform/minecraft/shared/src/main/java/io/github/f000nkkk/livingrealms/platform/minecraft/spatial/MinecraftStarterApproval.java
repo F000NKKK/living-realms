@@ -9,7 +9,6 @@ import java.nio.file.Path;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
-import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
@@ -160,23 +159,23 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
     }
 
     /** Recheck the live-selected approval and write one exact permanent step before effects. */
-    static ShelterPlacementIntent journalFloor(SavedSelection selection, int ordinal, ShelterPlacementIntent intent,
+    static ShelterPlacementIntent journalPlacement(SavedSelection selection, int ordinal, ShelterPlacementIntent intent,
             DirectorySync sync) throws IOException {
         var stage = selection.approval().stage();
         var plan = selection.approval().savedPlan();
         if (ordinal < 0 || ordinal >= stage.schedule().permanent().size()
                 || stage.schedule().permanent().get(ordinal).cellIndex() != intent.cellIndex()
-                || plan.requirements().plan().cellAt(intent.cellIndex()).role() != ShelterPlan.Role.FLOOR
+                || plan.requirements().plan().cellAt(intent.cellIndex()).block().isNone()
                 || !stage.stock().equals(intent.source()) || !plan.matches(intent)) {
-            throw new IOException("Permanent floor step does not match the selected order");
+            throw new IOException("Permanent shelter step does not match the selected order");
         }
         selection.verify();
         var directory = selection.directory();
-        var file = directory.resolve("floor-" + ordinal + ".lrpi");
+        var file = directory.resolve("placement-" + ordinal + ".lrpi");
         ShelterPlacementJournal.save(file, intent);
         force(sync, directory);
         var loaded = ShelterPlacementJournal.load(file);
-        if (!loaded.equals(intent)) throw new IOException("Permanent floor intent changed");
+        if (!loaded.equals(intent)) throw new IOException("Permanent shelter intent changed");
         return loaded;
     }
 

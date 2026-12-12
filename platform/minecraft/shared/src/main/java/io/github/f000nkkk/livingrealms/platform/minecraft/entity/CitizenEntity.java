@@ -63,6 +63,8 @@ public final class CitizenEntity extends PathfinderMob {
             EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Long> ATTENTION = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.LONG);
+    private static final EntityDataAccessor<Boolean> CARRYING_BUILD_BLOCK = SynchedEntityData.defineId(
+            CitizenEntity.class, EntityDataSerializers.BOOLEAN);
     private static final int SOUND_RADIUS = 7;
     private static final int SOUND_HOLD_TICKS = 12;
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
@@ -141,6 +143,22 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(REHEARSAL, 0L);
         builder.define(REHEARSAL_ORIGIN, 0L);
         builder.define(ATTENTION, 0L);
+        builder.define(CARRYING_BUILD_BLOCK, false);
+    }
+
+    /** A renderer cue, not equipment: it never adds an item to an inventory or drop table. */
+    public void carryBuildBlock(boolean carrying) {
+        if (level() instanceof ServerLevel) entityData.set(CARRYING_BUILD_BLOCK, carrying);
+    }
+
+    public boolean carryingBuildBlock() {
+        return entityData.get(CARRYING_BUILD_BLOCK);
+    }
+
+    public void animateBuildPlacement() {
+        if (level() instanceof ServerLevel && carryingBuildBlock()) {
+            swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
+        }
     }
 
     @Override

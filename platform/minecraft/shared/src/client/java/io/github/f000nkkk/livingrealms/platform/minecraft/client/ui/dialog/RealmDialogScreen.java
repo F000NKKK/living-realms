@@ -261,8 +261,8 @@ public final class RealmDialogScreen extends Screen {
             case "shelter_hint", "shelter_barrel_hint", "shelter_stock_location",
                     "shelter_builder_waiting", "shelter_builder_walking", "shelter_approval_pending", "shelter_approval_saved",
                     "shelter_scaffold_approach", "shelter_scaffold_stance", "shelter_scaffold_intent_ready",
-                    "shelter_scaffold_first_placed", "shelter_floor_building", "shelter_floor_finished",
-                    "shelter_floor_stopped" -> Tab.CONSTRUCTION;
+                    "shelter_scaffold_first_placed", "shelter_home_building", "shelter_home_finished",
+                    "shelter_home_stopped" -> Tab.CONSTRUCTION;
             case "population", "placement_status", "waiting_hint" -> Tab.RESIDENTS;
             case "polity_summary", "roster_page", "member_capital", "member_dependent" -> Tab.SETTLEMENTS;
             default -> Tab.OVERVIEW;

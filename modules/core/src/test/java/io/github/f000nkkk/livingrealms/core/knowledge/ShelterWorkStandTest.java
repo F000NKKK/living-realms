@@ -17,6 +17,21 @@ final class ShelterWorkStandTest {
     private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(20, 72, 20));
 
     @Test
+    void constructionCanWorkFromItsRefugeButCannotFillTheRefuge() {
+        var refuge = new BlockPoint(3, 64, 3);
+        var outside = new BlockPoint(3, 64, 5);
+        var head = new BlockPoint(3, 65, 3);
+        var budget = new MemoryBudget(0);
+        CitizenPathSearch.Reader noMotion = (from, to) -> fail("refuge is already reached");
+        assertTrue(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, refuge, refuge, outside, budget, noMotion, noMotion, true));
+        assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, refuge, refuge, head, budget, noMotion, noMotion, true));
+        assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, refuge, refuge, outside, budget, noMotion, noMotion, false));
+    }
+
+    @Test
     void picksNearestDeterministicOutsideStandAndFallsThroughOccupiedCandidate() {
         var worker = new BlockPoint(7, 64, 8);
         var read = new ArrayList<BlockPoint>();

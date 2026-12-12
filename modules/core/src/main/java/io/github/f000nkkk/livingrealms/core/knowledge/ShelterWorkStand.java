@@ -141,7 +141,9 @@ public final class ShelterWorkStand {
             CitizenPathSearch.Reader shaft, boolean construction) {
         requireNonNull(walk);
         requireNonNull(shaft);
-        if (standing.equals(refuge) || obstructs(placing, standing) || obstructs(placing, refuge)) {
+        // An authored construction stance may already be the refuge. The caller still
+        // validates that stance's live body space and footing before native placement.
+        if (obstructs(placing, standing) || obstructs(placing, refuge) || (!construction && standing.equals(refuge))) {
             return false;
         }
         CitizenPathSearch.Reader safeWalk = (from, to) ->

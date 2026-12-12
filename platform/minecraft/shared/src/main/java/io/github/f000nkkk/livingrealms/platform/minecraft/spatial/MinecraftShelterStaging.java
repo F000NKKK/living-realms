@@ -40,7 +40,11 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
     }
 
     boolean matches(Settlement current, BlockPoint source, long tick) {
-        return tick < expires && settlement.equals(current) && stock.equals(source);
+        return tick < expires && matchesSite(current, source);
+    }
+
+    boolean matchesSite(Settlement current, BlockPoint source) {
+        return settlement.equals(current) && stock.equals(source);
     }
 
     MinecraftShelterStaging arrived(BlockPoint point, long now, long holdUntil) {

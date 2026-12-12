@@ -115,7 +115,7 @@ final class MinecraftStarterApprovalTest {
     }
 
     @Test
-    void floorJournalAcceptsTheExactApprovedOrdinalAndNeverReplacesIt(@TempDir Path world)
+    void placementJournalAcceptsTheExactApprovedOrdinalAndNeverReplacesIt(@TempDir Path world)
             throws IOException {
         var approved = fixture(false);
         var stage = approved.stage();
@@ -128,15 +128,39 @@ final class MinecraftStarterApprovalTest {
         var intent = new ShelterPlacementIntent(stage.token(), settlement.id(), stage.worker(),
                 settlement.revision(), index, settlement.dimension(), cell.point(),
                 new NamespacedId("minecraft", "air"), material, stage.stock(), 0, material, 64, 1);
-        var file = selected.directory().resolve("floor-0.lrpi");
-        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalFloor(selected, 1, intent, sync));
+        var file = selected.directory().resolve("placement-0.lrpi");
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, 1, intent, sync));
         assertFalse(Files.exists(file));
-        assertFalse(Files.exists(selected.directory().resolve("floor-1.lrpi")));
-        assertEquals(intent, MinecraftStarterApproval.journalFloor(selected, 0, intent, sync));
+        assertFalse(Files.exists(selected.directory().resolve("placement-1.lrpi")));
+        assertEquals(intent, MinecraftStarterApproval.journalPlacement(selected, 0, intent, sync));
         var bytes = Files.readAllBytes(file);
-        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalFloor(selected, 0, intent, sync));
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, 0, intent, sync));
         assertArrayEquals(bytes, Files.readAllBytes(file));
         assertEquals(63, ShelterPlacementJournal.load(file).afterCount());
+    }
+
+    @Test
+    void journalsWallAndRoofOnlyAtTheirOwnSelectedOrdinals(@TempDir Path world) throws IOException {
+        var approved = fixture(false);
+        var stage = approved.stage();
+        var settlement = stage.settlement();
+        var plan = approved.requirements().plan();
+        var order = stage.schedule().permanent();
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        var selected = approved.publish(world, sync).orElseThrow();
+        for (var role : List.of(ShelterPlan.Role.WALL, ShelterPlan.Role.ROOF)) {
+            var placement = order.stream().filter(s -> plan.cellAt(s.cellIndex()).role() == role)
+                    .findFirst().orElseThrow();
+            int ordinal = order.indexOf(placement);
+            var cell = plan.cellAt(placement.cellIndex());
+            var material = StarterShelterBlueprint.MATERIAL;
+            var intent = new ShelterPlacementIntent(stage.token(), settlement.id(), stage.worker(),
+                    settlement.revision(), placement.cellIndex(), settlement.dimension(), cell.point(),
+                    new NamespacedId("minecraft", "air"), material, stage.stock(), 0, material, 3, 1);
+            assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, 0, intent, sync));
+            assertEquals(intent, MinecraftStarterApproval.journalPlacement(selected, ordinal, intent, sync));
+            assertEquals(intent, ShelterPlacementJournal.load(selected.directory().resolve("placement-" + ordinal + ".lrpi")));
+        }
     }
 
     private static MinecraftStarterApproval fixture(boolean scaffold) {

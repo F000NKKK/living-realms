@@ -35,6 +35,11 @@ import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.client.renderer.item.ItemModelResolver;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -68,6 +73,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     // The test-only step rehearsal has different acceptance criteria from the normal appearance.
     private static final boolean STEP_REHEARSAL = ExperimentalFeatures.enabled();
 
+    /* Initialize only while rendering a live world, after item components are bound. */
+    private ItemStack buildProp;
+    private final ItemModelResolver workItems;
     private final CitizenEyeLight pupilLight = new CitizenEyeLight();
     private final Map<CitizenEntity, GaitState> gait = new WeakHashMap<>();
     private WeakReference<Level> gaitWorld = new WeakReference<>(null);
@@ -121,6 +129,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
         super(context, new CitizenModel(JointedCitizenLimbs.bake(0, true, true, false, true)), SHADOW_RADIUS);
+        workItems = context.getItemModelResolver();
         for (var layer : LAYERS) {
             if (layer != CitizenVisualStyle.Layer.SKIN) {
                 addLayer(new TextureLayer(this, layer));
@@ -136,6 +145,20 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     @Override
     public void extractRenderState(CitizenEntity entity, State state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
+        if (entity.carryingBuildBlock()) {
+            if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
+            if (state.mainArm == HumanoidArm.RIGHT) {
+                state.rightArmPose = HumanoidModel.ArmPose.ITEM;
+                state.rightHandItemStack = buildProp;
+                workItems.updateForLiving(state.rightHandItemState, buildProp,
+                        ItemDisplayContext.THIRD_PERSON_RIGHT_HAND, entity);
+            } else {
+                state.leftArmPose = HumanoidModel.ArmPose.ITEM;
+                state.leftHandItemStack = buildProp;
+                workItems.updateForLiving(state.leftHandItemState, buildProp,
+                        ItemDisplayContext.THIRD_PERSON_LEFT_HAND, entity);
+            }
+        }
         state.visualKey = CitizenVisualStyle.NO_STYLE;
         state.shape = CitizenBodyShape.NEUTRAL;
         state.detail = CitizenRenderDetail.FULL;
