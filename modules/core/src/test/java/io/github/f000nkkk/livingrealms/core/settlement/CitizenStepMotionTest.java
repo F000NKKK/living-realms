@@ -101,6 +101,15 @@ final class CitizenStepMotionTest {
             assertEquals(a.z(), b.z());
         }
         assertTrue(up.sample(duration).ok().toOptional().orElseThrow().arrived());
+        assertFalse(CitizenStepMotion.between(low.point(), new BlockPoint(4, 70, -5))
+                .ok().toOptional().orElseThrow().scaffold());
+        assertFalse(CitizenStepMotion.onTerrain(low, new CitizenPosition.Rest(new BlockPoint(4, 70, -5), 512))
+                .ok().toOptional().orElseThrow().scaffold());
+        assertTrue(CitizenStepMotion.onScaffold(new CitizenPosition.Rest(low.point(), 1), high).isErr());
+        assertTrue(CitizenStepMotion.onScaffold(low,
+                new CitizenPosition.Rest(new BlockPoint(3, 71, -4), 0)).isErr());
+        assertTrue(up.sample(-1).isErrAnd(CitizenStepMotion.Failure.INVALID_TICK::equals));
+        assertTrue(up.sample(duration + 1).isErrAnd(CitizenStepMotion.Failure.INVALID_TICK::equals));
         assertTrue(CitizenStepMotion.onScaffold(low, new CitizenPosition.Rest(high.point(), 1)).isErr());
         assertTrue(CitizenStepMotion.onScaffold(low,
                 new CitizenPosition.Rest(new BlockPoint(3, 72, -5), 0)).isErr());

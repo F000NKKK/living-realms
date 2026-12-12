@@ -26,4 +26,4 @@ side="BOTH"
 config="livingrealms.client.mixins.json"
 
 [[mixins]]
-config="livingrealms.scaffolding.mixins.json"
+config="livingrealms.neoforge.scaffolding.mixins.json"

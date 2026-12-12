@@ -52,6 +52,18 @@ final class CitizenRouteTaskTest {
         assertThrows(NullPointerException.class, () -> active.advance(START, null));
     }
     @Test
+    void terrainMotionDoesNotAdvanceBlockOnlyRoute() {
+        var task = CitizenRouteTask.start(START, GOAL);
+        var terrain = CitizenStepMotion.onTerrain(new CitizenPosition.Rest(START, 0),
+                new CitizenPosition.Rest(NEXT, 512)).ok().toOptional().orElseThrow();
+        assertTrue(task.advance(terrain).isErrAnd(CitizenRouteTask.Failure.INVALID_STEP::equals));
+        assertEquals(START, task.expected());
+        assertEquals(CitizenRouteTask.MAX_STEPS, task.remaining());
+        var flat = CitizenStepMotion.between(START, NEXT).ok().toOptional().orElseThrow();
+        assertEquals(NEXT, task.advance(flat).ok().toOptional().orElseThrow().expected());
+    }
+
+    @Test
     void onlyTypedCommittedRungAdvancesAVerticalRoute() {
         var top = new BlockPoint(0, 65, 0);
         var task = CitizenRouteTask.start(START, top);

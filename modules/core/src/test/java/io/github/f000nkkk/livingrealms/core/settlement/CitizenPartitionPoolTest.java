@@ -215,6 +215,30 @@ final class CitizenPartitionPoolTest {
     }
 
     @Test
+    void rejectsForeignRegistryMembershipAndDoesNotProvisionForInvalidIdentity() {
+        var budget = new MemoryBudget(65536);
+        try (var scope = new MemoryScope(budget, MemoryBackend.HEAP); var settlements = settlements(budget)) {
+            var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                    .ok().toOptional().orElseThrow();
+            var config = new CitizenPartitionPool.Configuration(1, 2, 256, 4096);
+            var foreign = registry.register(new NamespacedId("livingrealms", "foreign")).ok().toOptional().orElseThrow();
+            assertThrows(IllegalArgumentException.class,
+                    () -> new CitizenPartitionPool(registry, budget, MemoryBackend.HEAP, catalog(), config));
+            assertTrue(registry.unregister(foreign));
+            var pool = new CitizenPartitionPool(registry, budget, MemoryBackend.HEAP, catalog(), config);
+            var injected = registry.register(new NamespacedId("livingrealms", "outside")).ok().toOptional().orElseThrow();
+            assertFalse(pool.beginDrain(injected));
+            assertThrows(IllegalStateException.class, () -> pool.reclaimEmpty(1));
+            assertTrue(registry.unregister(injected));
+            long before = budget.reservedBytes();
+            assertTrue(pool.admit(settlements, FIRST, THIRD).isErr());
+            assertEquals(0, pool.partitionCount());
+            assertEquals(before, budget.reservedBytes());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void validatesConfiguration() {
         assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(0, 2, 256, 4096));
         assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(257, 1024, 256, 4096));

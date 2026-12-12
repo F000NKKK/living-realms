@@ -62,6 +62,9 @@ final class CitizenPartitionDirectoryTest {
                 var directory = new CitizenPartitionDirectory(registry);
                 var arena = scope.allocateArena(1024).ok().toOptional().orElseThrow();
                 assertTrue(directory.attach(missing, catalog, arena, 8).isErrAnd(CitizenPartitionDirectory.Admission.PARTITION_NOT_ATTACHED::equals));
+                assertTrue(directory.admit(missing, settlements, CITIZEN, HOME)
+                        .isErrAnd(CitizenPartitionDirectory.Admission.PARTITION_NOT_ATTACHED::equals));
+                assertTrue(directory.rebalance(1, 1).moves().isEmpty());
                 assertEquals(0, directory.attach(a, catalog, arena, 8).ok().toOptional().orElseThrow());
                 assertTrue(directory.attach(a, catalog, arena, 8).isErrAnd(CitizenPartitionDirectory.Admission.ALREADY_ATTACHED::equals));
                 assertEquals(0, directory.attach(b, catalog, arena, 2).ok().toOptional().orElseThrow());
@@ -89,6 +92,7 @@ final class CitizenPartitionDirectoryTest {
                 var occupied = directory.admit(b, settlements, OTHER, HOME).ok().toOptional().orElseThrow();
                 assertTrue(directory.admit(b, settlements, new UUID(7, 7), HOME).isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
                 assertTrue(directory.migrate(CITIZEN, b, 2).isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                assertTrue(directory.rebalance(1, 2).moves().isEmpty());
                 var otherMoved = directory.migrate(OTHER, a, 2).ok().toOptional().orElseThrow();
                 assertFalse(target.isLive(occupied));
                 var moved = directory.migrate(CITIZEN, b, 2).ok().toOptional().orElseThrow();
