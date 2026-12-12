@@ -20,6 +20,24 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void constructionWalkFindsAStanceBeyondTheOrdinaryWindowWithoutUsingShafts() {
+        var goal = new BlockPoint(START.x() + 5, START.y(), START.z());
+        var territory = new Cuboid(new BlockPoint(START.x() - 8, START.y() - 1, START.z() - 8),
+                new BlockPoint(START.x() + 8, START.y() + 2, START.z() + 8));
+        var memory = new MemoryBudget(CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES);
+        CitizenPathSearch.Reader level = (from, to) -> from.y() == to.y()
+                ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        assertTrue(CitizenPathSearch.findAny(territory, START, Set.of(goal), memory, level)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        var approach = CitizenPathSearch.findAnyConstructionWalk(territory, START, Set.of(goal), memory, level)
+                .ok().toOptional().orElseThrow();
+        assertEquals(goal, approach.goal());
+        assertEquals(5, approach.route().distance());
+        assertEquals(5, CitizenPathSearch.findConstructionWalk(territory, goal, START, memory, level)
+                .ok().toOptional().orElseThrow().distance());
+    }
+
+    @Test
     void constructionReachesTheFarSideAndDetoursWithoutExpandingOrdinaryWalks() {
         var goal = new BlockPoint(7, 64, 0);
         var blocked = new BlockPoint(3, 64, 0);

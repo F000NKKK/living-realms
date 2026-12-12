@@ -50,6 +50,19 @@ final class MinecraftCitizenPathProbe implements CitizenPathSearch.Reader {
         return permitted(from) && permitted(to) ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
     }
 
+    /** Check a stationary stance without inventing a zero-length movement edge. */
+    CitizenPathSearch.Edge standing(BlockPoint point) {
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return CitizenPathSearch.Edge.UNAVAILABLE;
+        }
+        if (occupied.contains(point) || !permitted(point)) return CitizenPathSearch.Edge.BLOCKED;
+        return switch (terrain.readTravel(point)) {
+            case CANDIDATE -> CitizenPathSearch.Edge.PASSABLE;
+            case BLOCKED -> CitizenPathSearch.Edge.BLOCKED;
+            case UNAVAILABLE -> CitizenPathSearch.Edge.UNAVAILABLE;
+        };
+    }
+
     private boolean permitted(BlockPoint point) {
         var position = new BlockPos(point.x(), point.y(), point.z());
         return level.getWorldBorder().isWithinBounds(position)

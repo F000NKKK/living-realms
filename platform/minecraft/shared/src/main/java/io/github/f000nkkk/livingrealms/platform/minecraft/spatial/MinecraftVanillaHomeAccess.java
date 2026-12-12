@@ -17,12 +17,22 @@ final class MinecraftVanillaHomeAccess {
 
     static Result<RoundTrip, CitizenPathSearch.Failure> inspect(Cuboid territory, Cuboid footprint,
             BlockPoint start, BlockPoint landing, MemoryBudget budget, CitizenPathSearch.Reader reader) {
-        if (start.equals(landing) || insideFootprint(start, footprint) || insideFootprint(landing, footprint)) {
+        if (insideFootprint(start, footprint) || insideFootprint(landing, footprint)) {
             return err(CitizenPathSearch.Failure.NO_PATH);
         }
         CitizenPathSearch.Reader outside = (from, to) ->
                 insideFootprint(from, footprint) || insideFootprint(to, footprint)
                         ? CitizenPathSearch.Edge.BLOCKED : reader.read(from, to);
+        if (start.equals(landing)) {
+            if (!territory.contains(start) || start.y() <= territory.min().y() || start.y() >= territory.max().y()) {
+                return err(CitizenPathSearch.Failure.OUTSIDE_WINDOW);
+            }
+            return switch (outside.read(start, start)) {
+                case PASSABLE -> ok(new RoundTrip(0, 0));
+                case BLOCKED -> err(CitizenPathSearch.Failure.NO_PATH);
+                case UNAVAILABLE -> err(CitizenPathSearch.Failure.INCOMPLETE);
+            };
+        }
         // Keep the conservative level-walk corridor. A vertical edge or a scaffold is not assumed.
         CitizenPathSearch.Reader noShaft = (from, to) -> CitizenPathSearch.Edge.BLOCKED;
         return CitizenPathSearch.findConstruction(territory, start, landing, budget, outside, noShaft)

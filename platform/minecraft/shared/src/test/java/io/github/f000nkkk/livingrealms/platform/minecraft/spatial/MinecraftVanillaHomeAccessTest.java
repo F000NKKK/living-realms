@@ -30,6 +30,25 @@ final class MinecraftVanillaHomeAccessTest {
     }
 
     @Test
+    void aVerifiedStationaryLandingNeedsNoMovementButStillChecksItsSafety() {
+        var budget = new MemoryBudget(0);
+        var result = MinecraftVanillaHomeAccess.inspect(TERRITORY, FOOTPRINT, LANDING, LANDING, budget,
+                (from, to) -> {
+                    assertEquals(LANDING, from);
+                    assertEquals(LANDING, to);
+                    return CitizenPathSearch.Edge.PASSABLE;
+                }).ok().toOptional().orElseThrow();
+        assertEquals(new MinecraftVanillaHomeAccess.RoundTrip(0, 0), result);
+        assertTrue(MinecraftVanillaHomeAccess.inspect(TERRITORY, FOOTPRINT, LANDING, LANDING, budget,
+                (from, to) -> CitizenPathSearch.Edge.BLOCKED).isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
+        assertTrue(MinecraftVanillaHomeAccess.inspect(TERRITORY, FOOTPRINT, LANDING, LANDING, budget,
+                (from, to) -> CitizenPathSearch.Edge.UNAVAILABLE).isErrAnd(CitizenPathSearch.Failure.INCOMPLETE::equals));
+        var outside = new BlockPoint(-9, 0, 1);
+        assertTrue(MinecraftVanillaHomeAccess.inspect(TERRITORY, FOOTPRINT, outside, outside, budget,
+                (from, to) -> fail("outside the territory")).isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+    }
+
+    @Test
     void refusesWhenTheOnlyOpeningWillBeBuiltOver() {
         var result = MinecraftVanillaHomeAccess.inspect(TERRITORY, FOOTPRINT, START, LANDING,
                 new MemoryBudget(CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES),

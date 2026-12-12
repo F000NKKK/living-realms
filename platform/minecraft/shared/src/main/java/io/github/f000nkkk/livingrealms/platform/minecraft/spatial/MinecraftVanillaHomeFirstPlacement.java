@@ -18,7 +18,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 /** Bounded validation of an initial construction prefix, never a placement permit. */
 final class MinecraftVanillaHomeFirstPlacement {
     private static final int MAX_STANCE_TRIES = 8;
-    static final int MAX_GROUPS = 4;
+    static final int MAX_GROUPS = 24;
+    static final int MAX_TERRAIN_PROBES = 1536;
 
     record Rehearsal(BlockPoint stance, int approachSteps, int retreatSteps) {}
     record Prefix(int verified, int planned) {}
@@ -41,9 +42,7 @@ final class MinecraftVanillaHomeFirstPlacement {
             StanceSight sight) {
         if (groups.isEmpty() || groups.size() > MAX_GROUPS) return new Prefix(0, groups.size());
         var previous = new HashSet<BlockPoint>();
-        CitizenPathSearch.Reader before = (from, to) ->
-                clearBody(from, previous) && clearBody(to, previous)
-                        ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
+        var before = boundedReader(walk, previous, MAX_TERRAIN_PROBES);
         int verified = 0;
         for (var group : groups) {
             var prior = Set.copyOf(previous);
@@ -54,6 +53,20 @@ final class MinecraftVanillaHomeFirstPlacement {
             verified++;
         }
         return new Prefix(verified, groups.size());
+    }
+
+    static CitizenPathSearch.Reader boundedReader(CitizenPathSearch.Reader walk, Set<BlockPoint> placed, int probes) {
+        return new CitizenPathSearch.Reader() {
+            private int remaining = probes;
+
+            @Override
+            public CitizenPathSearch.Edge read(BlockPoint from, BlockPoint to) {
+                if (!clearBody(from, placed) || !clearBody(to, placed)) return CitizenPathSearch.Edge.BLOCKED;
+                if (remaining == 0) return CitizenPathSearch.Edge.UNAVAILABLE;
+                remaining--;
+                return walk.read(from, to);
+            }
+        };
     }
 
     static Result<Rehearsal, CitizenPathSearch.Failure> inspect(Cuboid territory, BlockPoint refuge,
@@ -88,7 +101,7 @@ final class MinecraftVanillaHomeFirstPlacement {
                 clearBody(from, placed) && clearBody(to, placed) ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
         boolean incomplete = false;
         for (int i = 0; i < MAX_STANCE_TRIES && !candidates.isEmpty(); i++) {
-            var approach = CitizenPathSearch.findAny(territory, refuge, candidates, budget, walk);
+            var approach = CitizenPathSearch.findAnyConstructionWalk(territory, refuge, candidates, budget, walk);
             if (approach.isErr()) {
                 var cause = approach.err().toOptional().orElseThrow();
                 return err(incomplete && cause == CitizenPathSearch.Failure.NO_PATH
@@ -98,7 +111,7 @@ final class MinecraftVanillaHomeFirstPlacement {
             var stance = reached.goal();
             candidates.remove(stance);
             if (!visible.test(stance)) continue;
-            var retreat = CitizenPathSearch.find(territory, stance, refuge, budget, after);
+            var retreat = CitizenPathSearch.findConstructionWalk(territory, stance, refuge, budget, after);
             if (retreat.isOk()) {
                 return ok(new Rehearsal(stance, reached.route().distance(),
                         retreat.ok().toOptional().orElseThrow().distance()));

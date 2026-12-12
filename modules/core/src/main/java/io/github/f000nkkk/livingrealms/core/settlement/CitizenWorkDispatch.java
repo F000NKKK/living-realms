@@ -26,6 +26,18 @@ public final class CitizenWorkDispatch {
 
     public static Result<Assignment, Failure> select(UUID settlement, Cuboid territory,
             BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy) {
+        return select(settlement, territory, goal, day, citizens, busy, false);
+    }
+
+    /** Read-only planning may use the eligible adult already standing at the destination. */
+    public static Result<Assignment, Failure> inspectLanding(UUID settlement, Cuboid territory,
+            BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy) {
+        return select(settlement, territory, goal, day, citizens, busy, true);
+    }
+
+    private static Result<Assignment, Failure> select(UUID settlement, Cuboid territory,
+            BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy,
+            boolean inspectLanding) {
         requireNonNull(settlement);
         requireNonNull(territory);
         requireNonNull(goal);
@@ -37,18 +49,22 @@ public final class CitizenWorkDispatch {
             return err(Failure.OUTSIDE_TERRITORY);
         }
         UUID best = null;
+        UUID landingWorker = null;
         BlockPoint start = null;
         long bestDistance = Long.MAX_VALUE;
         for (var state : citizens) {
             if (!(state.position() instanceof Some<BlockPoint>(var point))) continue;
-            // Do not admit a second worker to a logically occupied cell.
-            if (point.equals(goal)) return err(Failure.OCCUPIED);
-            if (!state.identity().settlement().equals(settlement) || !territory.contains(point)
-                    || point.y() != goal.y()) continue;
-            if (!(state.life() instanceof Some<CitizenLifeProfile>(var life))
-                    || life.birthDay() > day || life.stage(day) != CitizenLifeProfile.Stage.ADULT) continue;
+            // Occupied goals never dispatch a second worker. The inspection
+            // variant may describe a zero-step route for the adult already there.
             UUID id = state.identity().citizen();
-            if (busy.test(id)) continue;
+            if (point.equals(goal)) {
+                if (!inspectLanding || landingWorker != null || !state.identity().settlement().equals(settlement)
+                        || !adult(state, day) || busy.test(id)) return err(Failure.OCCUPIED);
+                landingWorker = id;
+                continue;
+            }
+            if (!state.identity().settlement().equals(settlement) || !territory.contains(point)
+                    || point.y() != goal.y() || !adult(state, day) || busy.test(id)) continue;
             long dx = Math.abs((long) point.x() - goal.x());
             long dz = Math.abs((long) point.z() - goal.z());
             // The native route search currently requires its goal inside this local window.
@@ -60,6 +76,12 @@ public final class CitizenWorkDispatch {
                 bestDistance = distance;
             }
         }
+        if (landingWorker != null) return ok(new Assignment(landingWorker, CitizenRouteTask.start(goal, goal)));
         return best == null ? err(Failure.NO_WORKER) : ok(new Assignment(best, CitizenRouteTask.start(start, goal)));
+    }
+
+    private static boolean adult(CitizenPosition.State state, long day) {
+        return state.life() instanceof Some<CitizenLifeProfile>(var life)
+                && life.birthDay() <= day && life.stage(day) == CitizenLifeProfile.Stage.ADULT;
     }
 }

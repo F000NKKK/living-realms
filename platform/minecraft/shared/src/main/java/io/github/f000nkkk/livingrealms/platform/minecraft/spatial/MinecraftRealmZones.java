@@ -2717,14 +2717,16 @@ public final class MinecraftRealmZones {
     private int reportVanillaHomeAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
             MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote, MinecraftVanillaHomeWorkPlan work) {
         var residents = citizens.positionedCitizens(settlement.id());
-        var candidate = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), site.landing(),
+        var candidate = CitizenWorkDispatch.inspectLanding(settlement.id(), settlement.territory(), site.landing(),
                 citizens.day(), residents, id -> busyForWork(id) || activeCitizenSteps.containsKey(id)
                         || !(player.level().getEntityInAnyDimension(id) instanceof CitizenEntity));
         if (candidate.isErr()) return settlementFeedback(player, "shelter_vanilla_access_worker");
         var selected = candidate.ok().toOptional().orElseThrow();
         var start = selected.route().expected();
         var worker = player.level().getEntityInAnyDimension(selected.citizen());
-        if (worker == null || !worker.blockPosition().equals(new BlockPos(start.x(), start.y(), start.z()))) {
+        if (!(worker instanceof CitizenEntity resident) || resident.level() != player.level() || !resident.isAlive()
+                || !resident.belongsToProjection(settlement.id())
+                || !MinecraftCitizenProjection.atFeet(resident, new CitizenPosition.Rest(start, 0).feet())) {
             return settlementFeedback(player, "shelter_vanilla_access_worker");
         }
         var occupied = occupiedRouteCells(residents, selected.citizen(), start,
@@ -2739,8 +2741,8 @@ public final class MinecraftRealmZones {
         if (!bodies.capture(player.level(), worker, area)) return settlementFeedback(player, "shelter_incomplete");
         CitizenPathSearch.Reader unoccupied = (from, to) -> {
             var next = new BlockPos(to.x(), to.y(), to.z());
-            return bodies.intersects(next) || bodies.intersects(next.above())
-                    ? CitizenPathSearch.Edge.BLOCKED : terrain.read(from, to);
+            if (bodies.intersects(next) || bodies.intersects(next.above())) return CitizenPathSearch.Edge.BLOCKED;
+            return from.equals(to) ? terrain.standing(to) : terrain.read(from, to);
         };
         return MinecraftVanillaHomeAccess.inspect(settlement.territory(), footprint, start, site.landing(),
                 activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied).match(

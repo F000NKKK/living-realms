@@ -81,6 +81,25 @@ final class CitizenWorkDispatchTest {
     }
 
     @Test
+    void inspectionUsesTheAvailableAdultAtTheLandingWithoutDispatchingAnother() {
+        var placed = adult(1, GOAL.x(), GOAL.z());
+        var other = adult(2, 1, 0);
+        var picked = CitizenWorkDispatch.inspectLanding(HOME, TERRITORY, GOAL, 0, List.of(other, placed), id -> false)
+                .ok().toOptional().orElseThrow();
+        assertEquals(placed.identity().citizen(), picked.citizen());
+        assertTrue(picked.route().arrived());
+        for (var blocker : List.of(placed, worker(3, OTHER, GOAL, ADULT), worker(4, HOME, GOAL, 0))) {
+            assertTrue(CitizenWorkDispatch.inspectLanding(HOME, TERRITORY, GOAL, 0, List.of(other, blocker),
+                    placed.identity().citizen()::equals).isErrAnd(CitizenWorkDispatch.Failure.OCCUPIED::equals));
+        }
+        assertTrue(CitizenWorkDispatch.inspectLanding(HOME, TERRITORY, GOAL, 0,
+                List.of(placed, adult(5, GOAL.x(), GOAL.z())), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.OCCUPIED::equals));
+        assertTrue(CitizenWorkDispatch.select(HOME, TERRITORY, GOAL, 0, List.of(placed), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.OCCUPIED::equals));
+    }
+
+    @Test
     void admitsExactSearchRadiusOnBothAxesAndComparesDistanceFromTranslatedGoal() {
         int radius = CitizenPathSearch.HORIZONTAL_RADIUS;
         var goal = new BlockPoint(-23, 64, 37);

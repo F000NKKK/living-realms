@@ -71,6 +71,12 @@ public final class CitizenPathSearch {
         return find(territory, start, goal, budget, reader, requireNonNull(shaft), CONSTRUCTION_RADIUS);
     }
 
+    /** Larger work/escape window without inferring any scaffold transitions. */
+    public static Result<Route, Failure> findConstructionWalk(Cuboid territory, BlockPoint start, BlockPoint goal,
+            MemoryBudget budget, Reader reader) {
+        return find(territory, start, goal, budget, reader, null, CONSTRUCTION_RADIUS);
+    }
+
     private static Result<Route, Failure> find(Cuboid territory, BlockPoint start, BlockPoint goal,
             MemoryBudget budget, Reader reader, Reader shaft, int radius) {
         requireNonNull(territory);
@@ -88,12 +94,23 @@ public final class CitizenPathSearch {
     /** Find the first reachable goal for the same bounded breadth-first search. */
     public static Result<GoalRoute, Failure> findAny(Cuboid territory, BlockPoint start, Set<BlockPoint> goals,
             MemoryBudget budget, Reader reader) {
+        return findAny(territory, start, goals, budget, reader, HORIZONTAL_RADIUS);
+    }
+
+    /** Larger work window for choosing a standing position before starting a placement. */
+    public static Result<GoalRoute, Failure> findAnyConstructionWalk(Cuboid territory, BlockPoint start,
+            Set<BlockPoint> goals, MemoryBudget budget, Reader reader) {
+        return findAny(territory, start, goals, budget, reader, CONSTRUCTION_RADIUS);
+    }
+
+    private static Result<GoalRoute, Failure> findAny(Cuboid territory, BlockPoint start, Set<BlockPoint> goals,
+            MemoryBudget budget, Reader reader, int radius) {
         requireNonNull(territory);
         requireNonNull(start);
         requireNonNull(goals);
         requireNonNull(budget);
         requireNonNull(reader);
-        var window = Window.clipped(territory, start, HORIZONTAL_RADIUS);
+        var window = Window.clipped(territory, start, radius);
         if (!window.contains(start) || goals.stream().noneMatch(window::contains)) {
             return err(Failure.OUTSIDE_WINDOW);
         }
