@@ -1503,6 +1503,50 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void householdFactsRefreshOnScheduleCancellationAndDelivery() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("household-facts-" + backend + ".lrsp");
+            try (var settlements = settlements(budget);
+                 var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                assertTrue(session.ensureInitialCrew(HOME).isOk());
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                assertTrue(session.householdAllows(mother, otherFather));
+                long cached = budget.reservedBytes();
+                assertTrue(session.householdAllows(mother, father));
+                assertEquals(cached, budget.reservedBytes());
+                // Reversed parents are accepted by the trusted queue, but
+                // cancelled by the biological check during delivery.
+                var invalid = CitizenBirthEvent.schedule(HOME, father, mother, 0);
+                assertTrue(session.schedule(invalid).isOk());
+                assertFalse(session.householdAllows(mother, otherFather));
+                assertTrue(session.householdAllows(mother, father));
+                assertEquals(cached, budget.reservedBytes());
+                assertEquals(1, session.advanceDemography(42, invalid.dueDay(), 1, id -> true).cancelled());
+                assertTrue(session.householdAllows(mother, otherFather));
+                assertEquals(1, session.planFamilies(42, 4,
+                        (a, b) -> a.equals(mother) && b.equals(father), id -> true).scheduled());
+                assertFalse(session.householdAllows(mother, otherFather));
+                assertTrue(session.checkpoint());
+                var valid = CitizenSpatialArchive.load(file).births().getFirst();
+                assertEquals(1, session.advanceDemography(42, valid.dueDay(), 1, id -> true).completed());
+                assertFalse(session.householdAllows(mother, otherFather));
+                assertTrue(session.householdAllows(mother, father));
+                assertTrue(session.checkpoint());
+                long before = budget.reservedBytes();
+                long reserved = session.demographicSnapshotReservedBytes();
+                session.releaseDemographicSnapshot();
+                assertEquals(before - reserved, budget.reservedBytes());
+                assertFalse(session.isDirty());
+                assertFalse(session.householdAllows(mother, otherFather));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void demographicSnapshotReusesImmutableFactsAndRefreshesAfterPopulationChanges() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

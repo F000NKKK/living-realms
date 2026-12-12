@@ -109,6 +109,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private List<UUID> projectionOrder;
     private MemoryReservation demographicReservation;
     private List<CitizenPosition.DemographicRow> demographicRows;
+    private FamilyFacts cachedFamilyFacts;
     private long pairingCursor;
     private boolean dirty;
     private long mutationVersion;
@@ -649,6 +650,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(event);
         if (availableAdmissionSlots() == 0) return err(CitizenDemographicState.Admission.CAPACITY);
         return active.demography().schedule(active.pool(), event).map(scheduled -> {
+            cachedFamilyFacts = null;
             markDirty();
             return scheduled;
         });
@@ -712,7 +714,9 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     /** Conservative policy for the retained Java object graph; not a measured heap size. */
     private static long demographicSnapshotBytes(int count) {
-        return 128L + 512L * count;
+        // Include optional family maps/sets and pending-parent evidence. Each
+        // live pregnancy has a unique, admitted mother, hence pending <= count.
+        return 512L + 1024L * count;
     }
 
     private List<CitizenPosition.DemographicRow> residentDemography() {
@@ -743,6 +747,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Dropping derived facts is not a persistent mutation. */
     public void releaseDemographicSnapshot() {
         checkOpen();
+        cachedFamilyFacts = null;
         if (demographicReservation != null) {
             demographicRows = null;
             demographicReservation.close();
@@ -928,21 +933,38 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
     }
 
-    private static Households households(List<CitizenPosition.DemographicRow> rows, List<CitizenBirthEvent> pending) {
+    private record FamilyFacts(Households households, HashSet<UUID> busy,
+            Map<UUID, Long> lastBirth, int pendingCount) {}
+
+    /** Retain only facts tied to the currently retained demographic snapshot.
+     * Pending-first link order is preserved when rebuilding the index. */
+    private FamilyFacts familyFacts(List<CitizenPosition.DemographicRow> rows) {
+        int pendingCount = pendingBirths();
+        if (cachedFamilyFacts != null && demographicRows == rows
+                && cachedFamilyFacts.pendingCount() == pendingCount) return cachedFamilyFacts;
         var index = new Households();
-        for (var event : pending) index.link(event.mother(), event.father());
+        var busy = new HashSet<UUID>();
+        var lastBirth = new HashMap<UUID, Long>();
+        for (var event : active.demography().snapshot()) {
+            busy.add(event.mother());
+            index.link(event.mother(), event.father());
+        }
         for (var row : rows) {
+            // Lineage alone is evidence, even when the child's life is absent.
             if (row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
                 index.link(parents.mother(), parents.father());
+                row.life().inspect(life -> lastBirth.merge(parents.mother(), life.birthDay(), Math::max));
             }
         }
-        return index;
+        var facts = new FamilyFacts(index, busy, lastBirth, pendingCount);
+        if (demographicRows == rows) cachedFamilyFacts = facts;
+        return facts;
     }
 
     public boolean householdAllows(UUID first, UUID second) {
         requireNonNull(first);
         requireNonNull(second);
-        return households(residentDemography(), active.demography().snapshot()).allows(first, second);
+        return familyFacts(residentDemography()).households().allows(first, second);
     }
 
     public sealed interface ConceptionFailure permits ConceptionPlanning, ConceptionQueue {}
@@ -987,23 +1009,13 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         int slots = availableAdmissionSlots();
         if (slots == 0) return new PairingReport(0, 0);
         var rows = residentDemography();
-        var pending = active.demography().snapshot();
-        var index = new Households();
+        var facts = familyFacts(rows);
+        var index = facts.households();
+        var busy = facts.busy();
+        var lastBirth = facts.lastBirth();
         var mothers = new ArrayList<CitizenPopulation.Identity>();
         var fathersBySettlement = new HashMap<UUID, ArrayList<UUID>>();
-        var busy = new HashSet<UUID>();
-        var lastBirth = new HashMap<UUID, Long>();
-        for (var event : pending) {
-            busy.add(event.mother());
-            index.link(event.mother(), event.father());
-        }
         for (var row : rows) {
-            // Keep lineage evidence even when the child's life profile is absent.
-            // Household conflict resolution retains pending-first, UUID-row order.
-            if (row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
-                index.link(parents.mother(), parents.father());
-                row.life().inspect(life -> lastBirth.merge(parents.mother(), life.birthDay(), Math::max));
-            }
             if (row.life().isNone()) continue;
             var life = row.life().toOptional().orElseThrow();
             if (life.birthDay() > now || life.stage(now) != CitizenLifeProfile.Stage.ADULT
@@ -1046,6 +1058,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             if (!index.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
                     || !resourcesAvailable.test(mother.settlement())) continue;
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
+                // Successful scheduling has detached the cached reference.
+                // Keep this pass's working facts current without mutating a retained index.
                 busy.add(maternal);
                 index.link(maternal, paternal);
                 reserved.accept(mother.settlement());
