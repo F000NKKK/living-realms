@@ -35,11 +35,12 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 7;
+    private static final int VERSION = 8;
+    private static final int PRE_SKILLS_VERSION = 7;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
-    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected, LineageRejected {}
+    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected, LineageRejected, SkillRejected {}
 
     public record MemoryRejected(MemoryError cause) implements RestoreFailure {}
 
@@ -52,6 +53,8 @@ public final class CitizenArchiveFile {
     public record LifeRejected(CitizenLifeStorage.Failure cause) implements RestoreFailure {}
 
     public record LineageRejected(CitizenLineageStorage.Failure cause) implements RestoreFailure {}
+
+    public record SkillRejected(CitizenSkillStorage.Failure cause) implements RestoreFailure {}
 
     private CitizenArchiveFile() {}
 
@@ -80,7 +83,8 @@ public final class CitizenArchiveFile {
         if (data.readInt() != MAGIC) {
             throw new IOException("Unknown citizen archive magic");
         }
-        if (data.readInt() != VERSION) {
+        int version = data.readInt();
+        if (version != VERSION && version != PRE_SKILLS_VERSION) {
             throw new IOException("Unsupported citizen archive version");
         }
         int count = data.readInt();
@@ -91,7 +95,8 @@ public final class CitizenArchiveFile {
             var position = readPosition(data);
             var genome = readGenome(data);
             values.add(new CitizenPosition.State(identity, position.map(CitizenPosition.Rest::point), genome,
-                    readLife(data), readLineage(data), position.map(CitizenPosition.Rest::offset).unwrapOr(0)));
+                    readLife(data), readLineage(data), position.map(CitizenPosition.Rest::offset).unwrapOr(0),
+                    version == VERSION ? readSkills(data) : none()));
         }
         long day = data.readLong();
         int birthCount = data.readInt();
@@ -144,6 +149,7 @@ public final class CitizenArchiveFile {
             writeGenome(data, state.genome());
             writeLife(data, state.life());
             writeLineage(data, state.lineage());
+            writeSkills(data, state.skills());
         }
         data.writeLong(snapshot.day());
         data.writeInt(snapshot.births().size());
@@ -230,6 +236,10 @@ public final class CitizenArchiveFile {
             if (initialized instanceof Err(var failure)) {
                 return err(new LineageRejected(failure));
             }
+        }
+        if (state.skills() instanceof Some<CitizenSkills>(var skills)) {
+            var initialized = new CitizenSkillStorage(store, catalog).initialize(reference, skills);
+            if (initialized instanceof Err(var failure)) return err(new SkillRejected(failure));
         }
         return ok(true);
     }
@@ -369,6 +379,26 @@ public final class CitizenArchiveFile {
             } else {
                 data.writeByte(1);
             }
+        } else {
+            data.writeByte(0);
+        }
+    }
+
+    private static Option<CitizenSkills> readSkills(DataInputStream data) throws IOException {
+        int flag = data.readUnsignedByte();
+        if (flag == 0) return none();
+        if (flag != 1) throw new IOException("Invalid citizen skills flag");
+        try {
+            return some(new CitizenSkills(data.readLong()));
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid citizen skills payload", invalid);
+        }
+    }
+
+    private static void writeSkills(DataOutputStream data, Option<CitizenSkills> skills) throws IOException {
+        if (skills instanceof Some<CitizenSkills>(var value)) {
+            data.writeByte(1);
+            data.writeLong(value.packed());
         } else {
             data.writeByte(0);
         }

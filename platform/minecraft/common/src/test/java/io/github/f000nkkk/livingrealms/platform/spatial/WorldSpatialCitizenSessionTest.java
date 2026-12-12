@@ -676,6 +676,55 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void learnedSkillsFollowCitizenAcrossMigrationAndCheckpoint() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("skills-world-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var worker = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var other = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var trade = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.Trade.BUILDER;
+                var empty = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.EMPTY;
+                var learned = empty.gain(trade, 500);
+                var west = new CitizenPosition.Rest(new BlockPoint(-1, 64, 0), 512);
+                var east = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 0);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.skills(MOTHER).isNone());
+                    assertEquals(some(empty), session.skills(worker));
+                    assertTrue(session.awardWork(new UUID(9, 9), worker, trade, 1).isErr());
+                    assertTrue(session.placeRest(worker, WORLD, west, 8).isOk());
+                    assertTrue(session.checkpoint());
+                    assertEquals(learned, session.awardWork(HOME, worker, trade, 500).ok().toOptional().orElseThrow());
+                    assertTrue(session.isDirty());
+                    assertEquals(some(learned), session.skills(worker));
+                    assertEquals(some(empty), session.skills(other));
+                    var previous = session.referenceFor(worker);
+                    assertTrue(session.placeRest(worker, WORLD, east, 8).isOk());
+                    assertNotEquals(previous, session.referenceFor(worker));
+                    assertEquals(some(learned), session.skills(worker));
+                    assertTrue(session.positionedCitizens(HOME).stream().anyMatch(row ->
+                            row.identity().citizen().equals(worker) && row.skills().equals(some(learned))));
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(learned), session.skills(worker));
+                    assertEquals(some(empty), session.skills(other));
+                    assertTrue(session.matchesRest(HOME, worker, east));
+                    assertFalse(session.isDirty());
+                    session.advanceDemography(42, 70L * 365, 0, id -> true);
+                    assertTrue(session.awardWork(HOME, worker, trade, 10).isErr());
+                    assertEquals(some(learned), session.skills(worker));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void exactProjectionRestAuthorizationFollowsPlacementAndMembership() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

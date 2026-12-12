@@ -80,6 +80,54 @@ final class CitizenDemographicArchiveTest {
     }
 
     @Test
+    void skillsRoundTripAndLegacyRowsRemainUntrained() throws IOException {
+        var path = directory.resolve("skills.lrct");
+        var plain = row(MOTHER, HOME);
+        var trained = CitizenSkills.EMPTY.gain(CitizenSkills.Trade.BUILDER, 500);
+        var resident = new CitizenPosition.State(plain.identity(), plain.position(), plain.genome(),
+                some(FEMALE), plain.lineage(), 0, some(trained));
+        var empty = new CitizenPosition.State(new CitizenPopulation.Identity(FATHER, HOME), none(), none(),
+                some(MALE), none(), 0, some(CitizenSkills.EMPTY));
+        var rows = List.of(resident, empty, row(OTHER, HOME));
+        CitizenArchiveFile.save(path, rows);
+        assertEquals(rows, CitizenArchiveFile.load(path));
+        var catalog = CitizenDemographicStorageTest.catalog(CitizenPosition.SCHEMA, CitizenLifeStorage.SCHEMA,
+                CitizenSkillStorage.SCHEMA);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(ARENA_BYTES);
+            try (var settlements = CitizenDemographicStorageTest.settlements();
+                 var restored = CitizenArchiveFile.restore(rows, settlements, budget, backend,
+                         ARENA_BYTES, 32, catalog).ok().toOptional().orElseThrow()) {
+                assertEquals(rows, new CitizenPosition(restored, catalog).snapshot().ok().toOptional().orElseThrow());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+        // Unplaced row: position, genome, life, lineage, then skill flag.
+        CitizenArchiveFile.save(path, List.of(plain));
+        byte[] current = Files.readAllBytes(path);
+        int skillFlag = HEADER_BYTES + IDENTITY_BYTES + 4;
+        byte[] legacy = new byte[current.length - 1];
+        System.arraycopy(current, 0, legacy, 0, skillFlag);
+        System.arraycopy(current, skillFlag + 1, legacy, skillFlag, current.length - skillFlag - 1);
+        ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 7);
+        rewriteChecksum(legacy);
+        Files.write(path, legacy);
+        assertEquals(List.of(plain), CitizenArchiveFile.load(path));
+        byte[] malformed = current.clone();
+        malformed[skillFlag] = 2;
+        rewriteChecksum(malformed);
+        Files.write(path, malformed);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        CitizenArchiveFile.save(path, List.of(resident));
+        byte[] invalid = Files.readAllBytes(path);
+        int packedOffset = skillFlag + Long.BYTES + 1;
+        ByteBuffer.wrap(invalid).putLong(packedOffset, -1L);
+        rewriteChecksum(invalid);
+        Files.write(path, invalid);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+    }
+
+    @Test
     void malformedOptionalFlagsAndDuplicateParentsFailEvenWithValidChecksum() throws IOException {
         var path = directory.resolve("flags.lrct");
         var child = new CitizenPosition.State(new CitizenPopulation.Identity(CHILD, HOME), none(), some(GENOME),

@@ -39,6 +39,8 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenDemographicState;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineageStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkillStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPartitionPool;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
@@ -154,7 +156,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(config);
         var builder = new ComponentTypeRegistry.Builder();
         for (var schema : List.of(CitizenPopulation.SCHEMA, CitizenPosition.SCHEMA, CitizenGenomeStorage.SCHEMA,
-                CitizenLifeStorage.SCHEMA, CitizenLineageStorage.SCHEMA)) {
+                CitizenLifeStorage.SCHEMA, CitizenLineageStorage.SCHEMA, CitizenSkillStorage.SCHEMA)) {
             builder.register(schema).ok().toOptional().orElseThrow();
         }
         var catalog = builder.build(Revision.INITIAL);
@@ -353,6 +355,39 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                     .isSomeAnd(identity -> identity.settlement().equals(settlement))
                     && new CitizenLifeStorage(storage, catalog).profile(ref)
                             .isSomeAnd(life -> life.isAdultAt(day()));
+        });
+    }
+
+    /** No allocated profile means zero experience for an admitted resident. */
+    public Option<CitizenSkills> skills(UUID citizen) {
+        return referenceFor(citizen).map(ref ->
+                new CitizenSkillStorage(store(ref), catalog).profile(ref).unwrapOr(CitizenSkills.EMPTY));
+    }
+
+    /** Trusted owner-thread award, after a completed work unit has been certified exactly once. */
+    public Result<CitizenSkills, CitizenSkillStorage.Failure> awardWork(UUID settlement, UUID citizen,
+            CitizenSkills.Trade trade, int amount) {
+        checkOpen();
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        requireNonNull(trade);
+        if (amount <= 0) throw new IllegalArgumentException("Invalid work award");
+        var identity = active.pool().identity(citizen);
+        if (!identity.isSomeAnd(value -> value.settlement().equals(settlement))) {
+            return err(CitizenSkillStorage.Admission.NOT_CITIZEN);
+        }
+        var ref = referenceFor(citizen).toOptional().orElseThrow();
+        var storage = new CitizenSkillStorage(store(ref), catalog);
+        var before = storage.profile(ref);
+        // Skill allocation can require another archetype. Optional derived caches
+        // must not take precedence over authoritative resident storage.
+        if (before.isNone() && canWork(settlement, citizen)) {
+            releaseDemographicSnapshot();
+            releaseProjectionOrder();
+        }
+        return storage.award(ref, trade, amount, day()).map(updated -> {
+            if (!before.isSomeAnd(updated::equals)) markDirty();
+            return updated;
         });
     }
 
@@ -917,7 +952,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 new CitizenGenomeStorage(storage, catalog).genome(ref),
                 new CitizenLifeStorage(storage, catalog).profile(ref),
                 new CitizenLineageStorage(storage, catalog).lineage(ref),
-                rest.map(CitizenPosition.Rest::offset).unwrapOr(0));
+                rest.map(CitizenPosition.Rest::offset).unwrapOr(0),
+                new CitizenSkillStorage(storage, catalog).profile(ref));
     }
 
     /**
