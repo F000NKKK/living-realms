@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.spatial;
 import java.util.List;
 import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -57,7 +58,7 @@ public final class CitizenProjectionBatch {
         requireNonNull(settlement);
         requireNonNull(adapter);
         int size = snapshot.size();
-        if (size > WorldCitizenSession.CAPACITY) {
+        if (size > CitizenPopulation.MAX_ADMISSION_ROWS) {
             return err(Failure.CAPACITY);
         }
         if (start < 0 || start > size) {

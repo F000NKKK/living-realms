@@ -8,6 +8,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -133,7 +134,7 @@ final class CitizenProjectionBatchTest {
             assertTrue(CitizenProjectionBatch.reconcile(rows, SETTLEMENT, start, host)
                     .isErrAnd(CitizenProjectionBatch.Failure.INVALID_CURSOR::equals));
         }
-        var oversized = Collections.nCopies(WorldCitizenSession.CAPACITY + 1, row(1));
+        var oversized = Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, row(1));
         assertTrue(CitizenProjectionBatch.reconcile(oversized, SETTLEMENT, 0, host)
                 .isErrAnd(CitizenProjectionBatch.Failure.CAPACITY::equals));
         assertEquals(new CitizenProjectionBatch.Report(0, 0, 0, 0, 0, 0, 0, 0), run(List.of(), 0, host));
