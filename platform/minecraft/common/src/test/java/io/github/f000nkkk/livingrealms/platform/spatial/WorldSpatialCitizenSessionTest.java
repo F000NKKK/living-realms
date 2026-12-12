@@ -694,4 +694,53 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void cancelledBirthReleasesDemandBeforeNextDueEventInSamePass() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("cancelled-demand-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                // The trusted queue accepts known identities, but biological preflight
+                // cancels the deliberately reversed parents at delivery.
+                var invalid = CitizenBirthEvent.schedule(HOME, father, mother, 0);
+                var valid = CitizenBirthEvent.schedule(HOME, mother, father, 0);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.schedule(invalid).isOk());
+                    assertTrue(session.schedule(valid).isOk());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    int[] reads = {0};
+                    var report = session.simulateDay(123, valid.dueDay(), 2, 0, id -> {
+                        assertEquals(HOME, id);
+                        reads[0]++;
+                        // Four residents + two reservations initially exceed five beds.
+                        return new WorldCitizenSession.ResourceObservation(true, 105, 5);
+                    }, (a, b) -> fail("Pairing disabled"));
+                    assertEquals(2, report.births().inspected());
+                    assertEquals(1, report.births().cancelled());
+                    assertEquals(1, report.births().completed());
+                    assertEquals(0, report.births().remaining());
+                    assertEquals(1, reads[0]);
+                    assertTrue(session.referenceFor(invalid.id()).isNone());
+                    assertTrue(session.referenceFor(valid.id()).isSome());
+                    assertEquals(Map.of(HOME, 5), session.populationBySettlement());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(5, session.count());
+                    assertEquals(0, session.pendingBirths());
+                    assertTrue(session.referenceFor(valid.id()).isSome());
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
