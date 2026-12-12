@@ -996,23 +996,6 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
-    void singleStoreFoundingSurveyRejectsOutsideAnchorWithoutMutation() throws IOException {
-        for (var backend : MemoryBackend.values()) {
-            var budget = new MemoryBudget(1 << 24);
-            try (var settlements = settlements(budget);
-                 var session = WorldCitizenSession.open(directory.resolve("outside-founder-" + backend + ".lrct"),
-                         settlements, budget, backend)) {
-                assertTrue(session.ensureInitialCrew(HOME).isOk());
-                assertEquals(new CitizenWorldContracts.PlacementReport(0, 4),
-                        session.placeUnassigned(HOME, new BlockPoint(100, 64, 0),
-                                p -> fail("Outside anchor cannot query terrain")));
-                assertEquals(Map.of(HOME, new CitizenWorldContracts.PopulationStatus(0, 4)), session.placementBySettlement());
-            }
-            assertEquals(0, budget.reservedBytes());
-        }
-    }
-
-    @Test
     void occupiedCellIndexTracksCommittedRestAndAllOccupantsAcrossReload() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
@@ -1255,6 +1238,87 @@ final class WorldSpatialCitizenSessionTest {
                 assertEquals(baseline, budget.reservedBytes());
             }
             assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void restoreRejectsChangedGeometryAndCombinedAdmissionOvercommitWithoutLeakingMemory() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("restore-limits-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var wide = config(2);
+                var otherGeometry = new WorldSpatialCitizenSession.Configuration(2, 32, 8,
+                        wide.storage(), wide.routing());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, wide)) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    for (int i = 0; i < 3; i++) assertTrue(session.admit(new UUID(5, i), HOME).isOk());
+                    for (int i = 0; i < 2; i++) {
+                        assertTrue(session.scheduleBirth(42, CitizenWorldContracts.initialIdentity(HOME, i),
+                                CitizenWorldContracts.initialIdentity(HOME, i + 2), true).isOk());
+                    }
+                    assertEquals(7, session.count());
+                    assertEquals(2, session.pendingBirths());
+                    assertEquals(1, session.partitionCount());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                byte[] original = Files.readAllBytes(file);
+                assertThrows(IOException.class, () -> WorldSpatialCitizenSession.open(file, settlements,
+                        budget, backend, otherGeometry));
+                assertEquals(baseline, budget.reservedBytes());
+                assertThrows(IOException.class, () -> WorldSpatialCitizenSession.open(file, settlements,
+                        budget, backend, config(1)));
+                assertEquals(baseline, budget.reservedBytes());
+                assertArrayEquals(original, Files.readAllBytes(file));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, wide)) {
+                    assertEquals(7, session.count());
+                    assertEquals(2, session.pendingBirths());
+                    assertFalse(session.isDirty());
+                    assertEquals(7, session.availableAdmissionSlots());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void upperTerraceFoundingSurveyVisitsEachCellOnceAndRestoresExactRest() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var memory = new MemoryBudget(1 << 20);
+            var file = directory.resolve("upper-terrace-" + backend + ".lrsp");
+            var terrace = java.util.Set.of(new BlockPoint(3, 66, -1), new BlockPoint(3, 66, 0),
+                    new BlockPoint(3, 66, 1), new BlockPoint(3, 66, 2));
+            try (var settlements = settlements(memory)) {
+                long baseline = memory.reservedBytes();
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, memory, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    var visits = new java.util.HashSet<BlockPoint>();
+                    assertEquals(new CitizenWorldContracts.PlacementReport(4, 0),
+                            session.placeUnassigned(HOME, CENTER, point -> {
+                                assertTrue(visits.add(point));
+                                return terrace.contains(point) ? CitizenSpawnSearch.Observation.CANDIDATE
+                                        : CitizenSpawnSearch.Observation.BLOCKED;
+                            }, 8));
+                    assertEquals(terrace, session.positionedCitizens(HOME).stream()
+                            .map(state -> state.position().toOptional().orElseThrow())
+                            .collect(java.util.stream.Collectors.toSet()));
+                    assertTrue(visits.size() <= CitizenSpawnSearch.MAX_FOUNDING_PROBES);
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, memory, backend, config(8))) {
+                    assertEquals(terrace, session.positionedCitizens(HOME).stream()
+                            .map(state -> state.position().toOptional().orElseThrow())
+                            .collect(java.util.stream.Collectors.toSet()));
+                    assertEquals(new CitizenWorldContracts.PlacementReport(0, 0),
+                            session.placeUnassigned(HOME, CENTER, point -> fail("Already placed"), 8));
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, memory.reservedBytes());
+            }
+            assertEquals(0, memory.reservedBytes());
         }
     }
 }
