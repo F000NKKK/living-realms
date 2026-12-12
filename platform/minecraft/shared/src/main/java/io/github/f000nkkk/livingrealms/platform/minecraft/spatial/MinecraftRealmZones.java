@@ -2622,20 +2622,21 @@ public final class MinecraftRealmZones {
             if (!(selectionBounds(player) instanceof Some<Cuboid>(var floor))) {
                 return settlementFeedback(player, "shelter_selection");
             }
-            var min = floor.min();
-            var max = floor.max();
             int side = StarterShelterBlueprint.SIDE;
-            if ((long) max.x() - min.x() != side - 1 || (long) max.z() - min.z() != side - 1
-                    || min.y() != max.y()) {
-                return settlementFeedback(player, "shelter_selection");
-            }
-            var checked = ShelterSiteSearch.find(List.of(min), side, side, StarterShelterBlueprint.WALL_HEIGHT,
+            var checked = ShelterSiteSearch.findSelectedTerrace(floor, side, side, StarterShelterBlueprint.WALL_HEIGHT,
                     settlement.territory(), cell -> shelterSiteCell(player, cell));
             if (checked.isErr()) {
-                return settlementFeedback(player, checked.isErrAnd(ShelterSiteSearch.Failure.INCOMPLETE::equals)
-                        ? "shelter_incomplete" : "shelter_blocked");
+                return settlementFeedback(player, switch (checked.err().toOptional().orElseThrow()) {
+                    case INVALID_CANDIDATES -> "shelter_selection";
+                    case INCOMPLETE -> "shelter_incomplete";
+                    default -> "shelter_blocked";
+                });
             }
             var plan = checked.ok().toOptional().orElseThrow();
+            int level = plan.bounds().min().y();
+            if (level != floor.min().y() || level != floor.max().y()) {
+                settlementFeedback(player, "shelter_floor_level", level);
+            }
             if (check == StarterShelterCheck.ROUTE || check == StarterShelterCheck.STAGE_BUILDER) {
                 return checkShelterAccess(player, settlement, anchor, plan, check == StarterShelterCheck.STAGE_BUILDER);
             }

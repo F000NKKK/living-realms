@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.core.knowledge;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -18,6 +19,7 @@ import static java.util.Objects.requireNonNull;
 public final class ShelterSiteSearch {
 
     public static final int MAX_CANDIDATES = 16;
+    public static final int MAX_SELECTION_RELIEF = 3;
     public static final int MAX_READS_PER_SITE = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 3) + 4;
 
@@ -68,6 +70,33 @@ public final class ShelterSiteSearch {
             }
         }
         return err(incomplete ? Failure.INCOMPLETE : Failure.NO_SITE);
+    }
+
+    /**
+     * Resolve the floor of a wand-selected footprint without moving it horizontally.
+     * Keep the selected upper level if it fits. One level higher accounts for
+     * selecting a supporting block rather than the air above it; then try the
+     * remaining selected levels. No candidate can grade or fill the terrain.
+     */
+    public static Result<ShelterPlan, Failure> findSelectedTerrace(Cuboid selection,
+            int width, int depth, int wallHeight, Cuboid plot, Reader reader) {
+        requireNonNull(selection);
+        var min = selection.min();
+        var max = selection.max();
+        long relief = (long) max.y() - min.y();
+        if ((long) max.x() - min.x() + 1 != width || (long) max.z() - min.z() + 1 != depth
+                || relief > MAX_SELECTION_RELIEF) {
+            return err(Failure.INVALID_CANDIDATES);
+        }
+        var origins = new ArrayList<BlockPoint>(MAX_SELECTION_RELIEF + 2);
+        origins.add(new BlockPoint(min.x(), max.y(), min.z()));
+        if (max.y() < Integer.MAX_VALUE) {
+            origins.add(new BlockPoint(min.x(), max.y() + 1, min.z()));
+        }
+        for (long y = (long) max.y() - 1; y >= min.y(); y--) {
+            origins.add(new BlockPoint(min.x(), (int) y, min.z()));
+        }
+        return find(origins, width, depth, wallHeight, plot, reader);
     }
 
     /**

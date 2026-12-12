@@ -83,6 +83,56 @@ final class ShelterSiteSearchTest {
     }
 
     @Test
+    void selectedTerraceKeepsAuthoredFootprintAndUsesASupportedFloor() {
+        var mixed = new Cuboid(FIRST, new BlockPoint(4, 66, 4));
+        var reads = new AtomicInteger();
+        var plan = ShelterSiteSearch.findSelectedTerrace(mixed, 5, 5, 3, PLOT, point -> {
+            assertTrue(PLOT.contains(point));
+            reads.incrementAndGet();
+            return terrain(point);
+        }).ok().toOptional().orElseThrow();
+        assertEquals(FIRST, plan.bounds().min());
+        assertEquals(new BlockPoint(4, 68, 4), plan.bounds().max());
+        assertTrue(reads.get() <= 4 * ShelterSiteSearch.MAX_READS_PER_SITE);
+
+        var flat = new Cuboid(FIRST, new BlockPoint(4, 64, 4));
+        var onGround = ShelterSiteSearch.findSelectedTerrace(flat, 5, 5, 3, PLOT,
+                point -> point.y() == FIRST.y() ? SUPPORT : CLEAR)
+                .ok().toOptional().orElseThrow();
+        assertEquals(new BlockPoint(0, 65, 0), onGround.bounds().min());
+        assertEquals(FIRST, ShelterSiteSearch.findSelectedTerrace(flat, 5, 5, 3, PLOT,
+                ShelterSiteSearchTest::terrain).ok().toOptional().orElseThrow().bounds().min());
+    }
+
+    @Test
+    void selectedTerraceDoesNotFillAnUnsupportedCornerOrTreatMissingChunksAsEmpty() {
+        var mixed = new Cuboid(FIRST, new BlockPoint(4, 66, 4));
+        var foundation = new BlockPoint(4, 63, 4);
+        assertTrue(ShelterSiteSearch.findSelectedTerrace(mixed, 5, 5, 3, PLOT,
+                modified(Map.of(foundation, CLEAR))).isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+        assertTrue(ShelterSiteSearch.findSelectedTerrace(mixed, 5, 5, 3, PLOT,
+                modified(Map.of(foundation, UNAVAILABLE))).isErrAnd(ShelterSiteSearch.Failure.INCOMPLETE::equals));
+        var barrier = new BlockPoint(2, 65, 2);
+        assertTrue(ShelterSiteSearch.findSelectedTerrace(mixed, 5, 5, 3, PLOT,
+                modified(Map.of(barrier, BLOCKED))).isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+    }
+
+    @Test
+    void selectedTerraceRejectsLargeReliefOrWrongDimensionsBeforeReadingTerrain() {
+        ShelterSiteSearch.Reader never = point -> fail("invalid selection read terrain");
+        for (var corner : List.of(new BlockPoint(4, 68, 4), new BlockPoint(5, 64, 4),
+                new BlockPoint(4, 64, 5), new BlockPoint(4, Integer.MAX_VALUE, 4))) {
+            var selection = new Cuboid(FIRST, corner);
+            assertTrue(ShelterSiteSearch.findSelectedTerrace(selection, 5, 5, 3, PLOT, never)
+                    .isErrAnd(ShelterSiteSearch.Failure.INVALID_CANDIDATES::equals));
+        }
+        var highCorner = new BlockPoint(1, Integer.MAX_VALUE, 1);
+        var high = new Cuboid(highCorner, new BlockPoint(5, Integer.MAX_VALUE, 5));
+        assertTrue(ShelterSiteSearch.findSelectedTerrace(high, 5, 5, 3, PLOT, never)
+                .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+    }
+
+    @Test
     void anyBadCellRejectsAndUnavailableNeverBecomesClear() {
         var bad = List.of(new BlockPoint(0,63,0), new BlockPoint(4,63,4),
                 new BlockPoint(0,64,0), new BlockPoint(2,65,2), new BlockPoint(4,68,4),
