@@ -366,6 +366,8 @@
   "message.livingrealms.realm.settlement_shelter_home_no_retreat": "Construction stopped at %s/%s: the builder has no safe way back.",
   "message.livingrealms.realm.settlement_shelter_home_paused": "Construction stopped. Completed placements will not be replayed.",
   "message.livingrealms.realm.settlement_shelter_home_started": "The builder has started the first house.",
+  "message.livingrealms.realm.settlement_shelter_home_waiting_for_site": "Building is waiting for the site to clear. Progress: %s of %s placements.",
+  "message.livingrealms.realm.settlement_shelter_home_world_changed": "Building paused after %s of %s placements because the site or stock changed. Built blocks were not removed.",
   "message.livingrealms.realm.settlement_shelter_incomplete": "Part of the site is not loaded. Approach it and try again.",
   "message.livingrealms.realm.settlement_shelter_personal_supplies": "The footprint is clear. %s: need %s, in your inventory %s, missing %s. Routes and settlement stock were not checked.",
   "message.livingrealms.realm.settlement_shelter_readiness_needs_stock": "Assign a construction stock barrel before checking the whole plan.",

@@ -366,6 +366,8 @@
   "message.livingrealms.realm.settlement_shelter_home_no_retreat": "Строительство остановлено (%s из %s): у жителя нет безопасного пути назад.",
   "message.livingrealms.realm.settlement_shelter_home_paused": "Строительство остановлено. Выполненные операции не повторятся.",
   "message.livingrealms.realm.settlement_shelter_home_started": "Строитель начал возводить первый дом.",
+  "message.livingrealms.realm.settlement_shelter_home_waiting_for_site": "Строитель ждёт, пока освободится площадка. Выполнено %s из %s установок.",
+  "message.livingrealms.realm.settlement_shelter_home_world_changed": "Стройка приостановлена: выполнено %s из %s установок. Площадка или запас изменились, построенные блоки не удалены.",
   "message.livingrealms.realm.settlement_shelter_incomplete": "Часть площадки ещё не загружена. Подойдите ближе и повторите проверку.",
   "message.livingrealms.realm.settlement_shelter_personal_supplies": "Площадка свободна. %s: нужно %s, у вас %s, не хватает %s. Маршрут и склад поселения не проверялись.",
   "message.livingrealms.realm.settlement_shelter_readiness_needs_stock": "Прежде чем проверить весь план, назначьте бочку складом стройки.",
