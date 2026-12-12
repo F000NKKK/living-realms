@@ -129,6 +129,26 @@ public final class CitizenSpatialPool {
         });
     }
 
+    /** Capture detached metadata in registry order at an owner-local lifecycle boundary. */
+    public CitizenSpatialArchive.Snapshot snapshot() throws java.io.IOException {
+        registry.size();
+        if (registry.size() > CitizenSpatialArchive.MAX_PARTITIONS) {
+            throw new java.io.IOException("Too many citizen partitions");
+        }
+        var partitions = new java.util.ArrayList<CitizenSpatialArchive.Partition>();
+        for (var partition : registry.snapshot()) {
+            var locality = localities.get(partition);
+            if (locality == null) throw new java.io.IOException("Unmanaged citizen partition");
+            var store = registry.storage(partition).toOptional().orElseThrow();
+            var states = new CitizenPosition(store, catalog).snapshot();
+            if (states.isErr()) throw new java.io.IOException("Citizen partition cannot be captured");
+            partitions.add(new CitizenSpatialArchive.Partition(locality, states.ok().toOptional().orElseThrow()));
+        }
+        var snapshot = new CitizenSpatialArchive.Snapshot(width, partitions);
+        CitizenSpatialArchive.validate(snapshot);
+        return snapshot;
+    }
+
     public boolean remove(UUID citizen, EntityRef expected) {
         return pool.remove(citizen, expected);
     }

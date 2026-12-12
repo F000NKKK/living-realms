@@ -69,47 +69,52 @@ public final class CitizenArchiveFile {
 
     public static Snapshot loadSnapshot(Path path) throws IOException {
         try (var input = Files.newInputStream(requireNonNull(path))) {
-            var checksum = new CRC32C();
-            var data = new DataInputStream(new CheckedInputStream(input, checksum));
-            if (data.readInt() != MAGIC) {
-                throw new IOException("Unknown citizen archive magic");
-            }
-            if (data.readInt() != VERSION) {
-                throw new IOException("Unsupported citizen archive version");
-            }
-            int count = data.readInt();
-            checkCount(count);
-            var values = new ArrayList<CitizenPosition.State>(count);
-            for (int index = 0; index < count; index++) {
-                var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
-                var position = readPosition(data);
-                var genome = readGenome(data);
-                values.add(new CitizenPosition.State(identity, position.map(CitizenPosition.Rest::point), genome,
-                        readLife(data), readLineage(data), position.map(CitizenPosition.Rest::offset).unwrapOr(0)));
-            }
-            long day = data.readLong();
-            int birthCount = data.readInt();
-            checkCount(birthCount);
-            var births = new ArrayList<CitizenBirthEvent>(birthCount);
-            for (int i = 0; i < birthCount; i++) {
-                try {
-                    births.add(new CitizenBirthEvent(readUuid(data), readUuid(data), readUuid(data),
-                            readUuid(data), data.readLong(), data.readLong()));
-                } catch (IllegalArgumentException | ArithmeticException invalid) {
-                    throw new IOException("Invalid birth event", invalid);
-                }
-            }
-            if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
-                throw new IOException("Citizen archive checksum mismatch");
-            }
-            if (input.read() != -1) {
-                throw new IOException("Trailing citizen archive data");
-            }
-            validate(values);
-            var snapshot = new Snapshot(values, births, day);
-            validateSnapshot(snapshot);
-            return snapshot;
+            return readSnapshot(input);
         }
+    }
+
+    /** Read one complete LRCT stream without taking ownership of it. */
+    static Snapshot readSnapshot(java.io.InputStream input) throws IOException {
+        var checksum = new CRC32C();
+        var data = new DataInputStream(new CheckedInputStream(input, checksum));
+        if (data.readInt() != MAGIC) {
+            throw new IOException("Unknown citizen archive magic");
+        }
+        if (data.readInt() != VERSION) {
+            throw new IOException("Unsupported citizen archive version");
+        }
+        int count = data.readInt();
+        checkCount(count);
+        var values = new ArrayList<CitizenPosition.State>(count);
+        for (int index = 0; index < count; index++) {
+            var identity = new CitizenPopulation.Identity(readUuid(data), readUuid(data));
+            var position = readPosition(data);
+            var genome = readGenome(data);
+            values.add(new CitizenPosition.State(identity, position.map(CitizenPosition.Rest::point), genome,
+                    readLife(data), readLineage(data), position.map(CitizenPosition.Rest::offset).unwrapOr(0)));
+        }
+        long day = data.readLong();
+        int birthCount = data.readInt();
+        checkCount(birthCount);
+        var births = new ArrayList<CitizenBirthEvent>(birthCount);
+        for (int i = 0; i < birthCount; i++) {
+            try {
+                births.add(new CitizenBirthEvent(readUuid(data), readUuid(data), readUuid(data),
+                        readUuid(data), data.readLong(), data.readLong()));
+            } catch (IllegalArgumentException | ArithmeticException invalid) {
+                throw new IOException("Invalid birth event", invalid);
+            }
+        }
+        if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
+            throw new IOException("Citizen archive checksum mismatch");
+        }
+        if (input.read() != -1) {
+            throw new IOException("Trailing citizen archive data");
+        }
+        validate(values);
+        var snapshot = new Snapshot(values, births, day);
+        validateSnapshot(snapshot);
+        return snapshot;
     }
 
     /** Validate detached metadata before creating a temporary file. */
@@ -120,33 +125,37 @@ public final class CitizenArchiveFile {
     public static void saveSnapshot(Path path, Snapshot snapshot) throws IOException {
         requireNonNull(path);
         validateSnapshot(snapshot);
+        AtomicFile.replace(path, output -> writeSnapshot(output, snapshot));
+    }
+
+    /** Encode one LRCT record to a caller-owned stream. */
+    static void writeSnapshot(java.io.OutputStream output, Snapshot snapshot) throws IOException {
+        validateSnapshot(snapshot);
         var values = snapshot.citizens();
-        AtomicFile.replace(path, output -> {
-            var checksum = new CRC32C();
-            var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
-            data.writeInt(MAGIC);
-            data.writeInt(VERSION);
-            data.writeInt(values.size());
-            for (var state : values) {
-                writeUuid(data, state.identity().citizen());
-                writeUuid(data, state.identity().settlement());
-                writePosition(data, state);
-                writeGenome(data, state.genome());
-                writeLife(data, state.life());
-                writeLineage(data, state.lineage());
-            }
-            data.writeLong(snapshot.day());
-            data.writeInt(snapshot.births().size());
-            for (var event : snapshot.births()) {
-                writeUuid(data, event.id());
-                writeUuid(data, event.settlement());
-                writeUuid(data, event.mother());
-                writeUuid(data, event.father());
-                data.writeLong(event.conceivedDay());
-                data.writeLong(event.dueDay());
-            }
-            new DataOutputStream(output).writeInt((int) checksum.getValue());
-        });
+        var checksum = new CRC32C();
+        var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
+        data.writeInt(MAGIC);
+        data.writeInt(VERSION);
+        data.writeInt(values.size());
+        for (var state : values) {
+            writeUuid(data, state.identity().citizen());
+            writeUuid(data, state.identity().settlement());
+            writePosition(data, state);
+            writeGenome(data, state.genome());
+            writeLife(data, state.life());
+            writeLineage(data, state.lineage());
+        }
+        data.writeLong(snapshot.day());
+        data.writeInt(snapshot.births().size());
+        for (var event : snapshot.births()) {
+            writeUuid(data, event.id());
+            writeUuid(data, event.settlement());
+            writeUuid(data, event.mother());
+            writeUuid(data, event.father());
+            data.writeLong(event.conceivedDay());
+            data.writeLong(event.dueDay());
+        }
+        new DataOutputStream(output).writeInt((int) checksum.getValue());
     }
 
     /**

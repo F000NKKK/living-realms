@@ -46,7 +46,7 @@ final class CitizenSpatialPoolTest {
     }
 
     @Test
-    void synchronizesActualPositionAcrossZeroAndRetainsIdentityOnCapacityRefusal() {
+    void synchronizesActualPositionAcrossZeroAndRetainsIdentityOnCapacityRefusal() throws java.io.IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(65536);
             var catalog = catalog();
@@ -84,6 +84,14 @@ final class CitizenSpatialPoolTest {
                 assertEquals(before, budget.reservedBytes());
                 assertEquals(moved, pool.referenceFor(FIRST).toOptional().orElseThrow());
                 assertEquals(right, positions(registry, catalog, moved).position(moved).toOptional().orElseThrow());
+                var captured = pool.snapshot();
+                assertEquals(16, captured.blocksPerRegion());
+                assertEquals(2, captured.partitions().size());
+                assertEquals(2, captured.partitions().stream().mapToInt(p -> p.citizens().size()).sum());
+                var pending = captured.partitions().stream().filter(p -> p.locality().isSome()).findFirst().orElseThrow();
+                assertEquals(some(new CitizenRegion(WORLD, 16, -1, 0)), pending.locality());
+                assertEquals(FIRST, pending.citizens().getFirst().identity().citizen());
+                assertEquals(right, pending.citizens().getFirst().position().toOptional().orElseThrow());
                 assertEquals(0, pool.reclaimEmpty(2));
                 assertTrue(pool.remove(SECOND, second));
                 assertEquals(0, pool.reclaimEmpty(0));
