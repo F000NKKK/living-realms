@@ -153,6 +153,18 @@ final class MinecraftShelterPlacementProbe {
                         .<ReservationFailure>mapErr(AvailabilityRejected::new));
     }
 
+    /**
+     * Read-only physical quantities for the player-visible checklist. No worker,
+     * site approval, stock claim or permission to extract is inferred.
+     */
+    Result<List<PlacementMaterialAvailability.Line>, ReservationFailure> inspectBarrel(
+            ShelterMaterialRequirements requirements, BlockPoint source, MemoryBudget budget) {
+        requireNonNull(requirements);
+        return captureStock(source, budget).andThen(
+                stock -> PlacementMaterialAvailability.compare(requirements.demand(), stock::available)
+                        .<ReservationFailure>mapErr(AvailabilityRejected::new));
+    }
+
     private Result<MaterialInputs, ReservationFailure> materialInputs(UUID settlement, UUID worker,
             MaterializedShelter plan, BlockPoint source, MemoryBudget budget) {
         requireNonNull(settlement);

@@ -393,3 +393,8 @@ interruption reconciliation and committed logical rest as assigned movement.
 A manual move or assigned route can cancel an idle step and take priority;
 the citizen cannot start roaming while it has an active motion or route.
 Phases are deliberately short, and idle steps do not emit command feedback.
+
+
+### Starter house: inspecting a stock source in ordinary play
+
+The settlement or capital screen exposes **Construction → Check materials in a barrel**. Set both wand corners to the same barrel. Only the current owner, revision and loaded founding marker may authorize this check, and the selected barrel must lie in the same settlement and pass the live interaction and world-border checks. A locked, pending-loot, unloaded or non-vanilla barrel is not reported as zero stock; no other positions are scanned. The same starter blueprint and native item pricing drive the personal and barrel checklists; the report gives the physical quantity and shortage, not an available-to-reserve quantity. The selection is not a permanent stock designation, and the action does not reserve anything, approve the site, change the barrel, or send a worker.

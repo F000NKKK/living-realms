@@ -258,7 +258,7 @@ public final class RealmDialogScreen extends Screen {
         if (key.startsWith(CITIZEN_KEY + "possessions.")) return Tab.POSSESSIONS;
         if (!key.startsWith(SETTLEMENT_KEY)) return Tab.OVERVIEW;
         return switch (key.substring(SETTLEMENT_KEY.length())) {
-            case "shelter_hint" -> Tab.CONSTRUCTION;
+            case "shelter_hint", "shelter_barrel_hint" -> Tab.CONSTRUCTION;
             case "population", "placement_status", "waiting_hint" -> Tab.RESIDENTS;
             case "polity_summary", "roster_page", "member_capital", "member_dependent" -> Tab.SETTLEMENTS;
             default -> Tab.OVERVIEW;
@@ -270,7 +270,8 @@ public final class RealmDialogScreen extends Screen {
         if (key.equals(SETTLEMENT_KEY + "roster_previous") || key.equals(SETTLEMENT_KEY + "roster_next")) {
             return Tab.SETTLEMENTS;
         }
-        if (key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")) return Tab.CONSTRUCTION;
+        if (key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")
+                || key.equals(SETTLEMENT_KEY + "shelter_barrel")) return Tab.CONSTRUCTION;
         if (key.startsWith(SETTLEMENT_KEY)) return Tab.MANAGEMENT;
         return Tab.OVERVIEW;
     }

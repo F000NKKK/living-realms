@@ -75,6 +75,7 @@ public final class SettlementDialog {
                     population.getOrDefault(member.id(), PopulationStatus.EMPTY).total()));
         }
         body.add(line("shelter_hint"));
+        body.add(line("shelter_barrel_hint"));
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
         var actions = new ArrayList<ActionButton>();
@@ -94,6 +95,8 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value()));
         actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " route"));
+        actions.add(action("shelter_barrel", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " barrel"));
         actions.add(action("pickup", "/" + commandRoot + " " + PICKUP + " "
                 + settlement.id() + " " + settlement.revision().value()));
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,

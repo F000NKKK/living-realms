@@ -1,7 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
-import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionPalette;
-import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
@@ -96,6 +95,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.SurveyPageDelivery;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
+import io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
@@ -139,6 +139,8 @@ public final class MinecraftRealmZones {
     private static final String TARGET_REVISION = "revision";
     private static final String AUTOSAVE_REQUEST = "request";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
+    private enum StarterShelterCheck { SITE, ROUTE, BARREL }
+    private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
     private static final String SETTLEMENT_ARCHIVE = "livingrealms-settlements.lrzn";
@@ -617,9 +619,11 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal(SettlementDialog.PREVIEW_SHELTER)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
-                                        .executes(context -> previewStarterShelter(context, false))
+                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.SITE))
                                         .then(Commands.literal("route")
-                                                .executes(context -> previewStarterShelter(context, true))))))
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.ROUTE)))
+                                        .then(Commands.literal("barrel")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL))))))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
@@ -2042,8 +2046,9 @@ public final class MinecraftRealmZones {
                 settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page);
     }
 
-    /** A player-facing site check only. No order, stock claim, or block write is issued. */
-    private int previewStarterShelter(CommandContext<CommandSourceStack> context, boolean route) throws CommandSyntaxException {
+    /** Player-facing readiness checks only; these never reserve stock or issue work. */
+    private int previewStarterShelter(CommandContext<CommandSourceStack> context, StarterShelterCheck check)
+            throws CommandSyntaxException {
         var player = context.getSource().getPlayerOrException();
         UUID id;
         try {
@@ -2056,33 +2061,27 @@ public final class MinecraftRealmZones {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
             }
+            if (check == StarterShelterCheck.BARREL) return previewStarterStock(player, settlement);
             if (!(selectionBounds(player) instanceof Some<Cuboid>(var floor))) {
                 return settlementFeedback(player, "shelter_selection");
             }
             var min = floor.min();
             var max = floor.max();
-            int side = ShelterPlan.MIN_SIDE;
+            int side = StarterShelterBlueprint.SIDE;
             if ((long) max.x() - min.x() != side - 1 || (long) max.z() - min.z() != side - 1
                     || min.y() != max.y()) {
                 return settlementFeedback(player, "shelter_selection");
             }
-            var checked = ShelterSiteSearch.find(List.of(min), side, side, ShelterPlan.MIN_WALL_HEIGHT,
+            var checked = ShelterSiteSearch.find(List.of(min), side, side, StarterShelterBlueprint.WALL_HEIGHT,
                     settlement.territory(), cell -> shelterSiteCell(player, cell));
             if (checked.isErr()) {
                 return settlementFeedback(player, checked.isErrAnd(ShelterSiteSearch.Failure.INCOMPLETE::equals)
                         ? "shelter_incomplete" : "shelter_blocked");
             }
             var plan = checked.ok().toOptional().orElseThrow();
-            int solids = 0;
-            for (int i = 0; i < plan.cellCount(); i++) {
-                switch (plan.roleAt(i)) {
-                    case FLOOR, WALL, ROOF -> solids++;
-                    case ENTRANCE, CLEARANCE -> { }
-                }
-            }
-            if (route) return previewShelterAccess(player, settlement, plan, solids);
-            if (!showPersonalShelterSupplies(player, plan, solids)) {
-                settlementFeedback(player, "shelter_ready", solids);
+            if (check == StarterShelterCheck.ROUTE) return previewShelterAccess(player, settlement, plan);
+            if (!showPersonalShelterSupplies(player, plan)) {
+                settlementFeedback(player, "shelter_ready", StarterShelterBlueprint.solidCount(plan));
             }
             return 1;
         });
@@ -2090,7 +2089,7 @@ public final class MinecraftRealmZones {
 
     /** A geometric proposal, not proof of available stock or a native route permission. */
     private int previewShelterAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            ShelterPlan plan, int solids) {
+            ShelterPlan plan) {
         if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
         lastShelterRouteCheck = uiTick;
         var bounds = plan.bounds();
@@ -2110,7 +2109,7 @@ public final class MinecraftRealmZones {
                 (int) Math.min(allowed.max().y(), Math.max((long) bounds.max().y() + 2, (long) refuge.y() + 1)),
                 (int) Math.min(allowed.max().z(), Math.max((long) bounds.max().z() + 2, refuge.z())));
         var site = new Cuboid(min, max);
-        var model = starterShelterModel(plan, solids);
+        var model = StarterShelterBlueprint.materialize(plan);
         if (model.isErr()) return settlementFeedback(player, "shelter_route_unknown");
         var occupying = new java.util.HashSet<BlockPoint>();
         for (var state : citizens.positionedCitizens(settlement.id())) {
@@ -2123,7 +2122,7 @@ public final class MinecraftRealmZones {
         }
         var route = MinecraftShelterBuildSnapshot.inspectAutomaticAccess(player.level(), player, allowed, site,
                 refuge, model.ok().toOptional().orElseThrow(), 512,
-                activeWorldBudget.child(512_000), occupying, 4);
+                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), occupying, 4);
         if (route.isErr()) return settlementFeedback(player, "shelter_route_unknown");
         var schedule = route.ok().toOptional().orElseThrow();
         settlementFeedback(player, schedule.install().isEmpty() ? "shelter_route_open" : "shelter_route_supports",
@@ -2131,26 +2130,47 @@ public final class MinecraftRealmZones {
         return 1;
     }
 
-    private static Result<MaterializedShelter, MaterializedShelter.Failure> starterShelterModel(
-            ShelterPlan plan, int solids) {
-        var family = id("starter_shelter_preview");
-        var preference = new MaterializedShelter.Preference(family, Set.of());
-        // The same reproducible single-material sample is priced and searched.
-        var block = new NamespacedId("minecraft", "cobblestone");
-        var tags = Set.of(id("construction/floor"), id("construction/wall"), id("construction/roof"));
-        return MaterializedShelter.create(plan, preference, preference, preference,
-                List.of(new ConstructionPalette.Candidate(block, family, tags, solids, true)));
+    private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {
+        return StarterShelterBlueprint.materialize(plan).ok().andThen(model -> ShelterMaterialRequirements
+                .resolve(model, MinecraftPlacementMaterials::resolve,
+                        activeWorldBudget.child(SHELTER_PREVIEW_BUDGET)).ok());
+    }
+
+    /** Inspect one explicitly selected block, never a surrounding region or a worker's inventory. */
+    private int previewStarterStock(ServerPlayer player, SettlementRegistry.Settlement settlement) {
+        if (!(selectionBounds(player) instanceof Some<Cuboid>(var selected))
+                || !selected.min().equals(selected.max())) {
+            return settlementFeedback(player, "shelter_barrel_selection");
+        }
+        BlockPoint source = selected.min();
+        if (!settlement.territory().contains(source)) {
+            return settlementFeedback(player, "shelter_barrel_outside");
+        }
+        var requirements = starterShelterRequirements(StarterShelterBlueprint.reference());
+        if (requirements.isNone()) return settlementFeedback(player, "shelter_barrel_cost_unknown");
+        var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
+                step -> false, source::equals);
+        var stock = probe.inspectBarrel(requirements.toOptional().orElseThrow(), source,
+                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
+        if (stock.isErr()) {
+            return settlementFeedback(player, "shelter_barrel_unavailable");
+        }
+        List<PlacementMaterialAvailability.Line> lines = stock.ok().toOptional().orElseThrow();
+        if (lines.size() != 1 || !lines.getFirst().item().equals(StarterShelterBlueprint.MATERIAL)) {
+            return settlementFeedback(player, "shelter_barrel_cost_unknown");
+        }
+        var line = lines.getFirst();
+        settlementFeedback(player, "shelter_barrel_stock", source.x(), source.y(), source.z(),
+                Items.COBBLESTONE.getDefaultInstance().getHoverName(), line.required(), line.available(), line.missing());
+        return 1;
     }
 
     /** Personal inventory checklist only: no container reads, reservations or transfers. */
-    private boolean showPersonalShelterSupplies(ServerPlayer player, ShelterPlan plan, int solids) {
-        var model = starterShelterModel(plan, solids);
-        if (model.isErr()) return false;
-        var requirements = ShelterMaterialRequirements.resolve(model.ok().toOptional().orElseThrow(),
-                MinecraftPlacementMaterials::resolve, activeWorldBudget.child(512_000));
-        if (requirements.isErr()) return false;
-        var demand = requirements.ok().toOptional().orElseThrow().demand();
-        if (demand.size() != 1 || !demand.getFirst().item().equals(new NamespacedId("minecraft", "cobblestone"))) return false;
+    private boolean showPersonalShelterSupplies(ServerPlayer player, ShelterPlan plan) {
+        var requirements = starterShelterRequirements(plan);
+        if (requirements.isNone()) return false;
+        var demand = requirements.toOptional().orElseThrow().demand();
+        if (demand.size() != 1 || !demand.getFirst().item().equals(StarterShelterBlueprint.MATERIAL)) return false;
         int available = 0;
         for (var stack : player.getInventory().getNonEquipmentItems()) {
             if (stack.is(Items.COBBLESTONE) && !stack.isEmpty() && stack.getComponentsPatch().isEmpty()) {
