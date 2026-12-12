@@ -392,6 +392,8 @@
   "message.livingrealms.realm.settlement_shelter_vanilla_access_blocked": "No walkable way to the entrance and back outside the house footprint.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_ready": "A nearby resident can reach the entrance and return: %s steps there, %s back. Build steps are not checked yet.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_worker": "No available adult resident near the entrance to check a route.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_first_blocked": "Could not verify a way back after the first placement. No blocks were placed.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_first_ready": "First placement only: %s steps from the entrance and %s back after simulating the block. The rest of the build is not checked.",
   "message.livingrealms.realm.settlement_shelter_vanilla_item": "%s × %s",
   "message.livingrealms.realm.settlement_shelter_vanilla_quote": "Plains village house: %s × %s × %s, %s occupied blocks. Materials only; no order created.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_blocked": "No room for this house or its west entrance in the selected area.",

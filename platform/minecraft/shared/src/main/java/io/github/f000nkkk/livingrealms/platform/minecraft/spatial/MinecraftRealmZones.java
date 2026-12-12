@@ -2628,7 +2628,7 @@ public final class MinecraftRealmZones {
                                 reportVanillaHomeStock(player, settlement, site, quote);
                                 if (site.terrainEdits() == 0) {
                                     settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
-                                    return reportVanillaHomeAccess(player, settlement, site, quote);
+                                    return reportVanillaHomeAccess(player, settlement, site, plan);
                                 }
                                 if (!site.foundation().isEmpty()) {
                                     settlementFeedback(player, "shelter_vanilla_site_foundation", site.origin().y(),
@@ -2690,7 +2690,8 @@ public final class MinecraftRealmZones {
 
     /** A loaded adult can approach the west landing and retreat without entering the footprint. */
     private int reportVanillaHomeAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote) {
+            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Plan plan) {
+        var quote = plan.quote();
         var residents = citizens.positionedCitizens(settlement.id());
         var candidate = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), site.landing(),
                 citizens.day(), residents, id -> busyForWork(id) || activeCitizenSteps.containsKey(id)
@@ -2719,8 +2720,20 @@ public final class MinecraftRealmZones {
         };
         return MinecraftVanillaHomeAccess.inspect(settlement.territory(), footprint, start, site.landing(),
                 activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied).match(
-                        result -> settlementFeedback(player, "shelter_vanilla_access_ready",
-                                result.approachSteps(), result.retreatSteps()),
+                        result -> {
+                            settlementFeedback(player, "shelter_vanilla_access_ready",
+                                    result.approachSteps(), result.retreatSteps());
+                            var targets = MinecraftVanillaHomeFirstPlacement.targets(plan, site.origin());
+                            if (targets.stream().anyMatch(target -> bodies.intersects(new BlockPos(target.x(),
+                                    target.y(), target.z())))) {
+                                return settlementFeedback(player, "shelter_vanilla_first_blocked");
+                            }
+                            return MinecraftVanillaHomeFirstPlacement.inspect(settlement.territory(), site.landing(),
+                                    targets, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied).match(
+                                            proof -> settlementFeedback(player, "shelter_vanilla_first_ready",
+                                                    proof.approachSteps(), proof.retreatSteps()), failure ->
+                                                    settlementFeedback(player, "shelter_vanilla_first_blocked"));
+                        },
                         failure -> settlementFeedback(player, switch (failure) {
                             case INCOMPLETE, MEMORY_REFUSED -> "shelter_incomplete";
                             default -> "shelter_vanilla_access_blocked";

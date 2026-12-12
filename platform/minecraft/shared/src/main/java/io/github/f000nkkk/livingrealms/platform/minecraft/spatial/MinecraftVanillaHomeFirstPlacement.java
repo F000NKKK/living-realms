@@ -1,0 +1,97 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+
+/** Bounded proof of one approach and retreat, never a placement permit or a complete schedule. */
+final class MinecraftVanillaHomeFirstPlacement {
+    private static final int MAX_STANCE_TRIES = 8;
+
+    record Rehearsal(BlockPoint stance, int approachSteps, int retreatSteps) {}
+
+    private MinecraftVanillaHomeFirstPlacement() {}
+
+    static List<BlockPoint> targets(MinecraftVanillaHome.Plan plan, BlockPoint origin) {
+        var result = new ArrayList<BlockPoint>(2);
+        for (var cell : plan.placements().getFirst().cells()) {
+            var point = cell.point();
+            result.add(new BlockPoint(origin.x() + point.getX(), origin.y() + point.getY(), origin.z() + point.getZ()));
+        }
+        return List.copyOf(result);
+    }
+
+    static Result<Rehearsal, CitizenPathSearch.Failure> inspect(Cuboid territory, BlockPoint refuge,
+            List<BlockPoint> targets, MemoryBudget budget, CitizenPathSearch.Reader walk) {
+        if (targets.isEmpty() || targets.size() > 2 || !territory.contains(refuge)
+                || (long) refuge.y() + 1 > territory.max().y() || refuge.y() <= territory.min().y()
+                || targets.stream().anyMatch(point -> !territory.contains(point))) {
+            return err(CitizenPathSearch.Failure.NO_PATH);
+        }
+        var placed = Set.copyOf(targets);
+        if (!clearBody(refuge, placed)) return err(CitizenPathSearch.Failure.NO_PATH);
+
+        // Only level stances and exact integer reach, with no inferred scaffold or new footing.
+        int reach = ShelterConstructionOrder.MAX_REACH;
+        var candidates = new HashSet<BlockPoint>();
+        var first = targets.getFirst();
+        for (int dz = -reach; dz <= reach; dz++) {
+            for (int dx = -reach; dx <= reach; dx++) {
+                long x = (long) first.x() + dx;
+                long z = (long) first.z() + dz;
+                if (x < territory.min().x() || x > territory.max().x()
+                        || z < territory.min().z() || z > territory.max().z()) continue;
+                var point = new BlockPoint((int) x, refuge.y(), (int) z);
+                if (clearBody(point, placed) && targets.stream().allMatch(target -> closeEnough(target, point))) {
+                    candidates.add(point);
+                }
+            }
+        }
+        if (candidates.contains(refuge)) return ok(new Rehearsal(refuge, 0, 0));
+        CitizenPathSearch.Reader after = (from, to) ->
+                clearBody(from, placed) && clearBody(to, placed) ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
+        boolean incomplete = false;
+        for (int i = 0; i < MAX_STANCE_TRIES && !candidates.isEmpty(); i++) {
+            var approach = CitizenPathSearch.findAny(territory, refuge, candidates, budget, walk);
+            if (approach.isErr()) {
+                var cause = approach.err().toOptional().orElseThrow();
+                return err(incomplete && cause == CitizenPathSearch.Failure.NO_PATH
+                        ? CitizenPathSearch.Failure.INCOMPLETE : cause);
+            }
+            var reached = approach.ok().toOptional().orElseThrow();
+            var stance = reached.goal();
+            candidates.remove(stance);
+            var retreat = CitizenPathSearch.find(territory, stance, refuge, budget, after);
+            if (retreat.isOk()) {
+                return ok(new Rehearsal(stance, reached.route().distance(),
+                        retreat.ok().toOptional().orElseThrow().distance()));
+            }
+            var reason = retreat.err().toOptional().orElseThrow();
+            if (reason == CitizenPathSearch.Failure.MEMORY_REFUSED) return err(reason);
+            incomplete |= reason == CitizenPathSearch.Failure.INCOMPLETE;
+        }
+        return err(incomplete || !candidates.isEmpty()
+                ? CitizenPathSearch.Failure.INCOMPLETE : CitizenPathSearch.Failure.NO_PATH);
+    }
+
+    private static boolean clearBody(BlockPoint feet, Set<BlockPoint> placed) {
+        return !placed.contains(feet) && feet.y() < Integer.MAX_VALUE
+                && !placed.contains(new BlockPoint(feet.x(), feet.y() + 1, feet.z()));
+    }
+
+    private static boolean closeEnough(BlockPoint target, BlockPoint stance) {
+        return Math.abs((long) target.x() - stance.x()) + Math.abs((long) target.y() - stance.y())
+                + Math.abs((long) target.z() - stance.z()) <= ShelterConstructionOrder.MAX_REACH;
+    }
+}

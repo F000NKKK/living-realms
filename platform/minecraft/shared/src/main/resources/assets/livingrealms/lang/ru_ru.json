@@ -392,6 +392,8 @@
   "message.livingrealms.realm.settlement_shelter_vanilla_access_blocked": "Нет прохода к входу и обратно в обход пятна застройки.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_ready": "Поселенец может дойти до входа и вернуться: шагов туда — %s, обратно — %s. Этапы стройки ещё не проверены.",
   "message.livingrealms.realm.settlement_shelter_vanilla_access_worker": "Рядом со входом нет свободного взрослого поселенца, для которого можно проверить маршрут.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_first_blocked": "Не удалось подтвердить обратный путь после установки первого блока. Ничего не установлено.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_first_ready": "Проверена только первая установка: %s шагов от входа и %s обратно с учётом будущего блока. Остальная стройка не проверена.",
   "message.livingrealms.realm.settlement_shelter_vanilla_item": "%s × %s",
   "message.livingrealms.realm.settlement_shelter_vanilla_quote": "Дом из равнинной деревни: %s × %s × %s, блоков в постройке: %s. Это расчёт материалов, а не заказ.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_blocked": "На выбранном участке не помещается дом или подход к его западному входу.",
