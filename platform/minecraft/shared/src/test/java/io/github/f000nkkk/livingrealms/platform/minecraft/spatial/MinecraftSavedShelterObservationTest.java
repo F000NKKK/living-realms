@@ -212,6 +212,45 @@ final class MinecraftSavedShelterObservationTest {
         assertEquals(0, memory.reservedBytes());
         assertTrue(Files.isRegularFile(pending));
 
+        var chunkA = new ShelterPlacementSaveCoverage.Chunk(WORLD, -1, 0);
+        var chunkB = new ShelterPlacementSaveCoverage.Chunk(WORLD, 32, 0);
+        var loaded = new java.util.HashMap<>(java.util.Map.of(chunkA, new Object(), chunkB, new Object()));
+        var queued = new ArrayList<Object>();
+        var batch = MinecraftStorageChunkSave.prepare(selection, loaded::get, chunk -> {
+            queued.add(chunk);
+            return chunk == loaded.get(chunkB); // Destination queues, source refuses.
+        });
+        assertNotNull(batch);
+        var chunkBefore = loaded.put(chunkA, new Object());
+        assertFalse(batch.getAsBoolean());
+        assertTrue(queued.isEmpty(), "Replaced chunk aborts preflight before any write");
+        loaded.remove(chunkA);
+        assertNull(MinecraftStorageChunkSave.prepare(selection, loaded::get, queued::add));
+        loaded.put(chunkA, chunkBefore);
+
+        source.setItem(3, item);
+        target.setItem(4, ItemStack.EMPTY);
+        var another = MinecraftShelterStorageProbe.prepareSlots(selection, source, target, registries)
+                .toOptional().orElseThrow();
+        var partial = directory.resolve("partial.lrst");
+        try (var cycle = new MinecraftShelterStorageCycle(selection, partial, memory, worker::add)) {
+            assertTrue(cycle.begin(another, DirectorySync::forceNio));
+            Thread.ofVirtual().start(worker.remove()).join();
+            assertEquals(MinecraftShelterStorageCycle.Phase.READY, cycle.poll());
+            assertTrue(cycle.apply(selection, receipt -> MinecraftShelterStorageProbe.transferSlots(
+                    selection, receipt, source, target, registries), batch));
+            assertEquals(List.of(loaded.get(chunkB), chunkBefore), queued, "Save destination before source");
+            assertEquals(MinecraftShelterStorageCycle.Phase.UNCERTAIN, cycle.poll());
+            assertTrue(source.getItem(3).isEmpty());
+            assertTrue(ItemStack.matches(item, target.getItem(4)));
+            assertTrue(cycle.failure().isSome());
+            assertTrue(cycle.saved(selection).isNone());
+            assertFalse(cycle.verifySave(save));
+            assertFalse(cycle.apply(selection, ignored -> fail("Must not replay a partially queued move")));
+        }
+        assertTrue(Files.isRegularFile(partial));
+        assertEquals(0, memory.reservedBytes());
+
         source.setItem(3, item);
         target.setItem(4, ItemStack.EMPTY);
         var again = MinecraftShelterStorageProbe.prepareSlots(selection, source, target, registries)

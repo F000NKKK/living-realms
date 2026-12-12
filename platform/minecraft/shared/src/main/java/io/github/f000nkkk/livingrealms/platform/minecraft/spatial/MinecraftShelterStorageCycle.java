@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.BooleanSupplier;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -59,6 +60,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     private MinecraftShelterStorageProbe.DurableTransfer receipt;
     private MinecraftSavedShelterObservation.StoragePhysicalEvidence evidence;
     private IOException fault;
+    private ServerLevel nativeSaveLevel;
 
     MinecraftShelterStorageCycle(ShelterStorageTransferJournal.Selection selected, Path journal, MemoryBudget memory) {
         this(selected, journal, memory, new SingleFlight<>());
@@ -141,17 +143,34 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
 
     boolean apply(ServerLevel level, ServerPlayer player, Cuboid territory,
             ShelterStorageTransferJournal.Selection current, MinecraftShelterStorageProbe.OwnerTransfer prepared) {
+        checkOwner();
+        if (phase != Phase.READY || !selected.equals(current)) return false;
+        var save = MinecraftStorageChunkSave.prepare(level, current);
+        if (save == null) return false;
         return apply(current, durable ->
-                MinecraftShelterStorageProbe.apply(level, player, territory, current, prepared, durable, memory));
+                MinecraftShelterStorageProbe.apply(level, player, territory, current, prepared, durable, memory),
+                () -> {
+                    if (!save.getAsBoolean()) return false;
+                    nativeSaveLevel = level;
+                    return true;
+                });
     }
 
     boolean apply(ShelterStorageTransferJournal.Selection current, Apply slotWriter) {
+        return apply(current, slotWriter, () -> true);
+    }
+
+    boolean apply(ShelterStorageTransferJournal.Selection current, Apply slotWriter, BooleanSupplier queueSave) {
         checkOwner();
         if (phase != Phase.READY || !selected.equals(current)) return false;
         phase = Phase.APPLYING; // Disallow re-entry before invoking native inventory code.
         try {
             phase = switch (requireNonNull(slotWriter.run(receipt))) {
-                case MOVED_IN_MEMORY -> Phase.WAITING_SAVE;
+                case MOVED_IN_MEMORY -> {
+                    if (queueSave.getAsBoolean()) yield Phase.WAITING_SAVE;
+                    fault = new IOException("Native save did not accept all storage endpoints");
+                    yield Phase.UNCERTAIN;
+                }
                 case NO_EFFECT -> Phase.STOPPED;
                 case UNCERTAIN, RECEIPT_CONSUMED -> Phase.UNCERTAIN;
             };
@@ -168,7 +187,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
 
     boolean verifySave(QuiescentSave saved) {
         checkOwner();
-        if (phase != Phase.WAITING_SAVE || !selected.dimension().equals(saved.dimension())) return false;
+        if (phase != Phase.WAITING_SAVE || nativeSaveLevel != null || !selected.dimension().equals(saved.dimension())) return false;
         Path path = journal;
         var current = selected;
         var identity = receipt.identity();
@@ -179,7 +198,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
     /** Bind the save to the exact live level's terrain worker on the server thread. */
     boolean verifyNativeSave(ServerLevel level, DirectorySync host) {
         checkOwner();
-        if (phase != Phase.WAITING_SAVE || !level.getServer().isSameThread()
+        if (phase != Phase.WAITING_SAVE || nativeSaveLevel != level || !level.getServer().isSameThread()
                 || !(level.getChunkSource().chunkScanner() instanceof IOWorker terrain)) return false;
         var dimension = level.dimension().identifier();
         if (!selected.dimension().namespace().equals(dimension.getNamespace())
@@ -239,6 +258,7 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
         } finally {
             receipt = null;
             evidence = null;
+            nativeSaveLevel = null;
             phase = Phase.CLOSED;
         }
     }

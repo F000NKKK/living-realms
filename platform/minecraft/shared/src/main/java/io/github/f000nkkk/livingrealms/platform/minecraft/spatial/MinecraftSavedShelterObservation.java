@@ -230,10 +230,7 @@ final class MinecraftSavedShelterObservation {
         var decoded = ItemStackWithSlot.CODEC.parse(RegistryOps.create(NbtOps.INSTANCE, registries), saved).result();
         if (decoded.isEmpty() || !MinecraftShelterStorageProbe.exactStack(
                 decoded.orElseThrow().stack(), move.expected(), registries)) return none();
-        var chunks = java.util.stream.Stream.of(move.source().footprint().min(), move.source().footprint().max(),
-                        move.target().footprint().min(), move.target().footprint().max())
-                .map(point -> ShelterPlacementSaveCoverage.chunkAt(dimension, point))
-                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        var chunks = java.util.Set.copyOf(MinecraftStorageChunkSave.chunks(current));
         return some(new StorageSaveEvidence(current, identity, chunks));
     }
 

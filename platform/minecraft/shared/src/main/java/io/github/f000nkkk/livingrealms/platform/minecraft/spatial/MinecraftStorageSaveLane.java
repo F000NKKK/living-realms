@@ -6,9 +6,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
-import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.StorageIoWorkerAccess;
@@ -86,16 +84,7 @@ final class MinecraftStorageSaveLane {
     }
 
     private static boolean pending(StorageIoWorkerAccess access, ShelterStorageTransferJournal.Selection current) {
-        var move = current.move();
-        return pending(access, current, move.source().footprint().min())
-                || pending(access, current, move.source().footprint().max())
-                || pending(access, current, move.target().footprint().min())
-                || pending(access, current, move.target().footprint().max());
-    }
-
-    private static boolean pending(StorageIoWorkerAccess access, ShelterStorageTransferJournal.Selection current,
-            BlockPoint point) {
-        var chunk = ShelterPlacementSaveCoverage.chunkAt(current.dimension(), point);
-        return access.livingRealms$storageWrites().containsKey(new ChunkPos(chunk.x(), chunk.z()));
+        return MinecraftStorageChunkSave.chunks(current).stream()
+                .anyMatch(chunk -> access.livingRealms$storageWrites().containsKey(new ChunkPos(chunk.x(), chunk.z())));
     }
 }
