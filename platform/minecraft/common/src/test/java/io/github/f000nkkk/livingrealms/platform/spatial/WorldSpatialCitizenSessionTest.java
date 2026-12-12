@@ -1196,4 +1196,65 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void boundedMaintenanceRetriesPendingRoutingAndReclaimsEmptyStoresWithoutMovingRest() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("maintenance-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var west = new CitizenPosition.Rest(new BlockPoint(-1, 64, 0), 512);
+                var east = new CitizenPosition.Rest(CENTER, 0);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                    assertTrue(session.admit(MOTHER, HOME).isOk());
+                    assertTrue(session.placeRest(MOTHER, WORLD, west, 8).ok().toOptional().orElseThrow()
+                            .migrationRefusal().isSome());
+                    var batch = session.projectionBatch(0, 1);
+                    assertTrue(session.checkpoint());
+                    assertThrows(IllegalArgumentException.class, () -> session.maintainSpatial(batch, 0, 1));
+                    assertThrows(IllegalArgumentException.class, () -> session.maintainSpatial(batch, 8, -1));
+                    var refused = session.maintainSpatial(batch, 8, 1);
+                    assertEquals(new WorldSpatialCitizenSession.MaintenanceReport(1, 0, 1, 0), refused);
+                    assertFalse(refused.changed());
+                    assertFalse(session.isDirty());
+                    assertEquals(some(west), session.rest(MOTHER));
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(2))) {
+                    var before = session.referenceFor(MOTHER).toOptional().orElseThrow();
+                    var batch = session.projectionBatch(0, 1);
+                    var moved = session.maintainSpatial(batch, 8, 1);
+                    assertEquals(new WorldSpatialCitizenSession.MaintenanceReport(1, 1, 0, 0), moved);
+                    assertTrue(moved.changed());
+                    assertNotEquals(before, session.referenceFor(MOTHER).toOptional().orElseThrow());
+                    assertEquals(some(west), session.rest(MOTHER));
+                    assertEquals(2, session.partitionCount());
+                    assertTrue(session.checkpoint());
+                    var reclaimed = session.maintainSpatial(batch, 8, 1);
+                    assertEquals(new WorldSpatialCitizenSession.MaintenanceReport(1, 0, 0, 1), reclaimed);
+                    assertTrue(reclaimed.changed());
+                    assertEquals(1, session.partitionCount());
+                    assertTrue(session.checkpoint());
+                    var unchanged = session.maintainSpatial(batch, 8, 1);
+                    assertEquals(new WorldSpatialCitizenSession.MaintenanceReport(1, 0, 0, 0), unchanged);
+                    assertFalse(unchanged.changed());
+                    assertFalse(session.isDirty());
+                    assertTrue(session.placeRest(MOTHER, WORLD, east, 8).isOk());
+                    assertEquals(0, session.maintainSpatial(batch, 8, 0).inspected());
+                    assertEquals(some(east), session.rest(MOTHER));
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(2))) {
+                    assertEquals(some(east), session.rest(MOTHER));
+                    assertEquals(1, session.count());
+                    var report = session.maintainSpatial(session.projectionBatch(0, 1), 8, 1);
+                    assertEquals(0, report.refused());
+                    assertTrue(session.checkpoint() || !session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
