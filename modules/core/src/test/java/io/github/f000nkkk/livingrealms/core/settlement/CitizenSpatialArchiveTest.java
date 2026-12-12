@@ -511,6 +511,104 @@ final class CitizenSpatialArchiveTest {
         }
     }
 
+    /** Build deliberately invalid semantic records with valid inner and outer checksums. */
+    private static byte[] uncheckedSpatialFile(List<CitizenSpatialArchive.Partition> partitions,
+            long day, List<CitizenBirthEvent> events) throws IOException {
+        var bytes = new java.io.ByteArrayOutputStream();
+        var data = new java.io.DataOutputStream(bytes);
+        data.writeInt(0x4c525350);
+        data.writeInt(2);
+        data.writeInt(16);
+        data.writeInt(partitions.size());
+        for (var partition : partitions) {
+            // The test fixtures are deliberately unplaced.
+            assertTrue(partition.locality().isNone());
+            data.writeByte(0);
+            var payload = new java.io.ByteArrayOutputStream();
+            CitizenArchiveFile.writeSnapshot(payload,
+                    new CitizenArchiveFile.Snapshot(partition.citizens(), List.of(), 0));
+            data.writeInt(payload.size());
+            payload.writeTo(data);
+        }
+        data.writeLong(day);
+        data.writeInt(events.size());
+        for (var event : events) {
+            for (var id : List.of(event.id(), event.settlement(), event.mother(), event.father())) {
+                data.writeLong(id.getMostSignificantBits());
+                data.writeLong(id.getLeastSignificantBits());
+            }
+            data.writeLong(event.conceivedDay());
+            data.writeLong(event.dueDay());
+        }
+        var crc = new java.util.zip.CRC32C();
+        crc.update(bytes.toByteArray());
+        data.writeInt((int) crc.getValue());
+        return bytes.toByteArray();
+    }
+
+    @Test
+    void streamingRejectsSemanticCorruptionEvenWithValidChecksums() throws IOException {
+        var file = directory.resolve("semantic.lrsp");
+        var third = new UUID(0, 4);
+        var firstPartition = new CitizenSpatialArchive.Partition(none(), List.of(row(FIRST)));
+        var secondPartition = new CitizenSpatialArchive.Partition(none(), List.of(row(SECOND), row(third)));
+        var partitions = List.of(firstPartition, secondPartition);
+        var event = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 9);
+        var another = CitizenBirthEvent.schedule(HOME, third, SECOND, 9);
+        var future = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 11);
+        var unknown = CitizenBirthEvent.schedule(HOME, FIRST, new UUID(9, 9), 9);
+        var wrongHome = CitizenBirthEvent.schedule(new UUID(9, 8), FIRST, SECOND, 9);
+        var forged = new CitizenBirthEvent(third, HOME, FIRST, SECOND, 9, event.dueDay());
+        var busy = CitizenBirthEvent.schedule(HOME, FIRST, third, 10);
+        var invalid = new ArrayList<byte[]>();
+        invalid.add(uncheckedSpatialFile(List.of(firstPartition, firstPartition), 10, List.of()));
+        for (var events : List.of(List.of(event, event), List.of(event, busy),
+                List.of(unknown), List.of(wrongHome), List.of(forged), List.of(future))) {
+            invalid.add(uncheckedSpatialFile(partitions, 10, events));
+        }
+        invalid.add(uncheckedSpatialFile(partitions, -1, List.of()));
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var routing = new CitizenSpatialPool.RouteConfiguration(2, 8);
+                for (byte[] bytes : invalid) {
+                    Files.write(file, bytes);
+                    assertThrows(IOException.class, () -> CitizenSpatialArchive.load(file));
+                    assertThrows(IOException.class, () -> CitizenSpatialPool.restoreStreamingCheckpoint(file,
+                            settlements, registry, budget, backend, catalog, config, 2, routing));
+                    assertEquals(0, registry.size());
+                    assertEquals(baseline, budget.reservedBytes());
+                }
+                var valid = new CitizenSpatialArchive.Snapshot(16, partitions, 10, List.of(event, another));
+                CitizenSpatialArchive.save(file, valid);
+                assertEquals(new CitizenSpatialPool.DemographyRejected(CitizenDemographicState.Admission.CAPACITY),
+                        CitizenSpatialPool.restoreStreamingCheckpoint(file, settlements, registry, budget, backend,
+                                catalog, config, 1, routing).err().toOptional().orElseThrow());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+                var active = CitizenSpatialPool.restoreStreamingCheckpoint(file, settlements, registry, budget,
+                        backend, catalog, config, 2, routing).ok().toOptional().orElseThrow();
+                try (var demographic = active.demography()) {
+                    assertEquals(valid, active.snapshot());
+                    assertEquals(List.of(event, another), demographic.snapshot());
+                    var pool = active.pool();
+                    for (var id : List.of(FIRST, SECOND, third)) {
+                        assertTrue(pool.remove(id, pool.referenceFor(id).toOptional().orElseThrow()));
+                    }
+                    assertEquals(2, pool.reclaimEmpty(4));
+                }
+                active.pool().closeManagedRoutes();
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
     @Test
     void rejectsGlobalBirthConflictsWithoutReplacingCheckpoint() throws IOException {
         var path = directory.resolve("births.lrsp");
