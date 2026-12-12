@@ -271,7 +271,7 @@ public final class RealmDialogScreen extends Screen {
             return Tab.SETTLEMENTS;
         }
         if (key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")
-                || key.equals(SETTLEMENT_KEY + "shelter_barrel") || key.equals(SETTLEMENT_KEY + "shelter_stock_assign")) {
+                || key.equals(SETTLEMENT_KEY + "shelter_stage") || key.equals(SETTLEMENT_KEY + "shelter_barrel") || key.equals(SETTLEMENT_KEY + "shelter_stock_assign")) {
             return Tab.CONSTRUCTION;
         }
         if (key.startsWith(SETTLEMENT_KEY)) return Tab.MANAGEMENT;

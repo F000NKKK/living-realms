@@ -97,6 +97,8 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value()));
         actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " route"));
+        constructionStock.ifPresent(point -> actions.add(action("shelter_stage", "/" + commandRoot + " "
+                + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value() + " stage")));
         actions.add(action("shelter_barrel", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " barrel"));
         selectedBarrel.filter(point -> !constructionStock.equals(Optional.of(point))).ifPresent(point ->
