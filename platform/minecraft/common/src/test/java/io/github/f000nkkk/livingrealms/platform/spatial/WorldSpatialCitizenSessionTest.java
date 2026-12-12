@@ -916,4 +916,99 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void spatialFoundingSurveyAndUnplacementPreserveIdentityAndInvalidateOldRest() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("founding-spatial-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var outside = new BlockPoint(100, 64, 0);
+                var west = new BlockPoint(-1, 64, 0);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                    assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
+                            session.placeUnassigned(HOME, CENTER, p -> fail("No waiting residents"), 8));
+                    assertThrows(IllegalArgumentException.class,
+                            () -> session.placeUnassigned(HOME, CENTER, p -> fail("Invalid budget"), 0));
+                    assertThrows(IllegalArgumentException.class, () -> session.unplace(MOTHER, 0));
+                    assertEquals(CitizenPosition.Admission.NOT_CITIZEN,
+                            session.unplace(MOTHER, 8).err().toOptional().orElseThrow());
+                    for (int i = 0; i < 5; i++) {
+                        assertTrue(session.admit(new UUID(0, 10 + i), HOME).isOk());
+                    }
+                    var first = new UUID(0, 10);
+                    var before = session.projectionBatch(0, 1).candidates().getFirst();
+                    assertTrue(session.projectionLocationCurrent(before));
+                    assertFalse(session.projectionLocationCurrent(new WorldSpatialCitizenSession.ProjectionCandidate(
+                            before.settlement(), new CitizenPosition.State(
+                                    new CitizenPopulation.Identity(new UUID(9, 9), HOME), none()))));
+                    assertTrue(session.checkpoint());
+                    assertEquals(new WorldCitizenSession.PlacementReport(0, 5),
+                            session.placeUnassigned(HOME, outside, p -> fail("Outside territory"), 8));
+                    assertFalse(session.isDirty());
+                    assertEquals(new WorldCitizenSession.PlacementReport(0, 5),
+                            session.placeUnassigned(HOME, CENTER, p -> CitizenSpawnSearch.Observation.UNAVAILABLE, 8));
+                    assertFalse(session.isDirty());
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        assertEquals(new WorldCitizenSession.PlacementReport(0, 5),
+                                session.placeUnassigned(HOME, CENTER, p -> CitizenSpawnSearch.Observation.CANDIDATE, 8));
+                    }
+                    assertFalse(session.isDirty());
+                    assertTrue(session.placeRest(first, WORLD, new CitizenPosition.Rest(west, 0), 8)
+                            .ok().toOptional().orElseThrow().migrationRefusal().isSome());
+                    assertFalse(session.projectionLocationCurrent(before));
+                    var old = session.projectionBatch(0, 1).candidates().getFirst();
+                    assertTrue(session.projectionLocationCurrent(old));
+                    assertEquals(new WorldCitizenSession.PlacementReport(4, 0),
+                            session.placeUnassigned(HOME, CENTER, p -> {
+                                assertNotEquals(west, p);
+                                return CitizenSpawnSearch.Observation.CANDIDATE;
+                            }, 8));
+                    assertEquals(5, session.positionedCitizens(HOME).stream()
+                            .map(row -> row.position().toOptional().orElseThrow()).distinct().count());
+                    var removed = session.unplace(first, 8).ok().toOptional().orElseThrow();
+                    assertTrue(removed.changed());
+                    assertTrue(session.referenceFor(first).isSome());
+                    assertTrue(session.rest(first).isNone());
+                    assertFalse(session.projectionLocationCurrent(old));
+                    assertTrue(session.projectionLocationCurrent(before));
+                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(4, 1)),
+                            session.placementBySettlement());
+                    assertTrue(session.checkpoint());
+                    assertFalse(session.unplace(first, 8).ok().toOptional().orElseThrow().changed());
+                    assertFalse(session.isDirty());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(5, session.count());
+                    assertEquals(1, session.placementBySettlement().get(HOME).waiting());
+                    assertEquals(new WorldCitizenSession.PlacementReport(1, 0),
+                            session.placeUnassigned(HOME, CENTER, p -> CitizenSpawnSearch.Observation.CANDIDATE, 8));
+                    assertEquals(5, session.positionedCitizens(HOME).stream()
+                            .map(row -> row.position().toOptional().orElseThrow()).distinct().count());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void singleStoreFoundingSurveyRejectsOutsideAnchorWithoutMutation() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 24);
+            try (var settlements = settlements(budget);
+                 var session = WorldCitizenSession.open(directory.resolve("outside-founder-" + backend + ".lrct"),
+                         settlements, budget, backend)) {
+                assertTrue(session.ensureInitialCrew(HOME).isOk());
+                assertEquals(new WorldCitizenSession.PlacementReport(0, 4),
+                        session.placeUnassigned(HOME, new BlockPoint(100, 64, 0),
+                                p -> fail("Outside anchor cannot query terrain")));
+                assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(0, 4)), session.placementBySettlement());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
