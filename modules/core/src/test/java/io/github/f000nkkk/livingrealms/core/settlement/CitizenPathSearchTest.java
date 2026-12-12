@@ -20,6 +20,89 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void detachedSnapshotOnlyTouchesTerrainOnOwnerAndSolvesOnAnotherThread() throws Exception {
+        var territory = new Cuboid(new BlockPoint(0, 62, 0), new BlockPoint(24, 67, 20));
+        var origin = new BlockPoint(2, 64, 5);
+        var refuge = new BlockPoint(15, 64, 5);
+        var budget = new MemoryBudget(512_000);
+        var owner = Thread.currentThread();
+        var result = new java.util.concurrent.CompletableFuture<java.util.List<BlockPoint>>();
+        try (var snapshot = ConstructionRetreatSnapshot.start(territory, origin, refuge, budget)
+                .toOptional().orElseThrow()) {
+            while (!snapshot.capture(cell -> {
+                assertSame(owner, Thread.currentThread());
+                return cell.x() != 7 || cell.z() >= 11;
+            })) {
+                assertFalse(snapshot.expired());
+            }
+            var thread = Thread.ofVirtual().start(() -> {
+                assertNotSame(owner, Thread.currentThread());
+                result.complete(snapshot.solve());
+            });
+            thread.join();
+            var path = result.get(1, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(26, path.size());
+            assertEquals(origin, path.getFirst());
+            assertEquals(refuge, path.getLast());
+            snapshot.cancel();
+            assertTrue(snapshot.solve().isEmpty());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void extendedRetreatIsResumableAndReturnsTheWholeDetourBeyondTheShortWindow() {
+        var territory = new Cuboid(new BlockPoint(0, 62, 0), new BlockPoint(24, 67, 20));
+        var origin = new BlockPoint(2, 64, 5);
+        var refuge = new BlockPoint(15, 64, 5);
+        var budget = new MemoryBudget(512_000);
+        CitizenPathSearch.Reader walk = (from, to) ->
+                to.y() == origin.y() && (to.x() != 7 || to.z() >= 11)
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        CitizenPathSearch.Reader noShaft = (from, to) -> CitizenPathSearch.Edge.BLOCKED;
+        assertTrue(CitizenPathSearch.findConstruction(territory, origin, refuge, budget, walk, noShaft).isErr());
+        try (var scan = CitizenPathSearch.RetreatScan.start(territory, origin, refuge, budget, () -> 0)
+                .ok().toOptional().orElseThrow()) {
+            assertEquals(CitizenPathSearch.RetreatScan.Status.RUNNING, scan.advance(walk, noShaft, () -> 0));
+            int pulses = 0;
+            while (scan.advance(walk, noShaft, () -> 0) == CitizenPathSearch.RetreatScan.Status.RUNNING) {
+                assertTrue(++pulses < 800);
+            }
+            var path = scan.witness();
+            assertEquals(origin, path.getFirst());
+            assertEquals(refuge, path.getLast());
+            assertEquals(26, path.size()); // 13 horizontal and 12 detour steps.
+            assertTrue(path.stream().allMatch(cell -> cell.x() != 7 || cell.z() >= 11));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void retreatPulseYieldsAndFiveSecondsExpiresWithoutFurtherTerrainReads() {
+        var territory = new Cuboid(new BlockPoint(0, 62, 0), new BlockPoint(24, 67, 20));
+        var origin = new BlockPoint(2, 64, 5);
+        var refuge = new BlockPoint(15, 64, 5);
+        var budget = new MemoryBudget(512_000);
+        var nanos = new java.util.concurrent.atomic.AtomicLong();
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        CitizenPathSearch.Reader slow = (from, to) -> {
+            reads.incrementAndGet();
+            nanos.addAndGet(300_000);
+            return CitizenPathSearch.Edge.PASSABLE;
+        };
+        try (var scan = CitizenPathSearch.RetreatScan.start(territory, origin, refuge, budget, nanos::get)
+                .ok().toOptional().orElseThrow()) {
+            assertEquals(CitizenPathSearch.RetreatScan.Status.RUNNING, scan.advance(slow, slow, nanos::get));
+            assertEquals(4, reads.get());
+            nanos.set(5_000_000_000L);
+            assertEquals(CitizenPathSearch.RetreatScan.Status.TIMED_OUT, scan.advance(slow, slow, nanos::get));
+            assertEquals(4, reads.get());
+            assertTrue(scan.witness().isEmpty());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void constructionWalkFindsAStanceBeyondTheOrdinaryWindowWithoutUsingShafts() {
         var goal = new BlockPoint(START.x() + 5, START.y(), START.z());
         var territory = new Cuboid(new BlockPoint(START.x() - 8, START.y() - 1, START.z() - 8),

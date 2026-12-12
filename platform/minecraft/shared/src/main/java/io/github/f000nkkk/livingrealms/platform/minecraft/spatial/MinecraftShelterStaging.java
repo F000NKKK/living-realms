@@ -51,7 +51,8 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
 
     long retainedBytes() {
         // Detached spine, bounded placement references, block coordinates and lease metadata.
-        return 768L + 80L * (schedule.install().size() + schedule.permanent().size() + schedule.remove().size());
+        return 768L + 80L * (schedule.install().size() + schedule.permanent().size() + schedule.remove().size())
+                + 2_048L; // Maximum retained 33-cell live retreat witness and list overhead.
     }
 
     boolean matches(Settlement current, BlockPoint source, long tick) {

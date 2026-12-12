@@ -398,16 +398,26 @@ final class MinecraftShelterPlacementProbe {
     }
 
     /** The host supplies a known refuge outside the work area and current logical occupancy. */
-    record Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget, boolean construction) {
+    record Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget, boolean construction,
+            List<BlockPoint> witness) {
         Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget) {
-            this(refuge, occupied, budget, false);
+            this(refuge, occupied, budget, false, List.of());
         }
+
+        Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget, boolean construction) {
+            this(refuge, occupied, budget, construction, List.of());
+        }
+
         Retreat {
             requireNonNull(refuge);
             requireNonNull(occupied);
             requireNonNull(budget);
+            witness = List.copyOf(witness);
+            if (witness.size() > CitizenRouteTask.MAX_STEPS + 1) throw new IllegalArgumentException("Retreat witness too long");
         }
     }
+
+    private record RetreatEdges(CitizenPathSearch.Reader walk, Option<CitizenPathSearch.Reader> shaft) {}
 
     boolean canRetreat(UUID worker, BlockPoint standing, BlockPoint placing, Retreat retreat) {
         return canRetreat(worker, none(), standing, placing, retreat);
@@ -419,10 +429,93 @@ final class MinecraftShelterPlacementProbe {
 
     private boolean canRetreat(UUID worker, Option<UUID> settlement, BlockPoint standing,
             BlockPoint placing, Retreat retreat) {
+        var edges = retreatEdges(worker, settlement, standing, placing, retreat).toOptional();
+        if (edges.isEmpty()) return false;
+        var path = edges.orElseThrow();
+        if (!retreat.witness().isEmpty()) return verifyRetreatWitness(standing, placing, retreat, path);
+        return path.shaft().match(reader -> ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                        territory, standing, retreat.refuge(), placing, retreat.budget(), path.walk(), reader, retreat.construction()),
+                () -> ShelterWorkStand.canRetreatAfterPlacement(
+                        territory, standing, retreat.refuge(), placing, retreat.budget(), path.walk()));
+    }
+
+    /** A single deterministic corridor, verified without a graph search. */
+    List<BlockPoint> directRetreat(UUID worker, UUID settlement, BlockPoint standing, BlockPoint placing,
+            Retreat retreat) {
+        var refuge = retreat.refuge();
+        long distance = Math.abs((long) standing.x() - refuge.x()) + Math.abs((long) standing.z() - refuge.z());
+        if (standing.y() != refuge.y() || distance > CitizenRouteTask.MAX_STEPS) return List.of();
+        var proof = new Retreat(refuge, retreat.occupied(), retreat.budget(), true,
+                straightCorridor(standing, refuge, (int) distance, true));
+        if (canRetreat(worker, settlement, standing, placing, proof)) return proof.witness();
+        if (standing.x() == refuge.x() || standing.z() == refuge.z()) return List.of();
+        proof = new Retreat(refuge, retreat.occupied(), retreat.budget(), true,
+                straightCorridor(standing, refuge, (int) distance, false));
+        return canRetreat(worker, settlement, standing, placing, proof) ? proof.witness() : List.of();
+    }
+
+    private static List<BlockPoint> straightCorridor(BlockPoint start, BlockPoint end, int distance, boolean xFirst) {
+        var proof = new java.util.ArrayList<BlockPoint>(distance + 1);
+        proof.add(start);
+        while (!proof.getLast().equals(end)) {
+            var from = proof.getLast();
+            int dx = Integer.compare(end.x(), from.x());
+            int dz = Integer.compare(end.z(), from.z());
+            var next = xFirst ? (dx == 0 ? new BlockPoint(from.x(), from.y(), from.z() + dz)
+                    : new BlockPoint(from.x() + dx, from.y(), from.z()))
+                    : (dz == 0 ? new BlockPoint(from.x() + dx, from.y(), from.z())
+                    : new BlockPoint(from.x(), from.y(), from.z() + dz));
+            proof.add(next);
+        }
+        return proof;
+    }
+
+    boolean captureRetreat(io.github.f000nkkk.livingrealms.core.settlement.ConstructionRetreatSnapshot capture,
+            UUID worker, UUID settlement, BlockPoint placing, Retreat retreat) {
+        if (!(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen) || !citizen.isAlive()
+                || citizen.level() != level || !citizen.belongsToProjection(settlement)) {
+            capture.cancel();
+            return false;
+        }
+        var path = new MinecraftCitizenPathProbe(level, player, retreat.occupied());
+        var bodies = new MinecraftShelterBuildSnapshot.NativeOccupancy();
+        if (!bodies.capture(level, citizen, capture.area())) {
+            capture.cancel();
+            return false;
+        }
+        return capture.capture(cell -> {
+            if (obstructsRetreatCell(placing, cell) || path.standing(cell) != CitizenPathSearch.Edge.PASSABLE) return false;
+            var target = position(cell);
+            return !bodies.intersects(target) && !bodies.intersects(target.above());
+        });
+    }
+
+    private boolean verifyRetreatWitness(BlockPoint standing, BlockPoint placing, Retreat retreat, RetreatEdges edges) {
+        var witness = retreat.witness();
+        if (!retreat.construction() || !standing.equals(witness.getFirst()) || !retreat.refuge().equals(witness.getLast())
+                || obstructsRetreatCell(placing, standing)) return false;
+        for (int i = 1; i < witness.size(); i++) {
+            var from = witness.get(i - 1);
+            var to = witness.get(i);
+            if (!territory.contains(to) || to.y() <= territory.min().y() || to.y() >= territory.max().y()
+                    || obstructsRetreatCell(placing, to)) return false;
+            var step = from.x() == to.x() && from.z() == to.z() ? edges.shaft() : some(edges.walk());
+            if (!step.isSomeAnd(reader -> reader.read(from, to) == CitizenPathSearch.Edge.PASSABLE)) return false;
+        }
+        return true;
+    }
+
+    private static boolean obstructsRetreatCell(BlockPoint placing, BlockPoint feet) {
+        long offset = (long) placing.y() - feet.y();
+        return placing.x() == feet.x() && placing.z() == feet.z() && offset >= 0 && offset <= 1;
+    }
+
+    private Option<RetreatEdges> retreatEdges(UUID worker, Option<UUID> settlement, BlockPoint standing,
+            BlockPoint placing, Retreat retreat) {
         if (!level.getServer().isSameThread() || retreat.occupied().contains(standing)
                 || !(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen)
                 || citizen.level() != level || !citizen.isAlive()
-                || !citizen.blockPosition().equals(position(standing))) return false;
+                || !citizen.blockPosition().equals(position(standing))) return none();
         var path = new MinecraftCitizenPathProbe(level, player, retreat.occupied());
         CitizenPathSearch.Reader walk = (from, to) -> {
             var edge = path.read(from, to);
@@ -433,10 +526,7 @@ final class MinecraftShelterPlacementProbe {
         };
         var shaft = settlement.andThen(id -> projection.map(adapter ->
                 shaftReader(adapter, worker, id, standing, retreat.occupied(), some(placing))));
-        return shaft.match(reader -> ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
-                        territory, standing, retreat.refuge(), placing, retreat.budget(), walk, reader, retreat.construction()),
-                () -> ShelterWorkStand.canRetreatAfterPlacement(
-                        territory, standing, retreat.refuge(), placing, retreat.budget(), walk));
+        return some(new RetreatEdges(walk, shaft));
     }
 
     private static CitizenPathSearch.Reader shaftReader(MinecraftCitizenProjection adapter, UUID worker,
@@ -562,7 +652,7 @@ final class MinecraftShelterPlacementProbe {
     private static Retreat scaffoldRetreat(Retreat retreat) {
         // The work schedule already spans the construction site. Use the same
         // bounded work window here, not the smaller ordinary walk radius.
-        return retreat.construction() ? retreat : new Retreat(retreat.refuge(), retreat.occupied(), retreat.budget(), true);
+        return retreat.construction() ? retreat : new Retreat(retreat.refuge(), retreat.occupied(), retreat.budget(), true, retreat.witness());
     }
 
     private boolean matchesAnchoredInstallations(ScaffoldInstall request) {
