@@ -195,6 +195,51 @@ final class MinecraftSavedShelterObservation {
         return before.equals(after) ? after : none();
     }
 
+    enum SelectedPublication { UNCONFIRMED, DURABLE, UNCERTAIN }
+
+    @FunctionalInterface
+    interface SelectedLogicalSave {
+        /** Return the same checkpoint only after saving its exact logical order state. */
+        Option<ShelterPlacementJournal.SelectedCheckpoint> force(ShelterPlacementJournal.SelectedCheckpoint current)
+                throws IOException;
+    }
+
+    /**
+     * Off-tick composition for an exclusive, quiescent host. Physical evidence
+     * is not a logical acknowledgement. Missing or foreign acknowledgements
+     * never write a receipt. A failure once publication begins is uncertain,
+     * so the pending intent is retained and the caller must not retry blindly.
+     */
+    static SelectedPublication publishSelectedSave(Path regionDirectory, int dataVersion, NamespacedId dimension,
+            Path pendingPath, Path receiptPath, ShelterSelectedApproach selected,
+            Option<ShelterPlacementJournal.SelectedCheckpoint> previous,
+            ShelterPlacementJournal.SelectedCheckpoint current, DirectorySync directorySync,
+            SelectedLogicalSave logicalSave) throws IOException {
+        requireNonNull(previous);
+        requireNonNull(logicalSave);
+        var journalDirectory = requireNonNull(receiptPath).toAbsolutePath().normalize().getParent();
+        if (journalDirectory == null) throw new IOException("Selected receipt needs a durable parent directory");
+        var physical = forceSelectedPhysicalSave(regionDirectory, dataVersion, dimension, pendingPath, selected,
+                current, directorySync);
+        if (physical.isNone() || !logicalSave.force(current).isSomeAnd(saved -> saved == current)) {
+            return SelectedPublication.UNCONFIRMED;
+        }
+        if (!physical.equals(observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath,
+                selected, current))) {
+            return SelectedPublication.UNCONFIRMED;
+        }
+        try {
+            ShelterPlacementJournal.advanceSelectedCheckpoint(receiptPath, pendingPath, selected, previous, current);
+            if (directorySync.force(journalDirectory) != DirectorySync.Outcome.FORCED) {
+                return SelectedPublication.UNCERTAIN;
+            }
+            return ShelterPlacementJournal.loadSelectedCheckpoint(receiptPath, selected).equals(current)
+                    ? SelectedPublication.DURABLE : SelectedPublication.UNCERTAIN;
+        } catch (IOException | UnsupportedOperationException failure) {
+            return SelectedPublication.UNCERTAIN;
+        }
+    }
+
     /** Read-only terminal verification for an authenticated quiescent dimension. */
     static Result<ShelterConstructionOrder.Progress, ShelterWorkReservations.Failure> verifyCompleted(
             Path regionDirectory, int dataVersion, NamespacedId dimension,

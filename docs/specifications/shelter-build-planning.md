@@ -197,6 +197,18 @@ acknowledge this barrier. Actual Linux forcing was checked on an isolated
 saved Fabric world. No logical save, receipt or restart behavior follows
 automatically from this operation.
 
+The detached selected publisher composes the physical barrier with an
+independent host logical-save acknowledgement for the exact checkpoint,
+then rechecks the physical observation before replacing the selected
+receipt. It forces the receipt directory and reads back the new receipt.
+A missing or reconstructed acknowledgement cannot publish; a failure
+during receipt publication is uncertain, not a rollback. The pending
+record remains in place and the caller must not retry automatically.
+Linux verification used an actual earlier Fabric world's saved block and
+barrel. Missing logical acknowledgement wrote no receipt. Successful
+publication used a separate test-only logical authority and journal;
+ordinary server start and autonomous execution do not call this publisher.
+
 ### Whole-shelter material check
 
 The trusted Minecraft host can compare all permanent costs of an exact materialized shelter with one loaded authorized ordinary barrel. The check shares worker, footprint, foundation, source and registry-cost admission with the actual reservation. It reports required, unclaimed available and missing quantities for each item; existing claims in the same reservation domain reduce the available quantity. An unknown source never becomes an invented zero. A completed check allocates no site or stock claim, consumes nothing, and is not authority to execute a geometric preview.

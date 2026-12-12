@@ -352,6 +352,57 @@ final class MinecraftSavedShelterObservationTest {
                 });
         assertEquals(some(selectedEvidence), forced);
         assertEquals(1, directoryCalls.get());
+
+        var selectedReceipt = directory.resolve("selected.lrsp");
+        var selectedUnconfirmed = MinecraftSavedShelterObservation.SelectedPublication.UNCONFIRMED;
+        var selectedDurable = MinecraftSavedShelterObservation.SelectedPublication.DURABLE;
+        var selectedUncertain = MinecraftSavedShelterObservation.SelectedPublication.UNCERTAIN;
+        var journalLock = Files.createDirectory(directory.resolve("journal"));
+        var abortReceipt = journalLock.resolve("unconfirmed.lrsp");
+        assertEquals(selectedUnconfirmed, MinecraftSavedShelterObservation.publishSelectedSave(directory, VERSION, WORLD,
+                pending, selectedReceipt, selected, none(), checkpointForSecond,
+                path -> DirectorySync.Outcome.FORCED, saved -> none()));
+        assertEquals(selectedUnconfirmed, MinecraftSavedShelterObservation.publishSelectedSave(directory, VERSION, WORLD,
+                pending, selectedReceipt, selected, none(), checkpointForSecond,
+                path -> DirectorySync.Outcome.FORCED, saved -> some(new ShelterPlacementJournal.SelectedCheckpoint(
+                        saved.sequenceIdentity(), saved.ordinal(), saved.intent()))));
+        assertFalse(Files.exists(selectedReceipt));
+
+        var order = new ArrayList<String>();
+        assertEquals(selectedDurable, MinecraftSavedShelterObservation.publishSelectedSave(directory, VERSION, WORLD,
+                pending, journalLock.resolve("applied.lrsp"), selected, none(), checkpointForSecond, path -> {
+                    order.add(path.equals(directory) ? "region" : "receipt");
+                    return DirectorySync.Outcome.FORCED;
+                }, saved -> {
+                    order.add("logical");
+                    assertSame(checkpointForSecond, saved);
+                    return some(saved);
+                }));
+        assertEquals(List.of("region", "logical", "receipt"), order);
+        assertEquals(checkpointForSecond,
+                ShelterPlacementJournal.loadSelectedCheckpoint(journalLock.resolve("applied.lrsp"), selected));
+        assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+        assertEquals(selectedUncertain, MinecraftSavedShelterObservation.publishSelectedSave(directory, VERSION, WORLD,
+                pending, abortReceipt, selected, none(), checkpointForSecond,
+                path -> path.equals(directory) ? DirectorySync.Outcome.FORCED : DirectorySync.Outcome.UNSUPPORTED,
+                saved -> some(saved)));
+        assertTrue(Files.exists(abortReceipt)); // uncertain means it may already exist
+        assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+        assertEquals(selectedUncertain, MinecraftSavedShelterObservation.publishSelectedSave(directory, VERSION, WORLD,
+                pending, abortReceipt, selected, none(), checkpointForSecond,
+                path -> DirectorySync.Outcome.FORCED, saved -> some(saved)));
+
+        var changedReceipt = journalLock.resolve("changed.lrsp");
+        assertEquals(selectedUnconfirmed, MinecraftSavedShelterObservation.publishSelectedSave(directory, VERSION, WORLD,
+                pending, changedReceipt, selected, none(), checkpointForSecond, path -> DirectorySync.Outcome.FORCED,
+                saved -> {
+                    write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
+                            list(barrel(seed.source(), list(stack(3, 30))))));
+                    return some(saved);
+                }));
+        assertFalse(Files.exists(changedReceipt));
+        write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
+                list(barrel(seed.source(), list(stack(3, 28))))));
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceSelectedPhysicalSave(
                 directory, VERSION, WORLD, pending, selected, checkpointForSecond,
                 path -> DirectorySync.Outcome.UNSUPPORTED));
