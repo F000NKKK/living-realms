@@ -70,6 +70,31 @@ public final class CitizenSpatialPool {
             SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
             ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration) throws java.io.IOException {
         CitizenSpatialArchive.validate(snapshot);
+        if (snapshot.day() != 0 || !snapshot.births().isEmpty()) {
+            throw new java.io.IOException("Use restoreCheckpoint for demographic state");
+        }
+        return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration);
+    }
+
+    public record RestoredCheckpoint(CitizenSpatialPool pool, long day, java.util.List<CitizenBirthEvent> births) {
+        public RestoredCheckpoint {
+            requireNonNull(pool);
+            births = java.util.List.copyOf(births);
+        }
+    }
+
+    /** Restore residents and return the validated demographic state to its independent owner. */
+    public static Result<RestoredCheckpoint, RestoreFailure> restoreCheckpoint(CitizenSpatialArchive.Snapshot snapshot,
+            SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration) throws java.io.IOException {
+        CitizenSpatialArchive.validate(snapshot);
+        return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration)
+                .map(restored -> new RestoredCheckpoint(restored, snapshot.day(), snapshot.births()));
+    }
+
+    private static Result<CitizenSpatialPool, RestoreFailure> restoreResidents(CitizenSpatialArchive.Snapshot snapshot,
+            SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration) {
         requireNonNull(settlements);
         var restored = new CitizenSpatialPool(registry, budget, backend, catalog, configuration, snapshot.blocksPerRegion());
         boolean committed = false;
@@ -186,6 +211,12 @@ public final class CitizenSpatialPool {
 
     /** Capture detached metadata in registry order at an owner-local lifecycle boundary. */
     public CitizenSpatialArchive.Snapshot snapshot() throws java.io.IOException {
+        return snapshot(0, java.util.List.of());
+    }
+
+    /** Capture the independently owned demographic queue at the same owner-local boundary. */
+    public CitizenSpatialArchive.Snapshot snapshot(long day, java.util.List<CitizenBirthEvent> births)
+            throws java.io.IOException {
         registry.size();
         if (registry.size() > CitizenSpatialArchive.MAX_PARTITIONS) {
             throw new java.io.IOException("Too many citizen partitions");
@@ -199,7 +230,7 @@ public final class CitizenSpatialPool {
             if (states.isErr()) throw new java.io.IOException("Citizen partition cannot be captured");
             partitions.add(new CitizenSpatialArchive.Partition(locality, states.ok().toOptional().orElseThrow()));
         }
-        var snapshot = new CitizenSpatialArchive.Snapshot(width, partitions);
+        var snapshot = new CitizenSpatialArchive.Snapshot(width, partitions, day, births);
         CitizenSpatialArchive.validate(snapshot);
         return snapshot;
     }

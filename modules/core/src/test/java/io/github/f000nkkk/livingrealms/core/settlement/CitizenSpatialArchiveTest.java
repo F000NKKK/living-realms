@@ -173,6 +173,81 @@ final class CitizenSpatialArchiveTest {
     }
 
     @Test
+    void demographicCheckpointBindsParentsAcrossPartitionsAndRestoresWithoutDroppingEvents() throws IOException {
+        var path = directory.resolve("demographic.lrsp");
+        var base = snapshot();
+        var event = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 9);
+        var original = new CitizenSpatialArchive.Snapshot(16, base.partitions(), 10, List.of(event));
+        CitizenSpatialArchive.save(path, original);
+        assertEquals(original, CitizenSpatialArchive.load(path));
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                assertThrows(IOException.class, () -> CitizenSpatialPool.restore(original, settlements, registry,
+                        budget, backend, catalog, config));
+                assertEquals(0, registry.size());
+                var restored = CitizenSpatialPool.restoreCheckpoint(CitizenSpatialArchive.load(path),
+                        settlements, registry, budget, backend, catalog, config).ok().toOptional().orElseThrow();
+                assertEquals(10, restored.day());
+                assertEquals(List.of(event), restored.births());
+                assertEquals(original, restored.pool().snapshot(restored.day(), restored.births()));
+                assertTrue(restored.pool().remove(FIRST, restored.pool().referenceFor(FIRST).toOptional().orElseThrow()));
+                assertTrue(restored.pool().remove(SECOND, restored.pool().referenceFor(SECOND).toOptional().orElseThrow()));
+                assertEquals(3, restored.pool().reclaimEmpty(4));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void rejectsGlobalBirthConflictsWithoutReplacingCheckpoint() throws IOException {
+        var path = directory.resolve("births.lrsp");
+        var base = snapshot();
+        var event = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 9);
+        var valid = new CitizenSpatialArchive.Snapshot(16, base.partitions(), 10, List.of(event));
+        CitizenSpatialArchive.save(path, valid);
+        var duplicateMother = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 10);
+        var unknownParent = CitizenBirthEvent.schedule(HOME, FIRST, new UUID(9, 9), 9);
+        var wrongHome = CitizenBirthEvent.schedule(new UUID(9, 8), FIRST, SECOND, 9);
+        var forged = new CitizenBirthEvent(new UUID(7, 7), HOME, FIRST, SECOND, 9, event.dueDay());
+        var collision = new CitizenBirthEvent(SECOND, HOME, FIRST, new UUID(9, 9), 9, event.dueDay());
+        for (var events : List.of(List.of(event, event), List.of(event, duplicateMother),
+                List.of(unknownParent), List.of(wrongHome), List.of(forged), List.of(collision),
+                List.of(CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 11)))) {
+            assertThrows(IOException.class, () -> CitizenSpatialArchive.save(path,
+                    new CitizenSpatialArchive.Snapshot(16, base.partitions(), 10, events)));
+            assertEquals(valid, CitizenSpatialArchive.load(path));
+        }
+        assertThrows(IOException.class, () -> CitizenSpatialArchive.save(path,
+                new CitizenSpatialArchive.Snapshot(16, base.partitions(), -1, List.of())));
+        assertEquals(valid, CitizenSpatialArchive.load(path));
+    }
+
+    @Test
+    void readsVersionOneWithoutInventingDemographicEvents() throws IOException {
+        var path = directory.resolve("legacy.lrsp");
+        var base = snapshot();
+        CitizenSpatialArchive.save(path, base);
+        byte[] current = Files.readAllBytes(path);
+        // Version 1 ended immediately after the final LRCT payload, then CRC.
+        byte[] legacy = java.util.Arrays.copyOf(current, current.length - Long.BYTES - Integer.BYTES);
+        ByteBuffer.wrap(legacy).putInt(4, 1);
+        var crc = new java.util.zip.CRC32C();
+        crc.update(legacy, 0, legacy.length - Integer.BYTES);
+        ByteBuffer.wrap(legacy).putInt(legacy.length - Integer.BYTES, (int) crc.getValue());
+        Files.write(path, legacy);
+        assertEquals(base, CitizenSpatialArchive.load(path));
+        CitizenSpatialArchive.save(path, base);
+        assertEquals(2, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(4));
+    }
+
+    @Test
     void invalidSnapshotsNeverReplaceAValidGeneration() throws IOException {
         var path = directory.resolve("world.lrsp");
         var original = snapshot();
