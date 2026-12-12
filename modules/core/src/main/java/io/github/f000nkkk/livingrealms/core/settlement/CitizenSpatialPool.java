@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.PartitionState;
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
@@ -41,6 +42,7 @@ public final class CitizenSpatialPool {
     private final CitizenPartitionPool pool;
     private final int width;
     private final Map<PartitionRef, Option<CitizenRegion>> localities = new HashMap<>();
+    private ManagedRoutes managedRoutes;
 
     public CitizenSpatialPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
             ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration, int blocksPerRegion) {
@@ -171,6 +173,107 @@ public final class CitizenSpatialPool {
         }
     }
 
+    /** Both bounds are powers of two and describe table slots, not live residents. */
+    public record RouteConfiguration(int initialSlots, int maxSlots) {
+        public RouteConfiguration {
+            CitizenIdentityIndex.memoryBytes(initialSlots);
+            CitizenIdentityIndex.memoryBytes(maxSlots);
+            if (initialSlots > maxSlots) throw new IllegalArgumentException("Invalid route growth bounds");
+        }
+    }
+
+    /**
+     * Restore a spatial checkpoint with internally owned global routing memory.
+     * Choose the smallest permitted table that fits all saved residents. Future
+     * admissions can double it up to maxSlots; both tables are charged during
+     * a rehash. Close managed routes only after removing and reclaiming all stores.
+     */
+    public static Result<ActiveCheckpoint, RestoreFailure> restoreManagedCheckpoint(
+            CitizenSpatialArchive.Snapshot snapshot, SettlementRegistry settlements, PartitionRegistry registry,
+            MemoryBudget budget, MemoryBackend backend, ComponentTypeRegistry catalog,
+            CitizenPartitionPool.Configuration configuration, int birthCapacity,
+            RouteConfiguration routing) throws java.io.IOException {
+        CitizenSpatialArchive.validate(snapshot);
+        requireNonNull(routing);
+        int residents = snapshot.partitions().stream().mapToInt(partition -> partition.citizens().size()).sum();
+        if (residents > routing.maxSlots() / 2) return err(new ResidentRejected(routeLimit()));
+        int slots = routing.initialSlots();
+        while (slots / 2 < residents) slots *= 2;
+        var scope = new MemoryScope(budget, backend);
+        boolean committed = false;
+        try {
+            var arena = scope.allocateArena(CitizenIdentityIndex.memoryBytes(slots));
+            if (arena.isErr()) return err(new ProvisionRejected(new CitizenPartitionPool.MemoryRejected(
+                    arena.err().toOptional().orElseThrow())));
+            var index = CitizenIdentityIndex.allocate(arena.ok().toOptional().orElseThrow(), slots);
+            if (index.isErr()) return err(new ProvisionRejected(new CitizenPartitionPool.DirectoryRejected(
+                    new CitizenPartitionDirectory.AllocationRejected(index.err().toOptional().orElseThrow()))));
+            var restored = restoreActiveCheckpoint(snapshot, settlements, registry, budget, backend, catalog,
+                    configuration, birthCapacity, index.ok().toOptional().orElseThrow());
+            if (restored.isErr()) return restored;
+            restored.ok().toOptional().orElseThrow().pool().managedRoutes =
+                    new ManagedRoutes(budget, backend, scope, slots, routing.maxSlots());
+            committed = true;
+            return restored;
+        } finally {
+            if (!committed) scope.close();
+        }
+    }
+
+    private static CitizenPartitionPool.Failure routeLimit() {
+        return new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY);
+    }
+
+    private static final class ManagedRoutes {
+        private final MemoryBudget budget;
+        private final MemoryBackend backend;
+        private final int maximum;
+        private MemoryScope scope;
+        private int slots;
+
+        private ManagedRoutes(MemoryBudget budget, MemoryBackend backend, MemoryScope scope, int slots, int maximum) {
+            this.budget = budget;
+            this.backend = backend;
+            this.scope = scope;
+            this.slots = slots;
+            this.maximum = maximum;
+        }
+
+        private Result<Boolean, CitizenPartitionPool.Failure> grow(CitizenPartitionPool pool) {
+            if (slots == maximum) return err(routeLimit());
+            int next = slots * 2;
+            var replacement = new MemoryScope(budget, backend);
+            boolean committed = false;
+            try {
+                var arena = replacement.allocateArena(CitizenIdentityIndex.memoryBytes(next));
+                if (arena.isErr()) return err(new CitizenPartitionPool.MemoryRejected(arena.err().toOptional().orElseThrow()));
+                var expanded = pool.growGlobalRoutes(arena.ok().toOptional().orElseThrow(), next);
+                if (expanded.isErr()) return err(expanded.err().toOptional().orElseThrow());
+                var retired = scope;
+                scope = replacement;
+                slots = next;
+                committed = true;
+                retired.close();
+                return ok(true);
+            } finally {
+                if (!committed) replacement.close();
+            }
+        }
+    }
+
+    /** Terminal operation for managed routing; the caller separately closes demography. */
+    public void closeManagedRoutes() {
+        if (managedRoutes == null) throw new IllegalStateException("Global routes are not managed here");
+        if (registry.size() != 0) throw new IllegalStateException("Reclaim resident partitions before closing routes");
+        managedRoutes.scope.close();
+    }
+
+    private Result<Boolean, CitizenPartitionPool.Failure> ensureRouteCapacity() {
+        if (pool.hasRouteCapacity()) return ok(true);
+        if (managedRoutes == null) return err(routeLimit());
+        return managedRoutes.grow(pool);
+    }
+
     private static Result<CitizenSpatialPool, RestoreFailure> restoreResidents(CitizenSpatialArchive.Snapshot snapshot,
             SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
             ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration,
@@ -224,6 +327,7 @@ public final class CitizenSpatialPool {
 
     /** Cold explicit global index growth; the caller retires the previous arena on success. */
     public Result<CitizenIdentityIndex, Failure> growGlobalRoutes(ArenaStorage arena, int slots) {
+        if (managedRoutes != null) throw new IllegalStateException("Managed routes grow automatically");
         return pool.growGlobalRoutes(arena, slots).mapErr(PoolRejected::new);
     }
 
@@ -294,8 +398,8 @@ public final class CitizenSpatialPool {
      */
     private Result<EntityRef, BirthFailure> commitNewborn(SettlementRegistry settlements,
             CitizenBirthPlanner.Newborn child) {
-        if (!pool.hasRouteCapacity()) return err(new BirthStorage(new CitizenPartitionPool.DirectoryRejected(
-                CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY)));
+        var capacity = ensureRouteCapacity();
+        if (capacity.isErr()) return err(new BirthStorage(capacity.err().toOptional().orElseThrow()));
         for (var partition : registry.snapshot()) {
             var locality = localities.get(partition);
             if (locality == null || locality.isSome()
@@ -357,8 +461,8 @@ public final class CitizenSpatialPool {
             return err(new RegionRejected(CitizenRegion.Rejection.UNKNOWN_SETTLEMENT));
         }
         if (pool.referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
-        if (!pool.hasRouteCapacity()) return err(new PoolRejected(new CitizenPartitionPool.DirectoryRejected(
-                CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY)));
+        var capacity = ensureRouteCapacity();
+        if (capacity.isErr()) return err(new PoolRejected(capacity.err().toOptional().orElseThrow()));
         return inLocality(none(), partition -> pool.admitTo(partition, settlements, citizen, settlement),
                 cause -> cause instanceof CitizenPartitionPool.DirectoryRejected(var refusal)
                         && CitizenPartitionDirectory.resourceRefusal(refusal));

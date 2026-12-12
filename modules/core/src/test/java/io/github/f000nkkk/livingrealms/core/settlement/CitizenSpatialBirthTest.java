@@ -134,6 +134,49 @@ final class CitizenSpatialBirthTest {
     }
 
     @Test
+    void managedIndexGrowsForBirthAndRetainsDueEventAtHardLimit() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var root = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(root, backend); var settlements = settlements(root)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = root.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var mother = parent(MOTHER, -1, CitizenLifeProfile.Sex.FEMALE, MATERNAL, new CitizenLineage.Founder());
+                var father = parent(FATHER, 0, CitizenLifeProfile.Sex.MALE, PATERNAL, new CitizenLineage.Founder());
+                for (int maximum : new int[]{4, 8}) {
+                    var active = CitizenSpatialPool.restoreManagedCheckpoint(saved(mother, father), settlements, registry,
+                            root, backend, catalog, config, 2, new CitizenSpatialPool.RouteConfiguration(4, maximum))
+                            .ok().toOptional().orElseThrow();
+                    var pool = active.pool();
+                    try (var state = active.demography()) {
+                        state.advanceTo(EVENT.dueDay());
+                        var report = state.processBirths(pool, settlements, SEED, 1, id -> true);
+                        if (maximum == 4) {
+                            assertEquals(0, report.completed());
+                            assertEquals(List.of(EVENT), state.snapshot());
+                            assertTrue(pool.referenceFor(EVENT.id()).isNone());
+                            assertEquals(2, registry.size());
+                        } else {
+                            assertEquals(1, report.completed());
+                            assertEquals(0, state.pendingCount());
+                            var child = pool.referenceFor(EVENT.id()).toOptional().orElseThrow();
+                            assertTrue(pool.remove(EVENT.id(), child));
+                        }
+                        assertTrue(pool.remove(MOTHER, pool.referenceFor(MOTHER).toOptional().orElseThrow()));
+                        assertTrue(pool.remove(FATHER, pool.referenceFor(FATHER).toOptional().orElseThrow()));
+                        assertEquals(maximum == 4 ? 2 : 3, pool.reclaimEmpty(4));
+                    }
+                    pool.closeManagedRoutes();
+                    assertEquals(baseline, root.reservedBytes());
+                }
+            }
+            assertEquals(0, root.reservedBytes());
+        }
+    }
+
+    @Test
     void missingOrRelatedParentsCancelWithoutPublishingChild() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var root = new MemoryBudget(1 << 20);

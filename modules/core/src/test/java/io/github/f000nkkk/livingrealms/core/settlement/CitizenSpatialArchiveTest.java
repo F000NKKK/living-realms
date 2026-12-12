@@ -365,6 +365,92 @@ final class CitizenSpatialArchiveTest {
     }
 
     @Test
+    void managedRoutesSelectInitialCapacityAndGrowOnlyOnSuccessfulAllocation() throws IOException {
+        var saved = snapshot();
+        var thirdId = new UUID(0, 4);
+        var fourthId = new UUID(0, 5);
+        var fifthId = new UUID(0, 6);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                assertThrows(IllegalArgumentException.class, () -> new CitizenSpatialPool.RouteConfiguration(8, 4));
+                assertThrows(IllegalArgumentException.class, () -> new CitizenSpatialPool.RouteConfiguration(3, 8));
+                var impossible = new CitizenSpatialPool.RouteConfiguration(2, 2);
+                assertInstanceOf(CitizenSpatialPool.ResidentRejected.class,
+                        CitizenSpatialPool.restoreManagedCheckpoint(saved, settlements, registry, budget, backend,
+                                catalog, config, 2, impossible).err().toOptional().orElseThrow());
+                var routing = new CitizenSpatialPool.RouteConfiguration(2, 8);
+                var denied = budget.child(0);
+                assertInstanceOf(CitizenSpatialPool.ProvisionRejected.class,
+                        CitizenSpatialPool.restoreManagedCheckpoint(saved, settlements, registry, denied, backend,
+                                catalog, config, 2, routing).err().toOptional().orElseThrow());
+                assertEquals(0, denied.reservedBytes());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+                var routesOnly = budget.child(CitizenIdentityIndex.memoryBytes(4));
+                assertInstanceOf(CitizenSpatialPool.DemographyRejected.class,
+                        CitizenSpatialPool.restoreManagedCheckpoint(saved, settlements, registry, routesOnly, backend,
+                                catalog, config, 2, routing).err().toOptional().orElseThrow());
+                assertEquals(0, routesOnly.reservedBytes());
+                assertEquals(baseline, budget.reservedBytes());
+                var active = CitizenSpatialPool.restoreManagedCheckpoint(saved, settlements, registry, budget, backend,
+                        catalog, config, 2, routing).ok().toOptional().orElseThrow();
+                var pool = active.pool();
+                try (var state = active.demography()) {
+                    assertEquals(saved, active.snapshot());
+                    assertEquals(0, state.pendingCount());
+                    var first = pool.referenceFor(FIRST).toOptional().orElseThrow();
+                    var second = pool.referenceFor(SECOND).toOptional().orElseThrow();
+                    assertThrows(IllegalStateException.class, pool::closeManagedRoutes);
+                    assertThrows(IllegalStateException.class, () -> pool.growGlobalRoutes(null, 16));
+                    long before = budget.reservedBytes();
+                    try (var pressure = new MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        long constrained = budget.reservedBytes();
+                        var failure = pool.admit(settlements, thirdId, HOME).err().toOptional().orElseThrow();
+                        assertInstanceOf(CitizenPartitionPool.MemoryRejected.class,
+                                assertInstanceOf(CitizenSpatialPool.PoolRejected.class, failure).cause());
+                        assertEquals(constrained, budget.reservedBytes());
+                        assertEquals(saved, active.snapshot());
+                        assertEquals(first, pool.referenceFor(FIRST).toOptional().orElseThrow());
+                        assertEquals(second, pool.referenceFor(SECOND).toOptional().orElseThrow());
+                    }
+                    assertEquals(before, budget.reservedBytes());
+                    // The unplaced store already has an identity chunk with room.
+                    var third = pool.admit(settlements, thirdId, HOME).ok().toOptional().orElseThrow();
+                    assertEquals(before + CitizenIdentityIndex.memoryBytes(8) - CitizenIdentityIndex.memoryBytes(4),
+                            budget.reservedBytes());
+                    var fourth = pool.admit(settlements, fourthId, HOME).ok().toOptional().orElseThrow();
+                    long full = budget.reservedBytes();
+                    assertEquals(new CitizenSpatialPool.PoolRejected(new CitizenPartitionPool.DirectoryRejected(
+                            CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY)),
+                            pool.admit(settlements, fifthId, HOME).err().toOptional().orElseThrow());
+                    assertEquals(full, budget.reservedBytes());
+                    var moved = pool.synchronize(settlements, FIRST, 32).ok().toOptional().orElseThrow();
+                    assertTrue(registry.route(first).isNone());
+                    assertTrue(pool.remove(FIRST, moved));
+                    var fifth = pool.admit(settlements, fifthId, HOME).ok().toOptional().orElseThrow();
+                    assertTrue(pool.remove(SECOND, second));
+                    assertTrue(pool.remove(thirdId, third));
+                    assertTrue(pool.remove(fourthId, fourth));
+                    assertTrue(pool.remove(fifthId, fifth));
+                    assertEquals(4, pool.reclaimEmpty(4));
+                }
+                assertEquals(baseline + CitizenIdentityIndex.memoryBytes(8), budget.reservedBytes());
+                pool.closeManagedRoutes();
+                pool.closeManagedRoutes();
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void rejectsGlobalBirthConflictsWithoutReplacingCheckpoint() throws IOException {
         var path = directory.resolve("births.lrsp");
         var base = snapshot();
