@@ -399,6 +399,8 @@
   "message.livingrealms.realm.settlement_shelter_vanilla_site_foundation": "Для дома на высоте Y=%s нужно ещё %s блоков булыжника на фундамент (глубина до %s блоков). Заказ не создан.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_ready": "Дом помещается на высоте Y=%s без земляных работ.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_select": "Отметьте посохом участок 7 × 7, чтобы проверить, поместится ли дом.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_stock_missing": "В назначенной бочке не хватает для дома и фундамента: %s.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_stock_ready": "Все материалы для дома и фундамента есть в назначенной бочке. Ничего не зарезервировано.",
   "message.livingrealms.realm.settlement_shelter_vanilla_unavailable": "Не удалось прочитать встроенный шаблон дома равнинной деревни. Заказ не создан.",
   "message.livingrealms.realm.settlement_step_arrived": "Логический житель уже находится в целевой клетке.",
   "message.livingrealms.realm.settlement_step_blocked": "Живая сущность не найдена в центре клетки либо переход занят или недоступен.",

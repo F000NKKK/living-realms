@@ -242,6 +242,27 @@ final class MinecraftVanillaHomeTest {
         assertFalse(MinecraftVanillaHomeSite.excavatable(Blocks.WATER.defaultBlockState()));
     }
 
+    @Test
+    void mixedDemandAddsFoundationAndCountsPairedFurnitureOnce() {
+        var quote = MinecraftVanillaHome.read().ok().toOptional().orElseThrow();
+        var origin = new BlockPoint(3, 10, 4);
+        var site = new MinecraftVanillaHomeSite.Site(origin, new BlockPoint(2, 10, 7),
+                java.util.List.of(new BlockPoint(3, 8, 7), new BlockPoint(3, 9, 7)), java.util.List.of(), 2);
+        var demand = MinecraftVanillaHome.demand(quote, site);
+        var rows = io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability.compare(demand,
+                id -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(switch (id.path()) {
+                    case "cobblestone" -> 44;
+                    case "glass_pane" -> 2;
+                    default -> 64;
+                })).ok().toOptional().orElseThrow();
+        assertEquals(8, rows.size());
+        assertEquals(153, rows.stream().mapToInt(row -> row.required()).sum());
+        assertEquals(2, rows.stream().mapToInt(row -> row.missing()).sum());
+        assertEquals(45, rows.stream().filter(row -> row.item().path().equals("cobblestone")).findFirst().orElseThrow().required());
+        assertEquals(1, rows.stream().filter(row -> row.item().path().equals("oak_door")).findFirst().orElseThrow().required());
+        assertEquals(1, rows.stream().filter(row -> row.item().path().equals("white_bed")).findFirst().orElseThrow().required());
+    }
+
     private static CompoundTag template() throws IOException {
         try (var input = StructureTemplate.class.getResourceAsStream(
                 "/data/minecraft/structure/village/plains/houses/plains_small_house_1.nbt")) {

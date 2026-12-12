@@ -2625,6 +2625,7 @@ public final class MinecraftRealmZones {
             selectionBounds(player).match(selection -> MinecraftVanillaHomeSite.find(plan, selection,
                     settlement.territory(), cell -> shelterSiteCell(player, cell, true)).match(
                             site -> {
+                                reportVanillaHomeStock(player, settlement, site, quote);
                                 if (site.terrainEdits() == 0) {
                                     settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
                                     return reportVanillaHomeAccess(player, settlement, site, quote);
@@ -2656,6 +2657,35 @@ public final class MinecraftRealmZones {
             player.sendSystemMessage(items);
             return 1;
         }, failure -> settlementFeedback(player, "shelter_vanilla_unavailable"));
+    }
+
+    /** Read the designated stock once; this checklist neither reserves nor consumes it. */
+    private int reportVanillaHomeStock(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote) {
+        var source = constructionStocks.andThen(stock -> stock.source(settlement)).toOptional().orElse(null);
+        if (source == null) return settlementFeedback(player, "shelter_readiness_needs_stock");
+        var origin = site.origin();
+        if (source.x() >= origin.x() && (long) source.x() < (long) origin.x() + quote.width()
+                && source.z() >= origin.z() && (long) source.z() < (long) origin.z() + quote.depth()) {
+            return settlementFeedback(player, "shelter_readiness_stock_in_site");
+        }
+        var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
+                step -> false, source::equals);
+        return probe.inspectBarrel(MinecraftVanillaHome.demand(quote, site), source,
+                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET)).match(lines -> {
+                    var missing = Component.empty();
+                    for (var line : lines) {
+                        if (line.missing() == 0) continue;
+                        if (!missing.getSiblings().isEmpty()) missing.append(Component.literal(", "));
+                        var id = net.minecraft.resources.Identifier.parse(line.item().toString());
+                        var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(id);
+                        missing.append(Component.translatable(SETTLEMENT_MESSAGE + "shelter_vanilla_item",
+                                line.missing(), item.getDefaultInstance().getHoverName()));
+                    }
+                    return missing.getSiblings().isEmpty()
+                            ? settlementFeedback(player, "shelter_vanilla_stock_ready")
+                            : settlementFeedback(player, "shelter_vanilla_stock_missing", missing);
+                }, failure -> settlementFeedback(player, "shelter_barrel_unavailable"));
     }
 
     /** A loaded adult can approach the west landing and retreat without entering the footprint. */

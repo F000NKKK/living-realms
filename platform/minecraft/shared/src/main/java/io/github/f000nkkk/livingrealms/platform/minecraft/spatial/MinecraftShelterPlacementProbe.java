@@ -161,8 +161,14 @@ final class MinecraftShelterPlacementProbe {
     Result<List<PlacementMaterialAvailability.Line>, ReservationFailure> inspectBarrel(
             ShelterMaterialRequirements requirements, BlockPoint source, MemoryBudget budget) {
         requireNonNull(requirements);
+        return inspectBarrel(requirements.demand(), source, budget);
+    }
+
+    Result<List<PlacementMaterialAvailability.Line>, ReservationFailure> inspectBarrel(
+            List<PlacementMaterialDemand.ItemCount> demand, BlockPoint source, MemoryBudget budget) {
+        requireNonNull(demand);
         return captureStock(source, budget).andThen(
-                stock -> PlacementMaterialAvailability.compare(requirements.demand(), stock::available)
+                stock -> PlacementMaterialAvailability.compare(demand, stock::available)
                         .<ReservationFailure>mapErr(AvailabilityRejected::new));
     }
 

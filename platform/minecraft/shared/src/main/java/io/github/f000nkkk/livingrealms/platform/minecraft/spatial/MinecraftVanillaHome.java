@@ -7,6 +7,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -214,6 +216,21 @@ final class MinecraftVanillaHome {
             if (pending.size() == before) return err(Failure.INVALID_TEMPLATE);
         }
         return ok(new Plan(new Quote(SIDE, SIDE, SIDE, blocks, List.copyOf(items)), ordered, ground));
+    }
+
+    /** Include grounded fill without charging twice for any paired house component. */
+    static List<PlacementMaterialDemand.ItemCount> demand(Quote quote, MinecraftVanillaHomeSite.Site site) {
+        var totals = new TreeMap<NamespacedId, Integer>();
+        for (var need : quote.items()) {
+            var key = BuiltInRegistries.ITEM.getKey(need.item());
+            totals.put(new NamespacedId(key.getNamespace(), key.getPath()), need.count());
+        }
+        if (!site.foundation().isEmpty()) {
+            var key = BuiltInRegistries.ITEM.getKey(Items.COBBLESTONE);
+            totals.merge(new NamespacedId(key.getNamespace(), key.getPath()), site.foundation().size(), Integer::sum);
+        }
+        return totals.entrySet().stream()
+                .map(entry -> new PlacementMaterialDemand.ItemCount(entry.getKey(), entry.getValue())).toList();
     }
 
     private static void require(List<BlockPos> positions, BlockPos support) {
