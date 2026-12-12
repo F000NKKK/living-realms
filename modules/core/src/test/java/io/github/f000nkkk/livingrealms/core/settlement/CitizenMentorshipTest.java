@@ -27,6 +27,22 @@ final class CitizenMentorshipTest {
     }
 
     @Test
+    void choosesUsefulLessonsDeterministicallyAndSkipsSaturatedTrades() {
+        var builder = CitizenSkills.Trade.BUILDER;
+        var miner = CitizenSkills.Trade.MINER;
+        var empty = CitizenSkills.EMPTY;
+        var teacher = empty.gain(builder, 3000).gain(miner, 3000);
+        assertTrue(CitizenMentorship.bestTrade(empty, empty).isNone());
+        assertEquals(builder, CitizenMentorship.bestTrade(teacher, empty).toOptional().orElseThrow());
+        assertEquals(miner, CitizenMentorship.bestTrade(teacher, empty.gain(builder, 5)).toOptional().orElseThrow());
+        assertEquals(miner, CitizenMentorship.bestTrade(teacher, empty.gain(builder, 99)).toOptional().orElseThrow());
+        assertEquals(builder, CitizenMentorship.bestTrade(teacher, empty.gain(miner, 100)).toOptional().orElseThrow());
+        assertTrue(CitizenMentorship.bestTrade(teacher, empty.gain(builder, 100).gain(miner, 100)).isNone());
+        assertThrows(NullPointerException.class, () -> CitizenMentorship.bestTrade(null, empty));
+        assertThrows(NullPointerException.class, () -> CitizenMentorship.bestTrade(teacher, null));
+    }
+
+    @Test
     void onlyRelevantQualifiedKnowledgeCanReachTheBoundedLearningCap() {
         var trade = CitizenSkills.Trade.BUILDER;
         var empty = CitizenSkills.EMPTY;

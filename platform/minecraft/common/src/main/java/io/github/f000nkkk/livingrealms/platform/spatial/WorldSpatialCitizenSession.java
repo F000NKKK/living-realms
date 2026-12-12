@@ -358,6 +358,11 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    /** Direct immutable biological profile for bounded native interaction checks. */
+    public Option<CitizenLifeProfile> lifeProfile(UUID citizen) {
+        return referenceFor(citizen).andThen(ref -> new CitizenLifeStorage(store(ref), catalog).profile(ref));
+    }
+
     /** No allocated profile means zero experience for an admitted resident. */
     public Option<CitizenSkills> skills(UUID citizen) {
         return referenceFor(citizen).map(ref ->
