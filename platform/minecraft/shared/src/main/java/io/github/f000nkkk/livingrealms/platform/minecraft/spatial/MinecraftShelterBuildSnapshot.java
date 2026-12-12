@@ -21,6 +21,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
 import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite.Sample.*;
@@ -30,6 +31,8 @@ import static java.util.Objects.requireNonNull;
 /** Read-only diagnostic adapter. It neither places blocks nor creates an order or loads a chunk. */
 final class MinecraftShelterBuildSnapshot {
     private static final int MAX_OCCUPANTS = 64;
+    private static final int MAX_EXISTING_DECK_PROBES = 64;
+    private static final int CHUNK_BLOCKS = 16;
 
     private MinecraftShelterBuildSnapshot() {}
 
@@ -99,22 +102,47 @@ final class MinecraftShelterBuildSnapshot {
     private static ShelterBuildSite.Reader terrainReader(ServerLevel level, ServerPlayer player, Cuboid site,
             Predicate<BlockPoint> authorized, Set<BlockPoint> occupied) {
         var nativeOccupancy = new NativeOccupancy();
+        var decks = new ExistingDecks(level, player, site, authorized);
         return point -> {
             var pos = new BlockPos(point.x(), point.y(), point.z());
-            if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
-                    || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)
-                    || !authorized.test(point)) return UNKNOWN;
-            var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
-                    Math.floorDiv(point.z(), 16));
-            if (chunk == null) return UNKNOWN;
-            if (!nativeOccupancy.capture(level, player, site)) return UNKNOWN;
+            var state = loadedState(level, player, authorized, pos, point);
+            if (state == null || !nativeOccupancy.capture(level, player, site)) return UNKNOWN;
             if (occupied.contains(point) || nativeOccupancy.intersects(pos)) return OBSTRUCTION;
-            var state = chunk.getBlockState(pos);
             if (!state.getFluidState().isEmpty()) return OBSTRUCTION;
             var block = state.getBlock();
             if (MinecraftCitizenSpawnProbe.isClear(block)) return OPEN;
-            return MinecraftCitizenSpawnProbe.isSupport(block) ? SOLID_SUPPORT : OBSTRUCTION;
+            if (MinecraftCitizenSpawnProbe.isSupport(block)) return SOLID_SUPPORT;
+            return decks.confirm(point, state) ? EXISTING_DECK : OBSTRUCTION;
         };
+    }
+
+    private static BlockState loadedState(ServerLevel level, ServerPlayer player, Predicate<BlockPoint> authorized,
+            BlockPos pos, BlockPoint point) {
+        if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
+                || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)
+                || !authorized.test(point)) return null;
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), CHUNK_BLOCKS),
+                Math.floorDiv(point.z(), CHUNK_BLOCKS));
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
+    /** Bounded support reads, never treat a cached distance as a verified deck. */
+    private static final class ExistingDecks {
+        private final MinecraftScaffoldSupport support;
+        private int remaining = MAX_EXISTING_DECK_PROBES;
+
+        ExistingDecks(ServerLevel level, ServerPlayer player, Cuboid site, Predicate<BlockPoint> authorized) {
+            support = new MinecraftScaffoldSupport(pos -> {
+                var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+                return site.contains(point) ? loadedState(level, player, authorized, pos, point) : null;
+            });
+        }
+
+        boolean confirm(BlockPoint point, BlockState state) {
+            if (remaining == 0 || !MinecraftCitizenSpawnProbe.isUsableScaffolding(state)) return false;
+            remaining--;
+            return support.confirmed(point.x(), point.y(), point.z(), state);
+        }
     }
 
     /**

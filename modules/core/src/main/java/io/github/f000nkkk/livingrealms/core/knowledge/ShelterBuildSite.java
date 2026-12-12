@@ -21,7 +21,11 @@ public final class ShelterBuildSite {
     private static final int[] DX = {1, -1, 0, 0};
     private static final int[] DZ = {0, 0, 1, -1};
 
-    public enum Sample { UNKNOWN, OPEN, SOLID_SUPPORT, OBSTRUCTION }
+    public enum Sample {
+        UNKNOWN, OPEN, SOLID_SUPPORT, OBSTRUCTION,
+        /** Verified top support only: neither an open shaft nor a replaceable block. */
+        EXISTING_DECK
+    }
     public static final int MAX_TEMPORARY_SUPPORTS = 16;
     public static final int MAX_SUPPORT_PROBES_PER_ROUND = 64;
 
@@ -361,7 +365,7 @@ public final class ShelterBuildSite {
         private boolean safe(ShelterBuildPlan.Overlay overlay, BlockPoint feet) {
             var below = new BlockPoint(feet.x(), feet.y() - 1, feet.z());
             var head = new BlockPoint(feet.x(), feet.y() + 1, feet.z());
-            return (is(below, Sample.SOLID_SUPPORT) || staged(overlay, below))
+            return (is(below, Sample.SOLID_SUPPORT) || is(below, Sample.EXISTING_DECK) || staged(overlay, below))
                     && open(overlay, feet) && open(overlay, head);
         }
 

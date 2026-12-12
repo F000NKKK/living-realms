@@ -82,6 +82,30 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void existingDeckSupportsAllWorkWithoutBecomingOpenOrScheduledForCleanup() {
+        var model = model();
+        var budget = new MemoryBudget(512_000);
+        var deck = new BlockPoint(REFUGE.x(), REFUGE.y() - 1, REFUGE.z());
+        var result = ShelterBuildSite.planAutomatically(model, SITE, REFUGE, 512, budget,
+                COBBLE::equals, p -> p.equals(deck) ? EXISTING_DECK : terrain(p), 0, true);
+        assertTrue(result.isOk(), result.toString());
+        var schedule = result.ok().toOptional().orElseThrow();
+        assertEquals(96, schedule.permanent().size());
+        assertTrue(schedule.install().isEmpty());
+        assertTrue(schedule.remove().isEmpty());
+        assertEquals(ShelterBuildPlan.Failure.INVALID_INPUT,
+                ShelterBuildSite.planAutomatically(model, SITE, REFUGE, 512, budget, COBBLE::equals,
+                        p -> p.equals(deck) ? OBSTRUCTION : terrain(p), 0, true).err().toOptional().orElseThrow());
+        assertEquals(ShelterBuildPlan.Failure.INVALID_INPUT,
+                ShelterBuildSite.planAutomatically(model, SITE, REFUGE, 512, budget, COBBLE::equals,
+                        p -> p.equals(REFUGE) ? EXISTING_DECK : terrain(p), 0, true).err().toOptional().orElseThrow());
+        assertEquals(ShelterBuildPlan.Failure.CLEARANCE_UNVERIFIED,
+                ShelterBuildSite.planAutomatically(model, SITE, REFUGE, 512, budget, COBBLE::equals,
+                        p -> p.equals(ORIGIN) ? EXISTING_DECK : terrain(p), 0, true).err().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void temporaryWalkwayIsOnlyUsedAfterOrdinaryRefusalAndHasSafeReverseCleanup() {
         var model = model();
         var budget = new MemoryBudget(512_000);
