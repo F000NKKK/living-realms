@@ -34,6 +34,8 @@ final class MinecraftStarterApprovalTest {
             Path world = Files.createDirectory(file.resolve(Boolean.toString(scaffold)));
             var approved = fixture(scaffold);
             var stage = approved.stage();
+            assertEquals(scaffold ? java.util.Optional.of(new BlockPoint(4, 64, 5))
+                    : java.util.Optional.empty(), stage.firstScaffoldStance());
             approved.publish(world, directory -> DirectorySync.Outcome.FORCED);
             var root = world.resolve("livingrealms-starter-approvals").resolve(stage.settlement().id().toString());
             var selected = root.resolve("approved.lra");
@@ -87,7 +89,7 @@ final class MinecraftStarterApprovalTest {
                 territory, new Revision(9));
         var refuge = new BlockPoint(3, 64, 5);
         List<ShelterBuildSite.SupportAction> supports = scaffold
-                ? List.of(new ShelterBuildSite.SupportAction(new BlockPoint(4, 63, 5), refuge)) : List.of();
+                ? List.of(new ShelterBuildSite.SupportAction(new BlockPoint(4, 63, 5), new BlockPoint(4, 64, 5))) : List.of();
         var stage = new MinecraftShelterStaging(new UUID(0, 3), new UUID(0, 4), realm, new BlockPoint(1, 64, 1),
                 true, new BlockPoint(1, 64, 2), plan, territory, refuge,
                 new ShelterBuildSite.Schedule(supports, placements, supports), 25, MinecraftShelterStaging.Phase.WAITING);

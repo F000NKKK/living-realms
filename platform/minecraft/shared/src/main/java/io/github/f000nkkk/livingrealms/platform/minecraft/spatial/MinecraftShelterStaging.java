@@ -29,6 +29,11 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
         requireNonNull(phase);
     }
 
+    java.util.Optional<BlockPoint> firstScaffoldStance() {
+        return schedule.install().isEmpty() ? java.util.Optional.empty()
+                : java.util.Optional.of(schedule.install().getFirst().stance());
+    }
+
     long retainedBytes() {
         // Detached spine, bounded placement references, block coordinates and lease metadata.
         return 768L + 80L * (schedule.install().size() + schedule.permanent().size() + schedule.remove().size());

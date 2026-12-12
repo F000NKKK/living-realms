@@ -267,8 +267,19 @@ public final class MinecraftRealmZones {
     private static final long SHELTER_WAIT_TICKS = 2400;
     private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
 
+    private enum BuilderPhase { UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD }
     private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
-            MemoryReservation memory, boolean approved) {}
+            MemoryReservation memory, BuilderPhase phase, long retryAt) {
+        HeldShelter(ServerPlayer player, MinecraftShelterStaging job, MemoryReservation memory, BuilderPhase phase) {
+            this(player, job, memory, phase, 0);
+        }
+        boolean approved() { return phase != BuilderPhase.UNAPPROVED; }
+        BlockPoint destination() {
+            return phase == BuilderPhase.APPROACHING || phase == BuilderPhase.AT_SCAFFOLD
+                    ? job.firstScaffoldStance().orElseThrow() : job.refuge();
+        }
+        HeldShelter in(BuilderPhase next) { return new HeldShelter(player, job, memory, next); }
+    }
     private record ApprovalWork(MinecraftStarterApproval approval, MemoryReservation memory) {}
     private record ApprovalResult(MinecraftShelterStaging stage, java.util.Optional<IOException> failure) {}
     private SingleFlight<ApprovalResult> shelterApprovals;
@@ -1551,24 +1562,34 @@ public final class MinecraftRealmZones {
                     && settlements.markerAt(job.settlement().dimension(), job.marker()).isSomeAnd(value ->
                             constructionStocks.andThen(stock -> stock.source(value))
                                     .isSomeAnd(source -> job.matches(value, source, uiTick)));
-            if (!live || (job.phase() == MinecraftShelterStaging.Phase.WALKING
-                    ? !activeCitizenRoutes.containsKey(job.worker()) : !workerAtShelterRefuge(held))) {
+            boolean walking = job.phase() == MinecraftShelterStaging.Phase.WALKING
+                    || held.phase() == BuilderPhase.APPROACHING;
+            boolean stillAssigned = walking ? activeCitizenRoutes.containsKey(job.worker())
+                    : workerAtShelterPoint(held, held.destination());
+            if (!live || !stillAssigned) {
                 releaseShelterStaging(held, server);
                 if (currentUiPlayer(player)) settlementFeedback(player, "shelter_stage_released");
+            } else if (held.phase() == BuilderPhase.SAVED && uiTick >= held.retryAt()
+                    && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
+                job.firstScaffoldStance().ifPresent(stance -> {
+                    var attempt = new HeldShelter(player, job, held.memory(), BuilderPhase.SAVED, uiTick + 20);
+                    stagedShelters.put(job.settlement().id(), attempt);
+                    approachFirstScaffold(attempt, stance);
+                });
             }
         }
     }
 
-    private boolean workerAtShelterRefuge(HeldShelter held) {
+    private boolean workerAtShelterPoint(HeldShelter held, BlockPoint point) {
         var job = held.job();
         var entity = held.player().level().getEntityInAnyDimension(job.worker());
         if (!(entity instanceof CitizenEntity worker) || !worker.isAlive()
                 || worker.level() != held.player().level() || !worker.belongsToProjection(job.settlement().id())) {
             return false;
         }
-        var rest = new CitizenPosition.Rest(job.refuge(), 0);
+        var rest = new CitizenPosition.Rest(point, 0);
         return MinecraftCitizenProjection.atFeet(worker, rest.feet())
-                && new MinecraftCitizenSpawnProbe(held.player().level()).readTravel(job.refuge())
+                && new MinecraftCitizenSpawnProbe(held.player().level()).readTravel(point)
                         == CitizenSpawnSearch.Observation.CANDIDATE;
     }
 
@@ -1637,15 +1658,21 @@ public final class MinecraftRealmZones {
                 if (route.task().arrived() && held != null && held.job().worker().equals(route.citizen())) {
                     // Hold a stable saved refuge, not an intermediate animation sample.
                     if (settlements.isDirty() || citizens.isDirty()) continue;
-                    if (!workerAtShelterRefuge(held)) {
+                    if (!route.task().expected().equals(held.destination())
+                            || !workerAtShelterPoint(held, held.destination())) {
                         releaseShelterStaging(held, server);
                         settlementFeedback(player, "shelter_stage_released");
                         continue;
                     }
-                    var waiting = held.job().arrived(route.task().expected(), uiTick, uiTick + SHELTER_WAIT_TICKS);
-                    stagedShelters.put(route.settlement().id(), new HeldShelter(player, waiting, held.memory(), false));
-                    settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
-                            waiting.refuge().y(), waiting.refuge().z());
+                    if (held.phase() == BuilderPhase.APPROACHING) {
+                        markScaffoldArrival(held);
+                    } else {
+                        var waiting = held.job().arrived(route.task().expected(), uiTick, uiTick + SHELTER_WAIT_TICKS);
+                        stagedShelters.put(route.settlement().id(), new HeldShelter(player, waiting,
+                                held.memory(), BuilderPhase.UNAPPROVED));
+                        settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
+                                waiting.refuge().y(), waiting.refuge().z());
+                    }
                 } else {
                     player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
                             + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
@@ -1676,8 +1703,13 @@ public final class MinecraftRealmZones {
             activeCitizenRoutes.remove(route.citizen(), route);
             activeCitizenRoutes.put(route.citizen(), route);
             lastCitizenPathTick = uiTick;
+            var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected());
+            var held = stagedShelters.get(route.settlement().id());
+            if (held != null && held.phase() == BuilderPhase.APPROACHING && held.job().worker().equals(route.citizen())) {
+                avoidBuilderOwner(occupied, player, route.task().expected());
+            }
             var result = findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                    route.task().goal(), occupiedRouteCells(snapshot, route.citizen(), route.task().expected()));
+                    route.task().goal(), occupied);
             if (result.isErr()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
@@ -2157,8 +2189,13 @@ public final class MinecraftRealmZones {
     private void showSettlement(ServerPlayer player, SettlementRegistry.MarkerView view, BlockPoint anchor, int page) {
         var held = stagedShelters.get(view.settlement().id());
         var builder = held != null && held.player() == player
-                ? java.util.Optional.of(new SettlementDialog.BuilderStatus(held.job().token(), held.job().refuge(),
-                        held.job().phase() == MinecraftShelterStaging.Phase.WAITING,
+                ? java.util.Optional.of(new SettlementDialog.BuilderStatus(held.job().token(), held.destination(),
+                        switch (held.phase()) {
+                            case APPROACHING -> "shelter_scaffold_approach";
+                            case AT_SCAFFOLD -> "shelter_scaffold_stance";
+                            default -> held.job().phase() == MinecraftShelterStaging.Phase.WAITING
+                                    ? "shelter_builder_waiting" : "shelter_builder_walking";
+                        }, held.job().phase() == MinecraftShelterStaging.Phase.WAITING,
                         approvalPending(held.job()), held.approved()))
                 : java.util.Optional.<SettlementDialog.BuilderStatus>empty();
         SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
@@ -2355,7 +2392,7 @@ public final class MinecraftRealmZones {
         try {
             int started = enqueueCitizenRoute(player, settlement, anchor, assignment.citizen(), assignment.route());
             if (started == 0) return 0;
-            stagedShelters.put(settlement.id(), new HeldShelter(player, job, memory, false));
+            stagedShelters.put(settlement.id(), new HeldShelter(player, job, memory, BuilderPhase.UNAPPROVED));
             registered = true;
             settlementFeedback(player, "shelter_stage_started");
             return 1;
@@ -2370,7 +2407,7 @@ public final class MinecraftRealmZones {
 
     private int approveStagedShelter(ServerPlayer player, SettlementRegistry.Settlement settlement, HeldShelter held) {
         var job = held.job();
-        if (held.approved() || job.phase() != MinecraftShelterStaging.Phase.WAITING || !workerAtShelterRefuge(held)) {
+        if (held.approved() || job.phase() != MinecraftShelterStaging.Phase.WAITING || !workerAtShelterPoint(held, job.refuge())) {
             return settlementFeedback(player, "shelter_stage_stale");
         }
         if (shelterApprovals.isOccupied()) return settlementFeedback(player, "busy");
@@ -2435,10 +2472,60 @@ public final class MinecraftRealmZones {
                 LOGGER.warn("Cannot publish starter approval {}: {}", job.token(), result.failure().orElseThrow().toString());
                 if (held != null && held.job().equals(job)) settlementFeedback(held.player(), "shelter_approval_failed");
             } else if (held != null && held.job().equals(job)) {
-                stagedShelters.put(job.settlement().id(), new HeldShelter(held.player(), job, held.memory(), true));
+                var saved = held.in(BuilderPhase.SAVED);
+                stagedShelters.put(job.settlement().id(), saved);
                 settlementFeedback(held.player(), "shelter_approval_saved");
             }
         });
+    }
+
+    /** Route the already assigned worker. Approval permits travel, never material removal. */
+    private void approachFirstScaffold(HeldShelter held, BlockPoint stance) {
+        var job = held.job();
+        var player = held.player();
+        var rows = citizens.positionedCitizens(job.settlement().id());
+        var atRefuge = rows.stream().filter(state -> job.worker().equals(state.identity().citizen())
+                && state.rest().isSomeAnd(rest -> rest.equals(new CitizenPosition.Rest(job.refuge(), 0)))).findFirst();
+        if (atRefuge.isEmpty() || !workerAtShelterPoint(held, job.refuge())
+                || activeCitizenRoutes.containsKey(job.worker())
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY
+                || activeCitizenRoutes.values().stream().anyMatch(route ->
+                        route.settlement().dimension().equals(job.settlement().dimension())
+                                && route.task().goal().equals(stance))) {
+            return;
+        }
+        if (stance.equals(job.refuge())) {
+            markScaffoldArrival(held);
+            return;
+        }
+        lastCitizenPathTick = uiTick;
+        var occupied = occupiedRouteCells(rows, job.worker(), job.refuge());
+        avoidBuilderOwner(occupied, player, job.refuge());
+        var route = findCitizenRoute(player, job.settlement(), job.marker(), atRefuge.orElseThrow(), stance, occupied);
+        if (!route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS)
+                || enqueueCitizenRoute(player, job.settlement(), job.marker(), job.worker(),
+                        CitizenRouteTask.start(job.refuge(), stance)) == 0) {
+            return;
+        }
+        stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.APPROACHING));
+    }
+
+    private static void avoidBuilderOwner(Set<BlockPoint> occupied, ServerPlayer player, BlockPoint start) {
+        var box = player.getBoundingBox();
+        if (box.minY < start.y() + 2.0 && box.maxY > start.y()) {
+            for (int x = net.minecraft.util.Mth.floor(box.minX); x < box.maxX; x++) {
+                for (int z = net.minecraft.util.Mth.floor(box.minZ); z < box.maxZ; z++) {
+                    occupied.add(new BlockPoint(x, start.y(), z));
+                }
+            }
+        }
+    }
+
+    private void markScaffoldArrival(HeldShelter held) {
+        var job = held.job();
+        var stance = job.firstScaffoldStance().orElseThrow();
+        stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.AT_SCAFFOLD));
+        settlementFeedback(held.player(), "shelter_scaffold_arrived", stance.x(), stance.y(), stance.z());
     }
 
     private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {
