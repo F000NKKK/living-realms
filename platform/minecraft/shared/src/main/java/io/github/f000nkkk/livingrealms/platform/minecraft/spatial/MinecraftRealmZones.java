@@ -840,22 +840,6 @@ public final class MinecraftRealmZones {
                 .then(Commands.literal("state_name").then(Commands.argument(NAME_ARGUMENT, StringArgumentType.greedyString())
                         .executes(context -> renameSettlement(context.getSource().getPlayerOrException(),
                                 SettlementRegistry.NameTarget.POLITY, StringArgumentType.getString(context, NAME_ARGUMENT), none()))))
-                .then(Commands.literal("settlement_supply_register")
-                        .executes(context -> registerSupply(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_supply_clear")
-                        .executes(context -> clearSupply(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_supply_status")
-                        .executes(context -> supplyStatus(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("rail_survey")
-                        .executes(context -> surveyRail(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_walk")
-                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                .executes(context -> startCitizenRoute(context.getSource().getPlayerOrException(),
-                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
-                .then(Commands.literal("settlement_dispatch")
-                        .executes(context -> dispatchCitizen(context.getSource().getPlayerOrException())))
-                .then(Commands.literal("settlement_walk_cancel")
-                        .executes(context -> cancelCitizenRoute(context.getSource().getPlayerOrException())))
                 .then(Commands.literal(SettlementDialog.PICKUP)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
@@ -931,59 +915,69 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                         .executes(this::openSettlementPage))));
-        if (debug.commands()) {
-            root
-                    .then(Commands.literal("settlement_found")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .executes(context -> foundSettlement(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_here")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_recruit")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_place")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
-                    .then(Commands.literal("settlement_project")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(), 0))
-                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                    .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(),
-                                            IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
-                    .then(Commands.literal("settlement_route")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                    .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
-                                            IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), false))))
-                    .then(Commands.literal("settlement_probe_step")
-                            .requires(source -> canUseDiagnostics(source) && ExperimentalFeatures.enabled())
-                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
-                                            .executes(context -> rehearseCitizenStep(context.getSource().getPlayerOrException(),
-                                                    IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
-                                                    BlockPosArgument.getBlockPos(context, "destination"))))))
-                    .then(Commands.literal("settlement_probe_route")
-                            .requires(source -> canUseDiagnostics(source) && ExperimentalFeatures.enabled())
-                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
-                                            .executes(context -> rehearseCitizenRoute(context.getSource().getPlayerOrException(),
-                                                    IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
-                                                    BlockPosArgument.getBlockPos(context, "destination"))))))
-                    .then(Commands.literal("settlement_walk_step")
-                            .requires(source -> canUseDiagnostics(source) && ExperimentalFeatures.enabled())
-                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                    .then(Commands.argument("destination", BlockPosArgument.blockPos())
-                                            .executes(context -> moveCitizenTerrainStep(context.getSource().getPlayerOrException(),
-                                                    IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
-                                                    BlockPosArgument.getBlockPos(context, "destination"))))))
-                    .then(Commands.literal("settlement_step")
-                            .requires(MinecraftRealmZones::canUseDiagnostics)
-                            .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
-                                    .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
-                                            IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), true))));
-        }
+        RealmDiagnosticCommands.attach(root, debug.commands(), MinecraftRealmZones::canUseDiagnostics,
+                this::defineDiagnostics);
         dispatcher.register(RealmZoneCommands.attach(root, this));
+    }
+
+    private void defineDiagnostics(LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.then(Commands.literal("settlement")
+                        .then(Commands.literal("inspect")
+                                .executes(context -> inspectSettlement(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("repair_crew")
+                                .executes(context -> repairInitialCrew(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("place_crew")
+                                .executes(context -> placeSettlementCrew(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("project_crew")
+                                .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(), 0))
+                                .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                        .executes(context -> projectSettlementCrew(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT))))))
+                .then(Commands.literal("stock")
+                        .then(Commands.literal("register")
+                                .executes(context -> registerSupply(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("clear")
+                                .executes(context -> clearSupply(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("status")
+                                .executes(context -> supplyStatus(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("rail").then(Commands.literal("survey")
+                        .executes(context -> surveyRail(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("navigation")
+                        .then(Commands.literal("dispatch")
+                                .executes(context -> dispatchCitizen(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("cancel")
+                                .executes(context -> cancelCitizenRoute(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("walk")
+                                .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                        .executes(context -> startCitizenRoute(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
+                        .then(Commands.literal("route")
+                                .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                        .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), false))))
+                        .then(Commands.literal("step")
+                                .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                                        .executes(context -> inspectCitizenRoute(context.getSource().getPlayerOrException(),
+                                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT), true))))
+                        .then(Commands.literal("experimental").requires(source -> ExperimentalFeatures.enabled())
+                                .then(diagnosticDestination("probe_step", this::rehearseCitizenStep))
+                                .then(diagnosticDestination("probe_route", this::rehearseCitizenRoute))
+                                .then(diagnosticDestination("walk_step", this::moveCitizenTerrainStep))));
+    }
+
+    @FunctionalInterface
+    private interface DiagnosticDestination {
+        int apply(ServerPlayer player, int page, BlockPos destination);
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> diagnosticDestination(
+            String name, DiagnosticDestination handler) {
+        String destination = "destination";
+        return Commands.literal(name).then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
+                .then(Commands.argument(destination, BlockPosArgument.blockPos())
+                        .executes(context -> handler.apply(context.getSource().getPlayerOrException(),
+                                IntegerArgumentType.getInteger(context, PAGE_ARGUMENT),
+                                BlockPosArgument.getBlockPos(context, destination)))));
     }
 
     private static boolean canUseDiagnostics(CommandSourceStack source) {
@@ -1431,35 +1425,6 @@ public final class MinecraftRealmZones {
             requestSave();
             return 1;
         }, error -> settlementFeedback(player, "rejected", error.toString()));
-    }
-
-    /** Administrative diagnostic; not the final founding gameplay. */
-    private int foundSettlement(ServerPlayer player) {
-        if (settlements == null || citizens == null || !currentUiPlayer(player)
-                || !activeServer.isSameThread() || player.isSpectator()
-                || !activeServer.getPlayerList().isOp(player.nameAndId())) {
-            return settlementFeedback(player, "unavailable");
-        }
-        if (!uiIngress.admit(player.getUUID())) {
-            return settlementFeedback(player, "busy");
-        }
-        if (citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
-            return settlementFeedback(player, "crew_capacity");
-        }
-        var position = player.blockPosition();
-        return settlements.found(UUID.randomUUID(), player.getUUID(), dimension(player.level()),
-                new BlockPoint(position.getX(), position.getY(), position.getZ())).match(value -> finishFounding(player, value),
-                        error -> settlementFeedback(player, "rejected", error.toString()));
-    }
-
-    private int finishFounding(ServerPlayer player,
-            io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement value) {
-        player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "founded", value.id().toString(),
-                value.territory().min().toString(), value.territory().max().toString()));
-        reportInitialCrew(player, value.id());
-        // A committed settlement remains valid even if initial crew admission is refused.
-        requestSave();
-        return 1;
     }
 
     private int reportInitialCrew(ServerPlayer player, UUID settlement) {
