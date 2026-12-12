@@ -43,8 +43,9 @@ final class CitizenStateArchiveTest {
     private static final int ARENA_BYTES = 65536;
     private static final int ENVELOPE_BYTES = 5 * Integer.BYTES + Long.BYTES;
     private static final int FLAG_OFFSET = 3 * Integer.BYTES + 4 * Long.BYTES;
-    private static final int PLACED_BYTES = 4 * Long.BYTES + 4 * Byte.BYTES + 3 * Integer.BYTES + Short.BYTES;
-    private static final int UNPLACED_BYTES = 4 * Long.BYTES + 4 * Byte.BYTES;
+    // The current format writes an optional-skills flag even when no skills are stored.
+    private static final int PLACED_BYTES = 4 * Long.BYTES + 5 * Byte.BYTES + 3 * Integer.BYTES + Short.BYTES;
+    private static final int UNPLACED_BYTES = 4 * Long.BYTES + 5 * Byte.BYTES;
 
     @TempDir
     Path directory;
