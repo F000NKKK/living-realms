@@ -186,6 +186,32 @@ public final class CitizenPosition {
                 .map(status -> true);
     }
 
+    /**
+     * Authoritative cell collision check, independent of partition locality.
+     * Reads only primitive identity and position columns; no profile capture,
+     * sorting, or population-sized temporary snapshot.
+     */
+    public boolean occupiedByOther(UUID settlement, BlockPoint point, UUID citizen) {
+        requireNonNull(point);
+        return population.anyOtherRow(settlement, citizen, (chunk, row) ->
+                chunk.signature().contains(component)
+                        && chunk.getInt(row, component, X) == point.x()
+                        && chunk.getInt(row, component, Y) == point.y()
+                        && chunk.getInt(row, component, Z) == point.z());
+    }
+
+    /** Minimal detached position payload, including residents without a physical rest. */
+    public record Location(CitizenPopulation.Identity identity, Option<BlockPoint> position) {}
+
+    /** Cold bounded location view; no genome, age, or lineage data is read. */
+    public Result<List<Location>, CitizenPopulation.Admission> locations() {
+        return population.snapshotRows((identity, chunk, row) -> new Location(identity,
+                chunk.signature().contains(component)
+                        ? some(new BlockPoint(chunk.getInt(row, component, X),
+                                chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
+                        : none()), Comparator.comparing(location -> location.identity().citizen()));
+    }
+
     /** Detached logical placement totals, not the physical entity load state. */
     public record PlacementCounts(int placed, int waiting) {
         private PlacementCounts plus(PlacementCounts other) {
