@@ -286,7 +286,11 @@ public final class MinecraftRealmZones {
     private CitizenLessonSchedule<ActiveLesson> lessons;
     private int lessonSearchesRemaining;
     // One bounded travel rendezvous; independent stationary lessons can continue.
-    private record StudyVisit(ActiveLesson offer, BlockPoint goal, long startedAt, MemoryReservation memory) {
+    private record StudyVisit(ActiveLesson offer, boolean mentorTravels, BlockPoint goal, long startedAt,
+            MemoryReservation memory) {
+        UUID mover() {
+            return mentorTravels ? offer.mentor() : offer.learner();
+        }
         boolean includes(UUID citizen) {
             return offer.mentor().equals(citizen) || offer.learner().equals(citizen);
         }
@@ -2655,7 +2659,7 @@ public final class MinecraftRealmZones {
             boolean direct = CitizenMentorship.lessonAreaAllows(studyBounds, parent, standing.point(), rest.point())
                     && learner.hasLineOfSight(teacher);
             boolean travel = !direct && !parent && area != null && studyVisit == null
-                    && area.bounds().contains(standing.point()) && !area.bounds().contains(rest.point())
+                    && (area.bounds().contains(standing.point()) != area.bounds().contains(rest.point()))
                     && standing.offset() == 0 && rest.offset() == 0;
             if (!direct && !travel) continue;
             var knowledge = citizens.skills(id).unwrapOr(CitizenSkills.EMPTY);
@@ -2687,18 +2691,26 @@ public final class MinecraftRealmZones {
     }
 
     /** At most one extra local route search, sharing the existing path tick gate.
-     * The teacher remains stationary; only the pupil is routed. */
+     * Exactly one participant is already in the area; route the other. */
     private void startStudyVisit(ActiveLesson offer) {
         if (studyVisit != null || lastCitizenPathTick == uiTick
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY || !lessonScopeCurrent(offer)) return;
         var settlement = offer.settlement();
         var owner = offer.owner();
-        var start = offer.learnerRest().point();
-        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), offer.learner(), start);
+        if (offer.area() == null) return;
+        var bounds = offer.area().bounds();
+        boolean mentorInside = bounds.contains(offer.mentorRest().point());
+        boolean learnerInside = bounds.contains(offer.learnerRest().point());
+        if (mentorInside == learnerInside || offer.mentorRest().offset() != 0 || offer.learnerRest().offset() != 0) return;
+        boolean mentorTravels = learnerInside;
+        UUID mover = mentorTravels ? offer.mentor() : offer.learner();
+        var start = (mentorTravels ? offer.mentorRest() : offer.learnerRest()).point();
+        var stationary = (mentorTravels ? offer.learnerRest() : offer.mentorRest()).point();
+        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), mover, start);
         avoidBuilderOwner(occupied, owner, start);
         var adapter = citizenProjectionAdapter(owner, settlement, offer.anchor());
         var goals = new HashSet<BlockPoint>();
-        for (var point : CitizenStudyTravel.goals(offer.area().bounds(), start, offer.mentorRest().point())) {
+        for (var point : CitizenStudyTravel.goals(bounds, start, stationary)) {
             if (!occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
                     && activeCitizenRoutes.values().stream().noneMatch(route ->
                             route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
@@ -2717,9 +2729,9 @@ public final class MinecraftRealmZones {
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         boolean accepted = false;
         try {
-            if (enqueueCitizenRoute(owner, settlement, offer.anchor(), offer.learner(),
+            if (enqueueCitizenRoute(owner, settlement, offer.anchor(), mover,
                     CitizenRouteTask.start(start, chosen.goal()), false) == 0) return;
-            studyVisit = new StudyVisit(offer, chosen.goal(), uiTick, admitted.value());
+            studyVisit = new StudyVisit(offer, mentorTravels, chosen.goal(), uiTick, admitted.value());
             accepted = true;
         } finally {
             if (!accepted) admitted.value().close();
@@ -2729,13 +2741,14 @@ public final class MinecraftRealmZones {
     private boolean ownsStudyRoute(StudyVisit visit, ActiveCitizenRoute route) {
         var offer = visit.offer();
         return route != null && route.player() == offer.owner() && route.settlement().equals(offer.settlement())
-                && route.startedAt() == visit.startedAt() && route.task().goal().equals(visit.goal());
+                && route.citizen().equals(visit.mover()) && route.startedAt() == visit.startedAt()
+                && route.task().goal().equals(visit.goal());
     }
 
     private void finishStudyVisit(StudyVisit visit) {
         studyVisit = null;
         try {
-            var route = activeCitizenRoutes.get(visit.offer().learner());
+            var route = activeCitizenRoutes.get(visit.mover());
             if (ownsStudyRoute(visit, route) && activeCitizenRoutes.remove(route.citizen(), route)) {
                 cancelCitizenRouteStep(activeServer, route.citizen());
             }
@@ -2753,26 +2766,32 @@ public final class MinecraftRealmZones {
         if (!lessonScopeCurrent(offer) || uiTick - visit.startedAt() >= ROUTE_TIMEOUT_TICKS
                 || !(owner.level().getEntityInAnyDimension(offer.mentor()) instanceof CitizenEntity teacher)
                 || !(owner.level().getEntityInAnyDimension(offer.learner()) instanceof CitizenEntity student)
-                || !availableLessonParticipant(owner, settlement, offer.mentor(), offer.mentorRest(), teacher)
+                || !teacher.isAlive() || teacher.level() != owner.level() || !teacher.belongsToProjection(settlement.id())
                 || !student.isAlive() || student.level() != owner.level() || !student.belongsToProjection(settlement.id())
+                || (visit.mentorTravels()
+                        ? !availableLessonParticipant(owner, settlement, offer.learner(), offer.learnerRest(), student)
+                        : !availableLessonParticipant(owner, settlement, offer.mentor(), offer.mentorRest(), teacher))
                 || !citizens.lifeProfile(offer.learner()).isSomeAnd(life -> CitizenMentorship.learnerEligible(life, offer.day()))
                 || !citizens.lifeProfile(offer.mentor()).isSomeAnd(life -> CitizenMentorship.mentorEligible(life, offer.day()))) {
             finishStudyVisit(visit);
             return;
         }
-        var route = activeCitizenRoutes.get(offer.learner());
+        var route = activeCitizenRoutes.get(visit.mover());
         if (ownsStudyRoute(visit, route)) return;
         // A missing route may be arrival, cancellation or failure. Only the exact
         // saved destination and physical projection can begin a fresh lesson.
         var rest = new CitizenPosition.Rest(visit.goal(), 0);
-        if (route != null || !availableLessonParticipant(owner, settlement, offer.learner(), rest, student)) {
+        if (route != null || !availableLessonParticipant(owner, settlement, visit.mover(), rest,
+                visit.mentorTravels() ? teacher : student)) {
             finishStudyVisit(visit);
             return;
         }
         if (citizens.isDirty() || settlements.isDirty()) return;
         finishStudyVisit(visit);
-        var lesson = new ActiveLesson(owner, settlement, offer.anchor(), offer.mentor(), offer.mentorRest(),
-                offer.learner(), rest, offer.trade(), offer.day(), uiTick + LESSON_TICKS, offer.area());
+        var lesson = new ActiveLesson(owner, settlement, offer.anchor(), offer.mentor(),
+                visit.mentorTravels() ? rest : offer.mentorRest(), offer.learner(),
+                visit.mentorTravels() ? offer.learnerRest() : rest,
+                offer.trade(), offer.day(), uiTick + LESSON_TICKS, offer.area());
         if (lessonCurrent(lesson)) admitLesson(lesson);
     }
 
