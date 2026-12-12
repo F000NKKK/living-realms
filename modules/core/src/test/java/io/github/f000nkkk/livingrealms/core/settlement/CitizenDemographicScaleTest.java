@@ -161,7 +161,7 @@ final class CitizenDemographicScaleTest {
                 }
                 long populatedBytes = budget.reservedBytes();
                 var saved = directory.resolve("born-" + backend + ".lrsp");
-                CitizenSpatialArchive.save(saved, checkpoint);
+                active.saveStreaming(saved);
                 assertEquals(checkpoint, CitizenSpatialArchive.load(saved));
                 retire(active, registry);
                 assertEquals(baseline, budget.reservedBytes());

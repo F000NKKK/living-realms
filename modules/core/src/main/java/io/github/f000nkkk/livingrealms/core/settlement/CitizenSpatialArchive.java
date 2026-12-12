@@ -107,40 +107,74 @@ public final class CitizenSpatialArchive {
         requireNonNull(path);
         validate(snapshot);
         AtomicFile.replace(path, output -> {
-            var checksum = new CRC32C();
-            var data = new DataOutputStream(new CheckedOutputStream(output, checksum));
+            var writer = new Writer(output, snapshot.blocksPerRegion(), snapshot.partitions().size());
+            for (var partition : snapshot.partitions()) writer.writePartition(partition);
+            writer.writeDemography(snapshot.day(), snapshot.births().size());
+            for (var event : snapshot.births()) writer.writeBirth(event);
+            writer.finish();
+        });
+    }
+
+    /** Shared current-format encoder; the enclosing atomic transaction owns the stream. */
+    static final class Writer {
+        private final java.io.OutputStream output;
+        private final CRC32C checksum = new CRC32C();
+        private final DataOutputStream data;
+        private final int width;
+
+        Writer(java.io.OutputStream output, int width, int partitions) throws IOException {
+            this.output = output;
+            this.width = width;
+            if (width <= 0 || partitions < 0 || partitions > MAX_PARTITIONS) {
+                throw new IOException("Invalid spatial archive header");
+            }
+            data = new DataOutputStream(new CheckedOutputStream(output, checksum));
             data.writeInt(MAGIC);
             data.writeInt(VERSION);
-            data.writeInt(snapshot.blocksPerRegion());
-            data.writeInt(snapshot.partitions().size());
-            for (var partition : snapshot.partitions()) {
-                if (partition.locality() instanceof Some<CitizenRegion>(var region)) {
-                    data.writeByte(1);
-                    data.writeUTF(region.dimension().toString());
-                    data.writeInt(region.x());
-                    data.writeInt(region.z());
-                } else {
-                    data.writeByte(0);
+            data.writeInt(width);
+            data.writeInt(partitions);
+        }
+
+        void writePartition(Partition partition) throws IOException {
+            if (partition.locality() instanceof Some<CitizenRegion>(var region)) {
+                if (region.blocksPerRegion() != width || region.dimension().toString().length() > MAX_DIMENSION_LENGTH) {
+                    throw new IOException("Invalid partition locality");
                 }
-                var bytes = new ByteArrayOutputStream();
-                CitizenArchiveFile.writeSnapshot(bytes,
-                        new CitizenArchiveFile.Snapshot(partition.citizens(), List.of(), 0));
-                if (bytes.size() > MAX_PARTITION_BYTES) throw new IOException("Citizen partition payload too large");
-                data.writeInt(bytes.size());
-                bytes.writeTo(data);
+                data.writeByte(1);
+                data.writeUTF(region.dimension().toString());
+                data.writeInt(region.x());
+                data.writeInt(region.z());
+            } else {
+                data.writeByte(0);
             }
-            data.writeLong(snapshot.day());
-            data.writeInt(snapshot.births().size());
-            for (var event : snapshot.births()) {
-                writeUuid(data, event.id());
-                writeUuid(data, event.settlement());
-                writeUuid(data, event.mother());
-                writeUuid(data, event.father());
-                data.writeLong(event.conceivedDay());
-                data.writeLong(event.dueDay());
+            var bytes = new ByteArrayOutputStream();
+            CitizenArchiveFile.writeSnapshot(bytes,
+                    new CitizenArchiveFile.Snapshot(partition.citizens(), List.of(), 0));
+            if (bytes.size() > MAX_PARTITION_BYTES) throw new IOException("Citizen partition payload too large");
+            data.writeInt(bytes.size());
+            bytes.writeTo(data);
+        }
+
+        void writeDemography(long day, int pending) throws IOException {
+            if (day < 0 || pending < 0 || pending > MAX_PENDING_BIRTHS) {
+                throw new IOException("Invalid spatial demographic header");
             }
+            data.writeLong(day);
+            data.writeInt(pending);
+        }
+
+        void writeBirth(CitizenBirthEvent event) throws IOException {
+            writeUuid(data, event.id());
+            writeUuid(data, event.settlement());
+            writeUuid(data, event.mother());
+            writeUuid(data, event.father());
+            data.writeLong(event.conceivedDay());
+            data.writeLong(event.dueDay());
+        }
+
+        void finish() throws IOException {
             new DataOutputStream(output).writeInt((int) checksum.getValue());
-        });
+        }
     }
 
     /** Reject missing, corrupt, duplicate or unsupported records rather than silently dropping residents. */

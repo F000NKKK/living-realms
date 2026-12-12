@@ -160,6 +160,28 @@ public final class CitizenBirthQueue {
         return List.copyOf(result);
     }
 
+    @FunctionalInterface
+    interface EventVisitor {
+        void accept(CitizenBirthEvent event) throws java.io.IOException;
+    }
+
+    /** Owner-confined read-only traversal in the same order as snapshot. */
+    void visit(EventVisitor visitor) throws java.io.IOException {
+        requireNonNull(visitor);
+        int limit = size();
+        if (processing) throw new IllegalStateException("Reentrant birth queue traversal");
+        processing = true;
+        try {
+            int slot = cursor;
+            for (int i = 0; i < limit; i++) {
+                visitor.accept(read(slot));
+                slot = next(slot);
+            }
+        } finally {
+            processing = false;
+        }
+    }
+
     private int next(int slot) {
         return (int) rows.get(slot * WIDTH + NEXT);
     }

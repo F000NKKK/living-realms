@@ -98,6 +98,10 @@ public final class CitizenDemographicState implements AutoCloseable {
         checkMutable();
         requireNonNull(pool);
         requireNonNull(event);
+        return validateSavedEvent(pool, event).andThen(valid -> queue.schedule(valid).mapErr(QueueRejected::new));
+    }
+
+    private Result<CitizenBirthEvent, Failure> validateSavedEvent(CitizenSpatialPool pool, CitizenBirthEvent event) {
         if (event.conceivedDay() > day || !CitizenBirthEvent.schedule(event.settlement(), event.mother(),
                 event.father(), event.conceivedDay()).equals(event)) return err(Admission.INVALID_EVENT);
         if (!pool.identity(event.mother()).isSomeAnd(parent -> parent.settlement().equals(event.settlement()))
@@ -105,7 +109,21 @@ public final class CitizenDemographicState implements AutoCloseable {
             return err(Admission.UNKNOWN_PARENT);
         }
         if (pool.referenceFor(event.id()).isSome()) return err(Admission.CHILD_EXISTS);
-        return queue.schedule(event).mapErr(QueueRejected::new);
+        return ok(event);
+    }
+
+    void checkpointReady() {
+        checkMutable();
+    }
+
+    void writePending(CitizenSpatialPool pool, CitizenSpatialArchive.Writer writer) throws java.io.IOException {
+        checkpointReady();
+        queue.visit(event -> {
+            var validation = validateSavedEvent(pool, event);
+            if (validation.isErr()) throw new java.io.IOException("Inconsistent pending spatial birth: "
+                    + validation.err().toOptional().orElseThrow());
+            writer.writeBirth(event);
+        });
     }
 
     public void advanceTo(long nextDay) {

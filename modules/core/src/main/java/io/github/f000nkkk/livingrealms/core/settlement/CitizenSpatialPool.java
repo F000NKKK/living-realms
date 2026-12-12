@@ -115,6 +115,11 @@ public final class CitizenSpatialPool {
         public CitizenSpatialArchive.Snapshot snapshot() throws java.io.IOException {
             return pool.snapshot(demography.day(), demography.snapshot());
         }
+
+        /** Owner-local atomic save without a population-sized detached checkpoint. */
+        public void saveStreaming(java.nio.file.Path path) throws java.io.IOException {
+            pool.saveStreaming(path, demography);
+        }
     }
 
     /**
@@ -643,16 +648,56 @@ public final class CitizenSpatialPool {
         }
         var partitions = new java.util.ArrayList<CitizenSpatialArchive.Partition>();
         for (var partition : registry.snapshot()) {
-            var locality = localities.get(partition);
-            if (locality == null) throw new java.io.IOException("Unmanaged citizen partition");
-            var store = registry.storage(partition).toOptional().orElseThrow();
-            var states = new CitizenPosition(store, catalog).snapshot();
-            if (states.isErr()) throw new java.io.IOException("Citizen partition cannot be captured");
-            partitions.add(new CitizenSpatialArchive.Partition(locality, states.ok().toOptional().orElseThrow()));
+            partitions.add(capturePartition(partition));
         }
         var snapshot = new CitizenSpatialArchive.Snapshot(width, partitions, day, births);
         CitizenSpatialArchive.validate(snapshot);
         return snapshot;
+    }
+
+    private CitizenSpatialArchive.Partition capturePartition(PartitionRef partition) throws java.io.IOException {
+        var locality = localities.get(partition);
+        if (locality == null) throw new java.io.IOException("Unmanaged citizen partition");
+        var store = registry.storage(partition).toOptional().orElseThrow();
+        var states = new CitizenPosition(store, catalog).snapshot();
+        if (states.isErr()) throw new java.io.IOException("Citizen partition cannot be captured");
+        return new CitizenSpatialArchive.Partition(locality, states.ok().toOptional().orElseThrow());
+    }
+
+    /**
+     * The owner confines ECS and demography for the entire synchronous write.
+     * Only the bounded partition list of references and one decoded partition
+     * are retained; the live route index is the global uniqueness authority.
+     */
+    private void saveStreaming(java.nio.file.Path path, CitizenDemographicState demographic) throws java.io.IOException {
+        var partitions = registry.snapshot();
+        if (partitions.size() > CitizenSpatialArchive.MAX_PARTITIONS) {
+            throw new java.io.IOException("Too many citizen partitions");
+        }
+        demographic.checkpointReady();
+        io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile.replace(requireNonNull(path), output -> {
+            var writer = new CitizenSpatialArchive.Writer(output, width, partitions.size());
+            int residents = 0;
+            for (var partition : partitions) {
+                var saved = capturePartition(partition);
+                for (var state : saved.citizens()) {
+                    var id = state.identity().citizen();
+                    var reference = referenceFor(id);
+                    if (reference.isNone() || !registry.route(reference.toOptional().orElseThrow()).isSomeAnd(partition::equals)) {
+                        throw new java.io.IOException("Inconsistent global citizen route");
+                    }
+                }
+                writer.writePartition(saved);
+                residents += saved.citizens().size();
+            }
+            int pending = demographic.pendingCount();
+            if (pending > CitizenSpatialArchive.MAX_PARTITIONS * CitizenPopulation.MAX_ADMISSION_ROWS - residents) {
+                throw new java.io.IOException("Spatial archive capacity overcommitted by pending births");
+            }
+            writer.writeDemography(demographic.day(), pending);
+            demographic.writePending(this, writer);
+            writer.finish();
+        });
     }
 
     public boolean remove(UUID citizen, EntityRef expected) {

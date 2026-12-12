@@ -610,6 +610,68 @@ final class CitizenSpatialArchiveTest {
     }
 
     @Test
+    void streamingSaveMatchesDetachedEncodingAndPreservesPreviousFileOnLateRefusal() throws IOException {
+        var firstPartition = new CitizenSpatialArchive.Partition(none(), List.of(row(FIRST)));
+        var third = new UUID(0, 4);
+        var secondPartition = new CitizenSpatialArchive.Partition(none(), List.of(row(SECOND), row(third)));
+        var event = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 9);
+        var another = CitizenBirthEvent.schedule(HOME, third, SECOND, 10);
+        var saved = new CitizenSpatialArchive.Snapshot(16, List.of(firstPartition, secondPartition), 10,
+                List.of(event, another));
+        var streamed = directory.resolve("stream-write.lrsp");
+        var detached = directory.resolve("detached-write.lrsp");
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var routing = new CitizenSpatialPool.RouteConfiguration(2, 8);
+                var active = CitizenSpatialPool.restoreManagedCheckpoint(saved, settlements, registry,
+                        budget, backend, catalog, config, 2, routing).ok().toOptional().orElseThrow();
+                var pool = active.pool();
+                try (var demographic = active.demography()) {
+                    assertEquals(1, demographic.process(1, ignored -> fail("Event is not due")).inspected());
+                    assertEquals(List.of(another, event), demographic.snapshot());
+                    var expected = active.snapshot();
+                    long before = budget.reservedBytes();
+                    CitizenSpatialArchive.save(detached, expected);
+                    active.saveStreaming(streamed);
+                    byte[] previous = Files.readAllBytes(streamed);
+                    assertArrayEquals(Files.readAllBytes(detached), previous);
+                    assertEquals(expected, CitizenSpatialArchive.load(streamed));
+                    assertEquals(before, budget.reservedBytes());
+                    assertEquals(expected, active.snapshot());
+                    assertTrue(pool.remove(FIRST, pool.referenceFor(FIRST).toOptional().orElseThrow()));
+                    // The missing parent is detected after all resident records have been written.
+                    assertThrows(IOException.class, () -> active.saveStreaming(streamed));
+                    assertArrayEquals(previous, Files.readAllBytes(streamed));
+                    assertEquals(List.of(another, event), demographic.snapshot());
+                    assertTrue(pool.remove(SECOND, pool.referenceFor(SECOND).toOptional().orElseThrow()));
+                    assertTrue(pool.remove(third, pool.referenceFor(third).toOptional().orElseThrow()));
+                    assertEquals(2, pool.reclaimEmpty(4));
+                }
+                pool.closeManagedRoutes();
+                assertEquals(baseline, budget.reservedBytes());
+                var reloaded = CitizenSpatialPool.restoreStreamingCheckpoint(streamed, settlements, registry, budget,
+                        backend, catalog, config, 2, routing).ok().toOptional().orElseThrow();
+                try (var demographic = reloaded.demography()) {
+                    assertEquals(List.of(another, event), demographic.snapshot());
+                    for (var id : List.of(FIRST, SECOND, third)) {
+                        assertTrue(reloaded.pool().remove(id, reloaded.pool().referenceFor(id).toOptional().orElseThrow()));
+                    }
+                    assertEquals(2, reloaded.pool().reclaimEmpty(4));
+                }
+                reloaded.pool().closeManagedRoutes();
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void rejectsGlobalBirthConflictsWithoutReplacingCheckpoint() throws IOException {
         var path = directory.resolve("births.lrsp");
         var base = snapshot();
