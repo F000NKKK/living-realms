@@ -1011,4 +1011,58 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void occupiedCellIndexTracksCommittedRestAndAllOccupantsAcrossReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("occupied-index-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var west = new BlockPoint(-1, 64, 0);
+                var east = new BlockPoint(0, 64, 0);
+                var third = new UUID(0, 4);
+                var fourth = new UUID(0, 5);
+                var eastRest = new CitizenPosition.Rest(east, 0);
+                var raisedEast = new CitizenPosition.Rest(east, 128);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                    for (var id : List.of(MOTHER, FATHER, third, fourth)) {
+                        assertTrue(session.admit(id, HOME).isOk());
+                    }
+                    assertTrue(session.placeRest(MOTHER, WORLD, new CitizenPosition.Rest(west, 0), 8)
+                            .ok().toOptional().orElseThrow().migrationRefusal().isSome());
+                    // The trusted raw placement API permits overlapping imported positions.
+                    assertTrue(session.placeRest(FATHER, WORLD, eastRest, 8).isOk());
+                    assertTrue(session.placeRest(third, WORLD, eastRest, 8).isOk());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(MOTHER, WORLD, west, east, 8).err().toOptional().orElseThrow());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.recoverRest(third, WORLD, eastRest, raisedEast, 8).err().toOptional().orElseThrow());
+                    assertTrue(session.unplace(FATHER, 8).ok().toOptional().orElseThrow().changed());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(MOTHER, WORLD, west, east, 8).err().toOptional().orElseThrow());
+                    assertTrue(session.recoverRest(third, WORLD, eastRest, raisedEast, 8).isOk());
+                    assertTrue(session.unplace(third, 8).ok().toOptional().orElseThrow().changed());
+                    assertTrue(session.step(MOTHER, WORLD, west, east, 8).isOk());
+                    assertTrue(session.placeRest(fourth, WORLD, new CitizenPosition.Rest(west, 0), 8).isOk());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    // Rebuild lazily from actual positions, including unlocalized rows.
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(fourth, WORLD, west, east, 8).err().toOptional().orElseThrow());
+                    assertTrue(session.synchronize(MOTHER, 8).isOk());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(fourth, WORLD, west, east, 8).err().toOptional().orElseThrow());
+                    assertTrue(session.unplace(MOTHER, 8).ok().toOptional().orElseThrow().changed());
+                    assertTrue(session.step(fourth, WORLD, west, east, 8).isOk());
+                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(1, 3)),
+                            session.placementBySettlement());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
