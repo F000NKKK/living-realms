@@ -104,6 +104,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private final int residentLimit;
     private final MemoryBudget budget;
     private MemoryReservation occupancyReservation;
+    private MemoryReservation projectionReservation;
+    private List<UUID> projectionOrder;
     private long pairingCursor;
     private boolean dirty;
     private long mutationVersion;
@@ -221,6 +223,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (active.demography().reserves(citizen)) return err(CitizenSpatialPool.Admission.DUPLICATE);
         if (availableAdmissionSlots() == 0) return err(capacityRefusal());
         return active.pool().admit(settlements.registry(), citizen, settlement).map(ref -> {
+            releaseProjectionOrder();
             markDirty();
             return ref;
         });
@@ -281,6 +284,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             try {
                 var initialized = initializeFounder(settlement, id, ref, i);
                 if (initialized.isErr()) return initialized.map(ignored -> 0);
+                releaseProjectionOrder();
                 markDirty();
                 committed = true;
             } finally {
@@ -646,7 +650,9 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Invalid birth inspection budget");
         advanceClock(targetDay, budget);
-        return active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
+        var report = active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
+        if (report.completed() != 0) releaseProjectionOrder();
+        return report;
     }
 
     private void advanceClock(long targetDay, int budget) {
@@ -726,22 +732,90 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
     }
 
+    /** Conservative accounting for the retained UUID objects and list backing storage. */
+    private static long projectionOrderBytes(int count) {
+        return 128L + 64L * count;
+    }
+
+    /** A cold identity-only view, independent of changes to rest, profiles or partition routing. */
+    private List<UUID> captureProjectionOrder(int count) {
+        var ids = new ArrayList<UUID>(count);
+        for (var partition : registry.snapshot()) {
+            var population = new CitizenPopulation(registry.storage(partition).toOptional().orElseThrow(), catalog);
+            for (var identity : population.snapshot().ok().toOptional().orElseThrow()) {
+                ids.add(identity.citizen());
+            }
+        }
+        ids.sort(Comparator.naturalOrder());
+        return List.copyOf(ids);
+    }
+
+    /**
+     * Committed world membership is append-only. A changed count invalidates the
+     * derived order; moving, aging or relocating residents cannot invalidate it.
+     * Reservation refusal uses a transient identity-only view, never stale IDs.
+     */
+    private List<UUID> projectionOrder(int count) {
+        if (projectionOrder != null && projectionOrder.size() == count) return projectionOrder;
+        releaseProjectionOrder();
+        var reserved = budget.reserve(projectionOrderBytes(count));
+        if (reserved.isErr()) return captureProjectionOrder(count);
+        var reservation = reserved.ok().toOptional().orElseThrow();
+        try {
+            var order = captureProjectionOrder(count);
+            projectionReservation = reservation;
+            projectionOrder = order;
+            return order;
+        } catch (RuntimeException | Error failure) {
+            reservation.close();
+            throw failure;
+        }
+    }
+
+    public long projectionOrderReservedBytes() {
+        checkOpen();
+        return projectionOrder == null ? 0 : projectionOrderBytes(projectionOrder.size());
+    }
+
+    public void releaseProjectionOrder() {
+        checkOpen();
+        if (projectionReservation != null) {
+            projectionOrder = null;
+            projectionReservation.close();
+            projectionReservation = null;
+        }
+    }
+
+    /** Capture only the selected live row via its current global UUID route. */
+    private CitizenPosition.State projectionState(UUID citizen) {
+        var ref = referenceFor(citizen).toOptional().orElseThrow();
+        var storage = store(ref);
+        var identity = new CitizenPopulation(storage, catalog).identity(ref).toOptional().orElseThrow();
+        var rest = new CitizenPosition(storage, catalog).rest(ref);
+        return new CitizenPosition.State(identity, rest.map(CitizenPosition.Rest::point),
+                new CitizenGenomeStorage(storage, catalog).genome(ref),
+                new CitizenLifeStorage(storage, catalog).profile(ref),
+                new CitizenLineageStorage(storage, catalog).lineage(ref),
+                rest.map(CitizenPosition.Rest::offset).unwrapOr(0));
+    }
+
     /**
      * At most one rotation per invocation, counting unplaced rows against the budget.
-     * Capture one UUID-ordered view for the entire batch, not one snapshot per citizen.
+     * Reuse an LRMS-accounted UUID order; capture current profiles only for selected residents.
      * Consumers must revalidate detached candidates before committing native mutations.
      */
     public ProjectionBatch projectionBatch(int cursor, int budget) {
         checkOpen();
         if (budget < 0) throw new IllegalArgumentException("Negative projection budget");
         if (budget == 0) return new ProjectionBatch(cursor, List.of());
-        var rows = residentStates();
-        if (rows.isEmpty()) return new ProjectionBatch(0, List.of());
+        int count = count();
+        if (count == 0) return new ProjectionBatch(0, List.of());
+        var rows = projectionOrder(count);
         int index = Math.floorMod(cursor, rows.size());
         int limit = Math.min(budget, rows.size());
         var candidates = new ArrayList<ProjectionCandidate>(limit);
         for (int i = 0; i < limit; i++) {
-            var state = rows.get(index);
+            var state = projectionState(rows.get(index));
             var settlement = settlements.registry().find(state.identity().settlement()).toOptional().orElseThrow();
             candidates.add(new ProjectionCandidate(settlement, state));
             index = (index + 1) % rows.size();
@@ -907,6 +981,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                             observation.beds(), deliveryResidents.getOrDefault(settlement, 0),
                             deliveryReservations.getOrDefault(settlement, 0));
                 });
+        if (deliveries.completed() != 0) releaseProjectionOrder();
         if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
         // Reuse phase snapshots when delivery left them unchanged.
         var residents = deliveries.completed() == 0 ? deliveryResidents : populationBySettlement();
@@ -1026,6 +1101,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (closed) return;
         checkOpen();
         if (outstanding != null) finishCheckpoint(outstanding);
+        releaseProjectionOrder();
         releaseOccupancyIndex();
         active.retire();
         scope.close();
