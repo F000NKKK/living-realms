@@ -126,6 +126,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenMotionReservations
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkDispatch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -2794,9 +2795,9 @@ public final class MinecraftRealmZones {
     private int reportVanillaHomeAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
             MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote, MinecraftVanillaHomeWorkPlan work) {
         var residents = citizens.positionedCitizens(settlement.id());
-        var candidate = CitizenWorkDispatch.inspectLanding(settlement.id(), settlement.territory(), site.landing(),
+        var candidate = CitizenWorkDispatch.inspectLandingForTrade(settlement.id(), settlement.territory(), site.landing(),
                 citizens.day(), residents, id -> busyForWork(id) || activeCitizenSteps.containsKey(id)
-                        || !(player.level().getEntityInAnyDimension(id) instanceof CitizenEntity));
+                        || !(player.level().getEntityInAnyDimension(id) instanceof CitizenEntity), CitizenSkills.Trade.BUILDER);
         if (candidate.isErr()) return settlementFeedback(player, "shelter_vanilla_access_worker");
         var selected = candidate.ok().toOptional().orElseThrow();
         var start = selected.route().expected();
@@ -2926,9 +2927,9 @@ public final class MinecraftRealmZones {
         CitizenWorkDispatch.Assignment assignment = null;
         CitizenEntity atRefuge = null;
         if (stageBuilder) {
-            var candidate = CitizenWorkDispatch.inspectLanding(settlement.id(), allowed, refuge,
+            var candidate = CitizenWorkDispatch.inspectLandingForTrade(settlement.id(), allowed, refuge,
                     citizens.day(), residents, id -> busyForWork(id) || activeCitizenSteps.containsKey(id)
-                            || !(player.level().getEntityInAnyDimension(id) instanceof CitizenEntity));
+                            || !(player.level().getEntityInAnyDimension(id) instanceof CitizenEntity), CitizenSkills.Trade.BUILDER);
             if (candidate.isErr()) return settlementFeedback(player, "shelter_stage_no_worker");
             assignment = candidate.ok().toOptional().orElseThrow();
             if (assignment.route().arrived()) {
@@ -3615,9 +3616,9 @@ public final class MinecraftRealmZones {
     private StarterWoodSearch.Access surveyWoodAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint marker, List<CitizenPosition.State> residents, MinecraftStarterWoodSurvey survey,
             BlockPoint stance, BlockPoint stock, WoodRoute[] approach) {
-        var assignment = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), stance,
+        var assignment = CitizenWorkDispatch.selectForTrade(settlement.id(), settlement.territory(), stance,
                 citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
-                        || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                        || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity), CitizenSkills.Trade.WOODWORKER)
                 .ok().toOptional();
         if (assignment.isEmpty() || Math.abs((long) stock.y() - stance.y()) > 1) return StarterWoodSearch.Access.BLOCKED;
         var selected = assignment.orElseThrow();
@@ -4094,9 +4095,9 @@ public final class MinecraftRealmZones {
                 for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                     var berth = new BlockPoint(source.x() + side.getStepX(), source.y() + dy, source.z() + side.getStepZ());
                     if (!survey.safeBerth(berth)) continue;
-                    var offer = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), berth,
+                    var offer = CitizenWorkDispatch.selectForTrade(settlement.id(), settlement.territory(), berth,
                             citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
-                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity), CitizenSkills.Trade.CRAFTER)
                             .ok().toOptional();
                     if (offer.isEmpty()) continue;
                     var selected = offer.orElseThrow();
@@ -4178,9 +4179,9 @@ public final class MinecraftRealmZones {
                 for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                     var berth = new BlockPoint(stock.x() + side.getStepX(), stock.y() + dy, stock.z() + side.getStepZ());
                     if (berth.equals(target) || !survey.safeBerth(berth)) continue;
-                    var offer = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), berth,
+                    var offer = CitizenWorkDispatch.selectForTrade(settlement.id(), settlement.territory(), berth,
                             citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
-                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity), task == WorkshopTask.MINE_STONE ? CitizenSkills.Trade.MINER : CitizenSkills.Trade.CRAFTER)
                             .ok().toOptional();
                     if (offer.isEmpty()) continue;
                     var chosen = offer.orElseThrow();
@@ -4517,9 +4518,9 @@ public final class MinecraftRealmZones {
                 // Start from whichever end has a reachable free resident.
                 for (var ordered : List.of(tiles, tiles.reversed())) {
                     var goal = ordered.getFirst().work().stance();
-                    var assignment = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), goal,
+                    var assignment = CitizenWorkDispatch.selectForTrade(settlement.id(), settlement.territory(), goal,
                             citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
-                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity), CitizenSkills.Trade.BUILDER)
                             .ok().toOptional();
                     if (assignment.isEmpty()) continue;
                     var selected = assignment.orElseThrow();

@@ -1,15 +1,19 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
@@ -22,22 +26,45 @@ public final class CitizenWorkDispatch {
 
     public record Assignment(UUID citizen, CitizenRouteTask route) {}
 
+    private record Candidate(UUID citizen, BlockPoint start, long cost, long distance, int experience) {}
+
+    // A master gets at most four blocks of preference. A tied cost
+    // favors shorter travel, then relevant experience, then stable UUID.
+    private static final Comparator<Candidate> PREFERENCE = Comparator.comparingLong(Candidate::cost)
+            .thenComparingLong(Candidate::distance)
+            .thenComparing(Comparator.comparingInt(Candidate::experience).reversed())
+            .thenComparing(Candidate::citizen);
+
     private CitizenWorkDispatch() {}
 
     public static Result<Assignment, Failure> select(UUID settlement, Cuboid territory,
             BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy) {
-        return select(settlement, territory, goal, day, citizens, busy, false);
+        return select(settlement, territory, goal, day, citizens, busy, false, none());
     }
 
     /** Propose the eligible adult already at the exact whole-block rest, without granting movement authority. */
     public static Result<Assignment, Failure> inspectLanding(UUID settlement, Cuboid territory,
             BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy) {
-        return select(settlement, territory, goal, day, citizens, busy, true);
+        return select(settlement, territory, goal, day, citizens, busy, true, none());
+    }
+
+    /** Prefer relevant skill within the existing local search window. */
+    public static Result<Assignment, Failure> selectForTrade(UUID settlement, Cuboid territory,
+            BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy,
+            CitizenSkills.Trade trade) {
+        return select(settlement, territory, goal, day, citizens, busy, false, some(requireNonNull(trade)));
+    }
+
+    /** An eligible resident already on the landing keeps priority over incoming workers. */
+    public static Result<Assignment, Failure> inspectLandingForTrade(UUID settlement, Cuboid territory,
+            BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy,
+            CitizenSkills.Trade trade) {
+        return select(settlement, territory, goal, day, citizens, busy, true, some(requireNonNull(trade)));
     }
 
     private static Result<Assignment, Failure> select(UUID settlement, Cuboid territory,
             BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy,
-            boolean inspectLanding) {
+            boolean inspectLanding, Option<CitizenSkills.Trade> trade) {
         requireNonNull(settlement);
         requireNonNull(territory);
         requireNonNull(goal);
@@ -48,10 +75,8 @@ public final class CitizenWorkDispatch {
         if (!territory.contains(goal) || goal.y() <= territory.min().y() || goal.y() >= territory.max().y()) {
             return err(Failure.OUTSIDE_TERRITORY);
         }
-        UUID best = null;
+        Candidate best = null;
         UUID landingWorker = null;
-        BlockPoint start = null;
-        long bestDistance = Long.MAX_VALUE;
         for (var state : citizens) {
             if (!(state.position() instanceof Some<BlockPoint>(var point))) continue;
             // Occupied goals never dispatch a second worker. The inspection
@@ -71,14 +96,15 @@ public final class CitizenWorkDispatch {
             // The native route search currently requires its goal inside this local window.
             if (dx > CitizenPathSearch.HORIZONTAL_RADIUS || dz > CitizenPathSearch.HORIZONTAL_RADIUS) continue;
             long distance = dx + dz;
-            if (best == null || distance < bestDistance || (distance == bestDistance && id.compareTo(best) < 0)) {
-                best = id;
-                start = point;
-                bestDistance = distance;
-            }
+            var skills = state.skills().unwrapOr(CitizenSkills.EMPTY);
+            int experience = trade.map(skills::experience).unwrapOr(0);
+            int bonus = trade.map(value -> skills.rank(value).ordinal()).unwrapOr(0);
+            var candidate = new Candidate(id, point, distance - bonus, distance, experience);
+            if (best == null || PREFERENCE.compare(candidate, best) < 0) best = candidate;
         }
         if (landingWorker != null) return ok(new Assignment(landingWorker, CitizenRouteTask.start(goal, goal)));
-        return best == null ? err(Failure.NO_WORKER) : ok(new Assignment(best, CitizenRouteTask.start(start, goal)));
+        return best == null ? err(Failure.NO_WORKER)
+                : ok(new Assignment(best.citizen(), CitizenRouteTask.start(best.start(), goal)));
     }
 
     private static boolean adult(CitizenPosition.State state, long day) {

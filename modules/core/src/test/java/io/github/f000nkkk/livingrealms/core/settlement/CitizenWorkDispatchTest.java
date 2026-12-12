@@ -28,6 +28,71 @@ final class CitizenWorkDispatchTest {
         return worker(id, HOME, new BlockPoint(x, 64, z), ADULT);
     }
 
+    private static CitizenPosition.State skilled(CitizenPosition.State row, CitizenSkills.Trade trade, int xp) {
+        return new CitizenPosition.State(row.identity(), row.position(), row.genome(), row.life(),
+                row.lineage(), row.restOffset(), some(CitizenSkills.EMPTY.gain(trade, xp)));
+    }
+
+    @Test
+    void tradePreferenceIsBoundedRelevantAndStable() {
+        var trade = CitizenSkills.Trade.BUILDER;
+        var novice = adult(1, 1, 0);
+        var apprentice = skilled(adult(2, 1, 0), trade, 100);
+        var expert = skilled(adult(3, 3, 0), trade, 1500);
+        var master = skilled(adult(4, 6, 0), trade, 4095);
+        var wrongTrade = skilled(adult(5, 1, 0), CitizenSkills.Trade.MINER, 4095);
+        var higherExperience = skilled(adult(6, 3, 0), trade, 2999);
+        var equalExpert = skilled(adult(7, 3, 0), trade, 2999);
+        var rows = List.of(novice, expert, master, wrongTrade, higherExperience, equalExpert);
+        for (var order : List.of(rows, rows.reversed())) {
+            assertEquals(higherExperience.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                    HOME, TERRITORY, GOAL, 0, order, id -> false, trade).ok().toOptional().orElseThrow().citizen());
+            assertEquals(novice.identity().citizen(), CitizenWorkDispatch.select(
+                    HOME, TERRITORY, GOAL, 0, order, id -> false).ok().toOptional().orElseThrow().citizen());
+        }
+        assertEquals(apprentice.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(novice, apprentice), id -> false, trade)
+                .ok().toOptional().orElseThrow().citizen());
+        assertEquals(novice.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(novice, master, wrongTrade), id -> false, trade)
+                .ok().toOptional().orElseThrow().citizen());
+        var tiedCost = skilled(adult(8, 5, 0), trade, 3000);
+        assertEquals(novice.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(tiedCost, novice), id -> false, trade)
+                .ok().toOptional().orElseThrow().citizen());
+        var low = skilled(adult(9, -1, 0), trade, 10);
+        var high = skilled(adult(10, 0, 1), trade, 90);
+        assertEquals(high.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(low, high), id -> false, trade)
+                .ok().toOptional().orElseThrow().citizen());
+        assertEquals(novice.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(expert, novice), expert.identity().citizen()::equals, trade)
+                .ok().toOptional().orElseThrow().citizen());
+    }
+
+    @Test
+    void skilledDispatchPreservesEligibilityAndLandingAuthority() {
+        var trade = CitizenSkills.Trade.BUILDER;
+        var master = skilled(adult(2, 1, 0), trade, 4095);
+        var landing = adult(3, 0, 0);
+        var elderly = skilled(worker(4, HOME, new BlockPoint(1, 64, 0), -70L * 365), trade, 4095);
+        var foreign = skilled(worker(5, OTHER, new BlockPoint(1, 64, 0), ADULT), trade, 4095);
+        var outside = skilled(adult(6, 9, 0), trade, 4095);
+        assertEquals(landing.identity().citizen(), CitizenWorkDispatch.inspectLandingForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(master, landing), id -> false, trade)
+                .ok().toOptional().orElseThrow().citizen());
+        assertTrue(CitizenWorkDispatch.inspectLandingForTrade(HOME, TERRITORY, GOAL, 0,
+                List.of(master, landing), landing.identity().citizen()::equals, trade)
+                .isErrAnd(CitizenWorkDispatch.Failure.OCCUPIED::equals));
+        assertTrue(CitizenWorkDispatch.selectForTrade(HOME, TERRITORY, GOAL, 0,
+                List.of(elderly, foreign, outside), id -> false, trade)
+                .isErrAnd(CitizenWorkDispatch.Failure.NO_WORKER::equals));
+        assertThrows(NullPointerException.class, () -> CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(master), id -> false, null));
+        assertThrows(NullPointerException.class, () -> CitizenWorkDispatch.inspectLandingForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(master), id -> false, null));
+    }
+
     @Test
     void closestIdleAdultWinsAndTiesAreStableAcrossSnapshotOrder() {
         var farther = adult(1, 4, 4);
