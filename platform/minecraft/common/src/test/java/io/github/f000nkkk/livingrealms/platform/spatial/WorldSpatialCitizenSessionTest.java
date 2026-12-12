@@ -597,4 +597,101 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void resourceDemandIncreasesOnlyForSuccessfulReservationsWithinOneCycle() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("reservation-demand-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var otherMother = WorldCitizenSession.initialIdentity(HOME, 1);
+                var otherFather = WorldCitizenSession.initialIdentity(HOME, 3);
+                java.util.function.BiPredicate<UUID, UUID> eligible = (a, b) ->
+                        (a.equals(mother) && b.equals(father)) || (a.equals(otherMother) && b.equals(otherFather));
+                var fiveBeds = new WorldCitizenSession.ResourceObservation(true, 1000, 5);
+                var sixBeds = new WorldCitizenSession.ResourceObservation(true, 1000, 6);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(1, session.simulateDay(123, 0, 0, 4, id -> fiveBeds, eligible).pairs().scheduled());
+                    assertEquals(1, session.pendingBirths());
+                    assertEquals(0, session.simulateDay(123, 0, 0, 4, id -> fiveBeds, eligible).pairs().scheduled());
+                    assertEquals(1, session.simulateDay(123, 0, 0, 4, id -> sixBeds, eligible).pairs().scheduled());
+                    assertEquals(2, session.pendingBirths());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    int[] reads = {0};
+                    var report = session.simulateDay(123, 280, 8, 4, id -> {
+                        reads[0]++;
+                        return sixBeds;
+                    }, eligible);
+                    assertEquals(2, report.births().completed());
+                    assertEquals(0, report.pairs().scheduled());
+                    assertEquals(1, reads[0]);
+                    assertEquals(Map.of(HOME, 6), session.populationBySettlement());
+                    assertEquals(0, session.pendingBirths());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                var normal = config(8);
+                var queueLimited = new WorldSpatialCitizenSession.Configuration(8, 16, 1,
+                        normal.storage(), normal.routing());
+                try (var session = WorldSpatialCitizenSession.open(
+                        directory.resolve("queue-limited-" + backend + ".lrsp"), settlements, budget, backend, queueLimited)) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    var first = session.simulateDay(123, 0, 0, 4, id -> sixBeds, eligible);
+                    assertEquals(1, first.pairs().scheduled());
+                    assertEquals(1, session.pendingBirths());
+                    assertTrue(session.checkpoint());
+                    assertEquals(0, session.simulateDay(123, 0, 0, 4, id -> sixBeds, eligible).pairs().scheduled());
+                    assertFalse(session.isDirty());
+                    var next = session.simulateDay(123, 280, 8, 4, id -> sixBeds, eligible);
+                    assertEquals(1, next.births().completed());
+                    assertEquals(1, next.pairs().scheduled());
+                    assertEquals(5, session.count());
+                    assertEquals(1, session.pendingBirths());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void refusesFounderCrewWhenCapacityOrIdentityConflictsBeforeMutation() throws IOException {
+        UUID other = new UUID(0, 70);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var settlements = WorldSettlementSession.open(directory.resolve("crew-conflict-settlements.lrzn"),
+                    Map.of(WORLD, new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(400, 319, 100))),
+                    2, budget)) {
+                assertTrue(settlements.found(HOME, MOTHER, WORLD, CENTER).isOk());
+                assertTrue(settlements.found(other, FATHER, WORLD, new BlockPoint(240, 64, 0)).isOk());
+                long baseline = budget.reservedBytes();
+                try (var session = WorldSpatialCitizenSession.open(
+                        directory.resolve("crew-conflict-" + backend + ".lrsp"), settlements, budget, backend, config(1))) {
+                    var conflict = WorldCitizenSession.initialIdentity(HOME, 0);
+                    assertTrue(session.admit(conflict, other).isOk());
+                    assertTrue(session.checkpoint());
+                    assertEquals(WorldSpatialCitizenSession.CrewAdmission.IDENTITY_CONFLICT,
+                            session.ensureInitialCrew(HOME).err().toOptional().orElseThrow());
+                    assertEquals(Map.of(other, 1), session.populationBySettlement());
+                    assertFalse(session.isDirty());
+                    for (int i = 0; i < 4; i++) {
+                        assertTrue(session.admit(new UUID(3, i), HOME).isOk());
+                    }
+                    assertTrue(session.checkpoint());
+                    assertEquals(WorldSpatialCitizenSession.CrewAdmission.CAPACITY,
+                            session.ensureInitialCrew(other).err().toOptional().orElseThrow());
+                    assertEquals(5, session.count());
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
