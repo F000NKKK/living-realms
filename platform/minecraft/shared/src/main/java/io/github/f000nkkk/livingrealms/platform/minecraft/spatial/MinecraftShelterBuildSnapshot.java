@@ -198,11 +198,11 @@ final class MinecraftShelterBuildSnapshot {
      * The owner stands at the diagnostic refuge and is excluded from that forecast,
      * not from placement's independent live obstruction check.
      */
-    private static final class NativeOccupancy {
+    static final class NativeOccupancy {
         private boolean sampled;
         private List<AABB> bodies = List.of();
 
-        boolean capture(ServerLevel level, ServerPlayer player, Cuboid site) {
+        boolean capture(ServerLevel level, Entity ignored, Cuboid site) {
             if (sampled) return bodies != null;
             sampled = true;
             var min = site.min();
@@ -210,7 +210,7 @@ final class MinecraftShelterBuildSnapshot {
             var area = new AABB(min.x(), min.y(), min.z(), max.x() + 1.0, max.y() + 1.0, max.z() + 1.0);
             var occupants = new ArrayList<Entity>();
             level.getEntities(EntityTypeTest.forClass(Entity.class), area,
-                    entity -> entity != player && !entity.isRemoved(), occupants, MAX_OCCUPANTS + 1);
+                    entity -> entity != ignored && !entity.isRemoved(), occupants, MAX_OCCUPANTS + 1);
             if (occupants.size() > MAX_OCCUPANTS) {
                 bodies = null;
                 return false;

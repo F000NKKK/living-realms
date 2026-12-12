@@ -2626,7 +2626,8 @@ public final class MinecraftRealmZones {
                     settlement.territory(), cell -> shelterSiteCell(player, cell, true)).match(
                             site -> {
                                 if (site.terrainEdits() == 0) {
-                                    return settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
+                                    settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
+                                    return reportVanillaHomeAccess(player, settlement, site, quote);
                                 }
                                 if (!site.foundation().isEmpty()) {
                                     settlementFeedback(player, "shelter_vanilla_site_foundation", site.origin().y(),
@@ -2655,6 +2656,45 @@ public final class MinecraftRealmZones {
             player.sendSystemMessage(items);
             return 1;
         }, failure -> settlementFeedback(player, "shelter_vanilla_unavailable"));
+    }
+
+    /** A loaded adult can approach the west landing and retreat without entering the footprint. */
+    private int reportVanillaHomeAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote) {
+        var residents = citizens.positionedCitizens(settlement.id());
+        var candidate = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), site.landing(),
+                citizens.day(), residents, id -> busyForWork(id) || activeCitizenSteps.containsKey(id)
+                        || !(player.level().getEntityInAnyDimension(id) instanceof CitizenEntity));
+        if (candidate.isErr()) return settlementFeedback(player, "shelter_vanilla_access_worker");
+        var selected = candidate.ok().toOptional().orElseThrow();
+        var start = selected.route().expected();
+        var worker = player.level().getEntityInAnyDimension(selected.citizen());
+        if (worker == null || !worker.blockPosition().equals(new BlockPos(start.x(), start.y(), start.z()))) {
+            return settlementFeedback(player, "shelter_vanilla_access_worker");
+        }
+        var occupied = occupiedRouteCells(residents, selected.citizen(), start,
+                CitizenPathSearch.CONSTRUCTION_RADIUS * 2);
+        avoidBuilderOwner(occupied, player, start);
+        var origin = site.origin();
+        var footprint = new Cuboid(origin, new BlockPoint(origin.x() + quote.width() - 1, origin.y(),
+                origin.z() + quote.depth() - 1));
+        var terrain = new MinecraftCitizenPathProbe(player.level(), player, occupied);
+        var bodies = new MinecraftShelterBuildSnapshot.NativeOccupancy();
+        var area = MinecraftVanillaHomeAccess.searchArea(settlement.territory(), start, site.landing());
+        if (!bodies.capture(player.level(), worker, area)) return settlementFeedback(player, "shelter_incomplete");
+        CitizenPathSearch.Reader unoccupied = (from, to) -> {
+            var next = new BlockPos(to.x(), to.y(), to.z());
+            return bodies.intersects(next) || bodies.intersects(next.above())
+                    ? CitizenPathSearch.Edge.BLOCKED : terrain.read(from, to);
+        };
+        return MinecraftVanillaHomeAccess.inspect(settlement.territory(), footprint, start, site.landing(),
+                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied).match(
+                        result -> settlementFeedback(player, "shelter_vanilla_access_ready",
+                                result.approachSteps(), result.retreatSteps()),
+                        failure -> settlementFeedback(player, switch (failure) {
+                            case INCOMPLETE, MEMORY_REFUSED -> "shelter_incomplete";
+                            default -> "shelter_vanilla_access_blocked";
+                        }));
     }
 
     /** Check the full plan before staging a builder. Sending the worker does not approve any block writes. */

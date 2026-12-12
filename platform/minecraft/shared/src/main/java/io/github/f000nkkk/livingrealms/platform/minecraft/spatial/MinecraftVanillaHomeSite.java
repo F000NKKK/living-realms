@@ -23,7 +23,7 @@ final class MinecraftVanillaHomeSite {
     static final int MAX_CUT_HEIGHT = 2;
 
     /** Grounded fill is bottom first; shallow cuts are top first. Neither list authorizes a write. */
-    record Site(BlockPoint origin, List<BlockPoint> foundation, List<BlockPoint> excavation, int maxDepth) {
+    record Site(BlockPoint origin, BlockPoint landing, List<BlockPoint> foundation, List<BlockPoint> excavation, int maxDepth) {
         Site {
             foundation = List.copyOf(foundation);
             excavation = List.copyOf(excavation);
@@ -124,7 +124,8 @@ final class MinecraftVanillaHomeSite {
             var lower = reader.read(at(origin, -1, -2, z));
             if (!ground(lower)) return refuse(lower);
         }
-        return ok(new Site(origin, foundation, excavation, maxDepth));
+        int feet = ground(landing) ? 0 : -1;
+        return ok(new Site(origin, at(origin, -1, feet, z), foundation, excavation, maxDepth));
     }
 
     private static boolean ground(Observation actual) {
