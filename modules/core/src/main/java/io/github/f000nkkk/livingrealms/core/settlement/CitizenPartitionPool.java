@@ -87,6 +87,11 @@ public final class CitizenPartitionPool {
         return directory.growGlobalRoutes(arena, slots).mapErr(DirectoryRejected::new);
     }
 
+    /** Physical row capacity, independent of global UUID capacity or transient chunk memory. */
+    boolean hasResidentCapacity(PartitionRef partition) {
+        return registry.storage(partition).toOptional().orElseThrow().size() < configuration.entities();
+    }
+
     boolean hasRouteCapacity() {
         return directory.routeCapacity(1);
     }

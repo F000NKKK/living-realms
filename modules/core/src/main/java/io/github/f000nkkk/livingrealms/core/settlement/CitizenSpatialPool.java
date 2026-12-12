@@ -1,6 +1,10 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
+import java.util.NavigableSet;
+import java.util.TreeSet;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -42,6 +46,8 @@ public final class CitizenSpatialPool {
     private final CitizenPartitionPool pool;
     private final int width;
     private final Map<PartitionRef, Option<CitizenRegion>> localities = new HashMap<>();
+    // One entry per nonfull store, never per citizen. Name order matches PartitionRegistry.snapshot().
+    private final Map<Option<CitizenRegion>, NavigableSet<PartitionRef>> available = new HashMap<>();
     private ManagedRoutes managedRoutes;
 
     public CitizenSpatialPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
@@ -416,6 +422,7 @@ public final class CitizenSpatialPool {
                     admission.ok().toOptional().orElseThrow(), state);
             if (components.isErr()) return err(new ComponentRejected(components.err().toOptional().orElseThrow()));
         }
+        refreshAvailability(partition);
         return ok(true);
     }
 
@@ -514,11 +521,13 @@ public final class CitizenSpatialPool {
             CitizenBirthPlanner.Newborn child) {
         var capacity = ensureRouteCapacity();
         if (capacity.isErr()) return err(new BirthStorage(capacity.err().toOptional().orElseThrow()));
-        for (var partition : registry.snapshot()) {
-            var locality = localities.get(partition);
-            if (locality == null || locality.isSome()
-                    || !registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+        for (var partition : availableIn(none())) {
+            if (!registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
             var result = initializeNewborn(partition, settlements, child);
+            if (result.isOk()) {
+                refreshAvailability(partition);
+                return result;
+            }
             if (!result.isErrAnd(CitizenSpatialPool::retryableBirth)) return result;
         }
         var provisioned = pool.provision();
@@ -529,6 +538,7 @@ public final class CitizenSpatialPool {
             var result = initializeNewborn(partition, settlements, child);
             if (result.isOk()) {
                 localities.put(partition, none());
+                refreshAvailability(partition);
                 committed = true;
             }
             return result;
@@ -607,16 +617,23 @@ public final class CitizenSpatialPool {
         return inLocality(desired, partition -> pool.migrate(citizen, partition, chunkCapacity)
                         .mapErr(CitizenPartitionPool.DirectoryRejected::new),
                 cause -> cause instanceof CitizenPartitionPool.DirectoryRejected(var refusal)
-                        && CitizenPartitionDirectory.retryableMigration(refusal));
+                        && CitizenPartitionDirectory.retryableMigration(refusal))
+                .map(moved -> {
+                    refreshAvailability(source);
+                    return moved;
+                });
     }
 
     private Result<EntityRef, Failure> inLocality(Option<CitizenRegion> locality,
             Function<PartitionRef, Result<EntityRef, CitizenPartitionPool.Failure>> action,
             Predicate<CitizenPartitionPool.Failure> retryable) {
-        for (var partition : registry.snapshot()) {
-            if (!locality.equals(localities.get(partition))
-                    || !registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+        for (var partition : availableIn(locality)) {
+            if (!registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
             var result = action.apply(partition);
+            if (result.isOk()) {
+                refreshAvailability(partition);
+                return result.mapErr(PoolRejected::new);
+            }
             if (!result.isErrAnd(retryable)) return result.mapErr(PoolRejected::new);
         }
         return pool.provision().<Failure>mapErr(PoolRejected::new).andThen(partition -> {
@@ -625,6 +642,7 @@ public final class CitizenSpatialPool {
                 var result = action.apply(partition);
                 if (result.isOk()) {
                     localities.put(partition, locality);
+                    refreshAvailability(partition);
                     committed = true;
                 }
                 return result.mapErr(PoolRejected::new);
@@ -700,8 +718,39 @@ public final class CitizenSpatialPool {
         });
     }
 
+    /**
+     * Read-only candidate iteration; callers immediately return after a successful
+     * mutation. A refused memory allocation leaves a nonfull store eligible for retry.
+     */
+    private Iterable<PartitionRef> availableIn(Option<CitizenRegion> locality) {
+        var candidates = available.get(locality);
+        return candidates == null ? List.of() : candidates;
+    }
+
+    private void refreshAvailability(PartitionRef partition) {
+        var locality = localities.get(partition);
+        if (locality == null) throw new IllegalStateException("Missing citizen locality");
+        if (pool.hasResidentCapacity(partition)) {
+            available.computeIfAbsent(locality, ignored -> new TreeSet<>(Comparator.comparing(PartitionRef::name)))
+                    .add(partition);
+        } else {
+            removeAvailability(locality, partition);
+        }
+    }
+
+    private void removeAvailability(Option<CitizenRegion> locality, PartitionRef partition) {
+        var candidates = available.get(locality);
+        if (candidates != null) {
+            candidates.remove(partition);
+            if (candidates.isEmpty()) available.remove(locality);
+        }
+    }
+
     public boolean remove(UUID citizen, EntityRef expected) {
-        return pool.remove(citizen, expected);
+        var partition = registry.route(requireNonNull(expected));
+        if (!pool.remove(citizen, expected)) return false;
+        refreshAvailability(partition.toOptional().orElseThrow());
+        return true;
     }
 
     /** Reclaim at most limit empty partitions; retire their locality metadata together. */
@@ -712,7 +761,7 @@ public final class CitizenSpatialPool {
         for (var partition : registry.snapshot()) {
             if (reclaimed == limit) break;
             if (pool.reclaimEmpty(partition)) {
-                localities.remove(partition);
+                removeAvailability(localities.remove(partition), partition);
                 reclaimed++;
             }
         }

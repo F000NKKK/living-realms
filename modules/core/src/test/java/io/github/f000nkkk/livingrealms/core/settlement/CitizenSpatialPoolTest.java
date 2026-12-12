@@ -117,6 +117,68 @@ final class CitizenSpatialPoolTest {
     }
 
     @Test
+    void fullPartitionsReenterCandidateOrderAfterDeletionAndMigration() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var catalog = catalog();
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(2048).ok().toOptional().orElseThrow(), 16)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var pool = new CitizenSpatialPool(registry, budget, backend, catalog,
+                        new CitizenPartitionPool.Configuration(2, 4, 512, 8192), 16);
+                var refs = new java.util.HashMap<UUID, EntityRef>();
+                for (int i = 0; i < 24; i++) {
+                    var id = new UUID(42, i);
+                    refs.put(id, pool.admit(settlements, id, HOME).ok().toOptional().orElseThrow());
+                }
+                assertEquals(12, registry.size());
+                // Both p2 and p10 have room. Registry name order selects p10 first.
+                var id2 = new UUID(42, 4);
+                var id10 = new UUID(42, 20);
+                var ref2 = refs.remove(id2);
+                var ref10 = refs.remove(id10);
+                var p2 = registry.route(ref2).toOptional().orElseThrow();
+                var p10 = registry.route(ref10).toOptional().orElseThrow();
+                assertTrue(pool.remove(id2, ref2));
+                assertTrue(pool.remove(id10, ref10));
+                assertTrue(p10.name().compareTo(p2.name()) < 0);
+                assertFalse(pool.remove(id10, ref10));
+                var a = pool.admit(settlements, FIRST, HOME).ok().toOptional().orElseThrow();
+                var b = pool.admit(settlements, SECOND, HOME).ok().toOptional().orElseThrow();
+                refs.put(FIRST, a);
+                refs.put(SECOND, b);
+                assertEquals(p10, registry.route(a).toOptional().orElseThrow());
+                assertEquals(p2, registry.route(b).toOptional().orElseThrow());
+                assertEquals(12, registry.size());
+
+                assertTrue(positions(registry, catalog, a).place(settlements, a, WORLD,
+                        new BlockPoint(-1, 64, 0)).isOk());
+                var moved = pool.synchronize(settlements, FIRST, 2).ok().toOptional().orElseThrow();
+                refs.put(FIRST, moved);
+                assertTrue(registry.route(a).isNone());
+                var c = pool.admit(settlements, THIRD, HOME).ok().toOptional().orElseThrow();
+                refs.put(THIRD, c);
+                assertEquals(p10, registry.route(c).toOptional().orElseThrow());
+                assertEquals(13, registry.size());
+                for (var entry : refs.entrySet()) assertTrue(pool.remove(entry.getKey(), entry.getValue()));
+                assertEquals(13, pool.reclaimEmpty(16));
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+
+                // Reuse a generational slot after all previous candidate entries were retired.
+                var fresh = pool.admit(settlements, FIRST, HOME).ok().toOptional().orElseThrow();
+                assertEquals(1, registry.size());
+                assertTrue(registry.route(fresh).isSome());
+                assertTrue(pool.remove(FIRST, fresh));
+                assertEquals(1, pool.reclaimEmpty(16));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void overflowNeverBorrowsAnotherLocality() {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(65536);
