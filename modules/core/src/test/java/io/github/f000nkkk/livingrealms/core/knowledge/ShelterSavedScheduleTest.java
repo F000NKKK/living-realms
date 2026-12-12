@@ -16,9 +16,11 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -120,6 +122,91 @@ final class ShelterSavedScheduleTest {
         assertEquals(some(24), divergence.predecessorCellIndex());
         var next = selected.scheduledPlacement(26).toOptional().orElseThrow();
         assertEquals(some(divergence.placement().cellIndex()), next.predecessorCellIndex());
+    }
+
+    @Test
+    void selectedCheckpointCrossesRoofBeforeWallAndRejectsLegacyCursors() throws IOException {
+        var archive = approval(7, 1);
+        var schedule = plan(archive);
+        var route = temp.resolve("route.lrsq");
+        var selected = ShelterSelectedApproach.load(route, archive,
+                ShelterPlacementJournal.saveSchedule(route, archive, schedule));
+        var pending = temp.resolve("step.lrpj");
+        var receipt = temp.resolve("selected.lrsp");
+        var first = checkpoint(archive, selected, 0);
+        var second = checkpoint(archive, selected, 1);
+        putPending(pending, second.intent());
+        assertThrows(IOException.class, () ->
+                ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, none(), second));
+        assertFalse(Files.exists(receipt));
+        assertThrows(IOException.class, () ->
+                ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, none(), first));
+        Option<ShelterPlacementJournal.SelectedCheckpoint> former = none();
+        for (int ordinal = 0; ordinal < schedule.placements().size(); ordinal++) {
+            var next = checkpoint(archive, selected, ordinal);
+            putPending(pending, next.intent());
+            var previous = former;
+            if (ordinal > 0) {
+                var old = previous.toOptional().orElseThrow();
+                assertEquals(old, ShelterPlacementJournal.loadSelectedCheckpoint(receipt, selected));
+                assertThrows(IOException.class, () ->
+                        ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, previous, old));
+            }
+            ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, previous, next);
+            assertEquals(next.intent(), ShelterPlacementJournal.load(pending));
+            assertEquals(next, ShelterPlacementJournal.loadSelectedCheckpoint(receipt, selected));
+            former = some(next);
+            if (ordinal == 25) {
+                assertEquals(ShelterPlan.Role.ROOF,
+                        archive.requirements().plan().cellAt(next.intent().cellIndex()).role());
+                var canonicalCell = new ShelterPlacementJournal.SelectedCheckpoint(
+                        next.sequenceIdentity(), ordinal, placementIntent(archive, 25));
+                assertThrows(IOException.class, () ->
+                        ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, previous, canonicalCell));
+                var skipped = checkpoint(archive, selected, ordinal + 1);
+                putPending(pending, skipped.intent());
+                assertThrows(IOException.class, () ->
+                        ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, previous, skipped));
+                var foreign = new ShelterPlacementJournal.SelectedCheckpoint(
+                        "0".repeat(64), ordinal, next.intent());
+                assertThrows(IOException.class, () ->
+                        ShelterPlacementJournal.advanceSelectedCheckpoint(receipt, pending, selected, previous, foreign));
+                assertThrows(IOException.class, () -> ShelterPlacementJournal.loadCheckpoint(receipt));
+                assertThrows(IOException.class, () -> ShelterPlacementJournal.loadSelectedCheckpoint(pending, selected));
+                assertEquals(next, ShelterPlacementJournal.loadSelectedCheckpoint(receipt, selected));
+            }
+            if (ordinal == 50) {
+                assertTrue(next.intent().cellIndex() < previous.toOptional().orElseThrow().intent().cellIndex());
+            }
+        }
+        var winner = ShelterPlacementJournal.loadSelectedCheckpoint(receipt, selected);
+        var reordered = new ArrayList<>(schedule.placements());
+        Collections.swap(reordered, 1, 2);
+        var otherRoute = temp.resolve("other.lrsq");
+        var other = ShelterSelectedApproach.load(otherRoute, archive, ShelterPlacementJournal.saveSchedule(
+                otherRoute, archive, new ShelterPlacementJournal.SavedSchedule(REFUGE, reordered)));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadSelectedCheckpoint(receipt, other));
+        assertEquals(winner, ShelterPlacementJournal.loadSelectedCheckpoint(receipt, selected));
+    }
+
+    private static ShelterPlacementJournal.SelectedCheckpoint checkpoint(ShelterPlacementJournal.SavedPlan archive,
+            ShelterSelectedApproach selected, int ordinal) {
+        var step = selected.scheduledPlacement(ordinal).toOptional().orElseThrow();
+        return new ShelterPlacementJournal.SelectedCheckpoint(
+                step.sequenceIdentity(), ordinal, placementIntent(archive, step.placement().cellIndex()));
+    }
+
+    private static ShelterPlacementIntent placementIntent(ShelterPlacementJournal.SavedPlan archive, int index) {
+        var cell = archive.requirements().plan().cellAt(index);
+        var desired = cell.block().toOptional().orElseThrow();
+        return new ShelterPlacementIntent(archive.order(), archive.settlement(), archive.worker(), archive.approval(),
+                index, WORLD, cell.point(), new NamespacedId("minecraft", "air"), desired,
+                new BlockPoint(3, 64, 3), 0, COBBLE, 64, 1);
+    }
+
+    private static void putPending(Path pending, ShelterPlacementIntent step) throws IOException {
+        Files.deleteIfExists(pending);
+        ShelterPlacementJournal.save(pending, step);
     }
 
     @Test

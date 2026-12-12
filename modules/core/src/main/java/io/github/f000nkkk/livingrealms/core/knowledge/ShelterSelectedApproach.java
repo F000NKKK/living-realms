@@ -65,6 +65,13 @@ public final class ShelterSelectedApproach {
         return some(new ScheduledPlacement(sequenceIdentity, ordinal, schedule.placements().get(ordinal), predecessor));
     }
 
+    boolean matches(ShelterPlacementJournal.SelectedCheckpoint checkpoint) {
+        return scheduledPlacement(checkpoint.ordinal()).isSomeAnd(step ->
+                step.sequenceIdentity().equals(checkpoint.sequenceIdentity())
+                && step.placement().cellIndex() == checkpoint.intent().cellIndex()
+                && approved.matches(checkpoint.intent()));
+    }
+
     /**
      * A durable canonical cursor cannot be interpreted as a selected ordinal.
      * Permit only the common paid prefix and only when this exact next cell is

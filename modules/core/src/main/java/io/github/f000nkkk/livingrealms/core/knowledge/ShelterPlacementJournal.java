@@ -28,6 +28,7 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -44,6 +45,7 @@ public final class ShelterPlacementJournal {
     private static final int ORDERS_MAGIC = 0x4c524249; // LRBI
     private static final int GENERATION_MAGIC = 0x4c524247; // LRBG
     private static final int SELECTION_MAGIC = 0x4c524253; // LRBS
+    private static final int SELECTED_CHECKPOINT_MAGIC = 0x4c525350; // LRSP
     private static final int SCAFFOLD_MAGIC = 0x4c525343; // LRSC
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
@@ -1199,6 +1201,71 @@ public final class ShelterPlacementJournal {
             throw new IOException("Pending placement differs from next receipt");
         }
         replaceRecord(receiptPath, CHECKPOINT_MAGIC, data -> writeCheckpoint(data, next));
+    }
+
+    /** Last paid placement of a selected sequence; not a canonical progress count. */
+    public record SelectedCheckpoint(String sequenceIdentity, int ordinal, ShelterPlacementIntent intent) {
+        public SelectedCheckpoint {
+            requireNonNull(sequenceIdentity);
+            requireNonNull(intent);
+            if (!sequenceIdentity.matches("[0-9a-f]{64}") || ordinal < 0 || ordinal >= MAX_SHELTER_CELLS) {
+                throw new IllegalArgumentException("Invalid selected placement checkpoint");
+            }
+        }
+    }
+
+    /** Read only against a separately authenticated plan and selected schedule. */
+    public static SelectedCheckpoint loadSelectedCheckpoint(Path path, ShelterSelectedApproach selected)
+            throws IOException {
+        requireNonNull(selected);
+        return readRecord(path, SELECTED_CHECKPOINT_MAGIC, MAX_BYTES, data -> {
+            var checkpoint = new SelectedCheckpoint(data.readUTF(), data.readInt(), readIntent(data));
+            requireSelectedCheckpoint(selected, checkpoint);
+            return checkpoint;
+        });
+    }
+
+    /**
+     * Publish one already durable paid placement for an exclusively owned journal.
+     * The host must authenticate physical persistence independently. Matching files
+     * only bind identities; they cannot establish a block write, stock debit or replay right.
+     * Never point this operation at a canonical receipt. Retain the pending intent.
+     */
+    public static void advanceSelectedCheckpoint(Path receiptPath, Path pendingPath,
+            ShelterSelectedApproach selected, Option<SelectedCheckpoint> previous, SelectedCheckpoint next)
+            throws IOException {
+        requireNonNull(selected);
+        requireNonNull(previous);
+        requireSelectedCheckpoint(selected, next);
+        if (previous instanceof Some<SelectedCheckpoint>(var last)) {
+            requireSelectedCheckpoint(selected, last);
+            if (next.ordinal() != last.ordinal() + 1
+                    || !loadSelectedCheckpoint(receiptPath, selected).equals(last)) {
+                throw new IOException("Previous selected placement changed or a step was skipped");
+            }
+        } else if (next.ordinal() != 0) {
+            throw new IOException("First selected placement must have ordinal zero");
+        }
+        if (!load(pendingPath).equals(next.intent())) {
+            throw new IOException("Pending placement differs from selected checkpoint");
+        }
+        RecordWriter write = data -> {
+            data.writeUTF(next.sequenceIdentity());
+            data.writeInt(next.ordinal());
+            writeIntent(data, next.intent());
+        };
+        if (previous.isNone()) {
+            writeRecord(receiptPath, SELECTED_CHECKPOINT_MAGIC, write);
+        } else {
+            replaceRecord(receiptPath, SELECTED_CHECKPOINT_MAGIC, write);
+        }
+    }
+
+    private static void requireSelectedCheckpoint(ShelterSelectedApproach selected, SelectedCheckpoint checkpoint)
+            throws IOException {
+        if (!selected.matches(requireNonNull(checkpoint))) {
+            throw new IOException("Selected placement checkpoint does not match the approved sequence");
+        }
     }
 
     private static void validateCheckpoint(ShelterWorkReservations.AppliedCheckpoint checkpoint) {

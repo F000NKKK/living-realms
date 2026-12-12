@@ -164,6 +164,17 @@ The cold-read selected record reported the correct predecessor (index 24),
 while canonical routing refused this divergent entry. The forecast placed no
 blocks, reserved no items, and did not start a build.
 
+The independent LRSP record stores only the most recent paid placement in
+the selected sequence. The first publication requires ordinal zero and an
+intact matching pending intent. Later publications require the exact
+previous record and the next ordinal, not a numerically greater geometry
+index. Both records must match the independently authenticated schedule and
+the frozen material cost. The pending file is retained; the legacy LRPC
+codec and its discovery paths are unchanged. This bounded, off-tick file
+operation assumes exclusive ownership and independent proof of durable
+world and inventory effects from the host. It does not infer a debit,
+complete a world save, or resume a build automatically.
+
 ### Whole-shelter material check
 
 The trusted Minecraft host can compare all permanent costs of an exact materialized shelter with one loaded authorized ordinary barrel. The check shares worker, footprint, foundation, source and registry-cost admission with the actual reservation. It reports required, unclaimed available and missing quantities for each item; existing claims in the same reservation domain reduce the available quantity. An unknown source never becomes an invented zero. A completed check allocates no site or stock claim, consumes nothing, and is not authority to execute a geometric preview.
