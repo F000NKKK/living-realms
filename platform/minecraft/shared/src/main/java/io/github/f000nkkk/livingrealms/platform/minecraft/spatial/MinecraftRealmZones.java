@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
@@ -59,6 +60,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Ok;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -140,7 +142,7 @@ public final class MinecraftRealmZones {
     private static final String AUTOSAVE_REQUEST = "request";
     private static final String STOCK_SOURCE = "source";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, BARREL, ASSIGN_STOCK }
+    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, BARREL, ASSIGN_STOCK }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -260,6 +262,11 @@ public final class MinecraftRealmZones {
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
     private static final long ROUTE_TIMEOUT_TICKS = 1200;
+    private static final long SHELTER_WAIT_TICKS = 2400;
+    private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
+
+    private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
+            MemoryReservation memory) {}
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt) {}
@@ -415,6 +422,7 @@ public final class MinecraftRealmZones {
             railPreviews.values().removeIf(preview -> !railPreviewLive(preview));
             pendingMarkerPickups.values().removeIf(pending -> !currentUiPlayer(pending.player())
                     || uiTick >= pending.expires() || !dimension(pending.player().level()).equals(pending.dimension()));
+            tickShelterStaging(server);
             tickCitizenMotion(server);
             tickCitizenRoute(server);
             tickCitizenProjection(server);
@@ -515,6 +523,8 @@ public final class MinecraftRealmZones {
             }
             activeCitizenSteps.clear();
             activeCitizenRoutes.clear();
+            stagedShelters.values().forEach(staged -> staged.memory().close());
+            stagedShelters.clear();
             citizenArrivalFacing.clear();
             activeServer = null;
             activeWorldBudget = null;
@@ -628,6 +638,10 @@ public final class MinecraftRealmZones {
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.ROUTE)))
                                         .then(Commands.literal("stage")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.STAGE_BUILDER)))
+                                        .then(Commands.literal("stage_cancel")
+                                                .then(Commands.argument("stage_token", StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.CANCEL_STAGING))))
                                         .then(Commands.literal("barrel")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
                                         .then(Commands.literal("assign")
@@ -1487,12 +1501,60 @@ public final class MinecraftRealmZones {
 
     private boolean busyForWork(UUID citizen) {
         var step = activeCitizenSteps.get(citizen);
-        return (step != null && !step.idle()) || activeCitizenRoutes.containsKey(citizen);
+        return (step != null && !step.idle()) || activeCitizenRoutes.containsKey(citizen)
+                || stagedShelters.values().stream().anyMatch(held -> held.job().worker().equals(citizen));
     }
 
     private void interruptIdleStep(UUID citizen) {
         var step = activeCitizenSteps.get(citizen);
         if (step != null && step.idle()) cancelCitizenRouteStep(activeServer, citizen);
+    }
+
+    /** Bound every staged worker to the same live owner, marker revision and stock location. */
+    private void tickShelterStaging(MinecraftServer server) {
+        for (var held : List.copyOf(stagedShelters.values())) {
+            var job = held.job();
+            var player = held.player();
+            var ownerPos = player.blockPosition();
+            boolean live = server == activeServer && currentUiPlayer(player) && player.mayBuild() && !player.isSpectator()
+                    && dimension(player.level()).equals(job.settlement().dimension())
+                    && job.settlement().territory().contains(new BlockPoint(ownerPos.getX(), ownerPos.getY(), ownerPos.getZ()))
+                    && foundingMarkerAvailable(player, job.marker(), job.capital())
+                    && settlements.markerAt(job.settlement().dimension(), job.marker()).isSomeAnd(value ->
+                            constructionStocks.andThen(stock -> stock.source(value))
+                                    .isSomeAnd(source -> job.matches(value, source, uiTick)));
+            if (!live || (job.phase() == MinecraftShelterStaging.Phase.WALKING
+                    ? !activeCitizenRoutes.containsKey(job.worker()) : !workerAtShelterRefuge(held))) {
+                releaseShelterStaging(held, server);
+                if (currentUiPlayer(player)) settlementFeedback(player, "shelter_stage_released");
+            }
+        }
+    }
+
+    private boolean workerAtShelterRefuge(HeldShelter held) {
+        var job = held.job();
+        var entity = held.player().level().getEntityInAnyDimension(job.worker());
+        if (!(entity instanceof CitizenEntity worker) || !worker.isAlive()
+                || worker.level() != held.player().level() || !worker.belongsToProjection(job.settlement().id())) {
+            return false;
+        }
+        var rest = new CitizenPosition.Rest(job.refuge(), 0);
+        return MinecraftCitizenProjection.atFeet(worker, rest.feet())
+                && new MinecraftCitizenSpawnProbe(held.player().level()).readTravel(job.refuge())
+                        == CitizenSpawnSearch.Observation.CANDIDATE;
+    }
+
+    private void releaseShelterStaging(HeldShelter held, MinecraftServer server) {
+        if (!stagedShelters.remove(held.job().settlement().id(), held)) return;
+        try {
+            var route = activeCitizenRoutes.get(held.job().worker());
+            if (route != null && route.player() == held.player()
+                    && activeCitizenRoutes.remove(held.job().worker(), route)) {
+                cancelCitizenRouteStep(server, held.job().worker());
+            }
+        } finally {
+            held.memory().close();
+        }
     }
 
     private int cancelCitizenRoute(ServerPlayer player) {
@@ -1543,9 +1605,24 @@ public final class MinecraftRealmZones {
                 continue;
             }
             if (route.task().arrived() || route.task().exhausted()) {
+                var held = stagedShelters.get(route.settlement().id());
+                if (route.task().arrived() && held != null && held.job().worker().equals(route.citizen())) {
+                    // Hold a stable saved refuge, not an intermediate animation sample.
+                    if (settlements.isDirty() || citizens.isDirty()) continue;
+                    if (!workerAtShelterRefuge(held)) {
+                        releaseShelterStaging(held, server);
+                        settlementFeedback(player, "shelter_stage_released");
+                        continue;
+                    }
+                    var waiting = held.job().arrived(route.task().expected(), uiTick, uiTick + SHELTER_WAIT_TICKS);
+                    stagedShelters.put(route.settlement().id(), new HeldShelter(player, waiting, held.memory()));
+                    settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
+                            waiting.refuge().y(), waiting.refuge().z());
+                } else {
+                    player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
+                            + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
+                }
                 activeCitizenRoutes.remove(route.citizen(), route);
-                player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
-                        + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
                 continue;
             }
             if (settlements.isDirty() || citizens.isDirty() || lastCitizenPathTick == uiTick) {
@@ -1962,7 +2039,7 @@ public final class MinecraftRealmZones {
             CitizenPosition.State state, MinecraftCitizenProjection adapter) {
         var citizen = state.identity().citizen();
         if (!ExperimentalFeatures.enabled() || activeCitizenSteps.containsKey(citizen)
-                || activeCitizenRoutes.containsKey(citizen) || lastCitizenPathTick == uiTick
+                || busyForWork(citizen) || lastCitizenPathTick == uiTick
                 || state.restOffset() != 0) return;
         var start = state.position().toOptional().orElseThrow();
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), citizen, start);
@@ -2050,16 +2127,21 @@ public final class MinecraftRealmZones {
     }
 
     private void showSettlement(ServerPlayer player, SettlementRegistry.MarkerView view, BlockPoint anchor, int page) {
+        var held = stagedShelters.get(view.settlement().id());
+        var builder = held != null && held.player() == player
+                ? java.util.Optional.of(new SettlementDialog.BuilderStatus(held.job().token(), held.job().refuge(),
+                        held.job().phase() == MinecraftShelterStaging.Phase.WAITING))
+                : java.util.Optional.<SettlementDialog.BuilderStatus>empty();
         SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
                 citizens.placementBySettlement(),
                 settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
                 settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page,
                 constructionStocks.andThen(stock -> stock.source(view.settlement())).toOptional(),
                 constructionStocks.isSome() ? singleSelectedStock(player, view.settlement()).toOptional()
-                        : java.util.Optional.empty());
+                        : java.util.Optional.empty(), builder);
     }
 
-    /** Player-facing readiness checks only; these never reserve stock or issue work. */
+    /** Owner actions for shelter readiness and staging; none grants placement authority. */
     private int previewStarterShelter(CommandContext<CommandSourceStack> context, StarterShelterCheck check)
             throws CommandSyntaxException {
         var player = context.getSource().getPlayerOrException();
@@ -2073,6 +2155,19 @@ public final class MinecraftRealmZones {
         return withOwnedFoundingMarker(player, (settlement, anchor) -> {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
+            }
+            var held = stagedShelters.get(settlement.id());
+            if (check == StarterShelterCheck.CANCEL_STAGING) {
+                if (held == null || held.player() != player
+                        || !held.job().token().toString().equals(StringArgumentType.getString(context, "stage_token"))) {
+                    return settlementFeedback(player, "shelter_stage_stale");
+                }
+                releaseShelterStaging(held, activeServer);
+                settlementFeedback(player, "shelter_stage_released");
+                return 1;
+            }
+            if (check == StarterShelterCheck.STAGE_BUILDER && held != null) {
+                return settlementFeedback(player, "shelter_stage_already");
             }
             if (check == StarterShelterCheck.BARREL) return previewStarterStock(player, settlement);
             if (check == StarterShelterCheck.ASSIGN_STOCK) {
@@ -2176,7 +2271,7 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "shelter_readiness_shortage", schedule.permanent().size(), supports,
                     quote.required(), quote.available(), quote.missing());
         }
-        if (stageBuilder) return stageShelterBuilder(player, settlement, anchor, refuge);
+        if (stageBuilder) return stageShelterBuilder(player, settlement, anchor, refuge, source, plan, site, schedule);
         settlementFeedback(player, "shelter_readiness_ready", schedule.permanent().size(), supports,
                 quote.required(), quote.available());
         return 1;
@@ -2184,8 +2279,10 @@ public final class MinecraftRealmZones {
 
     /** Bound worker staging to an actual saved resident and a loaded, verified walking route. */
     private int stageShelterBuilder(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            BlockPoint anchor, BlockPoint refuge) {
-        if (lastCitizenPathTick == uiTick || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
+            BlockPoint anchor, BlockPoint refuge, BlockPoint stock, ShelterPlan plan, Cuboid site,
+            ShelterBuildSite.Schedule schedule) {
+        if (lastCitizenPathTick == uiTick || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY
+                || stagedShelters.size() >= CitizenMotionReservations.CAPACITY) {
             return settlementFeedback(player, "busy");
         }
         // The shared tick waits for the authoritative checkpoint before moving.
@@ -2214,9 +2311,24 @@ public final class MinecraftRealmZones {
         if (!firstMotion.isSomeAnd(motion -> adapter.movable(assignment.citizen(), settlement.id(), motion, 0) != null)) {
             return settlementFeedback(player, "shelter_stage_no_route");
         }
-        int started = enqueueCitizenRoute(player, settlement, anchor, assignment.citizen(), assignment.route());
-        if (started != 0) settlementFeedback(player, "shelter_stage_started");
-        return started;
+        var job = new MinecraftShelterStaging(UUID.randomUUID(), assignment.citizen(), settlement,
+                anchor, foundingMarkerAvailable(player, anchor, true), stock, plan, site, refuge, schedule,
+                uiTick + ROUTE_TIMEOUT_TICKS,
+                MinecraftShelterStaging.Phase.WALKING);
+        var lease = activeWorldBudget.reserve(job.retainedBytes());
+        if (lease.isErr()) return settlementFeedback(player, "busy");
+        var memory = lease.ok().toOptional().orElseThrow();
+        boolean registered = false;
+        try {
+            int started = enqueueCitizenRoute(player, settlement, anchor, assignment.citizen(), assignment.route());
+            if (started == 0) return 0;
+            stagedShelters.put(settlement.id(), new HeldShelter(player, job, memory));
+            registered = true;
+            settlementFeedback(player, "shelter_stage_started");
+            return 1;
+        } finally {
+            if (!registered) memory.close();
+        }
     }
 
     private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {

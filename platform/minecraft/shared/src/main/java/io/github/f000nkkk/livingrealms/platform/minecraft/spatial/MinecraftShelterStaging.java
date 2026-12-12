@@ -1,0 +1,48 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+
+import static java.util.Objects.requireNonNull;
+
+/** Detached staging intent. Never a material hold, a placement permit or a persistent order. */
+record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, BlockPoint marker, boolean capital,
+        BlockPoint stock, ShelterPlan plan, Cuboid search, BlockPoint refuge,
+        ShelterBuildSite.Schedule schedule, long expires, Phase phase) {
+    enum Phase { WALKING, WAITING }
+
+    MinecraftShelterStaging {
+        requireNonNull(token);
+        requireNonNull(worker);
+        requireNonNull(settlement);
+        requireNonNull(marker);
+        requireNonNull(stock);
+        requireNonNull(plan);
+        requireNonNull(search);
+        requireNonNull(refuge);
+        requireNonNull(schedule);
+        requireNonNull(phase);
+    }
+
+    long retainedBytes() {
+        // Detached spine, bounded placement references, block coordinates and lease metadata.
+        return 768L + 80L * (schedule.install().size() + schedule.permanent().size() + schedule.remove().size());
+    }
+
+    boolean matches(Settlement current, BlockPoint source, long tick) {
+        return tick < expires && settlement.equals(current) && stock.equals(source);
+    }
+
+    MinecraftShelterStaging arrived(BlockPoint point, long now, long holdUntil) {
+        if (phase != Phase.WALKING || !refuge.equals(point) || now >= expires || holdUntil <= now) {
+            throw new IllegalArgumentException("Invalid or expired builder arrival");
+        }
+        return new MinecraftShelterStaging(token, worker, settlement, marker, capital, stock, plan, search,
+                refuge, schedule, holdUntil, Phase.WAITING);
+    }
+}

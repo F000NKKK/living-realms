@@ -50,11 +50,13 @@ public final class SettlementDialog {
     public static final String PICKUP_CONFIRM = "settlement_pickup_confirm";
     public static final String PICKUP_CANCEL = "settlement_pickup_cancel";
 
+    public record BuilderStatus(UUID token, BlockPoint refuge, boolean waiting) {}
+
     private SettlementDialog() {}
 
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
-            Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel) {
+            Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -78,6 +80,8 @@ public final class SettlementDialog {
         body.add(line("shelter_hint"));
         body.add(line("shelter_barrel_hint"));
         constructionStock.ifPresent(point -> body.add(line("shelter_stock_location", point.x(), point.y(), point.z())));
+        builder.ifPresent(value -> body.add(line(value.waiting() ? "shelter_builder_waiting" : "shelter_builder_walking",
+                value.refuge().x(), value.refuge().y(), value.refuge().z())));
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
         var actions = new ArrayList<ActionButton>();
@@ -97,8 +101,13 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value()));
         actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " route"));
-        constructionStock.ifPresent(point -> actions.add(action("shelter_stage", "/" + commandRoot + " "
-                + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value() + " stage")));
+        String buildCommand = "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value();
+        if (builder.isPresent()) {
+            actions.add(action("shelter_stage_cancel", buildCommand + " stage_cancel " + builder.orElseThrow().token()));
+        } else if (constructionStock.isPresent()) {
+            actions.add(action("shelter_stage", buildCommand + " stage"));
+        }
         actions.add(action("shelter_barrel", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " barrel"));
         selectedBarrel.filter(point -> !constructionStock.equals(Optional.of(point))).ifPresent(point ->

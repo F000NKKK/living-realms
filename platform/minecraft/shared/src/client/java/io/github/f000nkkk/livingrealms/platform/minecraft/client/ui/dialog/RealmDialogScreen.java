@@ -258,7 +258,8 @@ public final class RealmDialogScreen extends Screen {
         if (key.startsWith(CITIZEN_KEY + "possessions.")) return Tab.POSSESSIONS;
         if (!key.startsWith(SETTLEMENT_KEY)) return Tab.OVERVIEW;
         return switch (key.substring(SETTLEMENT_KEY.length())) {
-            case "shelter_hint", "shelter_barrel_hint", "shelter_stock_location" -> Tab.CONSTRUCTION;
+            case "shelter_hint", "shelter_barrel_hint", "shelter_stock_location",
+                    "shelter_builder_waiting", "shelter_builder_walking" -> Tab.CONSTRUCTION;
             case "population", "placement_status", "waiting_hint" -> Tab.RESIDENTS;
             case "polity_summary", "roster_page", "member_capital", "member_dependent" -> Tab.SETTLEMENTS;
             default -> Tab.OVERVIEW;
@@ -271,7 +272,8 @@ public final class RealmDialogScreen extends Screen {
             return Tab.SETTLEMENTS;
         }
         if (key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")
-                || key.equals(SETTLEMENT_KEY + "shelter_stage") || key.equals(SETTLEMENT_KEY + "shelter_barrel") || key.equals(SETTLEMENT_KEY + "shelter_stock_assign")) {
+                || key.equals(SETTLEMENT_KEY + "shelter_stage") || key.equals(SETTLEMENT_KEY + "shelter_stage_cancel")
+                || key.equals(SETTLEMENT_KEY + "shelter_barrel") || key.equals(SETTLEMENT_KEY + "shelter_stock_assign")) {
             return Tab.CONSTRUCTION;
         }
         if (key.startsWith(SETTLEMENT_KEY)) return Tab.MANAGEMENT;

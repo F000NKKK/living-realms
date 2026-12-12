@@ -9,3 +9,12 @@ No additional worker collection, queue or persistence schema is introduced. This
 After assigning a construction barrel, select the house floor and stand on solid ground near the site. **Send builder to site** rechecks the full placement and return schedule, including any scaffold costs and the available cobblestone. It uses a standing cell next to the founder, not the cell occupied by the founder. The nearest eligible, loaded adult must have a verified terrain route to that cell and pass the live first-step collision check. Another click cannot enqueue two routes to the same destination.
 
 The button dispatches the resident using the shared route lifecycle; it does not create a construction order, pay for or place scaffolding, or start building after arrival. **Check construction readiness** still changes nothing. The existing walking limits, timeout and save rules apply. This pass checks the selected worker's walk to the approach, not the worker's individual traversal of a future scaffold.
+
+The staged builder now keeps the exact planned footprint, route order, refuge
+and barrel selection until released. The Build tab reports walking or waiting
+at the checked refuge. Arrival becomes waiting only after the actual resident
+reaches the assigned cell and its new position has been saved. The worker does
+not resume idle roaming while waiting (up to two minutes, or until **Release
+builder**). Leaving the settlement, losing the marker or refuge, changing the
+stock assignment or revising the settlement cancels the intent. Staging is
+not persisted on restart and grants no right to take inventory or place blocks.
