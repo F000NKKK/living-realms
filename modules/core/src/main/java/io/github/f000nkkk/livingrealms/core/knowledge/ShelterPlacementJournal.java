@@ -391,6 +391,9 @@ public final class ShelterPlacementJournal {
 
         public UUID token() { return token; }
         public ScaffoldDebit debit() { return debit; }
+        public NamespacedId dimension() { return order.identity().dimension(); }
+        public UUID orderId() { return order.identity().order(); }
+        public BlockPoint target() { return prepared.decision().target().toOptional().orElseThrow().point(); }
     }
 
     /** Publish the intent at a new path; no game state is mutated. */

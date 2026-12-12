@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
@@ -26,7 +27,11 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilChunkPayload;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.ScaffoldingBlock;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilSectionPalette;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
@@ -174,8 +179,15 @@ final class MinecraftSavedShelterObservation {
         requireNonNull(directorySync);
         var before = observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath, selected, current);
         if (before.isNone()) return none();
+        forceRegions(regionDirectory, before.toOptional().orElseThrow().chunks(), directorySync);
+        var after = observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath, selected, current);
+        return before.equals(after) ? after : none();
+    }
+
+    private static void forceRegions(Path regionDirectory, Set<ShelterPlacementSaveCoverage.Chunk> chunks,
+            DirectorySync directorySync) throws IOException {
         var regions = new TreeSet<Path>();
-        for (var chunk : before.toOptional().orElseThrow().chunks()) {
+        for (var chunk : chunks) {
             regions.add(AnvilChunkPayload.regionFile(regionDirectory, chunk.x(), chunk.z()));
         }
         try {
@@ -191,8 +203,87 @@ final class MinecraftSavedShelterObservation {
         } catch (UnsupportedOperationException failure) {
             throw new IOException("Anvil region durability is unsupported", failure);
         }
-        var after = observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath, selected, current);
-        return before.equals(after) ? after : none();
+    }
+
+    /**
+     * Read persisted effects of the independently authenticated stock-bound
+     * scaffold permit. This result never grants an automatic replay, repairs
+     * a block, debits inventory or acknowledges the logical order.
+     */
+    static ShelterPlacementIntent.Recovery observeScaffoldSave(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, ShelterPlacementJournal.ScaffoldInstallPermit permit) {
+        requireNonNull(permit);
+        if (!requireNonNull(dimension).equals(permit.dimension())) {
+            return ShelterPlacementIntent.Recovery.UNAVAILABLE;
+        }
+        try {
+            var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+            var point = permit.target();
+            var root = reader.chunk(point);
+            var state = paletteEntry(root, point);
+            var entity = blockEntity(root, point);
+            boolean installed;
+            if (state instanceof StringTag id && entity == null
+                    && (matchesId(id.value(), "minecraft:air") || matchesId(id.value(), "minecraft:cave_air"))) {
+                installed = false;
+            } else if (isPaidScaffoldState(state) && entity != null && !packed(entity)
+                    && matchesId(entity.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH))
+                    && RealmScaffoldClaim.Installation.fromSavedEntity(entity).filter(claim ->
+                            claim.position().equals(new BlockPos(point.x(), point.y(), point.z()))
+                            && claim.order().equals(permit.orderId()) && claim.token().equals(permit.token())).isPresent()) {
+                installed = true;
+            } else {
+                return ShelterPlacementIntent.Recovery.CONFLICT;
+            }
+            var debit = permit.debit();
+            var stock = reader.chunk(debit.source());
+            int count = savedBarrelCount(stock, debit.source(), debit.slot(), debit.cost().item());
+            if (count == debit.beforeCount()) {
+                return installed ? ShelterPlacementIntent.Recovery.BLOCK_ONLY : ShelterPlacementIntent.Recovery.UNCHANGED;
+            }
+            if (count == debit.afterCount()) {
+                return installed ? ShelterPlacementIntent.Recovery.APPLIED : ShelterPlacementIntent.Recovery.ITEM_ONLY;
+            }
+            return ShelterPlacementIntent.Recovery.CONFLICT;
+        } catch (IOException failure) {
+            return ShelterPlacementIntent.Recovery.UNAVAILABLE;
+        }
+    }
+
+    /**
+     * Force only the existing region files covering the exact paid effects and
+     * their directory, then re-read under the same exclusive quiescent host.
+     * A partial or conflicting save is not forced as a completed operation.
+     * This is a physical barrier only, not a completion receipt.
+     */
+    static boolean forceScaffoldPhysicalSave(Path regionDirectory, int dataVersion, NamespacedId dimension,
+            ShelterPlacementJournal.ScaffoldInstallPermit permit, DirectorySync directorySync) throws IOException {
+        requireNonNull(directorySync);
+        if (observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
+                != ShelterPlacementIntent.Recovery.APPLIED) return false;
+        var target = ShelterPlacementSaveCoverage.chunkAt(dimension, permit.target());
+        var source = ShelterPlacementSaveCoverage.chunkAt(dimension, permit.debit().source());
+        forceRegions(regionDirectory, target.equals(source) ? Set.of(target) : Set.of(target, source), directorySync);
+        return observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
+                == ShelterPlacementIntent.Recovery.APPLIED;
+    }
+
+    private static boolean isPaidScaffoldState(Tag state) {
+        if (!(state instanceof CompoundTag tagged)
+                || !matchesId(tagged.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffolding.PATH))) {
+            return false;
+        }
+        var properties = tagged.getCompound("properties").orElse(null);
+        return properties != null && properties.size() == 4
+                && properties.getStringOr("managed", "").equals("true")
+                && properties.getStringOr("waterlogged", "").equals("false")
+                && Set.of("true", "false").contains(properties.getStringOr("bottom", ""))
+                && savedScaffoldDistance(properties.getStringOr("distance", ""));
+    }
+
+    private static boolean savedScaffoldDistance(String raw) {
+        return raw.length() == 1 && raw.charAt(0) >= '0'
+                && raw.charAt(0) < '0' + ScaffoldingBlock.STABILITY_MAX_DISTANCE;
     }
 
     enum SelectedPublication { UNCONFIRMED, DURABLE, UNCERTAIN }
@@ -368,18 +459,23 @@ final class MinecraftSavedShelterObservation {
         if (blockEntity(target, intent.target()) != null) {
             throw new IOException("Unexpected block entity at placement target");
         }
-        var sourceState = paletteEntry(source, intent.source());
-        if (!isBarrelState(sourceState)) {
+        return new ShelterPlacementIntent.Observation(block, intent.item(),
+                savedBarrelCount(source, intent.source(), intent.slot(), intent.item()));
+    }
+
+    private static int savedBarrelCount(CompoundTag source, BlockPoint point, int slot, NamespacedId item)
+            throws IOException {
+        if (slot < 0 || slot >= BARREL_SLOTS || !isBarrelState(paletteEntry(source, point))) {
             throw new IOException("Persisted source is not an ordinary barrel state");
         }
-        var barrel = blockEntity(source, intent.source());
+        var barrel = blockEntity(source, point);
         if (barrel == null || !matchesId(barrel.getStringOr("id", ""), BARREL)
                 || barrel.contains("lock") || barrel.contains("Lock")
                 || barrel.contains("LootTable") || barrel.contains("loot_table")
                 || nonordinaryComponents(barrel) || packed(barrel)) {
             throw new IOException("Persisted source is not an unlocked materialized barrel");
         }
-        return new ShelterPlacementIntent.Observation(block, intent.item(), slotCount(barrel, intent));
+        return slotCount(barrel, slot, item);
     }
 
     private static boolean isBarrelState(Tag state) {
@@ -462,7 +558,7 @@ final class MinecraftSavedShelterObservation {
         return found;
     }
 
-    private static int slotCount(CompoundTag barrel, ShelterPlacementIntent intent) throws IOException {
+    private static int slotCount(CompoundTag barrel, int requiredSlot, NamespacedId item) throws IOException {
         var items = list(barrel, "Items");
         boolean[] seen = new boolean[BARREL_SLOTS];
         int count = 0;
@@ -472,8 +568,8 @@ final class MinecraftSavedShelterObservation {
             int slot = Byte.toUnsignedInt(stack.getByteOr("Slot", (byte) -1));
             if (slot >= BARREL_SLOTS || seen[slot]) throw new IOException("Duplicate or invalid persisted item slot");
             seen[slot] = true;
-            if (slot == intent.slot()) {
-                if (!matchesId(stack.getStringOr("id", ""), intent.item().toString())
+            if (slot == requiredSlot) {
+                if (!matchesId(stack.getStringOr("id", ""), item.toString())
                         || stack.contains("components")) {
                     throw new IOException("Unexpected persisted item identity or components");
                 }

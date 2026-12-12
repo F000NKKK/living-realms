@@ -12,9 +12,20 @@ import java.util.Collections;
 import java.util.UUID;
 import java.util.Set;
 import java.util.List;
+import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionPalette;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
+import net.minecraft.nbt.NbtOps;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
@@ -207,6 +218,98 @@ final class MinecraftSavedShelterObservationTest {
                 new NamespacedId("minecraft", "the_nether"));
         assertThrows(IOException.class, () -> wrongDimension.pending(intent));
         assertArrayEquals(bytes, Files.readAllBytes(path));
+    }
+
+    @Test
+    void scaffoldRecoveryRequiresExactSavedTagAndSlotBeforeForcing(@TempDir Path journals) throws IOException {
+        var origin = new BlockPoint(8, 64, 8);
+        var refuge = new BlockPoint(7, 65, 10);
+        var target = new BlockPoint(7, 64, 9);
+        var source = new BlockPoint(512, 64, 0);
+        var plot = new Cuboid(origin, new BlockPoint(12, 68, 12));
+        var site = new Cuboid(new BlockPoint(6, 63, 6), new BlockPoint(14, 69, 14));
+        var territory = new Cuboid(new BlockPoint(0, 63, 0), new BlockPoint(513, 69, 14));
+        var budget = new MemoryBudget(512_000);
+        var shape = ShelterPlan.create(origin, 5, 5, 3, plot).ok().toOptional().orElseThrow();
+        var family = new NamespacedId("livingrealms", "stone");
+        var pref = new MaterializedShelter.Preference(family, java.util.Set.of());
+        var material = new ConstructionPalette.Candidate(STONE, family, java.util.Set.of(
+                new NamespacedId("livingrealms", "construction/floor"),
+                new NamespacedId("livingrealms", "construction/wall"),
+                new NamespacedId("livingrealms", "construction/roof")), 96, true);
+        var model = MaterializedShelter.create(shape, pref, pref, pref, java.util.List.of(material))
+                .ok().toOptional().orElseThrow();
+        var cost = new PlacementMaterialDemand.Cost(STONE, 1);
+        var requirements = ShelterMaterialRequirements.resolve(model, state -> some(cost), budget)
+                .ok().toOptional().orElseThrow();
+        var approved = new ShelterPlacementJournal.SavedPlan(new UUID(1, 2), new UUID(3, 4), new UUID(5, 6),
+                new Revision(7), WORLD, requirements);
+        var permanent = ShelterBuildSite.plan(model, site, refuge, 512, budget, STONE::equals,
+                point -> point.y() == 63 || (point.y() == 64 && !plot.contains(point))
+                        ? ShelterBuildSite.Sample.SOLID_SUPPORT : ShelterBuildSite.Sample.OPEN)
+                .ok().toOptional().orElseThrow();
+        var action = new ShelterBuildSite.SupportAction(target, refuge);
+        var schedule = new ShelterBuildSite.Schedule(java.util.List.of(action), permanent, java.util.List.of(action));
+        var order = ShelterScaffoldOrder.bind(approved, refuge, territory, schedule).ok().toOptional().orElseThrow();
+        var checkpoint = new ShelterScaffoldOrder.Checkpoint(order.identity(),
+                new ShelterScaffoldOrder.Progress(0, false, 0), 0);
+        var prepared = order.prepare(checkpoint, 1, p -> ShelterScaffoldOrder.Observation.ABSENT).ok()
+                .toOptional().orElseThrow();
+        var checkpointFile = journals.resolve("scaffold.lrsc");
+        String chosen = ShelterPlacementJournal.saveScaffold(checkpointFile, approved, territory,
+                new ShelterPlacementJournal.SavedScaffold(refuge, schedule, checkpoint));
+        var token = new UUID(8, 9);
+        var debit = new ShelterPlacementJournal.ScaffoldDebit(source, 3, cost, 32);
+        var pending = journals.resolve("pending.lrsd");
+        String ticket = ShelterPlacementJournal.saveScaffoldInstall(pending, approved, territory,
+                chosen, order, checkpoint, prepared, token, debit);
+        var permit = ShelterPlacementJournal.loadScaffoldInstall(pending, checkpointFile, approved, territory,
+                chosen, ticket, order, checkpoint, prepared, token, debit);
+
+        var state = new CompoundTag();
+        state.putString("id", (LivingRealmsCore.MOD_ID + ":" + RealmScaffolding.PATH));
+        var properties = new CompoundTag();
+        properties.putString("managed", "true");
+        properties.putString("distance", "0");
+        properties.putString("bottom", "false");
+        properties.putString("waterlogged", "false");
+        state.put("properties", properties);
+        var entity = new CompoundTag();
+        entity.putInt("x", target.x());
+        entity.putInt("y", target.y());
+        entity.putInt("z", target.z());
+        entity.putString("id", (LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH));
+        var claim = new CompoundTag();
+        claim.putIntArray("order", net.minecraft.core.UUIDUtil.uuidToIntArray(approved.order()));
+        claim.putIntArray("token", net.minecraft.core.UUIDUtil.uuidToIntArray(token));
+        claim.put("position", NbtOps.INSTANCE.createIntList(java.util.stream.IntStream.of(target.x(), target.y(), target.z())));
+        entity.put("construction_claim", claim);
+
+        Path stock = write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(source, list(stack(3, 32))))));
+        Path block = write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
+        assertEquals(ShelterPlacementIntent.Recovery.UNCHANGED,
+                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
+        write(0, 0, chunk(0, 0, state, null, list(entity)));
+        assertEquals(ShelterPlacementIntent.Recovery.BLOCK_ONLY,
+                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
+        assertFalse(MinecraftSavedShelterObservation.forceScaffoldPhysicalSave(directory, VERSION, WORLD, permit,
+                path -> fail("partial effect does not enter the force barrier")));
+        write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(source, list(stack(3, 31))))));
+        assertEquals(ShelterPlacementIntent.Recovery.APPLIED,
+                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
+        var originalStock = Files.readAllBytes(stock);
+        var originalBlock = Files.readAllBytes(block);
+        assertTrue(MinecraftSavedShelterObservation.forceScaffoldPhysicalSave(directory, VERSION, WORLD, permit,
+                path -> DirectorySync.Outcome.FORCED));
+        assertArrayEquals(originalStock, Files.readAllBytes(stock));
+        assertArrayEquals(originalBlock, Files.readAllBytes(block));
+        write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
+        assertEquals(ShelterPlacementIntent.Recovery.ITEM_ONLY,
+                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
+        claim.putIntArray("token", net.minecraft.core.UUIDUtil.uuidToIntArray(new UUID(8, 10)));
+        write(0, 0, chunk(0, 0, state, null, list(entity)));
+        assertEquals(ShelterPlacementIntent.Recovery.CONFLICT,
+                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
     }
 
     @Test

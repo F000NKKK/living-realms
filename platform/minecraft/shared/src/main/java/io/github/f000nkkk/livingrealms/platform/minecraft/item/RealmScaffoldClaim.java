@@ -13,6 +13,8 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
@@ -37,6 +39,12 @@ public final class RealmScaffoldClaim extends BlockEntity {
                 UUIDUtil.CODEC.fieldOf("token").forGetter(Installation::token),
                 BlockPos.CODEC.fieldOf("position").forGetter(Installation::position)
         ).apply(instance, Installation::new));
+
+        /** Decode the recorded claim without initializing live registries or creating an entity. */
+        public static Optional<Installation> fromSavedEntity(CompoundTag entity) {
+            var tag = Objects.requireNonNull(entity).get(CLAIM);
+            return tag == null ? Optional.empty() : CODEC.parse(NbtOps.INSTANCE, tag).result();
+        }
 
         public Installation {
             Objects.requireNonNull(order);

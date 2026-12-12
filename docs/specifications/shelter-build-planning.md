@@ -249,3 +249,14 @@ ambiguity after the first write is quarantined by the caller, never silently
 retried or rolled back. APPLIED reports the live tagged block and exact debit,
 not a completion receipt or save barrier. Ordinary dispatch, durable stock
 settlement, and reconciliation after ambiguous writes are still separate.
+
+A cold reader for that exact selected permit decodes the quiescent saved
+dimension rather than relying on live inventory. It distinguishes both effects,
+scaffold only, debit only, unchanged, conflict and unavailable. A matching
+physical section requires the managed dry state, the actual position and the
+original order/installation UUID; ordinary player scaffolding or an unrelated
+claim is not a match. Only a complete match enters the physical barrier, which
+forces the existing region files covering the two cells, forces their directory,
+and rechecks the same evidence. It does not update the logical cursor, write a
+receipt or grant permission to retry; the coordinator remains responsible for
+owner journal selection, exclusion, and logical acknowledgement.
