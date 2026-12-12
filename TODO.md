@@ -904,6 +904,7 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Adopt an exact matching block observed before the debit intent, using a distinct immutable zero-debit journal record and live prefix/retreat revalidation. Never reinterpret an existing debit intent.
 - [x] Plan enough verified empty buffer slots outside the work area and restore the original storage type/layout; gate cleanup on exact contents and empty sources.
 - [x] Add a loaded-only Minecraft storage observation for ordinary chests and barrels, with an exact bounded item-component fingerprint.
+- [x] Add an exclusive, verified journal for one exact slot transfer, including native item bytes and round-trip component checks. Refuse truncated, replaced, or insufficiently durable records.
 - [ ] Relocate eligible obstructing storage outside the active construction site: new verified destination, journalled exact item transfer, no source removal before verified empty, reject concurrent storage edits.
 - [ ] Bind the section prefetch to real world updates and revalidate live access and claims before making any change.
 - [ ] Split long construction orders into verified work sections linked by shared refuges and live scaffold access. Prove a safe return per section, keep shared supports until dependants leave and replan only uncommitted sections.

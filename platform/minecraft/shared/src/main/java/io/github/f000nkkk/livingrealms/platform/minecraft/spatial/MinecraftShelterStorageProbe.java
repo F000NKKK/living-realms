@@ -1,14 +1,19 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -21,6 +26,10 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtException;
+import net.minecraft.nbt.ReportedNbtException;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.server.level.ServerLevel;
@@ -40,7 +49,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Loaded-only owner snapshot; no transfer, loot generation, or block mutations. */
 final class MinecraftShelterStorageProbe {
     private static final int CHUNK_BLOCKS = 16;
-    private static final int MAX_TAG_BYTES = 64 * 1024;
+    private static final int MAX_TAG_BYTES = ShelterStorageTransferJournal.MAX_STACK_BYTES;
     private static final int MAX_NESTING = 16;
     private static final int MAX_ENTRIES = 256;
     private static final long VIEW_BYTES_PER_SLOT = 384;
@@ -121,10 +130,45 @@ final class MinecraftShelterStorageProbe {
         return some(new ShelterStorageRelocation.Observation(site, slots));
     }
 
+    /** Detached native item bytes; only a caller with an exact source observation can select this payload. */
+    static Option<byte[]> encodeStack(ItemStack item, ShelterStorageRelocation.Stack expected, HolderLookup.Provider registries) {
+        if (!matchesStackIdentity(item, expected)) return none();
+        var tag = ItemStack.CODEC.encodeStart(RegistryOps.create(NbtOps.INSTANCE, registries), item).result();
+        if (tag.isEmpty() || !(tag.orElseThrow() instanceof CompoundTag compound)
+                || !fingerprint(compound).isSomeAnd(expected.componentsDigest()::equals)) return none();
+        var result = new ByteArrayOutputStream();
+        try (var sink = new DataOutputStream(new BoundedOutput(result))) {
+            NbtIo.write(compound, sink);
+            return some(result.toByteArray());
+        } catch (IOException outsideProfile) {
+            return none();
+        }
+    }
+
+    /** Decode only the independently selected bytes and recheck all native components before exposing a stack. */
+    static Option<ItemStack> decodeStack(byte[] bytes, ShelterStorageRelocation.Stack expected, HolderLookup.Provider registries) {
+        if (bytes.length == 0 || bytes.length > MAX_TAG_BYTES) return none();
+        try (var input = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            var tag = NbtIo.read(input, new NbtAccounter(DIGEST_SCRATCH_BYTES, MAX_NESTING));
+            if (input.read() != -1 || !fingerprint(tag).isSomeAnd(expected.componentsDigest()::equals)) return none();
+            return ItemStack.CODEC.parse(RegistryOps.create(NbtOps.INSTANCE, registries), tag).result()
+                    .filter(item -> matchesStackIdentity(item, expected)).map(item -> some(item)).orElseGet(
+                            io.github.f000nkkk.livingrealms.foundation.prelude.Prelude::none);
+        } catch (IOException | NbtException | ReportedNbtException outsideProfile) {
+            return none();
+        }
+    }
+
+    private static boolean matchesStackIdentity(ItemStack item, ShelterStorageRelocation.Stack expected) {
+        if (item.isEmpty() || item.getCount() != expected.count()) return false;
+        var id = BuiltInRegistries.ITEM.getKey(item.getItem());
+        return expected.item().namespace().equals(id.getNamespace()) && expected.item().path().equals(id.getPath());
+    }
+
     static Option<String> fingerprint(Tag tag) {
         try {
             var digest = MessageDigest.getInstance("SHA-256");
-            try (var sink = new DataOutputStream(new BoundedDigest(digest))) {
+            try (var sink = new DataOutputStream(new BoundedOutput(new DigestOutputStream(OutputStream.nullOutputStream(), digest)))) {
                 encode(tag, sink, 0);
             }
             return some(HexFormat.of().formatHex(digest.digest()));
@@ -135,21 +179,21 @@ final class MinecraftShelterStorageProbe {
         }
     }
 
-    private static final class BoundedDigest extends OutputStream {
-        private final MessageDigest digest;
+    private static final class BoundedOutput extends OutputStream {
+        private final OutputStream destination;
         private int remaining = MAX_TAG_BYTES;
 
-        BoundedDigest(MessageDigest digest) { this.digest = digest; }
+        BoundedOutput(OutputStream destination) { this.destination = destination; }
 
         @Override public void write(int value) throws IOException {
             consume(1);
-            digest.update((byte) value);
+            destination.write(value);
         }
 
         @Override public void write(byte[] values, int offset, int length) throws IOException {
             java.util.Objects.checkFromIndexSize(offset, length, values.length);
             consume(length);
-            digest.update(values, offset, length);
+            destination.write(values, offset, length);
         }
 
         private void consume(int length) throws IOException {

@@ -60,6 +60,14 @@ final class MinecraftShelterStorageProbeTest {
         assertNotEquals(one.componentsDigest(), three.componentsDigest());
         assertEquals(observed, MinecraftShelterStorageProbe.contents(site, nativeInventory, registries)
                 .toOptional().orElseThrow());
+        var encoded = MinecraftShelterStorageProbe.encodeStack(first, one, registries).toOptional().orElseThrow();
+        var restored = MinecraftShelterStorageProbe.decodeStack(encoded, one, registries).toOptional().orElseThrow();
+        assertTrue(ItemStack.matches(first, restored));
+        assertTrue(MinecraftShelterStorageProbe.encodeStack(first, two, registries).isNone());
+        assertTrue(MinecraftShelterStorageProbe.decodeStack(encoded, two, registries).isNone());
+        assertTrue(MinecraftShelterStorageProbe.decodeStack(java.util.Arrays.copyOf(encoded, encoded.length + 1),
+                one, registries).isNone());
+        assertTrue(MinecraftShelterStorageProbe.decodeStack(new byte[]{10, 0}, one, registries).isNone());
         assertSame(first, nativeInventory.getItem(0));
         assertEquals(7, nativeInventory.getItem(0).getDamageValue());
         assertTrue(MinecraftShelterStorageProbe.contents(site, new SimpleContainer(5), registries).isNone());
