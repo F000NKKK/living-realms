@@ -468,7 +468,8 @@ public final class MinecraftRealmZones {
         }
     }
     private record BuildRequest(UUID job, int ordinal, BlockPoint stance,
-            ShelterWorkReservations.PendingStep step, ShelterPlacementIntent intent, List<BlockPoint> retreatWitness) {}
+            ShelterWorkReservations.PendingStep step, java.util.Optional<ShelterPlacementIntent> intent,
+            List<BlockPoint> retreatWitness) {}
     private record BuildWrite(BuildRequest request, java.util.Optional<IOException> failure) {}
     private MemoryReservation intentReservation;
     private ApprovalWork pendingShelterApproval;
@@ -3673,6 +3674,13 @@ public final class MinecraftRealmZones {
             recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
             return;
         }
+        if (probe.inspectPrefixCell(settlement.dimension(), step.cell())
+                == io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH) {
+            // An already correct exact state is an observation, not a stock mutation.
+            submitStarterBuildWrite(run, new BuildRequest(job.token(), run.ordinal, stance, pending,
+                    java.util.Optional.empty(), witness));
+            return;
+        }
         var preparation = probe.prepare(pending, stance, job.stock());
         if (preparation.isErr()) {
             switch (preparation.err().toOptional().orElseThrow()) {
@@ -3688,17 +3696,24 @@ public final class MinecraftRealmZones {
             }
             return;
         }
+        submitStarterBuildWrite(run, new BuildRequest(job.token(), run.ordinal, stance, pending,
+                preparation.ok().toOptional(), witness));
+    }
+
+    private void submitStarterBuildWrite(StarterBuild run, BuildRequest request) {
         var reserved = activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
-        var request = new BuildRequest(job.token(), run.ordinal, stance, pending,
-                preparation.ok().toOptional().orElseThrow(), witness);
         var selected = run.selection;
         var sync = shelterApprovalSync;
         boolean accepted = false;
         try {
             accepted = buildWrites.submit(() -> {
                 try {
-                    MinecraftStarterApproval.journalPlacement(selected, request.ordinal(), request.intent(), sync);
+                    if (request.intent().isPresent()) {
+                        MinecraftStarterApproval.journalPlacement(selected, request.ordinal(), request.intent().orElseThrow(), sync);
+                    } else {
+                        MinecraftStarterApproval.journalExistingBlock(selected, request.ordinal(), request.step().step().index(), sync);
+                    }
                     return new BuildWrite(request, java.util.Optional.empty());
                 } catch (IOException | RuntimeException failure) {
                     return new BuildWrite(request, java.util.Optional.of(new IOException("Cannot confirm shelter placement intent", failure)));
@@ -3830,14 +3845,27 @@ public final class MinecraftRealmZones {
             if (!alternative.isEmpty()) witness = alternative;
         }
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);
+        if (request.intent().isEmpty()) {
+            if (probe.inspectPrefixCell(settlement.dimension(), step.cell())
+                    != io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH
+                    || !probe.canRetreat(job.worker(), settlement.id(), request.stance(), step.cell().point(), retreat)) {
+                recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+                return;
+            }
+            run.writeGate.enter();
+            run.writeGate.outcome(ShelterWorkReservations.NativeOutcome.APPLIED);
+            completeStarterBuildStep(held, run, witness);
+            return;
+        }
         if (run.editReported && clearStarterObstruction(held, run, probe, step, request.stance(), retreat)) return;
         // The native adapter guarantees NO_EFFECT only before the first write.
         // Consume admission across the callback and restore it only for that result.
         run.writeGate.enter();
         lastCitizenPathTick = uiTick;
         try {
-            var outcome = probe.apply(request.intent(), request.step(), request.stance(), retreat,
-                    candidate -> candidate == request.intent() && build == run && privateScaffoldOwner(player));
+            var intent = request.intent().orElseThrow();
+            var outcome = probe.apply(intent, request.step(), request.stance(), retreat,
+                    candidate -> candidate == intent && build == run && privateScaffoldOwner(player));
             run.writeGate.outcome(outcome);
             switch (outcome) {
                 case NO_EFFECT -> {
@@ -3848,26 +3876,31 @@ public final class MinecraftRealmZones {
                     stopStarterBuild(held);
                     return;
                 }
-                case APPLIED -> run.pending = null;
+                case APPLIED -> { }
             }
             // The live ordinal is not a durable cursor. The exclusive
             // journal remains on disk and no build is replayed on startup.
             if (player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.animateWorkStroke();
             }
-            run.ordinal++;
-            run.editReported = false;
-            if (run.ordinal == run.count) run.exitWitness = witness;
-            run.stall.progressed();
-            if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
-                settlementFeedback(player, "shelter_floor_done", run.ordinal);
-            }
-            run.retryAt = uiTick + (run.ordinal == run.count ? 8
-                    : skilledWorkTicks(job.worker(), CitizenSkills.Trade.BUILDER, 4, 3));
+            completeStarterBuildStep(held, run, witness);
         } catch (RuntimeException failure) {
             LOGGER.warn("Shelter placement must be reconciled, order {}", job.token(), failure);
             stopStarterBuild(held);
         }
+    }
+
+    private void completeStarterBuildStep(HeldShelter held, StarterBuild run, List<BlockPoint> witness) {
+        run.pending = null;
+        run.ordinal++;
+        run.editReported = false;
+        if (run.ordinal == run.count) run.exitWitness = witness;
+        run.stall.progressed();
+        if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
+            settlementFeedback(held.player(), "shelter_floor_done", run.ordinal);
+        }
+        run.retryAt = uiTick + (run.ordinal == run.count ? 8
+                : skilledWorkTicks(held.job().worker(), CitizenSkills.Trade.BUILDER, 4, 3));
     }
 
     /** A cold UI check of wood demand, native observations and both travel legs. */

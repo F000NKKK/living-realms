@@ -37,6 +37,7 @@ import static java.util.Objects.requireNonNull;
 /** Blocking checkpoint codec, never an ordinary tick operation.
  * One exclusively owned path per transaction domain. */
 public final class ShelterPlacementJournal {
+    private static final int OBSERVED_PLACEMENT_MAGIC = 0x4c524f50; // LROP
     private static final int MAGIC = 0x4c52504a; // LRPJ
     private static final int CHECKPOINT_MAGIC = 0x4c525043; // LRPC
     private static final int PLAN_MAGIC = 0x4c525053; // LRPS
@@ -1312,6 +1313,44 @@ public final class ShelterPlacementJournal {
             return new RecoveryInspection(sequence, some(prefix), none());
         }
         return new RecoveryInspection(sequence, some(prefix), some(intent.classify(pendingReader.read(intent))));
+    }
+
+    /** A zero-debit observation, never a normal placement intent or proof of a world write. */
+    public static void saveObservedPlacement(Path path, SavedPlan approved, String scheduleIdentity,
+            int ordinal, int index) throws IOException {
+        var payload = observedPlacementPayload(approved, scheduleIdentity, ordinal, index);
+        writeRecord(path, OBSERVED_PLACEMENT_MAGIC, out -> out.write(payload));
+    }
+
+    /** Validate against an independently selected plan and exact ordinal, not the file's own fields. */
+    public static void verifyObservedPlacement(Path path, SavedPlan approved, String scheduleIdentity,
+            int ordinal, int index) throws IOException {
+        var expected = observedPlacementPayload(approved, scheduleIdentity, ordinal, index);
+        var actual = readRecord(path, OBSERVED_PLACEMENT_MAGIC, MAX_BYTES, data -> data.readNBytes(expected.length));
+        if (!java.util.Arrays.equals(expected, actual)) throw new IOException("Observed shelter placement changed");
+    }
+
+    private static byte[] observedPlacementPayload(SavedPlan approved, String scheduleIdentity, int ordinal, int index)
+            throws IOException {
+        var plan = approved.requirements().plan();
+        if (ordinal < 0 || ordinal >= plan.cellCount() || index < 0 || index >= plan.cellCount()
+                || plan.cellAt(index).block().isNone() || scheduleIdentity.length() != 2 * SHA_256_BYTES) {
+            throw new IOException("Invalid observed shelter placement");
+        }
+        byte[] digest;
+        try {
+            digest = HexFormat.of().parseHex(scheduleIdentity);
+        } catch (IllegalArgumentException notHex) {
+            throw new IOException("Invalid observed shelter schedule identity", notHex);
+        }
+        var encoded = new ByteArrayOutputStream(2 * SHA_256_BYTES + 2 * Integer.BYTES);
+        try (var data = new DataOutputStream(encoded)) {
+            data.write(fingerprintPlan(approved));
+            data.write(digest);
+            data.writeInt(ordinal);
+            data.writeInt(index);
+        }
+        return encoded.toByteArray();
     }
 
     /** Caller exclusively owns the path; unresolved intent must never be replaced. */

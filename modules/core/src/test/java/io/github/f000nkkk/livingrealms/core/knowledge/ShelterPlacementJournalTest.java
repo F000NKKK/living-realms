@@ -306,6 +306,29 @@ final class ShelterPlacementJournalTest {
                 value.approval(), WORLD, requirements);
     }
 
+    @Test
+    void observedBlockIsBoundToOneOrderAndCannotBecomeADebitIntent() throws IOException {
+        var plan = archivedPlan();
+        var identity = "ab".repeat(32);
+        var path = directory.resolve("placement-0.lrpi");
+        ShelterPlacementJournal.saveObservedPlacement(path, plan, identity, 0, 0);
+        ShelterPlacementJournal.verifyObservedPlacement(path, plan, identity, 0, 0);
+        var bytes = Files.readAllBytes(path);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.load(path));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.save(path, valid()));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(path, plan, identity, 1, 0));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(path, plan, identity, 0, 1));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(path, plan, "ba".repeat(32), 0, 0));
+        var differentOrder = new ShelterPlacementJournal.SavedPlan(new UUID(9, 0), plan.settlement(), plan.worker(),
+                plan.approval(), plan.dimension(), plan.requirements());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifyObservedPlacement(path, differentOrder, identity, 0, 0));
+        assertArrayEquals(bytes, Files.readAllBytes(path));
+        var prior = directory.resolve("placement-1.lrpi");
+        ShelterPlacementJournal.save(prior, valid());
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveObservedPlacement(prior, plan, identity, 1, 1));
+        assertEquals(valid(), ShelterPlacementJournal.load(prior));
+    }
+
     private static ShelterWorkReservations.AppliedCheckpoint receiptAt(ShelterPlacementJournal.SavedPlan plan,
             int index) {
         var req = plan.requirements();

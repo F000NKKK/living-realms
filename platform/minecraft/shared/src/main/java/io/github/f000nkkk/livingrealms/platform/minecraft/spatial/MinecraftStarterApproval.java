@@ -179,6 +179,24 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         return loaded;
     }
 
+    /** Same exclusive ordinal file as placement; an earlier debit intent cannot be adopted. */
+    static void journalExistingBlock(SavedSelection selection, int ordinal, int index, DirectorySync sync)
+            throws IOException {
+        var schedule = selection.approval().stage().schedule().permanent();
+        if (ordinal < 0 || ordinal >= schedule.size() || schedule.get(ordinal).cellIndex() != index) {
+            throw new IOException("Observed block differs from the selected shelter step");
+        }
+        selection.verify();
+        var directory = selection.directory();
+        var file = directory.resolve("placement-" + ordinal + ".lrpi");
+        var plan = selection.approval().savedPlan();
+        var identity = selection.checkpointDigest();
+        ShelterPlacementJournal.saveObservedPlacement(file, plan, identity, ordinal, index);
+        force(sync, directory);
+        selection.verify();
+        ShelterPlacementJournal.verifyObservedPlacement(file, plan, identity, ordinal, index);
+    }
+
     private static void force(DirectorySync sync, Path directory) throws IOException {
         if (sync.force(directory) != DirectorySync.Outcome.FORCED) {
             throw new IOException("Host cannot confirm starter approval directory durability");

@@ -63,6 +63,27 @@ final class MinecraftStarterApprovalTest {
     }
 
     @Test
+    void observedExistingBlockUsesTheExactSelectedOrdinalWithoutCreatingAStockIntent(@TempDir Path world)
+            throws IOException {
+        var approved = fixture(false);
+        var selected = approved.publish(world, directory -> DirectorySync.Outcome.FORCED).orElseThrow();
+        var expected = approved.stage().schedule().permanent().getFirst().cellIndex();
+        var path = selected.directory().resolve("placement-0.lrpi");
+        var other = approved.stage().schedule().permanent().get(1).cellIndex();
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected, 0, other,
+                directory -> DirectorySync.Outcome.FORCED));
+        assertFalse(Files.exists(path));
+        MinecraftStarterApproval.journalExistingBlock(selected, 0, expected, directory -> DirectorySync.Outcome.FORCED);
+        var bytes = Files.readAllBytes(path);
+        ShelterPlacementJournal.verifyObservedPlacement(path, ShelterPlacementJournal.loadPlan(selected.directory().resolve("starter.lrsp")),
+                selected.checkpointDigest(), 0, expected);
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected, 0, expected,
+                directory -> DirectorySync.Outcome.FORCED));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.load(path));
+        assertArrayEquals(bytes, Files.readAllBytes(path));
+    }
+
+    @Test
     void firstInstallBindsTheExactSectionAndCannotReplaceAnOutstandingIntent(@TempDir Path world)
             throws IOException {
         var approved = fixture(true);
