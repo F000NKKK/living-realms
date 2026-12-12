@@ -234,14 +234,18 @@ Native checklist acceptance (isolated Fabric 26.3): the authenticated site-check
 ### Selected native scaffold installation
 
 Before the loaded-world write, an off-thread worker can publish and read back
-one immutable LRSI record. It binds the independently selected LRSC checkpoint
-(including the approved plan, territory and cursor) to the exact install or
-repair action, stance, target and outstanding installation UUID. Readback also
-opens the selected LRSC file and checks the independently selected LRSI digest.
-An original path cannot be overwritten by this protocol; unpublished files are
-not discovered by scanning. The live bridge accepts only the resulting permit
-for the exact prepared object and territory, plus the host's current exclusive
-admission and normal native site checks. The native block tag uses the bound
-UUID. The permit is neither a stock debit nor a completion receipt; filesystem
-readback is not proof of committed gameplay state. Ordinary dispatch, stock
+one immutable stock-bound LRSD record. It binds the independently selected
+LRSC checkpoint (including the approved plan, territory and cursor) to the exact
+install or repair action, stance, target and outstanding installation UUID,
+plus the selected ordinary-item cost, source position, slot and before count.
+The prior unpriced LRSI is not accepted. Readback checks both actually selected
+files; unpublished files are not discovered by scanning. The live bridge
+requires the exact prepared object, current exclusive host admission and live
+site and extraction permissions. It checks the original loaded vanilla
+barrel/slot before placing then checks it again after block notifications.
+Only the specified quantity is removed from that slot, without substituting
+another matching stack. A changed count before any write refuses the action;
+ambiguity after the first write is quarantined by the caller, never silently
+retried or rolled back. APPLIED reports the live tagged block and exact debit,
+not a completion receipt or save barrier. Ordinary dispatch, durable stock
 settlement, and reconciliation after ambiguous writes are still separate.

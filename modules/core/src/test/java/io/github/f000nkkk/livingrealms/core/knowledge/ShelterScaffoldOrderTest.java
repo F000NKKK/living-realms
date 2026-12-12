@@ -292,16 +292,29 @@ final class ShelterScaffoldOrderTest {
         String selected = ShelterPlacementJournal.saveScaffold(checkpointPath, approved, SITE, saved);
         var permitPath = directory.resolve("pending.lrsi");
         var token = new UUID(9, 7);
+        var debit = new ShelterPlacementJournal.ScaffoldDebit(new BlockPoint(6,64,7), 2,
+                new PlacementMaterialDemand.Cost(COBBLE, 1), 64);
         String permitId = ShelterPlacementJournal.saveScaffoldInstall(permitPath, approved, SITE,
-                selected, order, before, prepared, token);
+                selected, order, before, prepared, token, debit);
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(permitPath, approved, SITE,
-                selected, order, before, prepared, token));
+                selected, order, before, prepared, token, debit));
         var cold = ShelterPlacementJournal.loadScaffold(checkpointPath, approved, SITE, selected);
         var freshOrder = bind(approved, cold.refuge(), SITE, cold.schedule()).ok().toOptional().orElseThrow();
         var fresh = freshOrder.prepare(cold.checkpoint(), 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         var permit = ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath, approved, SITE,
-                selected, permitId, freshOrder, cold.checkpoint(), fresh, token);
+                selected, permitId, freshOrder, cold.checkpoint(), fresh, token, debit);
         assertEquals(token, permit.token());
+        assertEquals(debit, permit.debit());
+        assertEquals(63, permit.debit().afterCount());
+        var changedSlot = new ShelterPlacementJournal.ScaffoldDebit(debit.source(), 1, debit.cost(), 64);
+        var changedCount = new ShelterPlacementJournal.ScaffoldDebit(debit.source(), debit.slot(), debit.cost(), 63);
+        for (var substituted : List.of(changedSlot, changedCount)) {
+            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath,
+                    approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, token, substituted));
+        }
+        var collidingDebit = new ShelterPlacementJournal.ScaffoldDebit(A.point(), debit.slot(), debit.cost(), 64);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(
+                directory.resolve("stock-is-target"), approved, SITE, selected, order, before, prepared, token, collidingDebit));
         assertTrue(permit.matches(freshOrder, cold.checkpoint(), fresh, SITE));
         assertFalse(permit.matches(order, before, prepared, SITE));
         assertFalse(permit.matches(freshOrder, before, prepared, SITE));
@@ -313,18 +326,18 @@ final class ShelterScaffoldOrderTest {
                 .ok().toOptional().orElseThrow();
         assertFalse(permit.matches(freshOrder, after, fresh, SITE));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(
-                directory.resolve("wrong-cursor"), approved, SITE, selected, order, after, next, token));
+                directory.resolve("wrong-cursor"), approved, SITE, selected, order, after, next, token, debit));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath,
-                approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, new UUID(9, 8)));
+                approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, new UUID(9, 8), debit));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath,
                 directory.resolve("missing"), approved, SITE, selected, permitId, freshOrder,
-                cold.checkpoint(), fresh, token));
+                cold.checkpoint(), fresh, token, debit));
 
         var alternate = directory.resolve("alternate.lrsi");
         ShelterPlacementJournal.saveScaffoldInstall(alternate, approved, SITE, selected,
-                order, before, prepared, new UUID(9, 8));
+                order, before, prepared, new UUID(9, 8), debit);
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(alternate, checkpointPath,
-                approved, SITE, selected, permitId, order, before, prepared, token));
+                approved, SITE, selected, permitId, order, before, prepared, token, debit));
     }
 
     @Test

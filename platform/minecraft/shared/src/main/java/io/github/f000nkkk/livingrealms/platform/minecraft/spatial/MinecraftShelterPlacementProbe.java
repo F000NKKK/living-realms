@@ -41,6 +41,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -434,10 +435,10 @@ final class MinecraftShelterPlacementProbe {
     }
 
     /**
-     * Native block-write half of a selected scaffold install. The host must
-     * retain an independently durable pending intent, exclusive work/stock
-     * admission and third-party protection. APPLIED reports the physical block
-     * and its tag only; it is not a stock debit or a durable completion receipt.
+     * Native effect of a selected scaffold install and exact barrel debit.
+     * The host must retain a durable pending intent, exclusive work/stock
+     * admission and third-party protection. APPLIED reports only the two
+     * observed live effects; neither save durability nor a receipt follows.
      */
     ShelterWorkReservations.NativeOutcome applyScaffoldInstall(ScaffoldInstall request, Retreat retreat,
             Predicate<ScaffoldInstall> heldInstall) {
@@ -446,10 +447,12 @@ final class MinecraftShelterPlacementProbe {
         requireNonNull(heldInstall);
         var order = request.order();
         var id = order.identity();
+        var debit = request.permit().debit();
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
                 || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
                 || !order.refuge().equals(retreat.refuge())
                 || !request.permit().matches(order, request.before(), request.prepared(), territory)
+                || !permitted(debit.source()) || !extractionAuthorized.test(debit.source())
                 || !heldInstall.test(request)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
@@ -483,7 +486,11 @@ final class MinecraftShelterPlacementProbe {
             return available == null ? null : available.getBlockState(pos);
         });
         var proposed = support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
-        if (proposed == null) return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        var barrel = scaffoldBarrel(debit);
+        if (proposed == null || barrel == null || !scaffoldCount(barrel, debit, debit.beforeCount())
+                || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
         var state = proposed.setValue(RealmScaffolding.MANAGED, true);
         // No arbitrary callbacks after physical validation. From the first
         // write on, ambiguity is never treated as a retryable refusal.
@@ -492,8 +499,38 @@ final class MinecraftShelterPlacementProbe {
                 || !placed.bindNew(claim)) {
             return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
         }
-        return RealmScaffoldClaim.observed(level, target).filter(claim::equals).isPresent()
+        // Block-update notifications can replace the barrel or alter its
+        // contents. Stop on any divergence rather than taking another slot.
+        if (scaffoldBarrel(debit) != barrel || !scaffoldCount(barrel, debit, debit.beforeCount())
+                || RealmScaffoldClaim.observed(level, target).filter(claim::equals).isEmpty()) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        var removed = barrel.removeItem(debit.slot(), debit.cost().itemsPerCell());
+        barrel.setChanged();
+        return matchesOrdinaryItem(removed, debit.cost().item(), debit.cost().itemsPerCell())
+                && scaffoldBarrel(debit) == barrel && scaffoldCount(barrel, debit, debit.afterCount())
+                && RealmScaffoldClaim.observed(level, target).filter(claim::equals).isPresent()
                 ? ShelterWorkReservations.NativeOutcome.APPLIED : ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+    }
+
+    private BarrelBlockEntity scaffoldBarrel(ShelterPlacementJournal.ScaffoldDebit debit) {
+        if (debit.slot() >= BARREL_SLOTS || !permitted(debit.source())) return null;
+        var chunk = loaded(debit.source());
+        return chunk == null ? null : ordinaryBarrel(chunk, position(debit.source()));
+    }
+
+    private static boolean scaffoldCount(BarrelBlockEntity barrel, ShelterPlacementJournal.ScaffoldDebit debit,
+            int count) {
+        return matchesOrdinaryItem(barrel.getItem(debit.slot()), debit.cost().item(), count);
+    }
+
+    private static boolean matchesOrdinaryItem(ItemStack stack, NamespacedId item, int count) {
+        if (count == 0) return stack.isEmpty();
+        if (stack.isEmpty() || stack.getCount() != count || count > stack.getMaxStackSize()
+                || !stack.getComponentsPatch().isEmpty()) return false;
+        var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return key != null && BuiltInRegistries.ITEM.getValue(key) == stack.getItem()
+                && item.equals(new NamespacedId(key.getNamespace(), key.getPath()));
     }
 
     /** Face access within the bounded Manhattan reach, without loading terrain. */
