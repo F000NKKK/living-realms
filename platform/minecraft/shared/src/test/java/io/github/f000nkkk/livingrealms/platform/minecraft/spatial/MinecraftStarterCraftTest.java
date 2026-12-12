@@ -52,4 +52,18 @@ final class MinecraftStarterCraftTest {
         last.setItem(1, stack(Items.CRAFTING_TABLE, 1));
         assertTrue(MinecraftStarterCraft.planSlots(last).isEmpty());
     }
+    @Test
+    void fullBarrelCanReuseALaterPlainSingletonWithoutTouchingOtherStock() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 8), stack(Items.COBBLESTONE, 2),
+                stack(Items.OAK_LOG, 1));
+        var plan = MinecraftStarterCraft.planSlots(bin).orElseThrow();
+        assertEquals(2, plan.input());
+        assertEquals(2, plan.output());
+        var next = MinecraftStarterCraft.replacement(bin, plan, stack(Items.CRAFTING_TABLE, 1)).orElseThrow();
+        assertEquals(8, next.getFirst().getCount());
+        assertEquals(2, next.get(1).getCount());
+        assertTrue(next.getLast().is(Items.CRAFTING_TABLE));
+        assertEquals(1, bin.getItem(2).getCount());
+    }
+
 }

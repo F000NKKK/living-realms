@@ -32,13 +32,20 @@ final class MinecraftStarterCraft {
 
     static Optional<Plan> planSlots(Container barrel) {
         int input = -1;
+        int singleton = -1;
         int empty = -1;
         for (int slot = 0; slot < barrel.getContainerSize(); slot++) {
             var stack = barrel.getItem(slot);
             if (stack.is(Items.CRAFTING_TABLE)) return Optional.empty();
-            if (input < 0 && stack.is(Items.OAK_LOG) && stack.getComponentsPatch().isEmpty()) input = slot;
+            if (stack.is(Items.OAK_LOG) && stack.getComponentsPatch().isEmpty()) {
+                if (input < 0) input = slot;
+                if (singleton < 0 && stack.getCount() == 1) singleton = slot;
+            }
             if (empty < 0 && stack.isEmpty()) empty = slot;
         }
+        // Reuse a slot that crafting actually frees, even if an earlier log
+        // stack would leave no room. Do not disturb unrelated stock.
+        if (singleton >= 0) input = singleton;
         if (input < 0) return Optional.empty();
         var log = barrel.getItem(input);
         int target = log.getCount() == 1 ? input : empty;
