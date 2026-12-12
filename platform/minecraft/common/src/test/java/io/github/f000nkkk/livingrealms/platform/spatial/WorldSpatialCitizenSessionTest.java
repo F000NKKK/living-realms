@@ -1065,4 +1065,69 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void occupancyBudgetRefusalFallsBackAndRebuildsAfterPressure() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("occupancy-budget-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var west = new BlockPoint(-1, 64, 0);
+                var east = new BlockPoint(0, 64, 0);
+                var south = new BlockPoint(0, 64, 1);
+                var third = new UUID(0, 4);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                    for (var id : List.of(MOTHER, FATHER, third)) assertTrue(session.admit(id, HOME).isOk());
+                    assertTrue(session.placeRest(MOTHER, WORLD, new CitizenPosition.Rest(west, 0), 8).isOk());
+                    assertTrue(session.placeRest(FATHER, WORLD, new CitizenPosition.Rest(east, 0), 8).isOk());
+                    assertTrue(session.checkpoint());
+                    assertEquals(0, session.occupancyReservedBytes());
+                    session.releaseOccupancyIndex();
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                                session.step(MOTHER, WORLD, west, east, 8).err().toOptional().orElseThrow());
+                        assertEquals(0, session.occupancyReservedBytes());
+                        assertFalse(session.isDirty());
+                        assertTrue(session.step(FATHER, WORLD, east, south, 8).isOk());
+                        assertTrue(session.step(MOTHER, WORLD, west, east, 8).isOk());
+                        assertEquals(0, session.occupancyReservedBytes());
+                        assertEquals(new WorldCitizenSession.PlacementReport(0, 1),
+                                session.placeUnassigned(HOME, CENTER, point -> {
+                                    assertNotEquals(east, point);
+                                    assertNotEquals(south, point);
+                                    return CitizenSpawnSearch.Observation.BLOCKED;
+                                }, 8));
+                        assertEquals(0, session.occupancyReservedBytes());
+                    }
+                    assertTrue(session.checkpoint());
+                    long before = budget.reservedBytes();
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(MOTHER, WORLD, east, south, 8).err().toOptional().orElseThrow());
+                    long cache = session.occupancyReservedBytes();
+                    assertTrue(cache > 0);
+                    assertEquals(before + cache, budget.reservedBytes());
+                    assertFalse(session.isDirty());
+                    session.releaseOccupancyIndex();
+                    assertEquals(before, budget.reservedBytes());
+                    assertEquals(0, session.occupancyReservedBytes());
+                    assertFalse(session.isDirty());
+                    assertTrue(session.step(MOTHER, WORLD, east, west, 8).isOk());
+                    assertTrue(session.occupancyReservedBytes() > 0);
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(0, session.occupancyReservedBytes());
+                    assertTrue(session.step(MOTHER, WORLD, west, east, 8).isOk());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(FATHER, WORLD, south, east, 8).err().toOptional().orElseThrow());
+                    assertTrue(session.occupancyReservedBytes() > 0);
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
