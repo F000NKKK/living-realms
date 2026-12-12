@@ -209,7 +209,7 @@ final class MinecraftSavedShelterObservation {
     }
 
     /**
-     * Read persisted effects of the independently authenticated stock-bound
+     * Read persisted effects of the independently authenticated free
      * scaffold permit. This result never grants an automatic replay, repairs
      * a block, debits inventory or acknowledges the logical order.
      */
@@ -229,7 +229,7 @@ final class MinecraftSavedShelterObservation {
             if (state instanceof StringTag id && entity == null
                     && (matchesId(id.value(), "minecraft:air") || matchesId(id.value(), "minecraft:cave_air"))) {
                 installed = false;
-            } else if (isPaidScaffoldState(state) && entity != null && !packed(entity)
+            } else if (isManagedScaffoldState(state) && entity != null && !packed(entity)
                     && matchesId(entity.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH))
                     && RealmScaffoldClaim.Installation.fromSavedEntity(entity).filter(claim ->
                             claim.position().equals(new BlockPos(point.x(), point.y(), point.z()))
@@ -238,23 +238,14 @@ final class MinecraftSavedShelterObservation {
             } else {
                 return ShelterPlacementIntent.Recovery.CONFLICT;
             }
-            var debit = permit.debit();
-            var stock = reader.chunk(debit.source());
-            int count = savedBarrelCount(stock, debit.source(), debit.slot(), debit.cost().item());
-            if (count == debit.beforeCount()) {
-                return installed ? ShelterPlacementIntent.Recovery.BLOCK_ONLY : ShelterPlacementIntent.Recovery.UNCHANGED;
-            }
-            if (count == debit.afterCount()) {
-                return installed ? ShelterPlacementIntent.Recovery.APPLIED : ShelterPlacementIntent.Recovery.ITEM_ONLY;
-            }
-            return ShelterPlacementIntent.Recovery.CONFLICT;
+            return installed ? ShelterPlacementIntent.Recovery.APPLIED : ShelterPlacementIntent.Recovery.UNCHANGED;
         } catch (IOException failure) {
             return ShelterPlacementIntent.Recovery.UNAVAILABLE;
         }
     }
 
     /**
-     * Force only the existing region files covering the exact paid effects and
+     * Force only the existing region files covering the exact placed scaffold and
      * their directory, then re-read under the same exclusive quiescent host.
      * A partial or conflicting save is not forced as a completed operation.
      * This is a physical barrier only, not a completion receipt.
@@ -265,13 +256,12 @@ final class MinecraftSavedShelterObservation {
         if (observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
                 != ShelterPlacementIntent.Recovery.APPLIED) return false;
         var target = ShelterPlacementSaveCoverage.chunkAt(dimension, permit.target());
-        var source = ShelterPlacementSaveCoverage.chunkAt(dimension, permit.debit().source());
-        forceRegions(regionDirectory, target.equals(source) ? Set.of(target) : Set.of(target, source), directorySync);
+        forceRegions(regionDirectory, Set.of(target), directorySync);
         return observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
                 == ShelterPlacementIntent.Recovery.APPLIED;
     }
 
-    private static boolean isPaidScaffoldState(Tag state) {
+    private static boolean isManagedScaffoldState(Tag state) {
         if (!(state instanceof CompoundTag tagged)
                 || !matchesId(tagged.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffolding.PATH))) {
             return false;

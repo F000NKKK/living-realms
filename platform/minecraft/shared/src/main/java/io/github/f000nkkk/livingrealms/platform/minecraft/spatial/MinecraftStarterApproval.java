@@ -7,9 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
-import io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
@@ -19,9 +17,6 @@ import static java.util.Objects.requireNonNull;
 
 /** Cold, exclusive publication of an inert starter authorization. No game objects cross into this writer. */
 record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRequirements requirements) {
-    static final PlacementMaterialDemand.Cost SCAFFOLD_COST =
-            new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1);
-
     private static final String DIRECTORY = "livingrealms-starter-approvals";
     private static final String APPROVAL = "approved.lra";
 
@@ -108,14 +103,11 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
     record ScaffoldSelection(MinecraftStarterApproval approval, Path directory, String checkpointDigest,
             ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before) {
         MinecraftShelterPlacementProbe.ScaffoldInstall publishInstall(
-                ShelterPlacementJournal.ScaffoldDebit debit, java.util.UUID token, DirectorySync sync) throws IOException {
+                java.util.UUID token, DirectorySync sync) throws IOException {
             var stage = approval.stage();
-            if (!stage.stock().equals(debit.source()) || !SCAFFOLD_COST.equals(debit.cost())) {
-                throw new IOException("Wrong approved scaffold barrel or cost");
-            }
             Path marker = directory.resolve(APPROVAL);
             Path checkpoint = directory.resolve("scaffold.lrsc");
-            Path intent = directory.resolve("first-scaffold.lrsd");
+            Path intent = directory.resolve("first-scaffold.lrsf");
             byte[] expected = approval.authorization(checkpoint, checkpointDigest);
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
                     || !Files.isDirectory(directory.getParent(), LinkOption.NOFOLLOW_LINKS)) {
@@ -132,15 +124,15 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
             // Native preflight already checked this one exact unoccupied support.
             // No other coordinate or action may be inferred by the cold writer.
             var target = stage.schedule().install().getFirst().point();
-            var prepared = order.prepare(before, 1, point -> point.equals(target)
+            var prepared = order.prepare(before, point -> point.equals(target)
                     ? ShelterScaffoldOrder.Observation.ABSENT : ShelterScaffoldOrder.Observation.UNKNOWN)
                     .ok().toOptional().orElseThrow(() -> new IOException("No approved first scaffold install"));
             var digest = ShelterPlacementJournal.saveScaffoldInstall(intent, plan, territory, checkpointDigest,
-                    order, before, prepared, token, debit);
+                    order, before, prepared, token);
             force(sync, directory);
             verifyAuthorization(marker, expected);
             var permit = ShelterPlacementJournal.loadScaffoldInstall(intent, checkpoint, plan, territory,
-                    checkpointDigest, digest, order, before, prepared, token, debit);
+                    checkpointDigest, digest, order, before, prepared, token);
             return new MinecraftShelterPlacementProbe.ScaffoldInstall(order, before, prepared, permit);
         }
     }

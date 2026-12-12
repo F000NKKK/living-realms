@@ -59,7 +59,8 @@ public final class LivingRealmsMod implements ModInitializer {
             }
             return false;
         }, new UiStateTransport<>(player -> ServerPlayNetworking.canSend(player, WandUiStatePayload.TYPE),
-                (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))), debug);
+                (player, snapshot) -> ServerPlayNetworking.send(player, new WandUiStatePayload(snapshot))), debug,
+                FabricPrivateScaffoldPolicy.allowed(FabricLoader.getInstance().getAllMods()));
         var requests = new WandUiRequestHandler<ServerGamePacketListenerImpl>(zones,
                 player -> player.connection, ServerGamePacketListenerImpl::isAcceptingMessages);
         PayloadTypeRegistry.serverboundPlay().register(WandUiRequestPayload.TYPE, WandUiRequestPayload.CODEC);

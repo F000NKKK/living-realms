@@ -37,18 +37,18 @@ final class StarterShelterBlueprintTest {
     }
 
     @Test
-    void includesOnlyInstalledTemporarySectionsInTheWholePlanQuote() {
+    void quotesOnlyPermanentConstruction() {
         assertEquals(new StarterShelterBlueprint.BuildingStock(96, 95, 1),
-                StarterShelterBlueprint.quote(96, 0, 95));
-        assertEquals(new StarterShelterBlueprint.BuildingStock(100, 99, 1),
-                StarterShelterBlueprint.quote(96, 4, 99));
-        assertEquals(new StarterShelterBlueprint.BuildingStock(100, 100, 0),
-                StarterShelterBlueprint.quote(96, 4, 100));
+                StarterShelterBlueprint.quote(96, 95));
+        assertEquals(new StarterShelterBlueprint.BuildingStock(96, 99, 0),
+                StarterShelterBlueprint.quote(96, 99));
+        assertEquals(new StarterShelterBlueprint.BuildingStock(96, 100, 0),
+                StarterShelterBlueprint.quote(96, 100));
         assertEquals(new StarterShelterBlueprint.BuildingStock(96, 110, 0),
-                StarterShelterBlueprint.quote(96, 0, 110));
+                StarterShelterBlueprint.quote(96, 110));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> StarterShelterBlueprint.quote(95, 0, 100));
+                () -> StarterShelterBlueprint.quote(95, 100));
         org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> StarterShelterBlueprint.quote(96, -1, 100));
+                () -> StarterShelterBlueprint.quote(96, -1));
     }
 }

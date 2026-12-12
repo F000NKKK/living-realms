@@ -6,7 +6,7 @@ No additional worker collection, queue or persistence schema is introduced. This
 
 ## Starter house in the Build tab
 
-After assigning a construction barrel, select the house floor and stand on solid ground near the site. **Send builder to site** rechecks the full placement and return schedule, including any scaffold costs and the available cobblestone. It uses a standing cell next to the founder, not the cell occupied by the founder. The nearest eligible, loaded adult must have a verified terrain route to that cell and pass the live first-step collision check. Another click cannot enqueue two routes to the same destination.
+After assigning a construction barrel, select the house floor and stand on solid ground near the site. **Send builder to site** rechecks the full placement and return schedule, including the temporary scaffolds and the cobblestone needed for the house. It uses a standing cell next to the founder, not the cell occupied by the founder. The nearest eligible, loaded adult must have a verified terrain route to that cell and pass the live first-step collision check. Another click cannot enqueue two routes to the same destination.
 
 The button dispatches the resident using the shared route lifecycle; it does not create a construction order, pay for or place scaffolding, or start building after arrival. **Check construction readiness** still changes nothing. The existing walking limits, timeout and save rules apply. This pass checks the selected worker's walk to the approach, not the worker's individual traversal of a future scaffold.
 
@@ -30,3 +30,5 @@ An earlier or uncertain publication is not overwritten. Saving this approval
 neither reserves inventory nor places anything, and no files are auto-replayed
 when the world opens. A later execution step must independently confirm the
 live route, stock, permissions, placement and save evidence.
+
+In a private Fabric world with only Living Realms and its dependencies, the builder can now place the first planned scaffold after approval. Scaffolds are reusable builder equipment: no recipe, drops, or construction stock cost. Permanent house blocks, including the floor, still require cobblestone. Installing the remainder of the house is not active in this version.

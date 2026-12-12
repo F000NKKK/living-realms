@@ -115,7 +115,7 @@ complete placement and reverse-cleanup checks are unchanged. This remains off th
 
 ## Order-bound scaffold action proposals
 
-`ShelterScaffoldOrder` binds a complete approved permanent sequence and at most sixteen unique temporary cells with exact reverse cleanup to the order, settlement, worker, revision and dimension. It reuses the saved sequence validator and checks territory and work reach. The owner must independently authenticate the selected schedule and provide an acknowledged progress cursor. Before permanent work, a missing previously installed section proposes repair only when stock is available; an unacknowledged existing block, unknown cell or foreign block refuses the action. Once permanent work is confirmed complete, missing cleanup cells propose absence acknowledgement, not repair. A matching native block type alone is never ownership evidence. Every proposal needs fresh route, occupancy, protection, stock, ownership and native save checks before execution. The descriptor is bounded cold reference metadata, not a second ECS or a native mutation permit. No durable temporary cursor, cross-order exclusion, physical repair or automatic deletion is activated by this step.
+`ShelterScaffoldOrder` binds a complete approved permanent sequence and at most sixteen unique temporary cells with exact reverse cleanup to the order, settlement, worker, revision and dimension. It reuses the saved sequence validator and checks territory and work reach. The owner must independently authenticate the selected schedule and provide an acknowledged progress cursor. Before permanent work, a missing previously installed section proposes repair; an unacknowledged existing block, unknown cell or foreign block refuses the action. Once permanent work is confirmed complete, missing cleanup cells propose absence acknowledgement, not repair. A matching native block type alone is never ownership evidence. Every proposal needs fresh route, occupancy, protection, stock, ownership and native save checks before execution of permanent material costs or native scaffold effects. The descriptor is bounded cold reference metadata, not a second ECS or a native mutation permit. No durable temporary cursor, cross-order exclusion, physical repair or automatic deletion is activated by this step.
 
 ## Scaffold checkpoint transitions
 
@@ -233,33 +233,22 @@ Native checklist acceptance (isolated Fabric 26.3): the authenticated site-check
 
 ### Selected native scaffold installation
 
-Before the loaded-world write, an off-thread worker can publish and read back
-one immutable stock-bound LRSD record. It binds the independently selected
-LRSC checkpoint (including the approved plan, territory and cursor) to the exact
-install or repair action, stance, target and outstanding installation UUID,
-plus the selected ordinary-item cost, source position, slot and before count.
-The prior unpriced LRSI is not accepted. Readback checks both actually selected
-files; unpublished files are not discovered by scanning. The live bridge
-requires the exact prepared object, current exclusive host admission and live
-site and extraction permissions. It checks the original loaded vanilla
-barrel/slot before placing then checks it again after block notifications.
-Only the specified quantity is removed from that slot, without substituting
-another matching stack. A changed count before any write refuses the action;
-ambiguity after the first write is quarantined by the caller, never silently
-retried or rolled back. APPLIED reports the live tagged block and exact debit,
-not a completion receipt or save barrier. Ordinary dispatch, durable stock
-settlement, and reconciliation after ambiguous writes are still separate.
+Before the loaded-world write, the live coordinator writes and reads back one
+immutable LRSF record. It binds the independently selected LRSC checkpoint
+to the exact action, stance, target and installation UUID. It has no item
+cost, barrel slot or inventory permission. Old paid LRSD records cannot be
+read as free installs. The native action rechecks work reach, support,
+occupancy, protection and the retreat route. The default launcher admission
+is denied; the first live action is supported only in an unpublished Fabric
+single-player game with Living Realms and its known dependencies. Ambiguity
+after a write stops the action rather than retrying. It still cannot build
+the permanent house or advance the durable cursor automatically.
 
-A cold reader for that exact selected permit decodes the quiescent saved
-dimension rather than relying on live inventory. It distinguishes both effects,
-scaffold only, debit only, unchanged, conflict and unavailable. A matching
-physical section requires the managed dry state, the actual position and the
-original order/installation UUID; ordinary player scaffolding or an unrelated
-claim is not a match. Only a complete match enters the physical barrier, which
-forces the existing region files covering the two cells, forces their directory,
-and rechecks the same evidence. It does not update the logical cursor, write a
-receipt or grant permission to retry; the coordinator remains responsible for
-owner journal selection, exclusion, and logical acknowledgement.
+The cold observer reads only the region for the requested scaffold. A match
+requires the managed dry state, the actual position and the original order
+and installation UUID. An ordinary player scaffold or foreign claim does not
+match. The physical barrier forces the region file and directory and rechecks
+the exact block, without loading or forcing a barrel region.
 
 After a complete physical match, the off-tick publisher asks the independent
 logical owner to save the exact next LRSC cursor and select its digest.

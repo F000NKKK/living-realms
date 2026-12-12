@@ -47,8 +47,8 @@ public final class ShelterPlacementJournal {
     private static final int SELECTION_MAGIC = 0x4c524253; // LRBS
     private static final int SELECTED_CHECKPOINT_MAGIC = 0x4c525350; // LRSP
     private static final int SCAFFOLD_MAGIC = 0x4c525343; // LRSC
-    private static final int SCAFFOLD_INSTALL_MAGIC = 0x4c525344; // LRSD: stock-bound scaffold debit
-    private static final int SCAFFOLD_INSTALL_BYTES = 1024;
+    private static final int SCAFFOLD_INSTALL_MAGIC = 0x4c525346; // LRSF: free scaffold placement
+    private static final int SCAFFOLD_INSTALL_BYTES = 93;
     private static final int SCAFFOLD_RECEIPT_MAGIC = 0x4c525352; // LRSR
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
@@ -349,21 +349,8 @@ public final class ShelterPlacementJournal {
         });
     }
 
-    /** Exact ordinary inventory slot and frozen cost, never implicit stock authority. */
-    public record ScaffoldDebit(BlockPoint source, int slot, PlacementMaterialDemand.Cost cost, int beforeCount) {
-        public ScaffoldDebit {
-            requireNonNull(source);
-            requireNonNull(cost);
-            if (slot < 0 || slot >= StorageStockSnapshot.MAX_SLOTS || beforeCount < cost.itemsPerCell()) {
-                throw new IllegalArgumentException("Invalid scaffold debit");
-            }
-        }
-
-        public int afterCount() { return beforeCount - cost.itemsPerCell(); }
-    }
-
     /**
-     * Off-thread readback of an exact selected install. Not a stock receipt,
+     * Off-thread readback of an exact selected install. Not a completion receipt,
      * game permission or proof of a world mutation. The host must still hold
      * the outstanding ticket and reconcile before replay or settlement.
      */
@@ -373,18 +360,16 @@ public final class ShelterPlacementJournal {
         private final ShelterScaffoldOrder.Prepared prepared;
         private final Cuboid territory;
         private final UUID token;
-        private final ScaffoldDebit debit;
         private final String installIdentity;
 
         private ScaffoldInstallPermit(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
-                ShelterScaffoldOrder.Prepared prepared, Cuboid territory, UUID token, ScaffoldDebit debit,
+                ShelterScaffoldOrder.Prepared prepared, Cuboid territory, UUID token,
                 String installIdentity) {
             this.order = order;
             this.before = before;
             this.prepared = prepared;
             this.territory = territory;
             this.token = token;
-            this.debit = debit;
             this.installIdentity = installIdentity;
         }
 
@@ -395,7 +380,6 @@ public final class ShelterPlacementJournal {
         }
 
         public UUID token() { return token; }
-        public ScaffoldDebit debit() { return debit; }
         public NamespacedId dimension() { return order.identity().dimension(); }
         public UUID orderId() { return order.identity().order(); }
         public BlockPoint target() { return prepared.decision().target().toOptional().orElseThrow().point(); }
@@ -410,8 +394,8 @@ public final class ShelterPlacementJournal {
     /** Publish the intent at a new path; no game state is mutated. */
     public static String saveScaffoldInstall(Path path, SavedPlan approved, Cuboid territory,
             String selectedScaffold, ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
-            ShelterScaffoldOrder.Prepared prepared, UUID token, ScaffoldDebit debit) throws IOException {
-        byte[] payload = scaffoldInstallPayload(approved, territory, selectedScaffold, order, before, prepared, token, debit);
+            ShelterScaffoldOrder.Prepared prepared, UUID token) throws IOException {
+        byte[] payload = scaffoldInstallPayload(approved, territory, selectedScaffold, order, before, prepared, token);
         writeRecord(path, SCAFFOLD_INSTALL_MAGIC, out -> out.write(payload));
         return HexFormat.of().formatHex(sha256(payload));
     }
@@ -424,7 +408,7 @@ public final class ShelterPlacementJournal {
     public static ScaffoldInstallPermit loadScaffoldInstall(Path path, Path checkpointPath,
             SavedPlan approved, Cuboid territory,
             String selectedScaffold, String selectedInstall, ShelterScaffoldOrder order,
-            ShelterScaffoldOrder.Checkpoint before, ShelterScaffoldOrder.Prepared prepared, UUID token, ScaffoldDebit debit)
+            ShelterScaffoldOrder.Checkpoint before, ShelterScaffoldOrder.Prepared prepared, UUID token)
             throws IOException {
         requireNonNull(selectedInstall);
         if (!selectedInstall.matches("[0-9a-f]{64}") || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -435,7 +419,7 @@ public final class ShelterPlacementJournal {
                 || !selected.schedule().equals(order.schedule())) {
             throw new IOException("Scaffold installation is not for the on-disk checkpoint");
         }
-        byte[] expected = scaffoldInstallPayload(approved, territory, selectedScaffold, order, before, prepared, token, debit);
+        byte[] expected = scaffoldInstallPayload(approved, territory, selectedScaffold, order, before, prepared, token);
         if (!MessageDigest.isEqual(HexFormat.of().parseHex(selectedInstall), sha256(expected))) {
             throw new IOException("Scaffold install differs from selected identity");
         }
@@ -443,7 +427,7 @@ public final class ShelterPlacementJournal {
             if (!MessageDigest.isEqual(expected, in.readNBytes(expected.length))) {
                 throw new IOException("Scaffold install differs from selected request");
             }
-            return new ScaffoldInstallPermit(order, before, prepared, territory, token, debit, selectedInstall);
+            return new ScaffoldInstallPermit(order, before, prepared, territory, token, selectedInstall);
         });
     }
 
@@ -497,18 +481,12 @@ public final class ShelterPlacementJournal {
 
     private static byte[] scaffoldInstallPayload(SavedPlan approved, Cuboid territory, String selectedScaffold,
             ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
-            ShelterScaffoldOrder.Prepared prepared, UUID token, ScaffoldDebit debit) throws IOException {
+            ShelterScaffoldOrder.Prepared prepared, UUID token) throws IOException {
         requireNonNull(selectedScaffold);
         requireNonNull(token);
         if (!selectedScaffold.matches("[0-9a-f]{64}")) throw new IOException("Invalid selected scaffold");
         var action = order.pendingInstallation(before, prepared).toOptional()
                 .orElseThrow(() -> new IOException("Scaffold install does not match pending work"));
-        requireNonNull(debit);
-        if (!territory.contains(debit.source()) || debit.source().equals(action.point())
-                || debit.source().equals(action.stance()) || debit.source().equals(order.refuge())
-                || approved.requirements().plan().bounds().contains(debit.source())) {
-            throw new IOException("Scaffold stock source is outside the authorized supply area");
-        }
         var saved = new SavedScaffold(order.refuge(), order.schedule(), before);
         validateScaffold(approved, territory, saved);
         byte[] fingerprint = sha256(scaffoldPayload(approved, territory, saved));
@@ -523,11 +501,6 @@ public final class ShelterPlacementJournal {
             data.writeBoolean(prepared.decision().kind() == ShelterScaffoldOrder.Kind.REPAIR);
             writePoint(data, action.point());
             writePoint(data, action.stance());
-            writePoint(data, debit.source());
-            data.writeInt(debit.slot());
-            data.writeUTF(debit.cost().item().toString());
-            data.writeInt(debit.cost().itemsPerCell());
-            data.writeInt(debit.beforeCount());
         }
         return buffer.toByteArray();
     }

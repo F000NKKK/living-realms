@@ -221,7 +221,7 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
-    void scaffoldRecoveryRequiresExactSavedTagAndSlotBeforeForcing(@TempDir Path journals) throws IOException {
+    void scaffoldRecoveryRequiresExactOwnedBlockButNeverReadsOrChangesTheBarrel(@TempDir Path journals) throws IOException {
         var origin = new BlockPoint(8, 64, 8);
         var refuge = new BlockPoint(7, 65, 10);
         var target = new BlockPoint(7, 64, 9);
@@ -253,18 +253,17 @@ final class MinecraftSavedShelterObservationTest {
         var order = ShelterScaffoldOrder.bind(approved, refuge, territory, schedule).ok().toOptional().orElseThrow();
         var checkpoint = new ShelterScaffoldOrder.Checkpoint(order.identity(),
                 new ShelterScaffoldOrder.Progress(0, false, 0), 0);
-        var prepared = order.prepare(checkpoint, 1, p -> ShelterScaffoldOrder.Observation.ABSENT).ok()
+        var prepared = order.prepare(checkpoint, p -> ShelterScaffoldOrder.Observation.ABSENT).ok()
                 .toOptional().orElseThrow();
         var checkpointFile = journals.resolve("scaffold.lrsc");
         String chosen = ShelterPlacementJournal.saveScaffold(checkpointFile, approved, territory,
                 new ShelterPlacementJournal.SavedScaffold(refuge, schedule, checkpoint));
         var token = new UUID(8, 9);
-        var debit = new ShelterPlacementJournal.ScaffoldDebit(source, 3, cost, 32);
-        var pending = journals.resolve("pending.lrsd");
+        var pending = journals.resolve("pending.lrsf");
         String ticket = ShelterPlacementJournal.saveScaffoldInstall(pending, approved, territory,
-                chosen, order, checkpoint, prepared, token, debit);
+                chosen, order, checkpoint, prepared, token);
         var permit = ShelterPlacementJournal.loadScaffoldInstall(pending, checkpointFile, approved, territory,
-                chosen, ticket, order, checkpoint, prepared, token, debit);
+                chosen, ticket, order, checkpoint, prepared, token);
 
         var state = new CompoundTag();
         state.putString("id", (LivingRealmsCore.MOD_ID + ":" + RealmScaffolding.PATH));
@@ -290,11 +289,6 @@ final class MinecraftSavedShelterObservationTest {
         assertEquals(ShelterPlacementIntent.Recovery.UNCHANGED,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
         write(0, 0, chunk(0, 0, state, null, list(entity)));
-        assertEquals(ShelterPlacementIntent.Recovery.BLOCK_ONLY,
-                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
-        assertFalse(MinecraftSavedShelterObservation.forceScaffoldPhysicalSave(directory, VERSION, WORLD, permit,
-                path -> fail("partial effect does not enter the force barrier")));
-        write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(source, list(stack(3, 31))))));
         assertEquals(ShelterPlacementIntent.Recovery.APPLIED,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
         var originalStock = Files.readAllBytes(stock);
@@ -346,7 +340,7 @@ final class MinecraftSavedShelterObservationTest {
                         expected -> fail("existing receipt must not repeat logical mutation")));
 
         write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
-        assertEquals(ShelterPlacementIntent.Recovery.ITEM_ONLY,
+        assertEquals(ShelterPlacementIntent.Recovery.UNCHANGED,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
         claim.putIntArray("token", net.minecraft.core.UUIDUtil.uuidToIntArray(new UUID(8, 10)));
         write(0, 0, chunk(0, 0, state, null, list(entity)));

@@ -62,59 +62,45 @@ final class MinecraftStarterApprovalTest {
     }
 
     @Test
-    void firstInstallBindsTheExactStockSlotAndCannotReplaceAnOutstandingIntent(@TempDir Path world)
+    void firstInstallBindsTheExactSectionAndCannotReplaceAnOutstandingIntent(@TempDir Path world)
             throws IOException {
         var approved = fixture(true);
         var selected = approved.publish(world, directory -> DirectorySync.Outcome.FORCED).orElseThrow();
-        var debit = new ShelterPlacementJournal.ScaffoldDebit(approved.stage().stock(), 7,
-                new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1), 27);
         var token = new UUID(0, 144);
-        var request = selected.publishInstall(debit, token, directory -> DirectorySync.Outcome.FORCED);
+        var request = selected.publishInstall(token, directory -> DirectorySync.Outcome.FORCED);
         assertEquals(token, request.permit().token());
-        assertEquals(debit, request.permit().debit());
-        assertEquals(26, request.permit().debit().afterCount());
+        assertEquals(approved.stage().schedule().install().getFirst().point(), request.permit().target());
         assertEquals(0, request.before().serial());
         assertEquals(1, request.permit().expectedSuccessor().serial());
-        var path = selected.directory().resolve("first-scaffold.lrsd");
+        var path = selected.directory().resolve("first-scaffold.lrsf");
         var bytes = Files.readAllBytes(path);
-        assertThrows(IOException.class, () -> selected.publishInstall(debit, new UUID(0, 145),
+        assertThrows(IOException.class, () -> selected.publishInstall(new UUID(0, 145),
                 directory -> DirectorySync.Outcome.FORCED));
         assertArrayEquals(bytes, Files.readAllBytes(path));
     }
 
     @Test
-    void refusesWrongBarrelAndChangedApprovalWithoutAnIntent(@TempDir Path world) throws IOException {
+    void refusesChangedApprovalWithoutAnIntent(@TempDir Path world) throws IOException {
         var approved = fixture(true);
         var selected = approved.publish(world, directory -> DirectorySync.Outcome.FORCED).orElseThrow();
-        var cost = new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1);
-        var wrong = new ShelterPlacementJournal.ScaffoldDebit(new BlockPoint(3, 64, 3), 0, cost, 27);
-        var wrongCost = new ShelterPlacementJournal.ScaffoldDebit(approved.stage().stock(), 0,
-                new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 2), 27);
-        var exact = new ShelterPlacementJournal.ScaffoldDebit(approved.stage().stock(), 0, cost, 27);
         var token = new UUID(0, 146);
-        assertThrows(IOException.class, () -> selected.publishInstall(wrong, token,
-                directory -> DirectorySync.Outcome.FORCED));
-        assertThrows(IOException.class, () -> selected.publishInstall(wrongCost, token,
-                directory -> DirectorySync.Outcome.FORCED));
         var marker = selected.directory().resolve("approved.lra");
         Files.writeString(marker, Files.readString(marker).replace("1,64,2", "3,64,3"));
-        assertThrows(IOException.class, () -> selected.publishInstall(exact, token,
+        assertThrows(IOException.class, () -> selected.publishInstall(token,
                 directory -> DirectorySync.Outcome.FORCED));
-        assertFalse(Files.exists(selected.directory().resolve("first-scaffold.lrsd")));
+        assertFalse(Files.exists(selected.directory().resolve("first-scaffold.lrsf")));
     }
 
     @Test
     void whenDurabilityIsUnknownNoPermitEscapesOrOverwritesTheIntent(@TempDir Path world) throws IOException {
         var approved = fixture(true);
         var selected = approved.publish(world, directory -> DirectorySync.Outcome.FORCED).orElseThrow();
-        var exact = new ShelterPlacementJournal.ScaffoldDebit(approved.stage().stock(), 0,
-                new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1), 27);
         var token = new UUID(0, 147);
-        assertThrows(IOException.class, () -> selected.publishInstall(exact, token,
+        assertThrows(IOException.class, () -> selected.publishInstall(token,
                 directory -> DirectorySync.Outcome.UNSUPPORTED));
-        var path = selected.directory().resolve("first-scaffold.lrsd");
+        var path = selected.directory().resolve("first-scaffold.lrsf");
         var bytes = Files.readAllBytes(path);
-        assertThrows(IOException.class, () -> selected.publishInstall(exact, token,
+        assertThrows(IOException.class, () -> selected.publishInstall(token,
                 directory -> DirectorySync.Outcome.FORCED));
         assertArrayEquals(bytes, Files.readAllBytes(path));
     }

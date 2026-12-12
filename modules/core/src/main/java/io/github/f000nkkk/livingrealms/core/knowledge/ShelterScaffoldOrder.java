@@ -27,7 +27,7 @@ public final class ShelterScaffoldOrder {
     public record Identity(UUID order, UUID settlement, UUID worker, Revision approval, NamespacedId dimension) {}
     public record Progress(int installed, boolean permanentComplete, int removed) {}
     public enum Observation { ABSENT, OWNED, FOREIGN, UNKNOWN }
-    public enum Failure { INVALID_SCHEDULE, STALE_ORDER, INVALID_PROGRESS, UNVERIFIED, STOCK_SHORTAGE, STALE_CHECKPOINT, INVALID_CONFIRMATION }
+    public enum Failure { INVALID_SCHEDULE, STALE_ORDER, INVALID_PROGRESS, UNVERIFIED, STALE_CHECKPOINT, INVALID_CONFIRMATION }
     public enum Kind { INSTALL, REPAIR, BUILD, REMOVE, ACKNOWLEDGE_ABSENT, COMPLETE }
     public record Decision(Kind kind, Option<ShelterBuildSite.SupportAction> target) {}
 
@@ -99,17 +99,17 @@ public final class ShelterScaffoldOrder {
      * Read-only next-action proposal. Recheck the whole small support set
      * before building; a broken, still-required section takes precedence.
      * During cleanup never repair a missing section. The host must replan or
-     * revalidate the physical route, actual reach, stock and safe egress.
+     * revalidate the physical route, actual reach and safe egress.
      * Cursor advancement requires a separate durable acknowledgement.
      */
-    public Result<Decision, Failure> next(Identity current, Progress progress, int available, Reader reader) {
+    public Result<Decision, Failure> next(Identity current, Progress progress, Reader reader) {
         requireNonNull(current);
         requireNonNull(progress);
         requireNonNull(reader);
         if (!identity.equals(current)) return err(Failure.STALE_ORDER);
         int size = schedule.install().size();
         if (progress.installed() < 0 || progress.installed() > size || progress.removed() < 0
-                || progress.removed() > size || available < 0
+                || progress.removed() > size
                 || (progress.permanentComplete() && progress.installed() != size)
                 || (!progress.permanentComplete() && progress.removed() != 0)) return err(Failure.INVALID_PROGRESS);
         if (progress.permanentComplete()) {
@@ -125,7 +125,7 @@ public final class ShelterScaffoldOrder {
             var action = schedule.install().get(i);
             switch (requireNonNull(reader.read(action.point()))) {
                 case OWNED -> {}
-                case ABSENT -> { return supplied(Kind.REPAIR, action, available); }
+                case ABSENT -> { return ok(new Decision(Kind.REPAIR, some(action))); }
                 case FOREIGN, UNKNOWN -> { return err(Failure.UNVERIFIED); }
             }
         }
@@ -133,7 +133,7 @@ public final class ShelterScaffoldOrder {
         var action = schedule.install().get(progress.installed());
         // An unacknowledged existing block is not safe to adopt or debit again.
         if (reader.read(action.point()) != Observation.ABSENT) return err(Failure.UNVERIFIED);
-        return supplied(Kind.INSTALL, action, available);
+        return ok(new Decision(Kind.INSTALL, some(action)));
     }
 
 
@@ -175,12 +175,12 @@ public final class ShelterScaffoldOrder {
     }
 
     /** Prepare without changing state. The host must serialize all native work. */
-    public Result<Prepared, Failure> prepare(Checkpoint current, int available, Reader reader) {
+    public Result<Prepared, Failure> prepare(Checkpoint current, Reader reader) {
         requireNonNull(current);
         if (current.serial() < 0 || current.serial() == Long.MAX_VALUE) {
             return err(Failure.INVALID_PROGRESS);
         }
-        return next(current.identity(), current.progress(), available, reader)
+        return next(current.identity(), current.progress(), reader)
                 .map(decision -> new Prepared(this, current, decision));
     }
 
@@ -224,7 +224,5 @@ public final class ShelterScaffoldOrder {
         return ok(new Checkpoint(identity, after, current.serial() + 1));
     }
 
-    private static Result<Decision, Failure> supplied(Kind kind, ShelterBuildSite.SupportAction action, int available) {
-        return available == 0 ? err(Failure.STOCK_SHORTAGE) : ok(new Decision(kind, some(action)));
-    }
+
 }

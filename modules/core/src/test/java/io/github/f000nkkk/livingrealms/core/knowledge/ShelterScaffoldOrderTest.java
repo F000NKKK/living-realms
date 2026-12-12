@@ -70,45 +70,34 @@ final class ShelterScaffoldOrderTest {
         assertEquals(approved.approval(), id.approval());
         assertEquals(approved.dimension(), id.dimension());
         assertEquals(new Decision(Kind.INSTALL, some(A)),
-                order.next(id, new Progress(0, false, 0), 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow());
-        assertEquals(Failure.STOCK_SHORTAGE,
-                order.next(id, new Progress(0, false, 0), 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
+                order.next(id, new Progress(0, false, 0), p -> Observation.ABSENT).ok().toOptional().orElseThrow());
         assertEquals(new Decision(Kind.INSTALL, some(B)),
-                order.next(id, new Progress(1, false, 0), 1,
-                        p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT).ok().toOptional().orElseThrow());
+                order.next(id, new Progress(1, false, 0), p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT).ok().toOptional().orElseThrow());
         assertEquals(new Decision(Kind.REPAIR, some(A)),
-                order.next(id, new Progress(2, false, 0), 1,
-                        p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED).ok().toOptional().orElseThrow());
-        assertEquals(Failure.STOCK_SHORTAGE,
-                order.next(id, new Progress(2, false, 0), 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
-        assertEquals(Kind.BUILD, order.next(id, new Progress(2, false, 0), 0,
-                p -> Observation.OWNED).ok().toOptional().orElseThrow().kind());
+                order.next(id, new Progress(2, false, 0), p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED).ok().toOptional().orElseThrow());
+        assertEquals(Kind.BUILD, order.next(id, new Progress(2, false, 0), p -> Observation.OWNED).ok().toOptional().orElseThrow().kind());
         assertEquals(new Decision(Kind.REMOVE, some(B)),
-                order.next(id, new Progress(2, true, 0), 0, p -> Observation.OWNED).ok().toOptional().orElseThrow());
+                order.next(id, new Progress(2, true, 0), p -> Observation.OWNED).ok().toOptional().orElseThrow());
         assertEquals(new Decision(Kind.ACKNOWLEDGE_ABSENT, some(A)),
-                order.next(id, new Progress(2, true, 1), 0, p -> Observation.ABSENT).ok().toOptional().orElseThrow());
-        assertEquals(Kind.COMPLETE, order.next(id, new Progress(2, true, 2), 0,
-                p -> fail("completed order must not read terrain")).ok().toOptional().orElseThrow().kind());
+                order.next(id, new Progress(2, true, 1), p -> Observation.ABSENT).ok().toOptional().orElseThrow());
+        assertEquals(Kind.COMPLETE, order.next(id, new Progress(2, true, 2), p -> fail("completed order must not read terrain")).ok().toOptional().orElseThrow().kind());
         for (var observation : List.of(Observation.UNKNOWN, Observation.FOREIGN)) {
             for (var progress : List.of(new Progress(0, false, 0), new Progress(1, false, 0),
                     new Progress(2, true, 0))) {
-                assertEquals(Failure.UNVERIFIED, order.next(id, progress, 2, p -> observation)
+                assertEquals(Failure.UNVERIFIED, order.next(id, progress, p -> observation)
                         .err().toOptional().orElseThrow());
             }
         }
-        assertEquals(Failure.UNVERIFIED, order.next(id, new Progress(0, false, 0), 2, p -> Observation.OWNED)
+        assertEquals(Failure.UNVERIFIED, order.next(id, new Progress(0, false, 0), p -> Observation.OWNED)
                 .err().toOptional().orElseThrow());
         var stale = new Identity(id.order(), id.settlement(), id.worker(), new Revision(8), id.dimension());
-        assertEquals(Failure.STALE_ORDER, order.next(stale, new Progress(0, false, 0), 2,
-                p -> fail("stale identity")).err().toOptional().orElseThrow());
+        assertEquals(Failure.STALE_ORDER, order.next(stale, new Progress(0, false, 0), p -> fail("stale identity")).err().toOptional().orElseThrow());
         for (var invalid : List.of(new Progress(-1, false, 0), new Progress(3, false, 0),
                 new Progress(2, true, -1), new Progress(2, true, 3), new Progress(1, true, 0),
                 new Progress(2, false, 1))) {
-            assertEquals(Failure.INVALID_PROGRESS, order.next(id, invalid, 2, p -> fail("invalid progress"))
+            assertEquals(Failure.INVALID_PROGRESS, order.next(id, invalid, p -> fail("invalid progress"))
                     .err().toOptional().orElseThrow());
         }
-        assertEquals(Failure.INVALID_PROGRESS, order.next(id, new Progress(0, false, 0), -1,
-                p -> fail("negative stock")).err().toOptional().orElseThrow());
     }
 
     @Test
@@ -159,19 +148,19 @@ final class ShelterScaffoldOrderTest {
         assertEquals(REFUGE, order.refuge());
         var id = order.identity();
         var before = new Checkpoint(id, new Progress(0, false, 0), 0);
-        var first = order.prepare(before, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var first = order.prepare(before, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         assertEquals(some(A), order.pendingInstallation(before, first));
         assertTrue(another.pendingInstallation(before, first).isNone());
         assertTrue(order.pendingInstallation(new Checkpoint(id, before.progress(), 1), first).isNone());
 
         var after = new Checkpoint(id, new Progress(2, false, 0), 2);
-        var repair = order.prepare(after, 1, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var repair = order.prepare(after, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         assertEquals(some(A), order.pendingInstallation(after, repair));
-        var build = order.prepare(after, 1, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        var build = order.prepare(after, p -> Observation.OWNED).ok().toOptional().orElseThrow();
         assertTrue(order.pendingInstallation(after, build).isNone());
 
         var clean = new Checkpoint(id, new Progress(2, true, 0), 3);
-        var remove = order.prepare(clean, 1, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        var remove = order.prepare(clean, p -> Observation.OWNED).ok().toOptional().orElseThrow();
         assertTrue(order.pendingInstallation(clean, remove).isNone());
     }
 
@@ -180,7 +169,7 @@ final class ShelterScaffoldOrderTest {
         var approved = approved();
         var order = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();
         var start = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
-        var installA = order.prepare(start, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var installA = order.prepare(start, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         assertEquals(Kind.INSTALL, installA.decision().kind());
         assertEquals(Failure.INVALID_CONFIRMATION,
                 order.confirm(start, installA, Confirmation.SUPPORT_ABSENT).err().toOptional().orElseThrow());
@@ -192,11 +181,11 @@ final class ShelterScaffoldOrderTest {
         assertEquals(Failure.STALE_CHECKPOINT,
                 order.confirm(one, installA, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
 
-        var installB = order.prepare(one, 1, p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
+        var installB = order.prepare(one, p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
                 .ok().toOptional().orElseThrow();
         assertEquals(Kind.INSTALL, installB.decision().kind());
         var two = order.confirm(one, installB, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
-        var repair = order.prepare(two, 1, p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED)
+        var repair = order.prepare(two, p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED)
                 .ok().toOptional().orElseThrow();
         assertEquals(Kind.REPAIR, repair.decision().kind());
         assertEquals(Failure.INVALID_CONFIRMATION,
@@ -207,33 +196,30 @@ final class ShelterScaffoldOrderTest {
         assertEquals(Failure.STALE_CHECKPOINT,
                 order.confirm(repaired, repair, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
 
-        var build = order.prepare(repaired, 0, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        var build = order.prepare(repaired, p -> Observation.OWNED).ok().toOptional().orElseThrow();
         assertEquals(Kind.BUILD, build.decision().kind());
         assertEquals(Failure.INVALID_CONFIRMATION,
                 order.confirm(repaired, build, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
         var built = order.confirm(repaired, build, Confirmation.PERMANENT_VERIFIED).ok().toOptional().orElseThrow();
         assertEquals(new Progress(2, true, 0), built.progress());
 
-        var remove = order.prepare(built, 0, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        var remove = order.prepare(built, p -> Observation.OWNED).ok().toOptional().orElseThrow();
         assertEquals(new Decision(Kind.REMOVE, some(B)), remove.decision());
         assertEquals(Failure.INVALID_CONFIRMATION,
                 order.confirm(built, remove, Confirmation.SUPPORT_PRESENT).err().toOptional().orElseThrow());
         var removed = order.confirm(built, remove, Confirmation.SUPPORT_ABSENT).ok().toOptional().orElseThrow();
-        var absent = order.prepare(removed, 0, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var absent = order.prepare(removed, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         assertEquals(new Decision(Kind.ACKNOWLEDGE_ABSENT, some(A)), absent.decision());
         var finished = order.confirm(removed, absent, Confirmation.SUPPORT_ABSENT).ok().toOptional().orElseThrow();
         assertEquals(new Checkpoint(order.identity(), new Progress(2, true, 2), 6), finished);
-        var complete = order.prepare(finished, 0, p -> fail("terminal cursor")).ok().toOptional().orElseThrow();
+        var complete = order.prepare(finished, p -> fail("terminal cursor")).ok().toOptional().orElseThrow();
         assertEquals(Kind.COMPLETE, complete.decision().kind());
         assertEquals(Failure.INVALID_CONFIRMATION,
                 order.confirm(finished, complete, Confirmation.SUPPORT_ABSENT).err().toOptional().orElseThrow());
 
         for (long serial : new long[] {-1L, Long.MAX_VALUE}) {
-            assertEquals(Failure.INVALID_PROGRESS, order.prepare(new Checkpoint(order.identity(), start.progress(), serial),
-                    2, p -> fail("invalid serial")).err().toOptional().orElseThrow());
+            assertEquals(Failure.INVALID_PROGRESS, order.prepare(new Checkpoint(order.identity(), start.progress(), serial), p -> fail("invalid serial")).err().toOptional().orElseThrow());
         }
-        assertEquals(Failure.STOCK_SHORTAGE,
-                order.prepare(start, 0, p -> Observation.ABSENT).err().toOptional().orElseThrow());
     }
 
 
@@ -252,7 +238,7 @@ final class ShelterScaffoldOrderTest {
         var loaded = ShelterPlacementJournal.loadScaffold(path, approved, SITE, selected);
         var resumed = bind(approved, loaded.refuge(), SITE, loaded.schedule()).ok().toOptional().orElseThrow();
         assertEquals(new Decision(Kind.REPAIR, some(A)),
-                resumed.prepare(loaded.checkpoint(), 1, p -> p.equals(A.point())
+                resumed.prepare(loaded.checkpoint(), p -> p.equals(A.point())
                         ? Observation.ABSENT : Observation.OWNED).ok().toOptional().orElseThrow().decision());
         var cleanup = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule,
                 new Checkpoint(order.identity(), new Progress(2, true, 1), 5));
@@ -262,7 +248,7 @@ final class ShelterScaffoldOrderTest {
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffold(path, approved, SITE, laterIdentity));
         var restored = ShelterPlacementJournal.loadScaffold(later, approved, SITE, laterIdentity);
         assertEquals(new Decision(Kind.ACKNOWLEDGE_ABSENT, some(A)),
-                resumed.prepare(restored.checkpoint(), 0, p -> Observation.ABSENT)
+                resumed.prepare(restored.checkpoint(), p -> Observation.ABSENT)
                         .ok().toOptional().orElseThrow().decision());
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffold(path, approved, SITE, cleanup));
         assertEquals(saved, ShelterPlacementJournal.loadScaffold(path, approved, SITE, selected));
@@ -286,35 +272,22 @@ final class ShelterScaffoldOrderTest {
         var schedule = schedule(approved);
         var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
         var before = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
-        var prepared = order.prepare(before, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var prepared = order.prepare(before, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         var saved = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, before);
         var checkpointPath = directory.resolve("checkpoint.lrsc");
         String selected = ShelterPlacementJournal.saveScaffold(checkpointPath, approved, SITE, saved);
-        var permitPath = directory.resolve("pending.lrsi");
+        var permitPath = directory.resolve("pending.lrsf");
         var token = new UUID(9, 7);
-        var debit = new ShelterPlacementJournal.ScaffoldDebit(new BlockPoint(6,64,7), 2,
-                new PlacementMaterialDemand.Cost(COBBLE, 1), 64);
         String permitId = ShelterPlacementJournal.saveScaffoldInstall(permitPath, approved, SITE,
-                selected, order, before, prepared, token, debit);
+                selected, order, before, prepared, token);
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(permitPath, approved, SITE,
-                selected, order, before, prepared, token, debit));
+                selected, order, before, prepared, token));
         var cold = ShelterPlacementJournal.loadScaffold(checkpointPath, approved, SITE, selected);
         var freshOrder = bind(approved, cold.refuge(), SITE, cold.schedule()).ok().toOptional().orElseThrow();
-        var fresh = freshOrder.prepare(cold.checkpoint(), 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var fresh = freshOrder.prepare(cold.checkpoint(), p -> Observation.ABSENT).ok().toOptional().orElseThrow();
         var permit = ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath, approved, SITE,
-                selected, permitId, freshOrder, cold.checkpoint(), fresh, token, debit);
+                selected, permitId, freshOrder, cold.checkpoint(), fresh, token);
         assertEquals(token, permit.token());
-        assertEquals(debit, permit.debit());
-        assertEquals(63, permit.debit().afterCount());
-        var changedSlot = new ShelterPlacementJournal.ScaffoldDebit(debit.source(), 1, debit.cost(), 64);
-        var changedCount = new ShelterPlacementJournal.ScaffoldDebit(debit.source(), debit.slot(), debit.cost(), 63);
-        for (var substituted : List.of(changedSlot, changedCount)) {
-            assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath,
-                    approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, token, substituted));
-        }
-        var collidingDebit = new ShelterPlacementJournal.ScaffoldDebit(A.point(), debit.slot(), debit.cost(), 64);
-        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(
-                directory.resolve("stock-is-target"), approved, SITE, selected, order, before, prepared, token, collidingDebit));
         assertTrue(permit.matches(freshOrder, cold.checkpoint(), fresh, SITE));
         assertFalse(permit.matches(order, before, prepared, SITE));
         assertFalse(permit.matches(freshOrder, before, prepared, SITE));
@@ -322,22 +295,22 @@ final class ShelterScaffoldOrderTest {
         assertFalse(permit.matches(freshOrder, before, fresh, changedTerritory));
 
         var after = order.confirm(before, prepared, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
-        var next = order.prepare(after, 1, p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
+        var next = order.prepare(after, p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
                 .ok().toOptional().orElseThrow();
         assertFalse(permit.matches(freshOrder, after, fresh, SITE));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(
-                directory.resolve("wrong-cursor"), approved, SITE, selected, order, after, next, token, debit));
+                directory.resolve("wrong-cursor"), approved, SITE, selected, order, after, next, token));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath,
-                approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, new UUID(9, 8), debit));
+                approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, new UUID(9, 8)));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath,
                 directory.resolve("missing"), approved, SITE, selected, permitId, freshOrder,
-                cold.checkpoint(), fresh, token, debit));
+                cold.checkpoint(), fresh, token));
 
-        var alternate = directory.resolve("alternate.lrsi");
+        var alternate = directory.resolve("alternate.lrsf");
         ShelterPlacementJournal.saveScaffoldInstall(alternate, approved, SITE, selected,
-                order, before, prepared, new UUID(9, 8), debit);
+                order, before, prepared, new UUID(9, 8));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(alternate, checkpointPath,
-                approved, SITE, selected, permitId, order, before, prepared, token, debit));
+                approved, SITE, selected, permitId, order, before, prepared, token));
     }
 
     @Test
@@ -560,7 +533,7 @@ final class ShelterScaffoldOrderTest {
             assertTrue(work.reserveScaffoldStock(approved, order, cost, item -> fail("duplicate")).isErr());
             assertTrue(work.replenishScaffoldStock(lease, item -> fail("full allowance")).isErr());
             var start = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
-            var prepared = order.prepare(start, 2, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
+            var prepared = order.prepare(start, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
             assertEquals(ShelterWorkReservations.Admission.SCAFFOLD_NO_EFFECT,
                     work.spendScaffoldStock(lease, start, prepared, (action, debit, next) ->
                             ShelterConstructionOrder.Outcome.BLOCKED).err().toOptional().orElseThrow());
@@ -578,7 +551,7 @@ final class ShelterScaffoldOrderTest {
             assertTrue(work.replenishScaffoldStock(lease, item -> some(permanent + 2)).isErr());
             assertTrue(work.replenishScaffoldStock(lease, item -> some(permanent + 4)).isOk());
             assertEquals(permanent + 4, work.reserved(COBBLE));
-            var repair = order.prepare(one, 2, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
+            var repair = order.prepare(one, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
             assertEquals(Kind.REPAIR, repair.decision().kind());
             assertTrue(work.releaseScaffoldStock(lease, ShelterSiteClaims.Release.UNVERIFIED).isErr());
             assertTrue(work.spendScaffoldStock(lease, one, repair, (a, c, n) ->
@@ -605,7 +578,7 @@ final class ShelterScaffoldOrderTest {
                         .ok().toOptional().orElseThrow();
                 int before = work.reserved(COBBLE);
                 var start = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
-                var prepared = order.prepare(start, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+                var prepared = order.prepare(start, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
                 if (throwsFailure) {
                     assertThrows(IllegalStateException.class, () -> work.spendScaffoldStock(lease, start, prepared,
                             (a, c, n) -> { throw new IllegalStateException("unknown native effect"); }));
@@ -673,7 +646,7 @@ final class ShelterScaffoldOrderTest {
             var lease = admitted.scaffold().toOptional().orElseThrow();
             var order = work.scaffoldOrder(lease).ok().toOptional().orElseThrow();
             var start = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
-            var action = order.prepare(start, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+            var action = order.prepare(start, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
             assertTrue(work.spendScaffoldStock(lease, start, action, (a, c, n) ->
                     ShelterConstructionOrder.Outcome.COMMITTED).isOk());
             assertEquals(permanent + 2, work.reserved(COBBLE));

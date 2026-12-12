@@ -448,10 +448,9 @@ final class MinecraftShelterPlacementProbe {
     }
 
     /**
-     * Native effect of a selected scaffold install and exact barrel debit.
-     * The host must retain a durable pending intent, exclusive work/stock
-     * admission and third-party protection. APPLIED reports only the two
-     * observed live effects; neither save durability nor a receipt follows.
+     * Native effect of a selected scaffold install. Scaffolds are free tools.
+     * The host retains the durable pending intent, exclusive work admission
+     * and third-party protection. APPLIED is only an observed live block.
      */
     ShelterWorkReservations.NativeOutcome applyScaffoldInstall(ScaffoldInstall request, Retreat retreat,
             Predicate<ScaffoldInstall> heldInstall) {
@@ -460,12 +459,10 @@ final class MinecraftShelterPlacementProbe {
         requireNonNull(heldInstall);
         var order = request.order();
         var id = order.identity();
-        var debit = request.permit().debit();
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
                 || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
                 || !order.refuge().equals(retreat.refuge())
                 || !request.permit().matches(order, request.before(), request.prepared(), territory)
-                || !permitted(debit.source()) || !extractionAuthorized.test(debit.source())
                 || !heldInstall.test(request)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
@@ -494,8 +491,7 @@ final class MinecraftShelterPlacementProbe {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         var proposed = dryScaffoldPlacement(point, scaffold);
-        var barrel = scaffoldBarrel(debit);
-        if (proposed == null || barrel == null || !scaffoldCount(barrel, debit, debit.beforeCount())
+        if (proposed == null
                 || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
@@ -507,47 +503,25 @@ final class MinecraftShelterPlacementProbe {
                 || !placed.bindNew(claim)) {
             return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
         }
-        // Block-update notifications can replace the barrel or alter its
-        // contents. Stop on any divergence rather than taking another slot.
-        if (scaffoldBarrel(debit) != barrel || !scaffoldCount(barrel, debit, debit.beforeCount())
-                || RealmScaffoldClaim.observed(level, target).filter(claim::equals).isEmpty()) {
-            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
-        }
-        var removed = barrel.removeItem(debit.slot(), debit.cost().itemsPerCell());
-        barrel.setChanged();
-        return matchesOrdinaryItem(removed, debit.cost().item(), debit.cost().itemsPerCell())
-                && scaffoldBarrel(debit) == barrel && scaffoldCount(barrel, debit, debit.afterCount())
-                && RealmScaffoldClaim.observed(level, target).filter(claim::equals).isPresent()
+        return RealmScaffoldClaim.observed(level, target).filter(claim::equals).isPresent()
                 ? ShelterWorkReservations.NativeOutcome.APPLIED : ShelterWorkReservations.NativeOutcome.UNCERTAIN;
     }
 
-    /** Read one exact ordinary slot before journaling; never withdraw from it here. */
-    Option<ShelterPlacementJournal.ScaffoldDebit> firstScaffoldDebit(BlockPoint source,
-            PlacementMaterialDemand.Cost cost, ShelterBuildSite.SupportAction action,
-            UUID worker, UUID settlement, Retreat retreat) {
-        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()
-                || !permitted(source) || !extractionAuthorized.test(source)) return none();
+    /** Preview the exact planned support, without touching construction stock. */
+    boolean canInstallScaffold(ShelterBuildSite.SupportAction action, UUID worker, UUID settlement, Retreat retreat) {
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return false;
+        }
         var from = action.stance();
         var point = action.point();
         var target = position(point);
         var chunk = permitted(point) ? loaded(point) : null;
-        if (chunk == null || !chunk.getBlockState(target).isAir()
-                || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()
-                || !(BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold)
-                || !permitted(from) || !scaffoldFaceAccess(from, point)
-                || !canRetreat(worker, settlement, from, point, retreat)) return none();
-        if (dryScaffoldPlacement(point, scaffold) == null) return none();
-        var stock = loaded(source);
-        var barrel = stock == null ? null : ordinaryBarrel(stock, position(source));
-        if (barrel == null) return none();
-        for (int slot = 0; slot < BARREL_SLOTS; slot++) {
-            var stack = barrel.getItem(slot);
-            int before = stack.getCount();
-            if (before >= cost.itemsPerCell() && matchesOrdinaryItem(stack, cost.item(), before)) {
-                return some(new ShelterPlacementJournal.ScaffoldDebit(source, slot, cost, before));
-            }
-        }
-        return none();
+        return chunk != null && chunk.getBlockState(target).isAir()
+                && level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()
+                && BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold
+                && permitted(from) && scaffoldFaceAccess(from, point)
+                && canRetreat(worker, settlement, from, point, retreat)
+                && dryScaffoldPlacement(point, scaffold) != null;
     }
 
     private BlockState dryScaffoldPlacement(BlockPoint point, RealmScaffolding scaffold) {
@@ -557,17 +531,6 @@ final class MinecraftShelterPlacementProbe {
             return available == null ? null : available.getBlockState(pos);
         });
         return support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
-    }
-
-    private BarrelBlockEntity scaffoldBarrel(ShelterPlacementJournal.ScaffoldDebit debit) {
-        if (debit.slot() >= BARREL_SLOTS || !permitted(debit.source())) return null;
-        var chunk = loaded(debit.source());
-        return chunk == null ? null : ordinaryBarrel(chunk, position(debit.source()));
-    }
-
-    private static boolean scaffoldCount(BarrelBlockEntity barrel, ShelterPlacementJournal.ScaffoldDebit debit,
-            int count) {
-        return matchesOrdinaryItem(barrel.getItem(debit.slot()), debit.cost().item(), count);
     }
 
     private static boolean matchesOrdinaryItem(ItemStack stack, NamespacedId item, int count) {

@@ -260,7 +260,8 @@ public final class RealmDialogScreen extends Screen {
         return switch (key.substring(SETTLEMENT_KEY.length())) {
             case "shelter_hint", "shelter_barrel_hint", "shelter_stock_location",
                     "shelter_builder_waiting", "shelter_builder_walking", "shelter_approval_pending", "shelter_approval_saved",
-                    "shelter_scaffold_approach", "shelter_scaffold_stance", "shelter_scaffold_intent_ready" -> Tab.CONSTRUCTION;
+                    "shelter_scaffold_approach", "shelter_scaffold_stance", "shelter_scaffold_intent_ready",
+                    "shelter_scaffold_first_placed" -> Tab.CONSTRUCTION;
             case "population", "placement_status", "waiting_hint" -> Tab.RESIDENTS;
             case "polity_summary", "roster_page", "member_capital", "member_dependent" -> Tab.SETTLEMENTS;
             default -> Tab.OVERVIEW;
