@@ -331,7 +331,20 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     Option<CitizenStepMotion> scaffoldMotion(Rest from, BlockPoint destination) {
         return CitizenStepMotion.onScaffold(from, new Rest(destination, 0)).ok()
                 .filter(motion -> current() && loadedNeighborhood(from.point()) && loadedNeighborhood(destination)
-                        && dryScaffold(from.point()) && dryScaffold(destination));
+                        && connectsScaffold(from.point(), destination));
+    }
+
+    /** The last rung can open onto its own load-bearing platform, in either direction. */
+    private boolean connectsScaffold(BlockPoint from, BlockPoint to) {
+        var lower = from.y() < to.y() ? from : to;
+        var upper = from.y() < to.y() ? to : from;
+        // Scaffold motion already requires a same-column, one-block edge.
+        // Never allow climbing from ground below a hanging scaffold. For a
+        // top exit require two clear cells and recheck the actual load path,
+        // not just the scaffold block's cached distance.
+        return dryScaffold(lower) && (dryScaffold(upper)
+                || (permittedCell(territory, upper)
+                    && probe.readWorkStand(upper) == CitizenSpawnSearch.Observation.CANDIDATE));
     }
 
     CitizenPathSearch.Edge scaffoldEdge(UUID citizen, UUID settlement, Rest origin,
