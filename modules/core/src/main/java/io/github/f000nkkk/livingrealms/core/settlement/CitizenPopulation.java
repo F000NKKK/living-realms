@@ -120,6 +120,19 @@ public final class CitizenPopulation {
                 });
     }
 
+    /** Single settlement count without allocating UUID keys for unrelated residents. */
+    public int countFor(UUID settlement) {
+        requireNonNull(settlement);
+        int[] count = {0};
+        citizens.forEachChunk(chunk -> {
+            for (int row = 0; row < chunk.size(); row++) {
+                if (chunk.getLong(row, component, SETTLEMENT_HIGH) == settlement.getMostSignificantBits()
+                        && chunk.getLong(row, component, SETTLEMENT_LOW) == settlement.getLeastSignificantBits()) count[0]++;
+            }
+        });
+        return count[0];
+    }
+
     /** Counts identities without capturing or sorting per-citizen metadata. */
     public Result<Map<UUID, Integer>, Admission> countBySettlement() {
         return aggregateBySettlement(chunk -> 1, Integer::sum);
