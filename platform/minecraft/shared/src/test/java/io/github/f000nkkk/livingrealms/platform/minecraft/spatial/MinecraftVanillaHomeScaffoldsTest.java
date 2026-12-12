@@ -55,7 +55,7 @@ final class MinecraftVanillaHomeScaffoldsTest {
     }
 
     @Test
-    void outsideScaffoldCoversOnlyReachableRoofGroupsAndIsRemovedTopDown() {
+    void exteriorTowersCombineCoverageWithoutOverlappingAndCleanUpInReverseOrder() {
         var landing = new BlockPoint(2, 10, 7);
         var origin = new BlockPoint(3, 10, 4);
         var footprint = new Cuboid(origin, new BlockPoint(9, 10, 10));
@@ -64,6 +64,7 @@ final class MinecraftVanillaHomeScaffoldsTest {
         var work = MinecraftVanillaHomeWorkPlan.at(house, site, TERRITORY).ok().toOptional().orElseThrow();
         var budget = new MemoryBudget(512_000);
         var checked = new ArrayList<BlockPoint>();
+        var visibleGroups = new java.util.HashMap<BlockPoint, java.util.Set<List<BlockPoint>>>();
         var tower = MinecraftVanillaHomeScaffolds.inspect(work, footprint, TERRITORY, landing, budget,
                 (a, b) -> Edge.PASSABLE, pos -> pos.getY() == 9 ? Blocks.COBBLESTONE.defaultBlockState()
                         : Blocks.AIR.defaultBlockState(), p -> true, scaffold(), (stance, targets, prior) -> {
@@ -71,14 +72,30 @@ final class MinecraftVanillaHomeScaffoldsTest {
                                     && footprint.min().z() <= stance.z() && stance.z() <= footprint.max().z());
                             assertTrue(targets.stream().noneMatch(prior::contains));
                             checked.add(stance);
+                            visibleGroups.computeIfAbsent(stance, key -> new java.util.HashSet<>()).add(List.copyOf(targets));
                             return true;
                         }).orElseThrow();
         assertTrue(tower.covered() > 0 && tower.covered() < tower.elevatedGroups());
-        assertTrue(checked.contains(tower.deck()));
+        assertTrue(tower.towers().size() > 1 && tower.towers().size() <= 4);
+        assertTrue(tower.towers().stream().allMatch(part -> checked.contains(part.deck())));
+        assertEquals(tower.covered(), tower.towers().stream()
+                .flatMap(part -> visibleGroups.get(part.deck()).stream()).distinct().count());
+        assertEquals(tower.install().size(), new java.util.HashSet<>(tower.install()).size());
+        assertTrue(tower.install().size() <= io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite.MAX_TEMPORARY_SUPPORTS);
         assertEquals(tower.install().reversed(), tower.cleanup());
+        assertEquals(tower.towers().getLast().install().getLast(), tower.cleanup().getFirst());
         assertTrue(tower.groundApproach() > 0);
         assertEquals(tower.groundApproach(), tower.groundRetreat());
         assertEquals(0, budget.reservedBytes());
+        var occluded = MinecraftVanillaHomeScaffolds.inspect(work, footprint, TERRITORY, landing, budget,
+                (a, b) -> Edge.PASSABLE, pos -> pos.getY() == 9 ? Blocks.COBBLESTONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), p -> true, scaffold(), (stance, targets, prior) ->
+                        prior.stream().filter(p -> p.x() < footprint.min().x() || p.x() > footprint.max().x()
+                                        || p.z() < footprint.min().z() || p.z() > footprint.max().z())
+                                .map(p -> new BlockPoint(p.x(), 0, p.z())).distinct().count() == 1)
+                .orElseThrow();
+        assertEquals(1, occluded.towers().size());
+        assertTrue(occluded.covered() < tower.covered());
         assertTrue(MinecraftVanillaHomeScaffolds.inspect(work, footprint, TERRITORY, landing, budget,
                 (a, b) -> Edge.BLOCKED, pos -> pos.getY() == 9 ? Blocks.COBBLESTONE.defaultBlockState()
                         : Blocks.AIR.defaultBlockState(), p -> true, scaffold(),

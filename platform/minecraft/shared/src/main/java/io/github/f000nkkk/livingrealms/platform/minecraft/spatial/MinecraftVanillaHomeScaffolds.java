@@ -16,22 +16,46 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
-/** A single exterior tower proposal, with dry shaft, route and ordered roof visibility checks. */
+/** Bounded set of exterior towers with dry shafts, ground routes and shared visibility checks. */
 final class MinecraftVanillaHomeScaffolds {
     private static final int MAX_HEIGHT = 7;
-    private static final int MAX_CANDIDATES = 6;
+    private static final int MAX_CANDIDATES_PER_TOWER = 6;
+    private static final int MAX_TOWERS = 4;
+    private static final int MAX_SECTIONS = io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite.MAX_TEMPORARY_SUPPORTS;
     private static final int MAX_FOOTPRINT_SIDE = 7;
     private static final int MAX_LIFT_GROUPS = 151;
 
-    record Proposal(BlockPoint deck, List<BlockPoint> install, List<BlockPoint> cleanup,
-            int groundApproach, int groundRetreat, int covered, int elevatedGroups) {
-        Proposal {
+    record Tower(BlockPoint deck, List<BlockPoint> install, int groundApproach, int groundRetreat) {
+        Tower {
             install = List.copyOf(install);
-            cleanup = List.copyOf(cleanup);
+        }
+    }
+
+    record Proposal(List<Tower> towers, int covered, int elevatedGroups) {
+        Proposal {
+            towers = List.copyOf(towers);
+        }
+
+        List<BlockPoint> install() {
+            return towers.stream().flatMap(tower -> tower.install().stream()).toList();
+        }
+
+        List<BlockPoint> cleanup() {
+            return install().reversed();
+        }
+
+        int groundApproach() {
+            return towers.stream().mapToInt(Tower::groundApproach).sum();
+        }
+
+        int groundRetreat() {
+            return towers.stream().mapToInt(Tower::groundRetreat).sum();
         }
     }
 
     private record Candidate(BlockPoint deck, int potential, long distance) {}
+
+    private record Addition(Tower tower, Set<MinecraftVanillaHomeWorkPlan.Placement> coverage) {}
 
     private MinecraftVanillaHomeScaffolds() {}
 
@@ -58,28 +82,55 @@ final class MinecraftVanillaHomeScaffolds {
             MinecraftScaffoldSupport.LoadedState nativeState, Predicate<BlockPoint> canOccupy,
             ScaffoldingBlock scaffold, MinecraftVanillaHomeFirstPlacement.StanceSight sight,
             List<MinecraftVanillaHomeWorkPlan.Placement> elevated) {
-        Proposal best = null;
-        for (var candidate : candidates(footprint, territory, landing, elevated)) {
-            if (best != null && candidate.potential() <= best.covered()) break;
+        var towers = new ArrayList<Tower>();
+        var staged = new HashSet<BlockPoint>();
+        Set<MinecraftVanillaHomeWorkPlan.Placement> covered = Set.of();
+        while (towers.size() < MAX_TOWERS && staged.size() < MAX_SECTIONS && covered.size() < elevated.size()) {
+            var next = bestAddition(work, footprint, territory, landing, budget, walk,
+                    nativeState, canOccupy, scaffold, sight, elevated, towers, staged, covered);
+            if (next == null) break;
+            towers.add(next.tower());
+            staged.addAll(next.tower().install());
+            covered = next.coverage();
+        }
+        return towers.isEmpty() ? java.util.Optional.empty()
+                : java.util.Optional.of(new Proposal(towers, covered.size(), elevated.size()));
+    }
+
+    private static Addition bestAddition(MinecraftVanillaHomeWorkPlan work, Cuboid footprint,
+            Cuboid territory, BlockPoint landing, MemoryBudget budget, CitizenPathSearch.Reader walk,
+            MinecraftScaffoldSupport.LoadedState nativeState, Predicate<BlockPoint> canOccupy,
+            ScaffoldingBlock scaffold, MinecraftVanillaHomeFirstPlacement.StanceSight sight,
+            List<MinecraftVanillaHomeWorkPlan.Placement> elevated, List<Tower> towers,
+            Set<BlockPoint> staged, Set<MinecraftVanillaHomeWorkPlan.Placement> covered) {
+        var uncovered = elevated.stream().filter(step -> !covered.contains(step)).toList();
+        Addition best = null;
+        for (var candidate : candidates(footprint, territory, landing, uncovered, staged)) {
+            if (best != null && candidate.potential() <= best.coverage().size() - covered.size()) break;
             var deck = candidate.deck();
-            var tower = dryTower(new BlockPoint(deck.x(), landing.y(), deck.z()), deck, territory,
+            var install = dryTower(new BlockPoint(deck.x(), landing.y(), deck.z()), deck, territory,
                     nativeState, canOccupy, scaffold);
-            if (tower.isEmpty()) continue;
-            var route = MinecraftVanillaHomeAccess.inspect(territory, footprint, landing, tower.getFirst(),
+            if (install.isEmpty() || install.size() > MAX_SECTIONS - staged.size()) continue;
+            var route = MinecraftVanillaHomeAccess.inspect(territory, footprint, landing, install.getFirst(),
                     budget, walk).ok().toOptional();
             if (route.isEmpty()) continue;
-            int covered = visibleGroups(work, deck, landing.y(), sight);
-            if (covered > 0 && (best == null || covered > best.covered())) {
-                var legs = route.orElseThrow();
-                best = new Proposal(deck, tower, tower.reversed(), legs.approachSteps(), legs.retreatSteps(),
-                        covered, elevated.size());
+            var obstructions = new HashSet<>(staged);
+            obstructions.addAll(install);
+            var revised = visibleGroups(work, deck, landing.y(), obstructions, sight);
+            if (revised.stream().allMatch(covered::contains)) continue;
+            for (var earlier : towers) {
+                revised.addAll(visibleGroups(work, earlier.deck(), landing.y(), obstructions, sight));
             }
+            if (!revised.containsAll(covered)
+                    || (best != null && revised.size() <= best.coverage().size())) continue;
+            var legs = route.orElseThrow();
+            best = new Addition(new Tower(deck, install, legs.approachSteps(), legs.retreatSteps()), revised);
         }
-        return java.util.Optional.ofNullable(best);
+        return best;
     }
 
     private static List<Candidate> candidates(Cuboid footprint, Cuboid territory, BlockPoint landing,
-            List<MinecraftVanillaHomeWorkPlan.Placement> elevated) {
+            List<MinecraftVanillaHomeWorkPlan.Placement> uncovered, Set<BlockPoint> staged) {
         // Only the four exterior sides are considered; no scaffold blocks inside the plan.
         if ((long) footprint.max().x() - footprint.min().x() >= MAX_FOOTPRINT_SIDE
                 || (long) footprint.max().z() - footprint.min().z() >= MAX_FOOTPRINT_SIDE) return List.of();
@@ -90,12 +141,13 @@ final class MinecraftVanillaHomeScaffolds {
                 boolean outsideZ = z < footprint.min().z() || z > footprint.max().z();
                 if (outsideX == outsideZ || x < territory.min().x() || x > territory.max().x()
                         || z < territory.min().z() || z > territory.max().z()
-                        || x == landing.x() && z == landing.z()) continue;
+                        || x == landing.x() && z == landing.z()
+                        || staged.contains(new BlockPoint((int) x, landing.y(), (int) z))) continue;
                 long distance = Math.abs(x - landing.x()) + Math.abs(z - landing.z());
-                for (int h = 1; h <= MAX_HEIGHT; h++) {
+                for (int h = 1; h <= Math.min(MAX_HEIGHT, MAX_SECTIONS - staged.size()); h++) {
                     if ((long) landing.y() + h + 1 > territory.max().y()) break;
                     var deck = new BlockPoint((int) x, landing.y() + h, (int) z);
-                    int potential = (int) elevated.stream().filter(step -> reachable(deck, step)).count();
+                    int potential = (int) uncovered.stream().filter(step -> reachable(deck, step)).count();
                     if (potential != 0) candidates.add(new Candidate(deck, potential, distance));
                 }
             }
@@ -103,7 +155,7 @@ final class MinecraftVanillaHomeScaffolds {
         return candidates.stream().sorted(Comparator.comparingInt(Candidate::potential).reversed()
                 .thenComparingInt(candidate -> candidate.deck().y()).thenComparingLong(Candidate::distance)
                 .thenComparingInt(candidate -> candidate.deck().x()).thenComparingInt(candidate -> candidate.deck().z()))
-                .limit(MAX_CANDIDATES).toList();
+                .limit(MAX_CANDIDATES_PER_TOWER).toList();
     }
 
     /** The supported dry stack can be traversed in either direction by a fitting resident. */
@@ -149,15 +201,18 @@ final class MinecraftVanillaHomeScaffolds {
         });
     }
 
-    private static int visibleGroups(MinecraftVanillaHomeWorkPlan work, BlockPoint deck, int groundY,
+    private static Set<MinecraftVanillaHomeWorkPlan.Placement> visibleGroups(MinecraftVanillaHomeWorkPlan work,
+            BlockPoint deck, int groundY, Set<BlockPoint> obstructions,
             MinecraftVanillaHomeFirstPlacement.StanceSight sight) {
-        var prior = new HashSet<BlockPoint>();
-        int covered = 0;
+        var prior = new HashSet<>(obstructions);
+        var visible = new HashSet<MinecraftVanillaHomeWorkPlan.Placement>();
         for (var placement : work.placements()) {
             var cells = placement.cells().stream().map(MinecraftVanillaHomeWorkPlan.Cell::point).toList();
-            if (elevated(placement, groundY) && reachable(deck, placement) && sight.visible(deck, cells, prior)) covered++;
+            if (elevated(placement, groundY) && reachable(deck, placement) && sight.visible(deck, cells, prior)) {
+                visible.add(placement);
+            }
             prior.addAll(cells);
         }
-        return covered;
+        return visible;
     }
 }

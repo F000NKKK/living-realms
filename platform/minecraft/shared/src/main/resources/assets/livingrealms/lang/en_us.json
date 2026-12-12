@@ -399,7 +399,7 @@
   "message.livingrealms.realm.settlement_shelter_vanilla_prefix_ready": "Checked the first %s placements and the return after each. The rest of the build is not checked.",
   "message.livingrealms.realm.settlement_shelter_vanilla_prefix_stopped": "Verified %s of the first %s placements. Approach, visibility or retreat could not be verified for the next placement; nothing was placed.",
   "message.livingrealms.realm.settlement_shelter_vanilla_quote": "Plains village house: %s × %s × %s, %s occupied blocks. Materials only; no order created.",
-  "message.livingrealms.realm.settlement_shelter_vanilla_scaffold_preview": "Exterior scaffold proposal: %s pieces, %s/%s upper placements reachable from the deck. Ground approach: %s steps; return: %s. No blocks placed.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_scaffold_preview": "Exterior scaffold proposal: %s towers, %s sections, %s/%s upper placements. Ground routes total %s steps there and %s back. No blocks placed.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_blocked": "No room for this house or its west entrance in the selected area.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_excavation": "House at Y=%s needs %s dirt or grass blocks cleared. Nothing has been removed.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_foundation": "House at Y=%s needs %s extra cobblestone for its foundation (up to %s blocks deep). No order created.",

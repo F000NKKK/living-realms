@@ -2789,7 +2789,7 @@ public final class MinecraftRealmZones {
                 cell -> !bodies.intersects(new BlockPos(cell.x(), cell.y(), cell.z())), scaffold, sight);
         if (proposal.isEmpty()) return;
         var result = proposal.orElseThrow();
-        settlementFeedback(player, "shelter_vanilla_scaffold_preview", result.install().size(),
+        settlementFeedback(player, "shelter_vanilla_scaffold_preview", result.towers().size(), result.install().size(),
                 result.covered(), result.elevatedGroups(), result.groundApproach(), result.groundRetreat());
     }
 
