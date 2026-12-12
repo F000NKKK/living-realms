@@ -19,13 +19,13 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
     /** Terminal results keep the saved order inspectable but do not reserve the worker. */
     enum BuilderPhase {
         UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, APPLYING_FIRST, BUILDING_HOME,
-        INTENT_FAILED, FIRST_PLACED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE, HOME_COMPLETE, HOME_STOPPED;
+        VERIFYING_FIRST, INTENT_FAILED, FIRST_CONFIRMED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE, HOME_COMPLETE, HOME_STOPPED;
 
         boolean holdsWorker() {
             return switch (this) {
                 case UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED,
-                        APPLYING_FIRST, BUILDING_HOME -> true;
-                case INTENT_FAILED, FIRST_PLACED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE,
+                        APPLYING_FIRST, VERIFYING_FIRST, BUILDING_HOME -> true;
+                case INTENT_FAILED, FIRST_CONFIRMED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE,
                         HOME_COMPLETE, HOME_STOPPED -> false;
             };
         }

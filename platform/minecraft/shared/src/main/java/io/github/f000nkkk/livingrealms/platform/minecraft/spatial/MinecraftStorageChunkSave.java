@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.StorageChunkSaveInvoker;
 import net.minecraft.server.level.ServerLevel;
 
@@ -27,13 +28,20 @@ final class MinecraftStorageChunkSave {
 
     /** Resolve at most four existing chunks on the owner thread; never add tickets or load a chunk. */
     static BooleanSupplier prepare(ServerLevel level, ShelterStorageTransferJournal.Selection selection) {
-        if (!level.getServer().isSameThread()) return null;
+        return prepare(level, selection.dimension(), chunks(selection));
+    }
+
+    /** Snapshot only exact loaded terrain chunks, for the matching native save lane. */
+    static BooleanSupplier prepare(ServerLevel level, NamespacedId expected,
+            List<ShelterPlacementSaveCoverage.Chunk> exact) {
+        if (!level.getServer().isSameThread() || exact.isEmpty() || exact.size() > 4
+                || exact.stream().anyMatch(chunk -> !chunk.dimension().equals(expected))) return null;
         var dimension = level.dimension().identifier();
-        if (!selection.dimension().namespace().equals(dimension.getNamespace())
-                || !selection.dimension().path().equals(dimension.getPath())) return null;
+        if (!expected.namespace().equals(dimension.getNamespace())
+                || !expected.path().equals(dimension.getPath())) return null;
         var source = level.getChunkSource();
         if (!(source.chunkMap instanceof StorageChunkSaveInvoker save)) return null;
-        return prepare(selection, at -> source.getChunkNow(at.x(), at.z()), chunk -> {
+        return prepare(exact, at -> source.getChunkNow(at.x(), at.z()), chunk -> {
             // The other half of a double chest may be unchanged but is part of the proof.
             chunk.markUnsaved();
             boolean queued = false;
@@ -48,7 +56,11 @@ final class MinecraftStorageChunkSave {
 
     static <C> BooleanSupplier prepare(ShelterStorageTransferJournal.Selection selection,
             Function<ShelterPlacementSaveCoverage.Chunk, C> loaded, Predicate<C> queue) {
-        var exact = chunks(selection);
+        return prepare(chunks(selection), loaded, queue);
+    }
+
+    private static <C> BooleanSupplier prepare(List<ShelterPlacementSaveCoverage.Chunk> exact,
+            Function<ShelterPlacementSaveCoverage.Chunk, C> loaded, Predicate<C> queue) {
         var resolved = new ArrayList<C>(exact.size());
         for (var at : exact) {
             C chunk = loaded.apply(at);

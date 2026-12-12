@@ -2,11 +2,14 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.StorageIoWorkerAccess;
@@ -29,20 +32,34 @@ final class MinecraftStorageSaveLane {
     static CompletableFuture<Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence>> verify(
             IOWorker worker, Path journal, ShelterStorageTransferJournal.Selection current, String identity,
             int version, HolderLookup.Provider registries, DirectorySync host) {
-        if (!(worker instanceof StorageIoWorkerAccess access) || access.livingRealms$storageClosing().get()) {
+        return verifyChunks(worker, current.dimension(), MinecraftStorageChunkSave.chunks(current),
+                region -> MinecraftSavedShelterObservation.forceStoragePhysicalSave(
+                        region, version, current.dimension(), journal, current, identity, registries, host));
+    }
+
+    @FunctionalInterface
+    interface SavedRead<T> {
+        Option<T> read(Path region) throws IOException;
+    }
+
+    /** Run against an exact, small set of chunks; never load terrain or use a foreign worker. */
+    static <T> CompletableFuture<Option<T>> verifyChunks(IOWorker worker, NamespacedId expected,
+            List<ShelterPlacementSaveCoverage.Chunk> chunks, SavedRead<T> read) {
+        var exact = List.copyOf(chunks);
+        if (exact.isEmpty() || exact.size() > 4 || exact.stream().anyMatch(chunk -> !chunk.dimension().equals(expected))
+                || !(worker instanceof StorageIoWorkerAccess access) || access.livingRealms$storageClosing().get()) {
             return CompletableFuture.completedFuture(none());
         }
         var storage = access.livingRealms$regionStorage();
         var info = storage.info();
         var actual = info.dimension().identifier();
-        var expected = current.dimension();
         if (!TERRAIN.equals(info.type()) || !expected.namespace().equals(actual.getNamespace())
                 || !expected.path().equals(actual.getPath())
                 || !((Object) storage instanceof StorageRegionDirectoryAccess address)) {
             return CompletableFuture.completedFuture(none());
         }
         Path region = address.livingRealms$regionDirectory();
-        var result = new CompletableFuture<Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence>>();
+        var result = new CompletableFuture<Option<T>>();
         // The deadline applies only before the native task starts. Once inside
         // the lane, keep its caller's memory lease until the physical read ends.
         var claimed = new AtomicBoolean();
@@ -56,16 +73,15 @@ final class MinecraftStorageSaveLane {
                 return;
             }
             try {
-                access.livingRealms$storageLane().<Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence>>scheduleWithResult(
+                access.livingRealms$storageLane().<Option<T>>scheduleWithResult(
                         FOREGROUND, scheduled -> {
                     if (!claimed.compareAndSet(false, true) || access.livingRealms$storageClosing().get()
-                            || pending(access, current)) {
+                            || pending(access, exact)) {
                         scheduled.complete(none());
                         return;
                     }
                     try {
-                        scheduled.complete(MinecraftSavedShelterObservation.forceStoragePhysicalSave(
-                                region, version, expected, journal, current, identity, registries, host));
+                        scheduled.complete(read.read(region));
                     } catch (IOException | RuntimeException error) {
                         scheduled.completeExceptionally(error);
                     }
@@ -83,8 +99,8 @@ final class MinecraftStorageSaveLane {
         return result;
     }
 
-    private static boolean pending(StorageIoWorkerAccess access, ShelterStorageTransferJournal.Selection current) {
-        return MinecraftStorageChunkSave.chunks(current).stream()
+    private static boolean pending(StorageIoWorkerAccess access, List<ShelterPlacementSaveCoverage.Chunk> chunks) {
+        return chunks.stream()
                 .anyMatch(chunk -> access.livingRealms$storageWrites().containsKey(new ChunkPos(chunk.x(), chunk.z())));
     }
 }

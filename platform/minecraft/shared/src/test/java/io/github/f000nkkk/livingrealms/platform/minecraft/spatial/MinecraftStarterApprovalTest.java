@@ -184,7 +184,29 @@ final class MinecraftStarterApprovalTest {
         }
     }
 
-    private static MinecraftStarterApproval fixture(boolean scaffold) {
+    @Test
+    void firstSaveRequiresTheUnchangedSelectedIntentAndDoesNotAdvanceOnMissingTerrain(@TempDir Path world)
+            throws IOException {
+        var approved = fixture(true);
+        var selected = approved.publish(world, DirectorySync::forceNio).orElseThrow();
+        var request = selected.publishInstall(new UUID(0, 144), DirectorySync::forceNio);
+        var regions = Files.createDirectory(world.resolve("region"));
+        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.UNCONFIRMED,
+                selected.publishFirstScaffoldSave(regions, 5023, request, DirectorySync::forceNio)
+                        .toOptional().orElseThrow());
+        var receipt = selected.directory().resolve("first-scaffold-confirmed.lrsr");
+        var successor = selected.directory().resolve("first-scaffold-confirmed.lrsc");
+        assertFalse(Files.exists(receipt));
+        assertFalse(Files.exists(successor));
+        var pending = selected.directory().resolve("first-scaffold.lrsf");
+        Files.writeString(pending, "different pending decision");
+        assertThrows(IOException.class, () -> selected.publishFirstScaffoldSave(regions, 5023, request,
+                DirectorySync::forceNio));
+        assertFalse(Files.exists(receipt));
+        assertFalse(Files.exists(successor));
+    }
+
+    static MinecraftStarterApproval fixture(boolean scaffold) {
         var territory = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(20, 72, 20));
         var origin = new BlockPoint(5, 64, 5);
         var plan = ShelterPlan.create(origin, 5, 5, 3, territory).ok().toOptional().orElseThrow();

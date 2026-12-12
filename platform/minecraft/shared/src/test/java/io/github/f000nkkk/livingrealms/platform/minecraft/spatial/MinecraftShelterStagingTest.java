@@ -70,7 +70,7 @@ final class MinecraftShelterStagingTest {
                 MinecraftShelterStaging.BuilderPhase.SAVED, MinecraftShelterStaging.BuilderPhase.APPROACHING,
                 MinecraftShelterStaging.BuilderPhase.AT_SCAFFOLD, MinecraftShelterStaging.BuilderPhase.SAVING_INTENT,
                 MinecraftShelterStaging.BuilderPhase.INTENT_SAVED, MinecraftShelterStaging.BuilderPhase.APPLYING_FIRST,
-                MinecraftShelterStaging.BuilderPhase.BUILDING_HOME);
+                MinecraftShelterStaging.BuilderPhase.VERIFYING_FIRST, MinecraftShelterStaging.BuilderPhase.BUILDING_HOME);
         for (var value : java.util.EnumSet.allOf(phase)) {
             assertEquals(active.contains(value), value.holdsWorker(), value.name());
         }

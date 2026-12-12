@@ -8,6 +8,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
@@ -15,6 +16,7 @@ import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Cold, exclusive publication of an inert starter authorization. No game objects cross into this writer. */
 record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRequirements requirements) {
@@ -129,6 +131,24 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
                     throw new IOException("Permanent plan differs from live selection");
                 }
             }
+        }
+
+        Option<MinecraftSavedShelterObservation.SelectedPublication> publishFirstScaffoldSave(
+                Path regions, int dataVersion, MinecraftShelterPlacementProbe.ScaffoldInstall request, DirectorySync sync)
+                throws IOException {
+            var stage = approval.stage();
+            var plan = approval.savedPlan();
+            var territory = stage.settlement().territory();
+            var permit = request.permit();
+            verify();
+            ShelterPlacementJournal.verifyScaffoldInstall(directory.resolve("first-scaffold.lrsf"),
+                    checkpointFile(), plan, territory, checkpointDigest, permit);
+            var successor = directory.resolve("first-scaffold-confirmed.lrsc");
+            var receipt = directory.resolve("first-scaffold-confirmed.lrsr");
+            return some(MinecraftSavedShelterObservation.publishScaffoldSave(regions, dataVersion,
+                    stage.settlement().dimension(), receipt, successor, plan, territory, permit, sync,
+                    expected -> some(ShelterPlacementJournal.saveScaffold(successor, plan, territory,
+                            new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), expected)))));
         }
 
         MinecraftShelterPlacementProbe.ScaffoldInstall publishInstall(

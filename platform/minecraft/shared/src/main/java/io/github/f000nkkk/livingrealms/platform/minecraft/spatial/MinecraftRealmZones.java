@@ -7,6 +7,10 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
+import net.minecraft.SharedConstants;
+import net.minecraft.world.level.chunk.storage.IOWorker;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
@@ -348,7 +352,7 @@ public final class MinecraftRealmZones {
         BlockPoint destination() {
             return switch (phase) {
                 case APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, INTENT_FAILED,
-                        APPLYING_FIRST, FIRST_PLACED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE ->
+                        APPLYING_FIRST, VERIFYING_FIRST, FIRST_CONFIRMED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE ->
                         job.firstScaffoldStance().orElseThrow();
                 default -> job.refuge();
             };
@@ -375,6 +379,9 @@ public final class MinecraftRealmZones {
             java.util.Optional<IOException> failure) {}
     private SingleFlight<ApprovalResult> shelterApprovals;
     private SingleFlight<ScaffoldIntentResult> scaffoldIntents;
+    private SingleFlight<ScaffoldSaveResult> scaffoldSaves;
+    private record ScaffoldSaveResult(HeldShelter held, boolean durable) {}
+    private static final long SCAFFOLD_SAVE_BYTES = 96L * 1024 * 1024;
     // One ordinary private construction worker can hold this runtime at a time.
     // It never adopts a job from records left on disk.
     private static final long TRAIL_TIMEOUT_TICKS = 1000;
@@ -643,6 +650,7 @@ public final class MinecraftRealmZones {
             shelterApprovalSync = host.directorySync();
             shelterApprovals = new SingleFlight<>();
             scaffoldIntents = new SingleFlight<>();
+            scaffoldSaves = new SingleFlight<>();
             buildWrites = new SingleFlight<>();
             buildRetreats = new SingleFlight<>();
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
@@ -684,6 +692,7 @@ public final class MinecraftRealmZones {
             tickShelterStaging(server);
             tickShelterApproval();
             tickScaffoldIntent();
+            tickScaffoldSave();
             tickBuildRetreat();
             tickBuildWrite();
             tickCitizenMotion(server);
@@ -815,6 +824,8 @@ public final class MinecraftRealmZones {
                 }
             }
             scaffoldIntents = null;
+            if (scaffoldSaves != null) scaffoldSaves.await();
+            scaffoldSaves = null;
             intentReservation = null;
             if (buildWrites != null) {
                 try {
@@ -3225,7 +3236,8 @@ public final class MinecraftRealmZones {
                             case AT_SCAFFOLD, SAVING_INTENT, APPLYING_FIRST -> "shelter_scaffold_stance";
                             case INTENT_FAILED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE -> "shelter_scaffold_paused";
                             case INTENT_SAVED -> "shelter_scaffold_intent_ready";
-                            case FIRST_PLACED -> "shelter_scaffold_first_placed";
+                            case VERIFYING_FIRST -> "shelter_scaffold_verifying";
+                            case FIRST_CONFIRMED -> "shelter_scaffold_first_placed";
                             case BUILDING_HOME -> "shelter_home_building";
                             case HOME_COMPLETE -> "shelter_home_finished";
                             case HOME_STOPPED -> "shelter_home_stopped";
@@ -3905,24 +3917,68 @@ public final class MinecraftRealmZones {
         var occupied = occupiedRouteCells(rows, job.worker(), held.destination());
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied,
                 activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
-        // All admission is synchronous on the only owner tick. No pending I/O
-        // or other settlement can acquire this ticket while the probe is active.
-        var admitted = held.in(BuilderPhase.APPLYING_FIRST);
-        if (!stagedShelters.replace(settlement.id(), held, admitted)) return;
-        boolean applied = false;
+        if (scaffoldSaves.isOccupied()) return;
+        var level = player.level();
+        var chunks = List.of(ShelterPlacementSaveCoverage.chunkAt(settlement.dimension(), request.permit().target()));
+        var save = MinecraftStorageChunkSave.prepare(level, settlement.dimension(), chunks);
+        if (save == null || !(level.getChunkSource().chunkScanner() instanceof IOWorker terrain)) {
+            markScaffoldUnavailable(held);
+            return;
+        }
+        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
+        var lease = admitted.value();
+        var applying = held.in(BuilderPhase.APPLYING_FIRST);
+        var verifying = held.in(BuilderPhase.VERIFYING_FIRST);
+        boolean submitted = false;
         try {
-            applied = probe.applyScaffoldInstall(request, retreat, candidate -> candidate == request
-                    && stagedShelters.get(settlement.id()) == admitted && privateScaffoldOwner(player))
-                    == io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations.NativeOutcome.APPLIED;
+            if (!stagedShelters.replace(settlement.id(), held, applying)) return;
+            var applied = probe.applyScaffoldInstall(request, retreat, candidate -> candidate == request
+                    && stagedShelters.get(settlement.id()) == applying && privateScaffoldOwner(player));
+            if (applied != ShelterWorkReservations.NativeOutcome.APPLIED || !save.getAsBoolean()) return;
+            var selection = held.selection().orElseThrow();
+            var sync = shelterApprovalSync;
+            var version = SharedConstants.getCurrentVersion().dataVersion().version();
+            var world = settlement.dimension();
+            submitted = scaffoldSaves.submit(() -> {
+                try (lease) {
+                    var proof = MinecraftStorageSaveLane.verifyChunks(terrain, world, chunks,
+                            region -> selection.publishFirstScaffoldSave(region, version, request, sync)).join();
+                    return new ScaffoldSaveResult(verifying,
+                            proof.isSomeAnd(result -> result == MinecraftSavedShelterObservation.SelectedPublication.DURABLE));
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("Cannot confirm first scaffold save, order {}", job.token(), failure);
+                    return new ScaffoldSaveResult(verifying, false);
+                }
+            });
         } catch (RuntimeException failure) {
             LOGGER.warn("First scaffold install must be reconciled, order {}", job.token(), failure);
         } finally {
-            // Keep the durable pending intent and prior cursor even if the native
-            // effect is visible. Only a separate physical save may select the successor.
-            stagedShelters.replace(settlement.id(), admitted,
-                    admitted.in(applied ? BuilderPhase.FIRST_PLACED : BuilderPhase.MUTATION_STOPPED));
+            if (!submitted) lease.close();
+            stagedShelters.replace(settlement.id(), applying,
+                    submitted ? verifying : applying.in(BuilderPhase.MUTATION_STOPPED));
         }
-        settlementFeedback(player, applied ? "shelter_scaffold_installed" : "shelter_scaffold_install_stopped");
+    }
+
+    private void tickScaffoldSave() {
+        scaffoldSaves.poll().inspect(result -> {
+            var held = result.held();
+            var job = held.job();
+            if (stagedShelters.get(job.settlement().id()) != held) return;
+            var player = held.player();
+            var permit = held.installation().orElseThrow().permit();
+            var point = permit.target();
+            var position = new BlockPos(point.x(), point.y(), point.z());
+            var expected = new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(), position);
+            boolean durable = result.durable() && privateScaffoldOwner(player) && currentShelterJob(held, activeServer)
+                    && RealmScaffoldClaim.observed(player.level(), position).filter(expected::equals).isPresent();
+            // The first completed receipt is inspectable. No automatic replay
+            // or successor action is issued by this completion path.
+            if (stagedShelters.replace(job.settlement().id(), held,
+                    held.in(durable ? BuilderPhase.FIRST_CONFIRMED : BuilderPhase.MUTATION_STOPPED))) {
+                settlementFeedback(player, durable ? "shelter_scaffold_installed" : "shelter_scaffold_install_stopped");
+            }
+        });
     }
 
     /** Follow the approved flat route exactly, including its roof-before-wall ordering. */
