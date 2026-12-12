@@ -20,6 +20,10 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenArchiveFile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenPartitionPool;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpatialPool;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpatialArchive;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerRemoval;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import org.junit.jupiter.api.Test;
@@ -813,5 +817,122 @@ final class WorldCheckpointTest {
             assertTrue(knowledge.isDirty());
             assertEquals(0, staging.reservedBytes());
         }
+    }
+
+    private static WorldSpatialCitizenSession.Configuration spatialConfiguration() {
+        return new WorldSpatialCitizenSession.Configuration(8, 16, 8,
+                new CitizenPartitionPool.Configuration(8, 16, 1024, 16384),
+                new CitizenSpatialPool.RouteConfiguration(2, 64));
+    }
+
+    @Test
+    void spatialCitizensShareCheckpointFlightAndDirectoryDurability() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var folder = Files.createDirectory(directory.resolve("spatial-" + backend));
+            var zonePath = folder.resolve("zones.lrzn");
+            var knowledgePath = folder.resolve("knowledge.lrkr");
+            var settlementPath = folder.resolve("settlements.lrzn");
+            var citizenPath = folder.resolve("citizens.lrsp");
+            var memory = new MemoryBudget(1 << 20);
+            var staging = new MemoryBudget(65536);
+            var calls = new java.util.concurrent.atomic.AtomicInteger();
+            var first = new UUID(7, 11);
+            var second = new UUID(13, 17);
+            try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(16));
+                 var settlements = settlements(settlementPath, memory);
+                 var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, backend, spatialConfiguration())) {
+                capture(zones, knowledge, create(zones));
+                assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+                assertTrue(citizens.admit(first, ID).isOk());
+                var checkpoint = WorldCheckpoint.forSpatial(zones, knowledge, knowledgePath, staging, settlements, citizens,
+                        some(parent -> {
+                            assertEquals(folder.toAbsolutePath().normalize(), parent);
+                            assertTrue(Files.exists(zonePath));
+                            assertTrue(Files.exists(knowledgePath));
+                            assertTrue(Files.exists(settlementPath));
+                            assertTrue(Files.exists(citizenPath));
+                            if (calls.incrementAndGet() == 1) throw new IOException("directory force failed");
+                            return DirectorySync.Outcome.FORCED;
+                        }));
+                assertTrue(checkpoint.requestLatest().isOk());
+                assertTrue(citizens.admit(second, ID).isOk());
+                assertTrue(checkpoint.requestLatest().isOk());
+                assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.DirectoryFailure));
+                assertTrue(zones.isDirty());
+                assertTrue(knowledge.isDirty());
+                assertTrue(settlements.isDirty());
+                assertTrue(citizens.isDirty());
+                assertEquals(0, staging.reservedBytes());
+                assertEquals(1, CitizenSpatialArchive.load(citizenPath).partitions().stream()
+                        .mapToInt(partition -> partition.citizens().size()).sum());
+                assertTrue(checkpoint.requestLatest().isOk());
+                var third = new UUID(19, 23);
+                assertTrue(citizens.admit(third, ID).isOk());
+                assertTrue(checkpoint.requestLatest().isOk());
+                assertTrue(checkpoint.awaitPending().isOk());
+                assertTrue(citizens.isDirty());
+                assertTrue(checkpoint.awaitPending().isOk());
+                assertFalse(citizens.isDirty());
+                assertFalse(settlements.isDirty());
+                assertFalse(knowledge.isDirty());
+                assertFalse(zones.isDirty());
+                assertEquals(3, calls.get());
+                assertEquals(0, staging.reservedBytes());
+                checkpoint.finish();
+                assertEquals(3, calls.get());
+            }
+            assertEquals(0, memory.reservedBytes());
+            try (var settlements = settlements(settlementPath, memory);
+                 var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, backend, spatialConfiguration())) {
+                assertEquals(3, citizens.count());
+                assertFalse(citizens.isDirty());
+            }
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
+    void spatialCheckpointFailuresReleaseTicketAndPreserveOrderedPublication() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("missing-settlement").resolve("settlements.lrzn");
+        var citizenPath = directory.resolve("missing-citizens").resolve("citizens.lrsp");
+        var memory = new MemoryBudget(1 << 20);
+        var staging = new MemoryBudget(65536);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+             var settlements = settlements(settlementPath, memory);
+             var citizens = WorldSpatialCitizenSession.open(citizenPath, settlements, memory, MemoryBackend.HEAP, spatialConfiguration())) {
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            assertTrue(citizens.admit(new UUID(7, 11), ID).isOk());
+            var limited = new MemoryBudget(WorldSettlementSession.checkpointMemoryBytes(1));
+            var denied = WorldCheckpoint.forSpatial(zones, knowledge, knowledgePath, limited, settlements, citizens, none());
+            assertTrue(denied.request().isErrAnd(error -> error instanceof WorldCheckpoint.CitizenPreparationFailure));
+            assertEquals(0, limited.reservedBytes());
+            try (var other = settlements(directory.resolve("other.lrzn"), memory)) {
+                assertThrows(IllegalArgumentException.class, () -> WorldCheckpoint.forSpatial(
+                        zones, knowledge, knowledgePath, staging, other, citizens, none()));
+            }
+            assertThrows(IllegalArgumentException.class, () -> WorldCheckpoint.forSpatial(
+                    zones, knowledge, knowledgePath, staging, settlements, citizens, some(parent -> fail("invalid directory"))));
+            var checkpoint = WorldCheckpoint.forSpatial(zones, knowledge, knowledgePath, staging, settlements, citizens, none());
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.SettlementFailure));
+            assertTrue(citizens.isDirty());
+            assertFalse(Files.exists(citizenPath));
+            assertEquals(0, staging.reservedBytes());
+            Files.createDirectory(settlementPath.getParent());
+            assertTrue(checkpoint.request().isOk());
+            assertTrue(checkpoint.awaitPending().isErrAnd(error -> error instanceof WorldCheckpoint.CitizenFailure));
+            assertFalse(settlements.isDirty());
+            assertTrue(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            Files.createDirectory(citizenPath.getParent());
+            checkpoint.finish();
+            assertFalse(citizens.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertEquals(1, CitizenSpatialArchive.load(citizenPath).partitions().stream()
+                    .mapToInt(partition -> partition.citizens().size()).sum());
+        }
+        assertEquals(0, memory.reservedBytes());
     }
 }
