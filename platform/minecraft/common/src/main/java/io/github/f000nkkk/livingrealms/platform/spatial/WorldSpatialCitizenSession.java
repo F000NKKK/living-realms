@@ -9,7 +9,15 @@ import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
 import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
+import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthEvent;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthQueue;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenDemographicState;
@@ -31,6 +39,8 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -63,12 +73,13 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private final PartitionRegistry registry;
     private final ComponentTypeRegistry catalog;
     private final CitizenSpatialPool.ActiveCheckpoint active;
+    private final int residentLimit;
     private boolean dirty;
     private boolean closed;
 
     private WorldSpatialCitizenSession(Path path, WorldSettlementSession settlements, MemoryScope scope,
             PartitionRegistry registry, ComponentTypeRegistry catalog,
-            CitizenSpatialPool.ActiveCheckpoint active, boolean dirty) {
+            CitizenSpatialPool.ActiveCheckpoint active, boolean dirty, int residentLimit) {
         this.path = path;
         this.settlements = settlements;
         this.scope = scope;
@@ -76,6 +87,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         this.catalog = catalog;
         this.active = active;
         this.dirty = dirty;
+        this.residentLimit = residentLimit;
     }
 
     public static WorldSpatialCitizenSession open(Path path, WorldSettlementSession settlements,
@@ -114,7 +126,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             if (restored.isErr()) throw new IOException("Cannot restore spatial citizens: "
                     + restored.err().toOptional().orElseThrow());
             var active = restored.ok().toOptional().orElseThrow();
-            var session = new WorldSpatialCitizenSession(path, settlements, scope, registry, catalog, active, missing);
+            int limit = Math.min(config.partitions() * config.storage().entities(), config.routing().maxSlots() / 2);
+            var session = new WorldSpatialCitizenSession(path, settlements, scope, registry, catalog, active, missing, limit);
             committed = true;
             return session;
         } finally {
@@ -146,15 +159,112 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public Result<EntityRef, CitizenSpatialPool.Failure> admit(UUID citizen, UUID settlement) {
         checkOpen();
         if (active.demography().reserves(citizen)) return err(CitizenSpatialPool.Admission.DUPLICATE);
+        if (availableAdmissionSlots() == 0) return err(capacityRefusal());
         return active.pool().admit(settlements.registry(), citizen, settlement).map(ref -> {
             dirty = true;
             return ref;
         });
     }
 
-    private CitizenPosition positions(EntityRef ref) {
+    private EcsStorage store(EntityRef ref) {
         var partition = registry.route(ref).toOptional().orElseThrow();
-        return new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog);
+        return registry.storage(partition).toOptional().orElseThrow();
+    }
+
+    private CitizenPosition positions(EntityRef ref) {
+        return new CitizenPosition(store(ref), catalog);
+    }
+
+    public int availableAdmissionSlots() {
+        return Math.max(0, residentLimit - count() - pendingBirths());
+    }
+
+    private static CitizenSpatialPool.Failure capacityRefusal() {
+        return new CitizenSpatialPool.PoolRejected(new CitizenPartitionPool.DirectoryRejected(
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY));
+    }
+
+    public sealed interface CrewFailure permits CrewAdmission, CrewStorage, CrewGenome, CrewLife, CrewLineage {}
+    public enum CrewAdmission implements CrewFailure { UNKNOWN_SETTLEMENT, IDENTITY_CONFLICT, CAPACITY }
+    public record CrewStorage(CitizenSpatialPool.Failure cause) implements CrewFailure {}
+    public record CrewGenome(CitizenGenomeStorage.Failure cause) implements CrewFailure {}
+    public record CrewLife(CitizenLifeStorage.Failure cause) implements CrewFailure {}
+    public record CrewLineage(CitizenLineageStorage.Failure cause) implements CrewFailure {}
+
+    /** Preflight the complete missing crew. Each newly admitted founder is atomic;
+     * a later memory refusal may retain earlier complete founders for an idempotent retry. */
+    public Result<Integer, CrewFailure> ensureInitialCrew(UUID settlement) {
+        checkOpen();
+        requireNonNull(settlement);
+        if (settlements.registry().find(settlement).isNone()) return err(CrewAdmission.UNKNOWN_SETTLEMENT);
+        int missing = 0;
+        for (int i = 0; i < CitizenLifeProfile.FOUNDER_COUNT; i++) {
+            var id = WorldCitizenSession.initialIdentity(settlement, i);
+            var existing = active.pool().identity(id);
+            if (existing.isSomeAnd(identity -> !settlement.equals(identity.settlement()))
+                    || active.demography().reserves(id)) return err(CrewAdmission.IDENTITY_CONFLICT);
+            if (existing.isNone()) missing++;
+        }
+        if (missing > availableAdmissionSlots()) return err(CrewAdmission.CAPACITY);
+        for (int i = 0; i < CitizenLifeProfile.FOUNDER_COUNT; i++) {
+            var id = WorldCitizenSession.initialIdentity(settlement, i);
+            var existing = referenceFor(id);
+            if (existing.isSome()) {
+                var repaired = initializeFounder(settlement, id, existing.toOptional().orElseThrow(), i);
+                if (repaired.isErr()) return repaired.map(ignored -> 0);
+                continue;
+            }
+            var admission = active.pool().admit(settlements.registry(), id, settlement);
+            if (admission.isErr()) return err(new CrewStorage(admission.err().toOptional().orElseThrow()));
+            var ref = admission.ok().toOptional().orElseThrow();
+            boolean committed = false;
+            try {
+                var initialized = initializeFounder(settlement, id, ref, i);
+                if (initialized.isErr()) return initialized.map(ignored -> 0);
+                dirty = true;
+                committed = true;
+            } finally {
+                if (!committed && !active.pool().remove(id, ref)) {
+                    throw new IllegalStateException("Founder rollback failed");
+                }
+            }
+        }
+        return ok(CitizenLifeProfile.FOUNDER_COUNT);
+    }
+
+    private Result<Boolean, CrewFailure> initializeFounder(UUID settlement, UUID id, EntityRef ref, int index) {
+        var storage = store(ref);
+        var genomes = new CitizenGenomeStorage(storage, catalog);
+        var lives = new CitizenLifeStorage(storage, catalog);
+        var lineages = new CitizenLineageStorage(storage, catalog);
+        if (genomes.genome(ref).isNone()) {
+            var result = genomes.initialize(ref, CitizenGenetics.founder(
+                    settlement.getMostSignificantBits() ^ settlement.getLeastSignificantBits(), id));
+            if (result.isErr()) return err(new CrewGenome(result.err().toOptional().orElseThrow()));
+            dirty = true;
+        }
+        if (lives.profile(ref).isNone()) {
+            var result = lives.initialize(ref, CitizenLifeProfile.founder(id, index, day()));
+            if (result.isErr()) return err(new CrewLife(result.err().toOptional().orElseThrow()));
+            dirty = true;
+        }
+        if (lineages.lineage(ref).isNone()) {
+            var result = lineages.initialize(ref, new CitizenLineage.Founder());
+            if (result.isErr()) return err(new CrewLineage(result.err().toOptional().orElseThrow()));
+            dirty = true;
+        }
+        return ok(true);
+    }
+
+    /** Direct UUID-routed profile read, no population snapshot. */
+    public Option<CitizenAppearance> appearance(UUID citizen) {
+        return referenceFor(citizen).andThen(ref -> {
+            var storage = store(ref);
+            var genome = new CitizenGenomeStorage(storage, catalog).genome(ref);
+            var life = new CitizenLifeStorage(storage, catalog).profile(ref);
+            if (genome.isNone() || life.isNone() || life.toOptional().orElseThrow().birthDay() > day()) return none();
+            return some(CitizenAppearance.derive(genome.toOptional().orElseThrow(), life.toOptional().orElseThrow(), day()));
+        });
     }
 
     public Option<CitizenPosition.Rest> rest(UUID citizen) {
@@ -186,6 +296,72 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    public enum StepFailure { UNKNOWN_CITIZEN, STALE_POSITION, INVALID_STEP, OUTSIDE_TERRITORY, OCCUPIED }
+
+    private enum RestChange { BLOCK_STEP, TERRAIN_STEP, SCAFFOLD, RECOVERY }
+
+    public Result<Placement, StepFailure> step(UUID citizen, NamespacedId dimension,
+            BlockPoint expected, BlockPoint destination, int chunkCapacity) {
+        return commitStep(citizen, dimension, new CitizenPosition.Rest(expected, 0),
+                new CitizenPosition.Rest(destination, 0), chunkCapacity, RestChange.BLOCK_STEP);
+    }
+
+    public Result<Placement, StepFailure> stepRest(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination, int chunkCapacity) {
+        return commitStep(citizen, dimension, expected, destination, chunkCapacity, RestChange.TERRAIN_STEP);
+    }
+
+    public Result<Placement, StepFailure> climbScaffold(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination, int chunkCapacity) {
+        return commitStep(citizen, dimension, expected, destination, chunkCapacity, RestChange.SCAFFOLD);
+    }
+
+    public Result<Placement, StepFailure> recoverRest(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination, int chunkCapacity) {
+        return commitStep(citizen, dimension, expected, destination, chunkCapacity, RestChange.RECOVERY);
+    }
+
+    private Result<Placement, StepFailure> commitStep(UUID citizen, NamespacedId dimension,
+            CitizenPosition.Rest expected, CitizenPosition.Rest destination, int chunkCapacity, RestChange change) {
+        checkOpen();
+        requireNonNull(dimension);
+        requireNonNull(expected);
+        requireNonNull(destination);
+        if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
+        var reference = referenceFor(citizen);
+        if (reference.isNone()) return err(StepFailure.UNKNOWN_CITIZEN);
+        var ref = reference.toOptional().orElseThrow();
+        if (!positions(ref).rest(ref).isSomeAnd(expected::equals)) return err(StepFailure.STALE_POSITION);
+        var from = expected.point();
+        var to = destination.point();
+        long horizontal = Math.abs((long) to.x() - from.x()) + Math.abs((long) to.z() - from.z());
+        double rise = Math.abs(destination.feet().y() - expected.feet().y());
+        boolean allowed = switch (change) {
+            case BLOCK_STEP -> horizontal == 1 && rise <= 1;
+            case TERRAIN_STEP -> horizontal == 1 && rise <= .5;
+            case SCAFFOLD -> CitizenStepMotion.onScaffold(expected, destination).isOk();
+            case RECOVERY -> !destination.equals(expected) && CitizenSpawnSearch.withinRecovery(from, to);
+        };
+        if (!allowed) return err(StepFailure.INVALID_STEP);
+        var identity = active.pool().identity(citizen).toOptional().orElseThrow();
+        var settlement = settlements.registry().find(identity.settlement()).toOptional().orElseThrow();
+        if (!settlement.dimension().equals(dimension) || !settlement.territory().contains(to)) {
+            return err(StepFailure.OUTSIDE_TERRITORY);
+        }
+        // Check actual positions even when a pending migration leaves a citizen in the wrong region.
+        for (var partition : registry.snapshot()) {
+            var rows = new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
+                    .snapshot().ok().toOptional().orElseThrow();
+            for (var row : rows) {
+                if (identity.settlement().equals(row.identity().settlement())
+                        && !citizen.equals(row.identity().citizen()) && row.position().isSomeAnd(to::equals)) {
+                    return err(StepFailure.OCCUPIED);
+                }
+            }
+        }
+        return ok(placeRest(citizen, dimension, destination, chunkCapacity).ok().toOptional().orElseThrow());
+    }
+
     public long day() {
         checkOpen();
         return active.demography().day();
@@ -198,6 +374,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     public Result<CitizenBirthEvent, CitizenDemographicState.Failure> schedule(CitizenBirthEvent event) {
         checkOpen();
+        requireNonNull(event);
+        if (availableAdmissionSlots() == 0) return err(CitizenDemographicState.Admission.CAPACITY);
         return active.demography().schedule(active.pool(), event).map(scheduled -> {
             dirty = true;
             return scheduled;

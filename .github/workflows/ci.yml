@@ -120,6 +120,8 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Test Minecraft Common spatial citizen owner independently of coverage
+        run: ./gradlew -Pplatforms=none :platform:minecraft-common:test --tests '*WorldSpatialCitizenSessionTest' --no-daemon
       - name: Verify 100000 real citizen identities on both backends
         run: ./gradlew -Pplatforms=none :modules:core:citizenScale --no-daemon
       - name: Verify demographic births and queue lifecycle at scale

@@ -87,6 +87,65 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void foundersAndSafeMovementSurviveSpatialReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("crew-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var first = WorldCitizenSession.initialIdentity(HOME, 0);
+                var second = WorldCitizenSession.initialIdentity(HOME, 1);
+                var west = new BlockPoint(-1, 64, 0);
+                var east = new BlockPoint(0, 64, 0);
+                var appearances = new java.util.HashMap<UUID, CitizenAppearance>();
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(4, session.ensureInitialCrew(HOME).ok().toOptional().orElseThrow());
+                    assertEquals(4, session.count());
+                    for (int i = 0; i < 4; i++) {
+                        var id = WorldCitizenSession.initialIdentity(HOME, i);
+                        var appearance = session.appearance(id).toOptional().orElseThrow();
+                        assertEquals(i < 2 ? CitizenLifeProfile.Sex.FEMALE : CitizenLifeProfile.Sex.MALE, appearance.sex());
+                        assertEquals(CitizenLifeProfile.Stage.ADULT, appearance.stage());
+                        appearances.put(id, appearance);
+                    }
+                    assertTrue(session.checkpoint());
+                    assertEquals(4, session.ensureInitialCrew(HOME).ok().toOptional().orElseThrow());
+                    assertFalse(session.isDirty());
+                    assertTrue(session.appearance(MOTHER).isNone());
+                    assertTrue(session.placeRest(first, WORLD, new CitizenPosition.Rest(west, 0), 8).isOk());
+                    assertTrue(session.placeRest(second, WORLD, new CitizenPosition.Rest(east, 0), 8).isOk());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OCCUPIED,
+                            session.step(first, WORLD, west, east, 8).err().toOptional().orElseThrow());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.STALE_POSITION,
+                            session.step(first, WORLD, east, west, 8).err().toOptional().orElseThrow());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                            session.step(first, WORLD, west, new BlockPoint(2, 64, 0), 8).err().toOptional().orElseThrow());
+                    var south = new BlockPoint(0, 64, 1);
+                    assertTrue(session.step(second, WORLD, east, south, 8).isOk());
+                    var old = session.referenceFor(first).toOptional().orElseThrow();
+                    var moved = session.step(first, WORLD, west, east, 8).ok().toOptional().orElseThrow();
+                    assertNotEquals(old, moved.reference());
+                    assertTrue(moved.migrationRefusal().isNone());
+                    assertEquals(some(new CitizenPosition.Rest(east, 0)), session.rest(first));
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(4, session.count());
+                    assertEquals(4, session.ensureInitialCrew(HOME).ok().toOptional().orElseThrow());
+                    assertFalse(session.isDirty());
+                    for (var entry : appearances.entrySet()) {
+                        assertEquals(entry.getValue(), session.appearance(entry.getKey()).toOptional().orElseThrow());
+                    }
+                    assertEquals(some(new CitizenPosition.Rest(east, 0)), session.rest(first));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void worldOwnerBirthsAndRejectsUnsupportedFilesWithoutResourceLeaks() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
