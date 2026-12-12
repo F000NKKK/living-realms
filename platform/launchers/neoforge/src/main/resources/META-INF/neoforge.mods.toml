@@ -27,3 +27,6 @@ config="livingrealms.client.mixins.json"
 
 [[mixins]]
 config="livingrealms.neoforge.scaffolding.mixins.json"
+
+[[mixins]]
+config="livingrealms.worker.mixins.json"

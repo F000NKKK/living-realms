@@ -121,6 +121,14 @@ public final class StarterWoodSearch {
         return fresh.size() == expected ? List.copyOf(fresh) : List.of();
     }
 
+    /** Stock must be adjacent; a point above the barrel is not an unloading stance. */
+    public static boolean stockAdjacent(BlockPoint stance, BlockPoint stock) {
+        requireNonNull(stance);
+        requireNonNull(stock);
+        return Math.abs((long) stance.y() - stock.y()) <= 1
+                && Math.abs((long) stance.x() - stock.x()) + Math.abs((long) stance.z() - stock.z()) == 1;
+    }
+
     /** Recheck a previously approved job without retargeting its tree, stance or stock. */
     public static boolean matches(Work expected, Cuboid grove, Cuboid territory, Option<Stock> observedStock,
             int targetLogs, Terrain terrain, Route route) {

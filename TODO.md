@@ -899,4 +899,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Add a read-only starter timber survey tied to an owner-selected grove and the assigned ordinary stock barrel. Check demand, room for the short trunk, soil and crown evidence, and separate approach/stock return routes. No tree, inventory or worker mutation. 
 - [x] Add an owner-issued felling order for one eligible oak with a live resident route, visible axe gesture, exact strike-time validation and normal Minecraft drops in the grove.
 - [x] Transport one genuine item from the just-felled oak to the ground beside the assigned barrel, using the same worker and exact drop identity. No item copies, inventory credit or replay.
-- [ ] Deposit hauled items into the designated barrel with durable custody across the world-entity and container saves; then connect autonomous dispatch and starter crafting.
+- [x] Deliver the bounded batch to the designated, loaded ordinary barrel through vanilla's actual item-entity insertion. Keep each drop distinct during the live order; stop on stock, route or ownership changes. Normal Minecraft save/reopen, no mod replay; hard process loss retains vanilla save guarantees.
+- [ ] Connect starter crafting and autonomous dispatch to the real stored logs. Evaluate any stronger atomic persistence contract separately from normal vanilla saves.

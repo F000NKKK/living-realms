@@ -32,6 +32,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import io.github.f000nkkk.livingrealms.platform.spatial.TrailStrip;
 import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch;
 import net.minecraft.world.entity.player.Player;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.StarterTimberDrop;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
@@ -335,6 +336,8 @@ public final class MinecraftRealmZones {
         private final WoodOrder order;
         private final List<UUID> looseLogs;
         private final long settleBy;
+        private BlockPoint origin;
+        private int stored;
         private UUID reservedDrop;
         private BlockPoint pickup;
         private UUID cargo;
@@ -344,6 +347,7 @@ public final class MinecraftRealmZones {
             this.order = order;
             this.looseLogs = looseLogs;
             this.settleBy = settleBy;
+            this.origin = order.work().stance();
         }
     }
 
@@ -353,7 +357,6 @@ public final class MinecraftRealmZones {
     private static final double WOOD_FALL_RADIUS_SQUARED = 25.0;
     private static final double WOOD_CARRY_HEIGHT = 0.85;
     private static final double WOOD_CARRY_FORWARD = 0.20;
-    private static final double WOOD_DROP_HEIGHT = 0.30;
     private WoodHaul woodHaul;
     private static final long WOOD_RETAINED_BYTES = 2048;
     private WoodOrder wood;
@@ -703,6 +706,7 @@ public final class MinecraftRealmZones {
                 wood = null;
             }
             if (woodHaul != null) {
+                releaseWoodDrops(woodHaul);
                 woodHaul.order.memory().close();
                 woodHaul = null;
             }
@@ -3187,7 +3191,7 @@ public final class MinecraftRealmZones {
         boolean incomplete = false;
         for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
             var berth = new BlockPoint(stock.x() + side.getStepX(), stance.y(), stock.z() + side.getStepZ());
-            if (!survey.safeBerth(berth) || occupied.contains(berth)) continue;
+            if (!StarterWoodSearch.stockAdjacent(berth, stock) || !survey.safeBerth(berth) || occupied.contains(berth)) continue;
             var returnLeg = findWoodTravel(player, settlement, stance, berth, occupied);
             if (returnLeg.isOk()) {
                 acceptBerth.accept(berth);
@@ -3289,7 +3293,7 @@ public final class MinecraftRealmZones {
         try {
             var receipt = survey.fell(work);
             felled = receipt.logs();
-            if (!receipt.looseLogs().isEmpty()) {
+            if (holdWoodDrops(player, receipt.looseLogs())) {
                 woodHaul = new WoodHaul(job, receipt.looseLogs(), uiTick + WOOD_SETTLE_TICKS);
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
                 settlementFeedback(player, "wood_felled", felled, work.logCount());
@@ -3318,11 +3322,38 @@ public final class MinecraftRealmZones {
                 && item.level() == owner.level() && MinecraftStarterWoodSurvey.singleLog(item) ? item : null;
     }
 
+    private static net.minecraft.world.entity.item.ItemEntity heldWoodLog(ServerPlayer owner, UUID id,
+            MinecraftStarterWoodSurvey survey) {
+        var item = looseLog(owner, id);
+        return item instanceof StarterTimberDrop drop && drop.livingRealms$isHeld() && survey.allowedItem(item)
+                ? item : null;
+    }
+
+    private static boolean holdWoodDrops(ServerPlayer owner, List<UUID> ids) {
+        if (ids.isEmpty() || ids.stream().anyMatch(id ->
+                !(looseLog(owner, id) instanceof StarterTimberDrop))) {
+            return false;
+        }
+        for (var id : ids) {
+            var item = (StarterTimberDrop) looseLog(owner, id);
+            item.livingRealms$hold(true);
+        }
+        return true;
+    }
+
+    private static void releaseWoodDrops(WoodHaul haul) {
+        for (var id : haul.looseLogs) {
+            if (haul.order.owner().level().getEntityInAnyDimension(id)
+                    instanceof StarterTimberDrop drop) {
+                drop.livingRealms$hold(false);
+            }
+        }
+    }
+
     /**
-     * The cargo stays the original, saveable item entity throughout the route.
-     * Never mount it on the transient citizen, hide it, change drop rules,
-     * spawn a replacement, or credit the barrel. Cancellation simply stops
-     * moving the item; vanilla gravity and pickup continue normally.
+     * The cargo stays the original saveable world item until vanilla moves it
+     * into the real barrel. A transient hold only prevents ambiguous ground
+     * merges; it never changes pickup, gravity, lifetime or saved item state.
      */
     private void tickWoodHaul() {
         var haul = woodHaul;
@@ -3344,7 +3375,7 @@ public final class MinecraftRealmZones {
             return;
         }
         if (haul.cargo != null) {
-            var item = looseLog(player, haul.cargo);
+            var item = heldWoodLog(player, haul.cargo, survey);
             var position = worker.blockPosition();
             if (item == null || !job.settlement().territory().contains(
                     new BlockPoint(position.getX(), position.getY(), position.getZ()))) {
@@ -3353,12 +3384,35 @@ public final class MinecraftRealmZones {
             }
             if (!activeCitizenRoutes.containsKey(job.worker()) && !activeCitizenSteps.containsKey(job.worker())) {
                 var feet = new CitizenPosition.Rest(haul.berth, 0).feet();
-                boolean atStock = survey.safeBerth(haul.berth) && MinecraftCitizenProjection.atFeet(worker, feet);
-                if (atStock) {
-                    item.setPos(worker.getX(), worker.getY() + WOOD_DROP_HEIGHT, worker.getZ());
-                    item.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+                if (!MinecraftCitizenProjection.atFeet(worker, feet)) {
+                    finishWoodHaul(haul, false);
+                    return;
                 }
-                finishWoodHaul(haul, atStock);
+                // Consume the transient carrier before the vanilla transfer. A failed
+                // or uncertain insertion must not be retried on a later tick.
+                haul.cargo = null;
+                boolean stored;
+                try {
+                    stored = survey.deposit(work.stock(), haul.berth, item);
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("Cannot confirm timber transfer at {}", work.stock(), failure);
+                    finishWoodHaul(haul, false);
+                    return;
+                }
+                if (!stored) {
+                    finishWoodHaul(haul, false);
+                    return;
+                }
+                haul.stored++;
+                worker.showWorkProp(CitizenEntity.WorkProp.NONE);
+                if (haul.stored == haul.looseLogs.size()) {
+                    finishWoodHaul(haul, true);
+                    return;
+                }
+                haul.origin = haul.berth;
+                haul.berth = null;
+                haul.pickup = null;
+                haul.reservedDrop = null;
                 return;
             }
             setCarriedLog(item, worker);
@@ -3366,7 +3420,7 @@ public final class MinecraftRealmZones {
         }
         if (uiTick < haul.settleBy || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
                 || activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())) return;
-        var standing = haul.pickup == null ? work.stance() : haul.pickup;
+        var standing = haul.pickup == null ? haul.origin : haul.pickup;
         if (!MinecraftCitizenProjection.atFeet(worker, new CitizenPosition.Rest(standing, 0).feet())
                 || !survey.safeBerth(standing)) {
             finishWoodHaul(haul, false);
@@ -3380,7 +3434,7 @@ public final class MinecraftRealmZones {
             planWoodPickup(haul, worker, survey, occupied);
             return;
         }
-        var candidate = looseLog(player, haul.reservedDrop);
+        var candidate = heldWoodLog(player, haul.reservedDrop, survey);
         if (candidate == null || !candidate.onGround() || candidate.distanceToSqr(worker) > WOOD_REACH_SQUARED
                 || woodBerth(player, job.settlement(), survey, standing, work.stock(), occupied,
                         berth -> haul.berth = berth) != StarterWoodSearch.Access.REACHABLE
@@ -3392,16 +3446,16 @@ public final class MinecraftRealmZones {
         haul.cargo = candidate.getUUID();
         worker.showWorkProp(CitizenEntity.WorkProp.CARRY);
         setCarriedLog(candidate, worker);
-        settlementFeedback(player, "wood_carry_started");
+        if (haul.stored == 0) settlementFeedback(player, "wood_carry_started");
     }
 
     private void planWoodPickup(WoodHaul haul, CitizenEntity worker, MinecraftStarterWoodSurvey survey,
             Set<BlockPoint> occupied) {
         var job = haul.order;
-        var start = job.work().stance();
+        var start = haul.origin;
         var root = job.work().root();
         var center = new net.minecraft.world.phys.Vec3(root.x() + .5, root.y(), root.z() + .5);
-        var settled = haul.looseLogs.stream().map(id -> looseLog(job.owner(), id))
+        var settled = haul.looseLogs.stream().map(id -> heldWoodLog(job.owner(), id, survey))
                 .filter(java.util.Objects::nonNull).filter(net.minecraft.world.entity.Entity::onGround)
                 .filter(item -> item.distanceToSqr(center) <= WOOD_FALL_RADIUS_SQUARED)
                 .sorted(java.util.Comparator.<net.minecraft.world.entity.item.ItemEntity>comparingDouble(
@@ -3443,8 +3497,9 @@ public final class MinecraftRealmZones {
             if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
                 cancelCitizenRouteStep(activeServer, job.worker());
             }
+            releaseWoodDrops(haul);
             if (currentUiPlayer(job.owner())) settlementFeedback(job.owner(),
-                    arrived ? "wood_carry_arrived" : "wood_carry_stopped");
+                    arrived ? "wood_carry_arrived" : "wood_carry_stopped", haul.stored, haul.looseLogs.size());
         } finally {
             job.memory().close();
         }

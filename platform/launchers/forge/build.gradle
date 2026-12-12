@@ -12,8 +12,8 @@ minecraft {
             workingDir = layout.projectDirectory.dir('run')
             systemProperty 'eventbus.api.strictRuntimeChecks', 'true'
         }
-        register('client') { args '--mixin.config=livingrealms.client.mixins.json', '--mixin.config=livingrealms.scaffolding.mixins.json' }
-        register('server') { args '--nogui', '--mixin.config=livingrealms.scaffolding.mixins.json' }
+        register('client') { args '--mixin.config=livingrealms.client.mixins.json', '--mixin.config=livingrealms.scaffolding.mixins.json', '--mixin.config=livingrealms.worker.mixins.json' }
+        register('server') { args '--nogui', '--mixin.config=livingrealms.scaffolding.mixins.json', '--mixin.config=livingrealms.worker.mixins.json' }
     }
 }
 repositories {
@@ -33,5 +33,5 @@ processResources {
 }
 
 tasks.named('jar', Jar) {
-    manifest { attributes['MixinConfigs'] = 'livingrealms.client.mixins.json,livingrealms.scaffolding.mixins.json' }
+    manifest { attributes['MixinConfigs'] = 'livingrealms.client.mixins.json,livingrealms.scaffolding.mixins.json,livingrealms.worker.mixins.json' }
 }

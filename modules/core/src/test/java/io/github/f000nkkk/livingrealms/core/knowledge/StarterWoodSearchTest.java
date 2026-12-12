@@ -89,6 +89,18 @@ final class StarterWoodSearchTest {
     }
 
     @Test
+    void unloadingRequiresAdjacentLevelOrOneBlockHeightAndDoesNotWrap() {
+        assertTrue(StarterWoodSearch.stockAdjacent(p(9, 65, 5), STOCK));
+        assertTrue(StarterWoodSearch.stockAdjacent(p(10, 64, 6), STOCK));
+        assertTrue(StarterWoodSearch.stockAdjacent(p(11, 66, 5), STOCK));
+        assertFalse(StarterWoodSearch.stockAdjacent(p(10, 65, 5), STOCK));
+        assertFalse(StarterWoodSearch.stockAdjacent(p(9, 65, 4), STOCK));
+        assertFalse(StarterWoodSearch.stockAdjacent(p(9, 63, 5), STOCK));
+        assertFalse(StarterWoodSearch.stockAdjacent(p(10, 67, 6), STOCK));
+        assertFalse(StarterWoodSearch.stockAdjacent(p(Integer.MIN_VALUE, 65, 5), p(Integer.MAX_VALUE, 65, 5)));
+    }
+
+    @Test
     void freshHarvestReceiptsDoNotClaimEarlierOrAmbiguousGroundItems() {
         var old = new UUID(0, 1);
         var a = new UUID(0, 2);

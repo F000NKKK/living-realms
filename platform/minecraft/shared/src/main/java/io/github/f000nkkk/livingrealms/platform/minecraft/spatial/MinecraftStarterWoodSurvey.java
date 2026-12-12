@@ -19,6 +19,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.StarterTimberDrop;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -53,11 +56,7 @@ final class MinecraftStarterWoodSurvey {
     }
 
     Option<StarterWoodSearch.Stock> stock(BlockPoint point) {
-        var level = owner.level();
-        var pos = pos(point);
-        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16), Math.floorDiv(point.z(), 16));
-        if (chunk == null || !allowed(point, pos)) return none();
-        var barrel = MinecraftShelterPlacementProbe.ordinaryBarrel(chunk, pos, level);
+        var barrel = barrel(point);
         if (barrel == null) return none();
         int max = new ItemStack(Items.OAK_LOG).getMaxStackSize();
         int logs = 0;
@@ -71,6 +70,24 @@ final class MinecraftStarterWoodSurvey {
             }
         }
         return some(new StarterWoodSearch.Stock(point, logs, space));
+    }
+
+    private BarrelBlockEntity barrel(BlockPoint point) {
+        var world = owner.level();
+        var nativePoint = pos(point);
+        var chunk = world.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16), Math.floorDiv(point.z(), 16));
+        return chunk != null && allowed(point, nativePoint)
+                ? MinecraftShelterPlacementProbe.ordinaryBarrel(chunk, nativePoint, world) : null;
+    }
+
+    /** Use vanilla's owner-thread insertion of the real, single-item drop. No mod replay. */
+    boolean deposit(BlockPoint stock, BlockPoint standing, ItemEntity item) {
+        if (!StarterWoodSearch.stockAdjacent(standing, stock) || !safeBerth(standing)
+                || !allowedItem(item) || !singleLog(item)
+                || !(item instanceof StarterTimberDrop drop) || !drop.livingRealms$isHeld()) return false;
+        var barrel = barrel(stock);
+        return barrel != null && stock(stock).isSomeAnd(state ->
+                state.logsOnHand() < TARGET_LOGS && state.freeLogSpace() > 0) && HopperBlockEntity.addItem(barrel, item);
     }
 
     static boolean dropsEnabled(ServerPlayer player) {
@@ -99,6 +116,14 @@ final class MinecraftStarterWoodSurvey {
         owner.level().getEntities(EntityTypeTest.forClass(ItemEntity.class), bounds, MinecraftStarterWoodSurvey::singleLog,
                 result, StarterWoodSearch.DROP_SCAN_LIMIT);
         return result;
+    }
+
+    boolean allowedItem(ItemEntity item) {
+        if (item.level() != owner.level()) return false;
+        var pos = item.blockPosition();
+        var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        return owner.level().getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
+                Math.floorDiv(point.z(), 16)) != null && allowed(point, pos);
     }
 
     static boolean singleLog(ItemEntity item) {
