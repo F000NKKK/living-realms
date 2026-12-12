@@ -129,6 +129,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkRate;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMentorship;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLessonSchedule;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
@@ -276,10 +277,13 @@ public final class MinecraftRealmZones {
     private static final int LESSON_CAPACITY = 32;
     private static final int LESSONS_PER_SETTLEMENT = 4;
     private static final int LESSON_SEARCHES_PER_PROJECTION = 2;
+    private static final int MAX_STUDY_AREAS = 32;
+    private record StudyArea(SettlementRegistry.Settlement settlement, BlockPoint anchor, Cuboid bounds) {}
+    private final Map<UUID, StudyArea> studyAreas = new LinkedHashMap<>();
     private record ActiveLesson(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID mentor, CitizenPosition.Rest mentorRest,
             UUID learner, CitizenPosition.Rest learnerRest, CitizenSkills.Trade trade,
-            long day, long finishes) {}
+            long day, long finishes, StudyArea area) {}
     private CitizenLessonSchedule<ActiveLesson> lessons;
     private int lessonSearchesRemaining;
     private long lastCitizenPathTick;
@@ -744,6 +748,7 @@ public final class MinecraftRealmZones {
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions.clear();
+            studyAreas.clear();
             constructionStocks = none();
             railPreviews.clear();
             pendingMarkerPickups.clear();
@@ -996,6 +1001,13 @@ public final class MinecraftRealmZones {
                                 .executes(context -> clearSupply(context.getSource().getPlayerOrException())))
                         .then(Commands.literal("status")
                                 .executes(context -> supplyStatus(context.getSource().getPlayerOrException()))))
+                .then(Commands.literal("education")
+                        .then(Commands.literal("register")
+                                .executes(context -> registerStudyArea(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("clear")
+                                .executes(context -> clearStudyArea(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("status")
+                                .executes(context -> studyAreaStatus(context.getSource().getPlayerOrException()))))
                 .then(Commands.literal("rail").then(Commands.literal("survey")
                         .executes(context -> surveyRail(context.getSource().getPlayerOrException()))))
                 .then(Commands.literal("navigation")
@@ -2375,6 +2387,46 @@ public final class MinecraftRealmZones {
     /** Explicit operator and founder opt-in to a bounded, dedicated supply area.
      * The grant is runtime-only; a restart requires fresh authorization.
      */
+    /** Explicit runtime-only designation; no block placement or chunk loading. */
+    private int registerStudyArea(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!ExperimentalFeatures.enabled() || !activeServer.getPlayerList().isOp(player.nameAndId())
+                    || !RealmWandItem.holdingWand(player)
+                    || !(selectionBounds(player) instanceof Some<Cuboid>(var region))
+                    || !CitizenMentorship.studyAreaEligible(region, value.territory())
+                    || (!studyAreas.containsKey(value.id()) && studyAreas.size() >= MAX_STUDY_AREAS)) {
+                player.sendSystemMessage(Component.literal("Study area denied: experimental mode, operator, owned marker, wand selection and at most "
+                        + CitizenMentorship.MAX_STUDY_CELLS + " blocks required."));
+                return 0;
+            }
+            studyAreas.put(value.id(), new StudyArea(value, anchor, region));
+            player.sendSystemMessage(Component.literal("Study area registered for this server session; "
+                    + region.volume() + " blocks. Both public lesson participants must be inside."));
+            return 1;
+        });
+    }
+
+    private int clearStudyArea(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!activeServer.getPlayerList().isOp(player.nameAndId())) return 0;
+            boolean removed = studyAreas.remove(value.id()) != null;
+            player.sendSystemMessage(Component.literal(removed ? "Study area cleared." : "No study area registered."));
+            return removed ? 1 : 0;
+        });
+    }
+
+    private int studyAreaStatus(ServerPlayer player) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            var area = studyAreas.get(value.id());
+            player.sendSystemMessage(Component.literal(area == null ? "No study area; local learning enabled."
+                    : !area.settlement().equals(value) || !area.anchor().equals(anchor)
+                            ? "Study area is stale; register again or clear."
+                            : "Study area: " + area.bounds().min() + " to " + area.bounds().max()
+                                    + "; family lessons may take place outside."));
+            return 1;
+        });
+    }
+
     private int registerSupply(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (!activeServer.getPlayerList().isOp(player.nameAndId())
@@ -2525,17 +2577,34 @@ public final class MinecraftRealmZones {
         long day = citizens.day();
         if (!state.life().isSomeAnd(life -> CitizenMentorship.learnerEligible(life, day))
                 || !availableLessonParticipant(player, settlement, student, rest, learner)) return;
+        var area = studyAreas.get(settlement.id());
+        if (area != null && (!area.settlement().equals(settlement) || !area.anchor().equals(anchor))) return;
+        Option<Cuboid> studyBounds = area == null ? none() : some(area.bounds());
         var studentSkills = state.skills().unwrapOr(CitizenSkills.EMPTY);
         // Only a genuinely eligible learner consumes a search slot, even if no mentor is found.
         lessonSearchesRemaining--;
         var nearby = new ArrayList<CitizenEntity>(LESSON_NEARBY_LIMIT);
+        // Reserve up to two candidate slots for recorded parents, even if the
+        // spatial query's entity order would otherwise hide them.
+        if (state.lineage() instanceof Some<CitizenLineage>(var lineage)
+                && lineage instanceof CitizenLineage.Parents(var mother, var father)) {
+            for (var parent : List.of(mother, father)) {
+                if (player.level().getEntityInAnyDimension(parent) instanceof CitizenEntity teacher
+                        && teacher != learner && teacher.level() == learner.level() && teacher.isAlive()
+                        && lessonDistanceSquared(learner, teacher) <= LESSON_RADIUS * LESSON_RADIUS) {
+                    nearby.add(teacher);
+                }
+            }
+        }
+        var others = new ArrayList<CitizenEntity>(LESSON_NEARBY_LIMIT - nearby.size());
         player.level().getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(CitizenEntity.class),
                 learner.getBoundingBox().inflate(LESSON_RADIUS),
-                entity -> entity != learner && entity.isAlive() && entity.belongsToProjection(settlement.id()),
-                nearby, LESSON_NEARBY_LIMIT);
+                entity -> entity != learner && entity.isAlive() && entity.belongsToProjection(settlement.id())
+                        && !nearby.contains(entity),
+                others, LESSON_NEARBY_LIMIT - nearby.size());
+        nearby.addAll(others);
         ActiveLesson best = null;
-        int bestGain = 0;
-        double bestDistance = Double.POSITIVE_INFINITY;
+        CitizenMentorship.MentorPreference preference = null;
         for (var teacher : nearby) {
             UUID id = teacher.getUUID();
             if (lessons.busy(id)
@@ -2546,17 +2615,18 @@ public final class MinecraftRealmZones {
             if (!availableLessonParticipant(player, settlement, id, standing, teacher)) continue;
             double distance = lessonDistanceSquared(learner, teacher);
             if (distance > LESSON_RADIUS * LESSON_RADIUS || !learner.hasLineOfSight(teacher)) continue;
+            boolean parent = CitizenMentorship.isParent(state.lineage(), id);
+            if (!CitizenMentorship.lessonAreaAllows(studyBounds, parent, standing.point(), rest.point())) continue;
             var knowledge = citizens.skills(id).unwrapOr(CitizenSkills.EMPTY);
             var offer = CitizenMentorship.bestTrade(knowledge, studentSkills);
             if (offer.isNone()) continue;
             var trade = offer.toOptional().orElseThrow();
             int gain = CitizenMentorship.experience(knowledge, studentSkills, trade);
-            if (best == null || gain > bestGain || (gain == bestGain && (distance < bestDistance
-                    || (distance == bestDistance && id.compareTo(best.mentor()) < 0)))) {
+            var candidate = new CitizenMentorship.MentorPreference(id, parent, gain, distance);
+            if (preference == null || candidate.compareTo(preference) < 0) {
                 best = new ActiveLesson(player, settlement, anchor, id, standing, student, rest,
-                        trade, day, uiTick + LESSON_TICKS);
-                bestGain = gain;
-                bestDistance = distance;
+                        trade, day, uiTick + LESSON_TICKS, area);
+                preference = candidate;
             }
         }
         if (best != null && lessonCurrent(best)) {
@@ -2583,7 +2653,8 @@ public final class MinecraftRealmZones {
     private boolean lessonCurrent(ActiveLesson lesson) {
         var owner = lesson.owner();
         var settlement = lesson.settlement();
-        if (!ExperimentalFeatures.enabled() || citizens.day() != lesson.day() || !currentUiPlayer(owner)
+        if (!ExperimentalFeatures.enabled() || studyAreas.get(settlement.id()) != lesson.area()
+                || citizens.day() != lesson.day() || !currentUiPlayer(owner)
                 || owner.isSpectator() || !owner.mayBuild() || !dimension(owner.level()).equals(settlement.dimension())) return false;
         var pos = owner.blockPosition();
         if (!settlements.at(settlement.dimension(), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))

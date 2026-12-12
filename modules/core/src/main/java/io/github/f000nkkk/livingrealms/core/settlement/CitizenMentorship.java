@@ -1,6 +1,11 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Some;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -9,6 +14,7 @@ import static java.util.Objects.requireNonNull;
 /** Provisional classroom learning, independent of employment and physical production. */
 public final class CitizenMentorship {
     public static final int LEARNING_CAP = 100;
+    public static final int MAX_STUDY_CELLS = 4096;
     private CitizenMentorship() {}
 
     public static boolean learnerEligible(CitizenLifeProfile life, long day) {
@@ -27,6 +33,54 @@ public final class CitizenMentorship {
 
     public static boolean qualified(CitizenSkills mentor, CitizenSkills.Trade trade) {
         return requireNonNull(mentor).rank(trade).ordinal() >= CitizenSkills.Rank.JOURNEYMAN.ordinal();
+    }
+
+    /** Only explicit recorded parent identities receive family preference. */
+    public static boolean isParent(Option<CitizenLineage> lineage, UUID mentor) {
+        requireNonNull(lineage);
+        requireNonNull(mentor);
+        return lineage instanceof Some<CitizenLineage>(var value)
+                && value instanceof CitizenLineage.Parents(var mother, var father)
+                && (mother.equals(mentor) || father.equals(mentor));
+    }
+
+    /** A registered site is an inclusive bounded cuboid, not a proof of a constructed school. */
+    public static boolean studyAreaEligible(Cuboid area, Cuboid territory) {
+        requireNonNull(area);
+        requireNonNull(territory);
+        return area.fitsVolume(MAX_STUDY_CELLS) && territory.contains(area.min()) && territory.contains(area.max());
+    }
+
+    /** Without a registered area local learning is unchanged. Family lessons
+     * need no designated school; all other lessons use both rests in the area. */
+    public static boolean lessonAreaAllows(Option<Cuboid> area, boolean parent, BlockPoint teacher, BlockPoint student) {
+        requireNonNull(area);
+        requireNonNull(teacher);
+        requireNonNull(student);
+        return parent || area.isNone() || area.isSomeAnd(bounds -> bounds.contains(teacher) && bounds.contains(student));
+    }
+
+    /** Among qualified, available candidates, a parent wins; then useful XP,
+     * distance and UUID. Lower comparison values are preferred. */
+    public record MentorPreference(UUID citizen, boolean parent, int gain, double distanceSquared)
+            implements Comparable<MentorPreference> {
+        public MentorPreference {
+            requireNonNull(citizen);
+            if (gain <= 0 || !Double.isFinite(distanceSquared) || distanceSquared < 0) {
+                throw new IllegalArgumentException("Invalid mentor offer");
+            }
+        }
+
+        @Override
+        public int compareTo(MentorPreference other) {
+            requireNonNull(other);
+            int family = Boolean.compare(other.parent, parent);
+            if (family != 0) return family;
+            int xp = Integer.compare(other.gain, gain);
+            if (xp != 0) return xp;
+            int distance = Double.compare(distanceSquared, other.distanceSquared);
+            return distance != 0 ? distance : citizen.compareTo(other.citizen);
+        }
     }
 
     /** Prefer the lesson granting most useful XP, then the least studied
