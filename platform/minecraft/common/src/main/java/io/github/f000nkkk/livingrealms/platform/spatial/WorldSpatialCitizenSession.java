@@ -112,7 +112,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private MemoryReservation demographicReservation;
     private List<CitizenPosition.DemographicRow> demographicRows;
     private FamilyFacts cachedFamilyFacts;
-    private AdultIndex cachedAdults;
+    private AgeIndex cachedAges;
     private long pairingCursor;
     private boolean dirty;
     private long mutationVersion;
@@ -761,7 +761,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public void releaseDemographicSnapshot() {
         checkOpen();
         cachedFamilyFacts = null;
-        cachedAdults = null;
+        cachedAges = null;
         if (demographicReservation != null) {
             demographicRows = null;
             demographicReservation.close();
@@ -1009,46 +1009,84 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private record AdultCandidates(List<CitizenPopulation.Identity> mothers,
             Map<UUID, List<UUID>> fathersBySettlement) {}
 
-    private record AgeTransition(long day, CitizenPosition.DemographicRow row, boolean enter) {}
+    /** Every resident belongs to exactly one category, including incomplete profiles. */
+    public record AgePopulation(int infants, int children, int adolescents, int adults,
+            int elders, int notYetBorn, int unknown) {}
 
-    /** Derived only from immutable profiles. A day jump consumes all crossed
-     * transitions before publishing a UUID-ordered adult view. */
-    private static final class AdultIndex {
+    private record AgeTransition(long day, CitizenPosition.DemographicRow row, int category) {}
+
+    /** One next transition per resident; a day jump consumes all crossed
+     * boundaries. Only complete adult profiles enter the pairing view. */
+    private static final class AgeIndex {
+        private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
+        private static final int UNKNOWN = 0;
+        private static final int FUTURE = 1;
+        private static final int FIRST_STAGE = 2;
+        private static final int ADULT = FIRST_STAGE + CitizenLifeProfile.Stage.ADULT.ordinal();
+        private final Map<UUID, int[]> counts = new HashMap<>();
         private final TreeMap<UUID, CitizenPosition.DemographicRow> adults = new TreeMap<>();
         private final PriorityQueue<AgeTransition> transitions = new PriorityQueue<>(
                 Comparator.comparingLong(AgeTransition::day)
                         .thenComparing(event -> event.row().identity().citizen()));
         private AdultCandidates view;
 
-        AdultIndex(List<CitizenPosition.DemographicRow> rows, long now) {
+        AgeIndex(List<CitizenPosition.DemographicRow> rows, long now) {
             for (var row : rows) {
-                if (row.life().isNone() || !row.hasGenome() || row.lineage().isNone()) continue;
-                long born = row.life().toOptional().orElseThrow().birthDay();
-                // Compare without subtracting arbitrary persisted birth days
-                // from the world clock; the clock is nonnegative.
-                if (born <= now - CitizenLifeProfile.ELDER_AGE_DAYS) continue;
-                if (born <= now - CitizenLifeProfile.ADULT_AGE_DAYS) {
-                    adults.put(row.identity().citizen(), row);
-                } else {
-                    enqueue(row, born, CitizenLifeProfile.ADULT_AGE_DAYS, true);
-                }
-                enqueue(row, born, CitizenLifeProfile.ELDER_AGE_DAYS, false);
+                int category = initialCategory(row, now);
+                counts.computeIfAbsent(row.identity().settlement(), ignored -> new int[FIRST_STAGE + STAGES.length])
+                        [category]++;
+                if (category == ADULT) addAdult(row);
+                enqueueNext(row, category);
             }
         }
 
-        private void enqueue(CitizenPosition.DemographicRow row, long born, int age, boolean enter) {
-            // A transition beyond the representable world clock cannot occur.
-            if (born <= Long.MAX_VALUE - age) transitions.add(new AgeTransition(born + age, row, enter));
+        private static int initialCategory(CitizenPosition.DemographicRow row, long now) {
+            if (row.life().isNone()) return UNKNOWN;
+            long born = row.life().toOptional().orElseThrow().birthDay();
+            for (int i = STAGES.length - 1; i >= 0; i--) {
+                // The world clock is nonnegative. Avoid overflowing age subtraction.
+                if (born <= now - STAGES[i].startAgeDays()) return FIRST_STAGE + i;
+            }
+            return FUTURE;
         }
 
-        AdultCandidates at(long now) {
-            while (!transitions.isEmpty() && transitions.peek().day() <= now) {
-                var event = transitions.remove();
-                var id = event.row().identity().citizen();
-                if (event.enter()) adults.put(id, event.row());
-                else adults.remove(id);
+        private void enqueueNext(CitizenPosition.DemographicRow row, int category) {
+            if (category == UNKNOWN || category == FIRST_STAGE + STAGES.length - 1) return;
+            int next = category + 1;
+            int age = STAGES[next - FIRST_STAGE].startAgeDays();
+            long born = row.life().toOptional().orElseThrow().birthDay();
+            if (born <= Long.MAX_VALUE - age) transitions.add(new AgeTransition(born + age, row, next));
+        }
+
+        private void addAdult(CitizenPosition.DemographicRow row) {
+            if (row.hasGenome() && row.lineage().isSome()) {
+                adults.put(row.identity().citizen(), row);
                 view = null;
             }
+        }
+
+        void advance(long now) {
+            while (!transitions.isEmpty() && transitions.peek().day() <= now) {
+                var event = transitions.remove();
+                var row = event.row();
+                int category = event.category();
+                var local = counts.get(row.identity().settlement());
+                local[category - 1]--;
+                local[category]++;
+                if (category == ADULT) addAdult(row);
+                if (category == ADULT + 1 && adults.remove(row.identity().citizen()) != null) view = null;
+                enqueueNext(row, category);
+            }
+        }
+
+        Map<UUID, AgePopulation> population() {
+            var result = new HashMap<UUID, AgePopulation>();
+            counts.forEach((settlement, n) -> result.put(settlement, new AgePopulation(
+                    n[2], n[3], n[4], n[5], n[6], n[FUTURE], n[UNKNOWN])));
+            return Map.copyOf(result);
+        }
+
+        AdultCandidates candidates() {
             if (view == null) {
                 var mothers = new ArrayList<CitizenPopulation.Identity>();
                 var fathers = new HashMap<UUID, List<UUID>>();
@@ -1068,12 +1106,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
     }
 
-    private AdultCandidates adultCandidates(List<CitizenPosition.DemographicRow> rows, long now) {
-        if (cachedAdults != null && demographicRows == rows) return cachedAdults.at(now);
-        var index = new AdultIndex(rows, now);
-        var candidates = index.at(now);
-        if (demographicRows == rows) cachedAdults = index;
-        return candidates;
+    private AgeIndex ageIndex(List<CitizenPosition.DemographicRow> rows, long now) {
+        if (cachedAges != null && demographicRows == rows) {
+            cachedAges.advance(now);
+            return cachedAges;
+        }
+        var index = new AgeIndex(rows, now);
+        if (demographicRows == rows) cachedAges = index;
+        return index;
+    }
+
+    /** Detached stage counts, including unplaced residents and partial profiles. */
+    public Map<UUID, AgePopulation> agePopulationBySettlement() {
+        return ageIndex(residentDemography(), day()).population();
     }
 
     public record PairingReport(int inspected, int scheduled) {}
@@ -1102,7 +1147,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var index = facts.households();
         var busy = facts.busy();
         var lastBirth = facts.lastBirth();
-        var adults = adultCandidates(rows, now);
+        var adults = ageIndex(rows, now).candidates();
         var mothers = new ArrayList<>(adults.mothers());
         var fathersBySettlement = adults.fathersBySettlement();
         // Build ranges only for mothers currently able to conceive. Cooldown

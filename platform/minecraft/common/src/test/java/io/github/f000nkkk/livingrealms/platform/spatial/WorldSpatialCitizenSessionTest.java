@@ -676,6 +676,62 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void agePopulationTracksAllStagesFutureAndUnknownWithoutChangingPairingRules() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("age-population-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var first = new UUID(3, 10);
+                var unknown = new UUID(3, 11);
+                var future = new UUID(3, 12);
+                // No genome or lineage: counted in the age distribution but never a parent.
+                CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(
+                                new CitizenPosition.State(new CitizenPopulation.Identity(first, HOME), none(),
+                                        none(), some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0))),
+                                new CitizenPosition.State(new CitizenPopulation.Identity(unknown, HOME), none()),
+                                new CitizenPosition.State(new CitizenPopulation.Identity(future, HOME), none(),
+                                        none(), some(new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, 1))))))));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    var initial = session.agePopulationBySettlement();
+                    assertEquals(Map.of(HOME, new WorldSpatialCitizenSession.AgePopulation(1, 0, 0, 0, 0, 1, 1)), initial);
+                    assertThrows(UnsupportedOperationException.class, initial::clear);
+                    long cache = session.demographicSnapshotReservedBytes();
+                    assertTrue(cache > 0);
+                    session.advanceDemography(42, 1, 0, id -> true);
+                    assertEquals(new WorldSpatialCitizenSession.AgePopulation(2, 0, 0, 0, 0, 0, 1),
+                            session.agePopulationBySettlement().get(HOME));
+                    session.advanceDemography(42, CitizenLifeProfile.CHILD_AGE_DAYS, 0, id -> true);
+                    assertEquals(new WorldSpatialCitizenSession.AgePopulation(1, 1, 0, 0, 0, 0, 1),
+                            session.agePopulationBySettlement().get(HOME));
+                    session.advanceDemography(42, CitizenLifeProfile.ADOLESCENT_AGE_DAYS + 1L, 0, id -> true);
+                    assertEquals(new WorldSpatialCitizenSession.AgePopulation(0, 0, 2, 0, 0, 0, 1),
+                            session.agePopulationBySettlement().get(HOME));
+                    session.advanceDemography(42, CitizenLifeProfile.ADULT_AGE_DAYS + 1L, 0, id -> true);
+                    assertEquals(new WorldSpatialCitizenSession.AgePopulation(0, 0, 0, 2, 0, 0, 1),
+                            session.agePopulationBySettlement().get(HOME));
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                            session.planFamilies(42, 8, (a, b) -> fail("Incomplete profiles"), id -> true));
+                    session.advanceDemography(42, CitizenLifeProfile.ELDER_AGE_DAYS + 1L, 0, id -> true);
+                    var finalCounts = Map.of(HOME, new WorldSpatialCitizenSession.AgePopulation(0, 0, 0, 0, 2, 0, 1));
+                    assertEquals(finalCounts, session.agePopulationBySettlement());
+                    assertEquals(cache, session.demographicSnapshotReservedBytes());
+                    assertEquals(Map.of(HOME, new WorldSpatialCitizenSession.AgePopulation(1, 0, 0, 0, 0, 1, 1)), initial);
+                    session.releaseDemographicSnapshot();
+                    assertEquals(finalCounts, session.agePopulationBySettlement());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(Map.of(HOME, new WorldSpatialCitizenSession.AgePopulation(0, 0, 0, 0, 2, 0, 1)),
+                            session.agePopulationBySettlement());
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void adultIndexAppliesExactTransitionsAndSkippedAgeIntervals() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

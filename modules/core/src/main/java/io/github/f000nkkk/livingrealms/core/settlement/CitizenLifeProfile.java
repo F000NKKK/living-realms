@@ -10,6 +10,8 @@ public record CitizenLifeProfile(Sex sex, long birthDay) {
     public static final int FOUNDER_COUNT = 4;
     public static final int FOUNDERS_PER_SEX = 2;
     public static final int DAYS_PER_YEAR = 365;
+    public static final int CHILD_AGE_DAYS = 2 * DAYS_PER_YEAR;
+    public static final int ADOLESCENT_AGE_DAYS = 12 * DAYS_PER_YEAR;
     public static final int ADULT_AGE_DAYS = 18 * DAYS_PER_YEAR;
     public static final int ELDER_AGE_DAYS = 65 * DAYS_PER_YEAR;
     public static final int MIN_FOUNDER_YEARS = 20;
@@ -22,7 +24,20 @@ public record CitizenLifeProfile(Sex sex, long birthDay) {
 
     public enum Sex { FEMALE, MALE }
 
-    public enum Stage { INFANT, CHILD, ADOLESCENT, ADULT, ELDER }
+    public enum Stage {
+        INFANT(0), CHILD(CHILD_AGE_DAYS), ADOLESCENT(ADOLESCENT_AGE_DAYS),
+        ADULT(ADULT_AGE_DAYS), ELDER(ELDER_AGE_DAYS);
+
+        private final int startAgeDays;
+
+        Stage(int startAgeDays) {
+            this.startAgeDays = startAgeDays;
+        }
+
+        public int startAgeDays() {
+            return startAgeDays;
+        }
+    }
 
     public static CitizenLifeProfile founder(UUID citizen, int index, long foundingDay) {
         requireNonNull(citizen);
@@ -45,8 +60,8 @@ public record CitizenLifeProfile(Sex sex, long birthDay) {
 
     public Stage stage(long currentDay) {
         long days = ageDays(currentDay);
-        if (days < 2L * DAYS_PER_YEAR) return Stage.INFANT;
-        if (days < 12L * DAYS_PER_YEAR) return Stage.CHILD;
+        if (days < CHILD_AGE_DAYS) return Stage.INFANT;
+        if (days < ADOLESCENT_AGE_DAYS) return Stage.CHILD;
         if (days < ADULT_AGE_DAYS) return Stage.ADOLESCENT;
         if (days < ELDER_AGE_DAYS) return Stage.ADULT;
         return Stage.ELDER;
