@@ -493,6 +493,41 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    public record MaintenanceReport(int inspected, int relocated, int refused, int reclaimed) {
+        public boolean changed() {
+            return relocated != 0 || reclaimed != 0;
+        }
+    }
+
+    /**
+     * Retry region routing for a bounded projection batch, independently of physical movement.
+     * Retire at most reclaimBudget empty stores before retrying so a previous migration
+     * cannot permanently occupy a partition slot. Refusal leaves the actual rest unchanged.
+     */
+    public MaintenanceReport maintainSpatial(ProjectionBatch batch, int chunkCapacity, int reclaimBudget) {
+        checkOpen();
+        requireNonNull(batch);
+        if (chunkCapacity <= 0 || reclaimBudget < 0) throw new IllegalArgumentException("Invalid maintenance budget");
+        int reclaimed = active.pool().reclaimEmpty(reclaimBudget);
+        if (reclaimed != 0) markDirty();
+        int inspected = 0;
+        int relocated = 0;
+        int refused = 0;
+        for (var candidate : batch.candidates()) {
+            var id = candidate.state().identity().citizen();
+            if (!projectionLocationCurrent(candidate)) continue;
+            var before = referenceFor(id).toOptional().orElseThrow();
+            inspected++;
+            var moved = synchronize(id, chunkCapacity);
+            if (moved.isErr()) {
+                refused++;
+            } else if (!before.equals(moved.ok().toOptional().orElseThrow())) {
+                relocated++;
+            }
+        }
+        return new MaintenanceReport(inspected, relocated, refused, reclaimed);
+    }
+
     public enum StepFailure { UNKNOWN_CITIZEN, STALE_POSITION, INVALID_STEP, OUTSIDE_TERRITORY, OCCUPIED }
 
     private enum RestChange { BLOCK_STEP, TERRAIN_STEP, SCAFFOLD, RECOVERY }
