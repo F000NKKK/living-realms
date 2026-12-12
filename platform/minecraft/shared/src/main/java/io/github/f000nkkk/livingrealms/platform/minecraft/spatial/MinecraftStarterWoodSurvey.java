@@ -21,7 +21,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.StarterTimberDrop;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
@@ -89,9 +88,7 @@ final class MinecraftStarterWoodSurvey {
         int count = held.getCount();
         if (!oakCargo(held) || barrel == null || !stock(stock).isSomeAnd(state ->
                 state.freeLogSpace() >= count)) return 0;
-        var remaining = HopperBlockEntity.addItem(carrier, barrel, held, null);
-        carrier.setItem(0, remaining);
-        return count - remaining.getCount();
+        return MinecraftWorkCargo.deposit(carrier, barrel);
     }
 
     static boolean oakCargo(ItemStack stack) {

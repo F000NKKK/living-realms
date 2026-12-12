@@ -4,11 +4,9 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
-import io.github.f000nkkk.livingrealms.platform.minecraft.entity.StarterTimberDrop;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Item;
@@ -16,10 +14,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
-import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** One marked rock, one reserved pickaxe and one physical native drop. */
 final class MinecraftStarterStone {
@@ -63,43 +59,29 @@ final class MinecraftStarterStone {
         return room(box, order.drop()) && order.pick().matches(box);
     }
 
-    static boolean singleDrop(ItemEntity item, Item drop) {
-        var stack = item.getItem();
-        return item.isAlive() && !item.isPassenger() && item.getOwner() == null && stack.is(drop)
-                && stack.getCount() == 1 && stack.getComponentsPatch().isEmpty();
-    }
-
-    static Option<ItemEntity> mine(ServerPlayer owner, Cuboid territory, BlockPoint stock, BlockPoint target,
+    static boolean mine(ServerPlayer owner, Cuboid territory, BlockPoint stock, BlockPoint target,
             BarrelBlockEntity barrel, Order order, CitizenEntity worker) {
         var world = owner.level();
         if (!world.getServer().isSameThread() || owner.isSpectator() || !owner.mayBuild()
                 || !MinecraftStarterWoodSurvey.dropsEnabled(owner) || !order.target().equals(visibleRock(owner, territory, stock, target))
-                || !current(barrel, order)) return none();
+                || !current(barrel, order) || !worker.workCargo().getItem(0).isEmpty()) return false;
         var pos = new BlockPos(target.x(), target.y(), target.z());
         var state = world.getBlockState(pos);
         var tool = barrel.getItem(order.pick().index());
-        if (!state.equals(order.target()) || !tool.isCorrectToolForDrops(state)) return none();
+        if (!state.equals(order.target()) || !tool.isCorrectToolForDrops(state)) return false;
         var stacks = Block.getDrops(state, world, pos, null, worker, tool);
-        if (stacks.size() != 1 || !stacks.getFirst().is(order.drop())
-                || stacks.getFirst().getCount() != 1 || !stacks.getFirst().getComponentsPatch().isEmpty()) return none();
-        var item = new ItemEntity(world, worker.getX(), worker.getY() + .55, worker.getZ(), stacks.getFirst());
-        if (!(item instanceof StarterTimberDrop held)) return none();
-        held.livingRealms$hold(true);
-        item.setDefaultPickUpDelay();
-        if (!world.addFreshEntity(item)) return none();
-        // Keep the provisional native drop only if the one observed block was removed.
-        if (!current(barrel, order) || !world.getBlockState(pos).equals(state) || !world.destroyBlock(pos, false, worker)) {
-            item.discard();
-            return none();
-        }
+        if (stacks.size() != 1 || !MinecraftWorkCargo.ordinary(stacks.getFirst(), order.drop(), 1)
+                || !current(barrel, order) || !world.getBlockState(pos).equals(state)
+                || !world.destroyBlock(pos, false, worker)) return false;
+        // Keep the native loot as an inventory stack; do not generate a moving world entity.
+        worker.workCargo().setItem(0, stacks.getFirst());
         tool.hurtAndBreak(1, world, null, ignored -> { });
         barrel.setChanged();
-        return some(item);
+        return true;
     }
 
-    static boolean deposit(BarrelBlockEntity barrel, ItemEntity item, Item drop) {
-        return room(barrel, drop) && singleDrop(item, drop)
-                && item instanceof StarterTimberDrop held && held.livingRealms$isHeld()
-                && HopperBlockEntity.addItem(barrel, item);
+    static boolean deposit(BarrelBlockEntity barrel, Container carrier, Item drop) {
+        return room(barrel, drop) && MinecraftWorkCargo.ordinary(carrier.getItem(0), drop, 1)
+                && MinecraftWorkCargo.deposit(carrier, barrel) == 1;
     }
 }

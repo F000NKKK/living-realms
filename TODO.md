@@ -909,6 +909,7 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] For a marked tree, borrow the best eligible axe from the stock barrel and wear it only for logs actually removed. Keep bare-handed gathering as the resource-free start.
 - [x] Pick up timber from a safe nearby stance, carry the full bounded batch in a real work slot, and unload it in one stock-barrel trip without dragging a world entity.
 - [x] Use the same block/tool capability selector for timber and marked rock, without separate axe and pickaxe filters.
-- [ ] Use a settlement-backed personal inventory and extend work-slot transfers to mined materials and roadwork.
+- [x] Deliver mined materials using the same actual worker slot and stock transfer as timber.
+- [ ] Use a settlement-backed personal inventory and extend shared work rules to roadwork.
 - [ ] Extend the reusable stock selector to other jobs and turn delivered raw iron into ingots; automate dispatch when the inputs are ready.
 - [ ] Produce stone tools from cobblestone and connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.

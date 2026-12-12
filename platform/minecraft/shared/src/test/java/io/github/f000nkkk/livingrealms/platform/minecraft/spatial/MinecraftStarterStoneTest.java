@@ -106,4 +106,28 @@ final class MinecraftStarterStoneTest {
         assertFalse(MinecraftStarterWoodSurvey.oakCargo(stack(Items.RAW_IRON)));
         assertFalse(MinecraftStarterWoodSurvey.oakCargo(ItemStack.EMPTY));
     }
+
+    @Test
+    void acceptsOnlyTheApprovedWorkDropAndQuantity() {
+        var coal = stack(Items.COAL);
+        assertTrue(MinecraftWorkCargo.ordinary(coal, Items.COAL, 1));
+        assertFalse(MinecraftWorkCargo.ordinary(coal, Items.RAW_IRON, 1));
+        assertFalse(MinecraftWorkCargo.ordinary(coal, Items.COAL, 2));
+        coal.set(DataComponents.CUSTOM_NAME, Component.literal("Personal coal"));
+        assertFalse(MinecraftWorkCargo.ordinary(coal, Items.COAL, 1));
+    }
+
+    @Test
+    void workCargoIsTransferredOnceAndNotRemovedIfStockIsFull() {
+        var carrier = new SimpleContainer(stack(Items.RAW_IRON));
+        var stock = new SimpleContainer(stack(Items.WOODEN_PICKAXE));
+        assertEquals(0, MinecraftWorkCargo.deposit(carrier, stock));
+        assertTrue(carrier.getItem(0).is(Items.RAW_IRON));
+        stock.setItem(0, ItemStack.EMPTY);
+        assertEquals(1, MinecraftWorkCargo.deposit(carrier, stock));
+        assertTrue(carrier.getItem(0).isEmpty());
+        assertTrue(stock.getItem(0).is(Items.RAW_IRON));
+        assertEquals(0, MinecraftWorkCargo.deposit(carrier, stock));
+        assertEquals(1, stock.getItem(0).getCount());
+    }
 }

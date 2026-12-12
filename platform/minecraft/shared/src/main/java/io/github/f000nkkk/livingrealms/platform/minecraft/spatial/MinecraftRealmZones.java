@@ -388,14 +388,12 @@ public final class MinecraftRealmZones {
     private int workshopStoneSwings;
     private ServerLevel workshopStoneWorld;
     private int workshopStoneBreaker;
-    private net.minecraft.world.entity.item.ItemEntity workshopStoneCargo;
+    private CitizenEntity workshopStoneCarrier;
     private int woodStrikes;
     private ServerLevel woodStrikeWorld;
     private int woodStrikeEntity;
     private static final double WOOD_REACH_SQUARED = 2.25;
     private static final double WOOD_FALL_RADIUS_SQUARED = 25.0;
-    private static final double WOOD_CARRY_HEIGHT = 0.85;
-    private static final double WOOD_CARRY_FORWARD = 0.20;
     private WoodHaul woodHaul;
     private static final long WOOD_RETAINED_BYTES = 2048;
     private WoodOrder wood;
@@ -3663,16 +3661,6 @@ public final class MinecraftRealmZones {
         else finishWoodHaul(haul, false);
     }
 
-    private static void setCarriedLog(net.minecraft.world.entity.item.ItemEntity item, CitizenEntity worker) {
-        double yaw = Math.toRadians(worker.getYRot());
-        double side = worker.getBbWidth() * .5 + .09;
-        if (worker.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT) side = -side;
-        item.setPos(worker.getX() - Math.cos(yaw) * side - Math.sin(yaw) * WOOD_CARRY_FORWARD,
-                worker.getY() + WOOD_CARRY_HEIGHT,
-                worker.getZ() - Math.sin(yaw) * side + Math.cos(yaw) * WOOD_CARRY_FORWARD);
-        item.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
-    }
-
     /** Return a cancelled cargo stack exactly once, at its verified original drop, not at the resident's feet. */
     private static void releaseCarriedWood(WoodHaul haul) {
         if (haul.carrier == null || haul.looseOrigin == null
@@ -3680,10 +3668,7 @@ public final class MinecraftRealmZones {
         var inventory = haul.carrier.workCargo();
         var item = inventory.getItem(0);
         if (!MinecraftStarterWoodSurvey.oakCargo(item)) return;
-        var origin = haul.looseOrigin;
-        var loose = new net.minecraft.world.entity.item.ItemEntity(world, origin.x(), origin.y(), origin.z(), item.copy());
-        loose.setDefaultPickUpDelay();
-        if (world.addFreshEntity(loose)) inventory.setItem(0, ItemStack.EMPTY);
+        MinecraftWorkCargo.release(inventory, world, haul.looseOrigin);
     }
 
     private void finishWoodHaul(WoodHaul haul, boolean arrived) {
@@ -3903,13 +3888,11 @@ public final class MinecraftRealmZones {
             return;
         }
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
-        if (workshopStoneCargo != null) {
-            if (!(job.materials() instanceof StoneMaterials mined) || !survey.allowedItem(workshopStoneCargo)
-                    || !MinecraftStarterStone.singleDrop(workshopStoneCargo, mined.order().drop())) {
-                finishStarterWorkshop(job, false);
-                return;
-            }
-            setCarriedLog(workshopStoneCargo, worker);
+        if (workshopStoneCarrier != null && (!(job.materials() instanceof StoneMaterials mined)
+                || workshopStoneCarrier != worker
+                || !MinecraftWorkCargo.ordinary(worker.workCargo().getItem(0), mined.order().drop(), 1))) {
+            finishStarterWorkshop(job, false);
+            return;
         }
         if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
                 || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick) return;
@@ -3921,7 +3904,7 @@ public final class MinecraftRealmZones {
                     && MinecraftStarterWorkshop.siteAvailable(player, settlement.territory(), job.stock(), job.target());
             case PickaxeMaterials material -> MinecraftStarterTools.current(barrel, material.plan())
                     && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
-            case StoneMaterials material -> workshopPhase == WorkshopPhase.RETURNING ? workshopStoneCargo != null
+            case StoneMaterials material -> workshopPhase == WorkshopPhase.RETURNING ? workshopStoneCarrier == worker
                     : MinecraftStarterWoodSurvey.dropsEnabled(player) && MinecraftStarterStone.current(barrel, material.order())
                     && material.order().target().equals(
                             MinecraftStarterStone.visibleRock(player, settlement.territory(), job.stock(), job.target()));
@@ -3992,8 +3975,8 @@ public final class MinecraftRealmZones {
                         job.target(), barrel, material.slot());
                 case PickaxeMaterials material -> barrel != null
                         && MinecraftStarterTools.apply(player.level(), barrel, material.plan());
-                case StoneMaterials material -> workshopStoneCargo != null
-                        && MinecraftStarterStone.deposit(barrel, workshopStoneCargo, material.order().drop());
+                case StoneMaterials material -> workshopStoneCarrier == worker
+                        && MinecraftStarterStone.deposit(barrel, worker.workCargo(), material.order().drop());
             };
         } catch (RuntimeException error) {
             LOGGER.warn("Cannot confirm starter workshop task at {}", job.target(), error);
@@ -4021,24 +4004,30 @@ public final class MinecraftRealmZones {
             workshopPlaceAt = uiTick + STONE_SWING_TICKS;
             return;
         }
+        boolean mined;
         try {
-            workshopStoneCargo = MinecraftStarterStone.mine(job.owner(), job.settlement().territory(),
-                    job.stock(), target, barrel, stone.order(), worker).toOptional().orElse(null);
+            if (!worker.workCargo().getItem(0).isEmpty()) {
+                finishStarterWorkshop(job, false);
+                return;
+            }
+            // Retain the worker before the foreign block and tool callbacks.
+            workshopStoneCarrier = worker;
+            mined = MinecraftStarterStone.mine(job.owner(), job.settlement().territory(),
+                    job.stock(), target, barrel, stone.order(), worker);
         } catch (RuntimeException error) {
             LOGGER.warn("Cannot confirm starter stone mining at {}", target, error);
             finishStarterWorkshop(job, false);
             return;
         }
         clearStoneCracks(job);
-        if (workshopStoneCargo == null
+        if (!mined
                 || enqueueCitizenRoute(job.owner(), job.settlement(), job.marker(), job.worker(),
                         CitizenRouteTask.start(job.stance(), job.berth()), false) == 0) {
             finishStarterWorkshop(job, false);
             return;
         }
         workshopPhase = WorkshopPhase.RETURNING;
-        worker.showWorkProp(CitizenEntity.WorkProp.CARRY);
-        setCarriedLog(workshopStoneCargo, worker);
+        worker.showWorkItem(worker.workCargo().getItem(0));
     }
 
     private void clearStoneCracks(StarterWorkshopOrder job) {
@@ -4051,8 +4040,15 @@ public final class MinecraftRealmZones {
 
     private void clearStoneEffects(StarterWorkshopOrder job) {
         clearStoneCracks(job);
-        if (workshopStoneCargo instanceof StarterTimberDrop held) held.livingRealms$hold(false);
-        workshopStoneCargo = null;
+        var carrier = workshopStoneCarrier;
+        workshopStoneCarrier = null;
+        if (carrier != null && carrier.level() instanceof ServerLevel world
+                && job.materials() instanceof StoneMaterials mined
+                && MinecraftWorkCargo.ordinary(carrier.workCargo().getItem(0), mined.order().drop(), 1)) {
+            var site = job.target();
+            MinecraftWorkCargo.release(carrier.workCargo(), world,
+                    new net.minecraft.world.phys.Vec3(site.x() + .5, site.y() + .4, site.z() + .5));
+        }
     }
 
     private void finishStarterWorkshop(StarterWorkshopOrder job, boolean placed) {
