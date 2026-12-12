@@ -66,6 +66,10 @@ final class MinecraftVanillaHome {
 
     private MinecraftVanillaHome() {}
 
+    static BlockPos entrance() {
+        return ENTRANCE;
+    }
+
     static Result<Quote, Failure> read() {
         return readPlan().map(Plan::quote);
     }

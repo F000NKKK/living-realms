@@ -2567,7 +2567,7 @@ public final class MinecraftRealmZones {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
             }
-            if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHomeMaterials(player);
+            if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHome(player, settlement);
             if (check == StarterShelterCheck.STARTER_CRAFT) {
                 return startStarterCraft(player, settlement, anchor, StringArgumentType.getString(context, STOCK_SOURCE));
             }
@@ -2651,9 +2651,21 @@ public final class MinecraftRealmZones {
         });
     }
 
-    /** Catalogue preview only: does not read stock, prepare terrain, or submit a build order. */
-    private static int reportVanillaHomeMaterials(ServerPlayer player) {
-        return MinecraftVanillaHome.read().match(quote -> {
+    /** Read-only catalogue and site preview; neither prepares terrain nor creates a build order. */
+    private int reportVanillaHome(ServerPlayer player, SettlementRegistry.Settlement settlement) {
+        if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
+        lastShelterRouteCheck = uiTick;
+        return MinecraftVanillaHome.readPlan().match(plan -> {
+            var quote = plan.quote();
+            selectionBounds(player).match(selection -> MinecraftVanillaHomeSite.find(plan, selection,
+                    settlement.territory(), cell -> shelterSiteCell(player, cell)).match(
+                            origin -> settlementFeedback(player, "shelter_vanilla_site_ready", origin.y()),
+                            failure -> settlementFeedback(player, switch (failure) {
+                                case INVALID_CANDIDATES -> "shelter_vanilla_site_select";
+                                case INCOMPLETE -> "shelter_incomplete";
+                                default -> "shelter_vanilla_site_blocked";
+                            })),
+                    () -> settlementFeedback(player, "shelter_vanilla_site_select"));
             settlementFeedback(player, "shelter_vanilla_quote", quote.width(), quote.height(),
                     quote.depth(), quote.blocks());
             var items = Component.empty();

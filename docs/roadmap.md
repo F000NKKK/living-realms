@@ -40,7 +40,7 @@ Migration is a separate, deliberately confirmed story: choose new site, preview 
 
 ### Autonomous architectural development
 
-The interim plains-village house catalogue compiles Minecraft's shipped template to a detached plan with exact block states, explicit ground dependencies, and paired doors and beds. Its material quote uses the same placement groups. Terrain fitting, worker approach and exit checks, mixed-stock debits and grouped recovery are still required before accepting a build order.
+The interim plains-village house catalogue compiles Minecraft's shipped template to a detached plan with exact block states, explicit ground dependencies, and paired doors and beds. Its material quote uses the same placement groups. The Build tab checks the wand-selected 7 × 7 plot at nearby heights without changing terrain, including the west entrance landing. Worker routes, terrain preparation, mixed-stock debits and grouped recovery are still required before accepting a build order. Future terrain preparation should propose cuts or a permanent foundation reaching verified ground, not unsupported homes. Road connections may cross height gaps as suspension bridges with two verified anchors; that is a separate capability from foundation filling.
 
 See [autonomous architecture and cultural knowledge](specifications/autonomous-architecture.md): functional procedural building rules work without any examples, optional demonstrations guide style, and migrating polities may evolve independently. Begin with shelter geometry, then plot selection, real materials and autonomous construction. No player commands or restarts in the normal story.
 

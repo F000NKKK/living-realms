@@ -5,6 +5,10 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.stream.Collectors;
 
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
+
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -21,6 +25,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch.Observation.*;
 
 final class MinecraftVanillaHomeTest {
     @BeforeAll
@@ -136,6 +141,46 @@ final class MinecraftVanillaHomeTest {
         outside.getListOrEmpty("blocks").getCompoundOrEmpty(0)
                 .getListOrEmpty("pos").set(0, IntTag.valueOf(-1));
         assertTrue(MinecraftVanillaHome.plan(outside).isErrAnd(MinecraftVanillaHome.Failure.INVALID_TEMPLATE::equals));
+    }
+
+    @Test
+    void choosesOneLevelAboveGrassOnSparseFoundationWithLowerLanding() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var origin = new BlockPoint(3, 10, 4);
+        var ground = new HashSet<BlockPoint>();
+        for (var support : plan.groundSupports()) {
+            ground.add(new BlockPoint(origin.x() + support.getX(), origin.y() - 1, origin.z() + support.getZ()));
+        }
+        assertTrue(ground.size() < 49);
+        ground.add(new BlockPoint(2, 8, 7));
+        var selection = new Cuboid(new BlockPoint(3, 9, 4), new BlockPoint(9, 9, 10));
+        var territory = new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
+        assertEquals(origin, MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> ground.contains(at) ? SUPPORT : CLEAR).ok().toOptional().orElseThrow());
+    }
+
+    @Test
+    void refusesRoofObstaclesAndDistinguishesUnavailableGround() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var selection = new Cuboid(new BlockPoint(3, 9, 4), new BlockPoint(9, 9, 10));
+        var territory = new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> at.equals(new BlockPoint(3, 15, 4)) ? BLOCKED : at.y() <= 9 ? SUPPORT : CLEAR)
+                .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> at.y() == 9 ? UNAVAILABLE : CLEAR).isErrAnd(ShelterSiteSearch.Failure.INCOMPLETE::equals));
+    }
+
+    @Test
+    void refusesWrongFootprintAndWestLandingOutsideTheTerritoryWithoutAnyReads() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var selection = new Cuboid(new BlockPoint(3, 9, 4), new BlockPoint(9, 9, 10));
+        var territory = new Cuboid(new BlockPoint(3, 0, -5), new BlockPoint(18, 30, 18));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> fail("No reads outside territory")).isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, new Cuboid(selection.min(), selection.min()), territory,
+                at -> fail("No reads for a wrong-size footprint"))
+                .isErrAnd(ShelterSiteSearch.Failure.INVALID_CANDIDATES::equals));
     }
 
     private static CompoundTag template() throws IOException {
