@@ -20,7 +20,7 @@ final class DemographicSupplySurveyTest {
             return new DemographicSupplySurvey.Cell(true, 2, 1);
         });
         assertEquals(64, visited.size());
-        assertEquals(new WorldCitizenSession.ResourceObservation(true, 128, 64), report);
+        assertEquals(new CitizenWorldContracts.ResourceObservation(true, 128, 64), report);
     }
 
     @Test
@@ -53,7 +53,7 @@ final class DemographicSupplySurveyTest {
     void integerCoordinateBoundaryDoesNotWrap() {
         var point = new BlockPoint(Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
         var region = new Cuboid(point, point);
-        assertEquals(new WorldCitizenSession.ResourceObservation(true, 0, 0),
+        assertEquals(new CitizenWorldContracts.ResourceObservation(true, 0, 0),
                 DemographicSupplySurvey.observe(region, region, p -> {
                     assertEquals(point, p);
                     return DemographicSupplySurvey.Cell.EMPTY;
