@@ -236,6 +236,17 @@ def verify_saved_shelter(checkout, loader, world, transcript, timeout, phase):
     shutil.copyfile(verify_shelter_result(result), transcript.with_suffix(".xml"))
 
 
+def prepare_run(run):
+    """Enable only the lifecycle markers required by the isolated smoke harness."""
+    run.mkdir(parents=True, exist_ok=False)
+    (run / "eula.txt").write_text("eula=true\n", encoding="utf-8")
+    (run / "server.properties").write_text(PROPERTIES, encoding="utf-8")
+    config = run / "config"
+    config.mkdir()
+    (config / "livingrealms-debug.properties").write_text(
+        "debug.commands=false\ndebug.messages=true\n", encoding="utf-8")
+
+
 def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_timeout,
               seed_zones=False, seed_shelter=False):
     """Clone only committed sources; the temporary clone owns every generated game file."""
@@ -252,9 +263,7 @@ def run_smoke(repo, loader, experimental, report, startup_timeout, shutdown_time
         subprocess.run(["git", "-C", str(checkout), "checkout", "--quiet", "--detach",
                         commit], check=True)
         run = checkout / "platform" / "launchers" / loader / "run"
-        run.mkdir(parents=True, exist_ok=False)
-        (run / "eula.txt").write_text("eula=true\n", encoding="utf-8")
-        (run / "server.properties").write_text(PROPERTIES, encoding="utf-8")
+        prepare_run(run)
         command = [*gradle_command(checkout), f"-Pplatforms={loader}", "-Plivingrealms.serverSmoke=true",
                    f"-Plivingrealms.experimental={str(experimental).lower()}",
                    f":platform:{loader}:runServer", "--no-daemon", "--console=plain"]

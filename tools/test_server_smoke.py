@@ -13,7 +13,7 @@ from server_smoke import (exercise, main, START_MARKER, STOP_MARKER,
                           SEEDED_START_MARKER, archive_digest, verify_seeded_archive,
                           SHELTER_COMMANDS, SHELTER_FIXTURE_MARKER, SHELTER_LOAD,
                           SHELTER_LOADED, SHELTER_LOADED_MARKER, SHELTER_TEST_CLASS,
-                          verify_shelter_result)
+                          verify_shelter_result, prepare_run)
 
 
 class ServerSmokeTest(unittest.TestCase):
@@ -24,6 +24,19 @@ class ServerSmokeTest(unittest.TestCase):
             exercise([sys.executable, "-u", "-c", script], root, log, startup_timeout, 10,
                      start_marker, shelter_phase=shelter_phase)
             return log.read_text(encoding="utf-8")
+
+    def test_isolated_run_enables_lifecycle_messages_but_not_debug_commands(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory) / "run"
+            prepare_run(run)
+            config = run / "config" / "livingrealms-debug.properties"
+            self.assertEqual(config.read_text(encoding="utf-8"),
+                             "debug.commands=false\ndebug.messages=true\n")
+            self.assertIn("server-ip=127.0.0.1", (run / "server.properties").read_text())
+            self.assertFalse((Path(directory) / "config").exists())
+            with self.assertRaises(FileExistsError):
+                prepare_run(run)
+
 
     def test_ready_save_stop(self):
         script = f'''
