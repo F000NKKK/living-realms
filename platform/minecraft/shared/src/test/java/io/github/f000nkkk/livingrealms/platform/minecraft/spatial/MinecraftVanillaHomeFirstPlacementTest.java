@@ -19,7 +19,7 @@ final class MinecraftVanillaHomeFirstPlacementTest {
     void picksAStanceReachableBeforeAndAfterBothCells() {
         var result = MinecraftVanillaHomeFirstPlacement.inspect(TERRITORY, REFUGE, DOOR,
                 new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
-                (from, to) -> from.y() == to.y() ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
+                (from, to) -> from.y() == to.y() ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED, point -> true)
                 .ok().toOptional().orElseThrow();
         assertEquals(new BlockPoint(2, 0, 0), result.stance());
         assertEquals(2, result.approachSteps());
@@ -30,7 +30,7 @@ final class MinecraftVanillaHomeFirstPlacementTest {
     void doesNotAllowOneHalfOfTheGroupToOccupyTheRefugeHeadSpace() {
         var result = MinecraftVanillaHomeFirstPlacement.inspect(TERRITORY, REFUGE,
                 List.of(new BlockPoint(1, 1, 0), new BlockPoint(0, 1, 0)), new MemoryBudget(0),
-                (from, to) -> fail("invalid group reaches the refuge, so no search is allowed"));
+                (from, to) -> fail("invalid group reaches the refuge, so no search is allowed"), point -> true);
         assertTrue(result.isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
     }
 
@@ -39,7 +39,7 @@ final class MinecraftVanillaHomeFirstPlacementTest {
         var result = MinecraftVanillaHomeFirstPlacement.inspect(TERRITORY, REFUGE, DOOR,
                 new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
                 (from, to) -> from.y() == to.y() && to.x() > from.x()
-                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED);
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED, point -> true);
         assertTrue(result.isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
     }
     @Test
@@ -48,7 +48,7 @@ final class MinecraftVanillaHomeFirstPlacementTest {
         var result = MinecraftVanillaHomeFirstPlacement.inspectPrefix(TERRITORY, REFUGE, groups,
                 new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
                 (from, to) -> from.y() == to.y() && to.z() == 0
-                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED, point -> true);
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED, point -> true, (stance, targets, prior) -> true);
         assertEquals(new MinecraftVanillaHomeFirstPlacement.Prefix(1, 2), result);
     }
 
@@ -58,7 +58,7 @@ final class MinecraftVanillaHomeFirstPlacementTest {
         var groups = List.of(List.of(first), List.of(new BlockPoint(3, 0, 0)));
         var result = MinecraftVanillaHomeFirstPlacement.inspectPrefix(TERRITORY, REFUGE, groups,
                 new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
-                (from, to) -> fail("occupied target must be rejected before walking"), point -> !first.equals(point));
+                (from, to) -> fail("occupied target must be rejected before walking"), point -> !first.equals(point), (stance, targets, prior) -> true);
         assertEquals(new MinecraftVanillaHomeFirstPlacement.Prefix(0, 2), result);
     }
 
@@ -68,8 +68,18 @@ final class MinecraftVanillaHomeFirstPlacementTest {
         var result = MinecraftVanillaHomeFirstPlacement.inspectPrefix(TERRITORY, REFUGE, groups,
                 new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
                 (from, to) -> from.y() == to.y() ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED,
-                point -> true);
+                point -> true, (stance, targets, prior) -> true);
         assertEquals(new MinecraftVanillaHomeFirstPlacement.Prefix(2, 2), result);
+    }
+
+    @Test
+    void doesNotUseAnObscuredRefugeEvenWhenItIsWithinReach() {
+        var result = MinecraftVanillaHomeFirstPlacement.inspect(TERRITORY, REFUGE,
+                List.of(new BlockPoint(3, 0, 0)), new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
+                (from, to) -> from.y() == to.y() ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED,
+                point -> !point.equals(REFUGE)).ok().toOptional().orElseThrow();
+        assertEquals(1, result.approachSteps());
+        assertEquals(1, result.retreatSteps());
     }
 
 }

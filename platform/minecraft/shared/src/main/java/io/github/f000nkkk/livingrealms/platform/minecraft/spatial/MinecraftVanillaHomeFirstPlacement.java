@@ -23,6 +23,11 @@ final class MinecraftVanillaHomeFirstPlacement {
     record Rehearsal(BlockPoint stance, int approachSteps, int retreatSteps) {}
     record Prefix(int verified, int planned) {}
 
+    @FunctionalInterface
+    interface StanceSight {
+        boolean visible(BlockPoint stance, List<BlockPoint> targets, Set<BlockPoint> previous);
+    }
+
     private MinecraftVanillaHomeFirstPlacement() {}
 
     static List<List<BlockPoint>> groups(MinecraftVanillaHome.Plan plan, BlockPoint origin) {
@@ -35,7 +40,8 @@ final class MinecraftVanillaHomeFirstPlacement {
 
     /** Retain previous groups as solid obstructions; a failed step cannot publish a later one. */
     static Prefix inspectPrefix(Cuboid territory, BlockPoint refuge, List<List<BlockPoint>> groups,
-            MemoryBudget budget, CitizenPathSearch.Reader walk, Predicate<BlockPoint> targetFree) {
+            MemoryBudget budget, CitizenPathSearch.Reader walk, Predicate<BlockPoint> targetFree,
+            StanceSight sight) {
         if (groups.isEmpty() || groups.size() > MAX_GROUPS) return new Prefix(0, groups.size());
         var previous = new HashSet<BlockPoint>();
         CitizenPathSearch.Reader before = (from, to) ->
@@ -43,8 +49,10 @@ final class MinecraftVanillaHomeFirstPlacement {
                         ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
         int verified = 0;
         for (var group : groups) {
-            if (group.stream().anyMatch(point -> previous.contains(point) || !targetFree.test(point))
-                    || inspect(territory, refuge, group, budget, before).isErr()) break;
+            var prior = Set.copyOf(previous);
+            if (group.stream().anyMatch(point -> prior.contains(point) || !targetFree.test(point))
+                    || inspect(territory, refuge, group, budget, before,
+                            stance -> sight.visible(stance, group, prior)).isErr()) break;
             previous.addAll(group);
             verified++;
         }
@@ -52,7 +60,8 @@ final class MinecraftVanillaHomeFirstPlacement {
     }
 
     static Result<Rehearsal, CitizenPathSearch.Failure> inspect(Cuboid territory, BlockPoint refuge,
-            List<BlockPoint> targets, MemoryBudget budget, CitizenPathSearch.Reader walk) {
+            List<BlockPoint> targets, MemoryBudget budget, CitizenPathSearch.Reader walk,
+            Predicate<BlockPoint> visible) {
         if (targets.isEmpty() || targets.size() > 2 || !territory.contains(refuge)
                 || (long) refuge.y() + 1 > territory.max().y() || refuge.y() <= territory.min().y()
                 || targets.stream().anyMatch(point -> !territory.contains(point))) {
@@ -77,7 +86,7 @@ final class MinecraftVanillaHomeFirstPlacement {
                 }
             }
         }
-        if (candidates.contains(refuge)) return ok(new Rehearsal(refuge, 0, 0));
+        if (candidates.remove(refuge) && visible.test(refuge)) return ok(new Rehearsal(refuge, 0, 0));
         CitizenPathSearch.Reader after = (from, to) ->
                 clearBody(from, placed) && clearBody(to, placed) ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
         boolean incomplete = false;
@@ -91,6 +100,7 @@ final class MinecraftVanillaHomeFirstPlacement {
             var reached = approach.ok().toOptional().orElseThrow();
             var stance = reached.goal();
             candidates.remove(stance);
+            if (!visible.test(stance)) continue;
             var retreat = CitizenPathSearch.find(territory, stance, refuge, budget, after);
             if (retreat.isOk()) {
                 return ok(new Rehearsal(stance, reached.route().distance(),

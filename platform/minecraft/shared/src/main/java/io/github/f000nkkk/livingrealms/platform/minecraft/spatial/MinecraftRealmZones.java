@@ -2739,7 +2739,8 @@ public final class MinecraftRealmZones {
                             var groups = MinecraftVanillaHomeFirstPlacement.groups(plan, site.origin());
                             var proof = MinecraftVanillaHomeFirstPlacement.inspectPrefix(settlement.territory(),
                                     site.landing(), groups, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied,
-                                    point -> !bodies.intersects(new BlockPos(point.x(), point.y(), point.z())));
+                                    point -> !bodies.intersects(new BlockPos(point.x(), point.y(), point.z())),
+                                    MinecraftVanillaHomeSight.forWorker(player.level(), player, worker.getEyeHeight()));
                             return proof.verified() == proof.planned()
                                     ? settlementFeedback(player, "shelter_vanilla_prefix_ready", proof.verified())
                                     : settlementFeedback(player, "shelter_vanilla_prefix_stopped",
