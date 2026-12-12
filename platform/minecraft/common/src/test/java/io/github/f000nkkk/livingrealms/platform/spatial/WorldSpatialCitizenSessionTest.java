@@ -1130,4 +1130,70 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void runtimeStartupRejectsObsoleteOnlyWorldAndRestoresPopulationBeyondSingleStoreLimit() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES + (1 << 20));
+            var root = Files.createDirectory(directory.resolve("runtime-" + backend));
+            var obsolete = root.resolve("livingrealms-citizens.lrct");
+            var current = root.resolve("livingrealms-citizens.lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                Files.writeString(obsolete, "old world archive");
+                assertThrows(IOException.class, () -> WorldSpatialCitizenSession.openRuntime(root, settlements,
+                        budget, backend));
+                assertTrue(Files.exists(obsolete));
+                assertFalse(Files.exists(current));
+                assertEquals(baseline, budget.reservedBytes());
+                Files.delete(obsolete);
+                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                CitizenBirthEvent event;
+                try (var session = WorldSpatialCitizenSession.openRuntime(root, settlements, budget, backend)) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    for (int i = 0; i < 260; i++) {
+                        assertTrue(session.admit(new UUID(3, i), HOME).isOk());
+                    }
+                    assertEquals(264, session.countFor(HOME));
+                    assertEquals(0, session.countFor(new UUID(9, 9)));
+                    assertTrue(session.partitionCount() > 1);
+                    assertEquals(CitizenFamilySnapshot.Parentage.UNRECORDED,
+                            session.family(HOME, mother).toOptional().orElseThrow().parentage());
+                    assertTrue(session.family(new UUID(9, 9), mother).isNone());
+                    event = session.scheduleBirth(123, mother, father, true).ok().toOptional().orElseThrow();
+                    assertEquals(1, session.pendingBirthsFor(HOME));
+                    assertEquals(0, session.pendingBirthsFor(new UUID(9, 9)));
+                    var staging = budget.child(WorldSpatialCitizenSession.runtimeCheckpointMemoryBytes());
+                    var checkpoint = session.prepareCheckpoint(staging).ok().toOptional().orElseThrow()
+                            .toOptional().orElseThrow();
+                    checkpoint.write();
+                    assertTrue(session.finishCheckpoint(checkpoint));
+                    assertEquals(0, staging.reservedBytes());
+                    assertTrue(Files.exists(current));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                // A current archive remains authoritative even if an old file is still present.
+                Files.writeString(obsolete, "retained obsolete archive");
+                try (var session = WorldSpatialCitizenSession.openRuntime(root, settlements, budget, backend)) {
+                    assertEquals(264, session.countFor(HOME));
+                    assertEquals(1, session.pendingBirthsFor(HOME));
+                    var report = session.simulateDay(123, event.dueDay(), 1, 0,
+                            id -> new WorldCitizenSession.ResourceObservation(true, 10000, 300),
+                            (a, b) -> fail("Pairing disabled"));
+                    assertEquals(1, report.births().completed());
+                    assertEquals(265, session.countFor(HOME));
+                    assertEquals(0, session.pendingBirthsFor(HOME));
+                    var child = session.family(HOME, event.id()).toOptional().orElseThrow();
+                    assertEquals(some(mother), child.mother());
+                    assertEquals(some(father), child.father());
+                    assertEquals(1, session.family(HOME, mother).toOptional().orElseThrow().knownChildren());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                assertEquals("retained obsolete archive", Files.readString(obsolete));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
