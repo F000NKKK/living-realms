@@ -277,13 +277,11 @@ public final class MinecraftRealmZones {
     private static final int LESSON_CAPACITY = 32;
     private static final int LESSONS_PER_SETTLEMENT = 4;
     private static final int LESSON_SEARCHES_PER_PROJECTION = 2;
-    private static final int MAX_STUDY_AREAS = 32;
-    private record StudyArea(SettlementRegistry.Settlement settlement, BlockPoint anchor, Cuboid bounds) {}
-    private final Map<UUID, StudyArea> studyAreas = new LinkedHashMap<>();
+    private Option<MinecraftStudyAreas> studyAreas = none();
     private record ActiveLesson(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID mentor, CitizenPosition.Rest mentorRest,
             UUID learner, CitizenPosition.Rest learnerRest, CitizenSkills.Trade trade,
-            long day, long finishes, StudyArea area) {}
+            long day, long finishes, MinecraftStudyAreas.Entry area) {}
     private CitizenLessonSchedule<ActiveLesson> lessons;
     private int lessonSearchesRemaining;
     private long lastCitizenPathTick;
@@ -564,6 +562,8 @@ public final class MinecraftRealmZones {
             settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
             constructionStocks = MinecraftConstructionStocks.open(server);
+            studyAreas = MinecraftStudyAreas.open(server);
+            if (studyAreas.isNone()) LOGGER.error("Cannot restore study areas; mentorship is disabled until the saved data can be read.");
             citizens = WorldSpatialCitizenSession.openRuntime(server.getWorldPath(LevelResource.ROOT),
                     settlements, worldBudget.child(WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES), MemoryBackend.HEAP);
             var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
@@ -749,7 +749,7 @@ public final class MinecraftRealmZones {
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions.clear();
-            studyAreas.clear();
+            studyAreas = none();
             constructionStocks = none();
             railPreviews.clear();
             pendingMarkerPickups.clear();
@@ -2388,20 +2388,30 @@ public final class MinecraftRealmZones {
     /** Explicit operator and founder opt-in to a bounded, dedicated supply area.
      * The grant is runtime-only; a restart requires fresh authorization.
      */
-    /** Explicit runtime-only designation; no block placement or chunk loading. */
+    /** Explicit saved designation; no block placement or chunk loading. */
     private int registerStudyArea(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (!ExperimentalFeatures.enabled() || !activeServer.getPlayerList().isOp(player.nameAndId())
                     || !RealmWandItem.holdingWand(player)
                     || !(selectionBounds(player) instanceof Some<Cuboid>(var region))
-                    || !CitizenMentorship.studyAreaEligible(region, value.territory())
-                    || (!studyAreas.containsKey(value.id()) && studyAreas.size() >= MAX_STUDY_AREAS)) {
+                    || !CitizenMentorship.studyAreaEligible(region, value.territory())) {
                 player.sendSystemMessage(Component.literal("Study area denied: experimental mode, operator, owned marker, wand selection and at most "
                         + CitizenMentorship.MAX_STUDY_CELLS + " blocks required."));
                 return 0;
             }
-            studyAreas.put(value.id(), new StudyArea(value, anchor, region));
-            player.sendSystemMessage(Component.literal("Study area registered for this server session; "
+            if (!(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) {
+                player.sendSystemMessage(Component.literal("Study area storage is unavailable."));
+                return 0;
+            }
+            switch (registry.assign(value, anchor, region)) {
+                case REFUSED -> {
+                    player.sendSystemMessage(Component.literal("Study area capacity or location refused."));
+                    return 0;
+                }
+                case ASSIGNED -> registry.queueSave(activeServer);
+                case SAME -> { }
+            }
+            player.sendSystemMessage(Component.literal("Study area designated for world saving; "
                     + region.volume() + " blocks. Both public lesson participants must be inside."));
             return 1;
         });
@@ -2410,18 +2420,26 @@ public final class MinecraftRealmZones {
     private int clearStudyArea(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (!activeServer.getPlayerList().isOp(player.nameAndId())) return 0;
-            boolean removed = studyAreas.remove(value.id()) != null;
-            player.sendSystemMessage(Component.literal(removed ? "Study area cleared." : "No study area registered."));
+            if (!(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) {
+                player.sendSystemMessage(Component.literal("Study area storage is unavailable."));
+                return 0;
+            }
+            boolean removed = registry.clear(value);
+            if (removed) registry.queueSave(activeServer);
+            player.sendSystemMessage(Component.literal(removed ? "Study area cleared." : "No owned study area registered."));
             return removed ? 1 : 0;
         });
     }
 
     private int studyAreaStatus(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
-            var area = studyAreas.get(value.id());
+            if (!(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) {
+                player.sendSystemMessage(Component.literal("Study area storage is unavailable; mentorship disabled."));
+                return 0;
+            }
+            var area = registry.entry(value.id()).toOptional().orElse(null);
             player.sendSystemMessage(Component.literal(area == null ? "No study area; local learning enabled."
-                    : !area.settlement().equals(value) || !area.anchor().equals(anchor)
-                            ? "Study area is stale; register again or clear."
+                    : !area.matches(value, anchor) ? "Study area is stale; register again or clear."
                             : "Study area: " + area.bounds().min() + " to " + area.bounds().max()
                                     + "; family lessons may take place outside."));
             return 1;
@@ -2578,8 +2596,9 @@ public final class MinecraftRealmZones {
         long day = citizens.day();
         if (!state.life().isSomeAnd(life -> CitizenMentorship.learnerEligible(life, day))
                 || !availableLessonParticipant(player, settlement, student, rest, learner)) return;
-        var area = studyAreas.get(settlement.id());
-        if (area != null && (!area.settlement().equals(settlement) || !area.anchor().equals(anchor))) return;
+        if (!(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return;
+        var area = registry.entry(settlement.id()).toOptional().orElse(null);
+        if (area != null && !area.matches(settlement, anchor)) return;
         Option<Cuboid> studyBounds = area == null ? none() : some(area.bounds());
         var studentSkills = state.skills().unwrapOr(CitizenSkills.EMPTY);
         // Only a genuinely eligible learner consumes a search slot, even if no mentor is found.
@@ -2654,7 +2673,9 @@ public final class MinecraftRealmZones {
     private boolean lessonCurrent(ActiveLesson lesson) {
         var owner = lesson.owner();
         var settlement = lesson.settlement();
-        if (!ExperimentalFeatures.enabled() || studyAreas.get(settlement.id()) != lesson.area()
+        if (!ExperimentalFeatures.enabled() || !(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))
+                || registry.entry(settlement.id()).toOptional().orElse(null) != lesson.area()
+                || (lesson.area() != null && !lesson.area().matches(settlement, lesson.anchor()))
                 || citizens.day() != lesson.day() || !currentUiPlayer(owner)
                 || owner.isSpectator() || !owner.mayBuild() || !dimension(owner.level()).equals(settlement.dimension())) return false;
         var pos = owner.blockPosition();

@@ -1,0 +1,84 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.UUID;
+
+import com.mojang.serialization.JsonOps;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class MinecraftStudyAreasTest {
+    private static final UUID ID = new UUID(0, 1), OWNER = new UUID(0, 2);
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(31, 31, 31));
+    private static final BlockPoint ANCHOR = new BlockPoint(1, 1, 1);
+    private static final Cuboid AREA = new Cuboid(new BlockPoint(2, 2, 2), new BlockPoint(7, 7, 7));
+    private static final Settlement HOME = new Settlement(ID, OWNER, WORLD, TERRITORY, new Revision(1));
+
+    @Test
+    void roundTripRetainsDesignationButChecksLiveOwnershipAndGeometry() {
+        var registry = new MinecraftStudyAreas();
+        assertTrue(registry.entry(ID).isNone());
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.assign(HOME, ANCHOR, AREA));
+        var entry = registry.entry(ID).toOptional().orElseThrow();
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.assign(HOME, ANCHOR, AREA));
+        assertSame(entry, registry.entry(ID).toOptional().orElseThrow());
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow();
+        var restored = MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        var saved = restored.entry(ID).toOptional().orElseThrow();
+        assertEquals(entry, saved);
+        assertEquals(AREA, saved.bounds());
+        assertTrue(saved.matches(HOME, ANCHOR));
+        assertTrue(saved.matches(new Settlement(ID, OWNER, WORLD, TERRITORY, new Revision(2)), ANCHOR));
+        assertFalse(saved.matches(HOME, new BlockPoint(2, 1, 1)));
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(1));
+        assertFalse(saved.matches(wrongOwner, ANCHOR));
+        assertFalse(restored.clear(wrongOwner));
+        assertFalse(saved.matches(new Settlement(ID, OWNER, new NamespacedId("minecraft", "the_nether"),
+                TERRITORY, new Revision(1)), ANCHOR));
+        var smaller = new Settlement(ID, OWNER, WORLD, new Cuboid(ANCHOR, new BlockPoint(5, 5, 5)), new Revision(2));
+        assertFalse(saved.matches(smaller, ANCHOR));
+        assertTrue(restored.clear(smaller));
+        assertFalse(restored.clear(smaller));
+        var cleared = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, restored).getOrThrow();
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, cleared).getOrThrow().entry(ID).isNone());
+    }
+
+    @Test
+    void enforcesCapacityAndRejectsDuplicateOrMalformedRecords() {
+        var registry = new MinecraftStudyAreas();
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(HOME, ANCHOR, TERRITORY));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(HOME, new BlockPoint(-1, 1, 1), AREA));
+        for (int i = 1; i <= MinecraftStudyAreas.CAPACITY; i++) {
+            var settlement = new Settlement(new UUID(0, i), OWNER, WORLD, TERRITORY, new Revision(1));
+            assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.assign(settlement, ANCHOR, AREA));
+        }
+        var extra = new Settlement(new UUID(0, 999), OWNER, WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(extra, ANCHOR, AREA));
+        var changed = new Cuboid(AREA.min(), new BlockPoint(8, 8, 8));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.assign(HOME, ANCHOR, changed));
+        assertEquals(changed, registry.entry(ID).toOptional().orElseThrow().bounds());
+        var full = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow().getAsJsonObject();
+        var rows = full.getAsJsonArray("areas");
+        rows.add(rows.get(0).deepCopy());
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, full).error().isPresent());
+        assertTrue(registry.clear(HOME));
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow().getAsJsonObject();
+        var shorter = encoded.getAsJsonArray("areas");
+        shorter.add(shorter.get(0).deepCopy());
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
+        var one = new MinecraftStudyAreas();
+        one.assign(HOME, ANCHOR, AREA);
+        var invalid = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, one).getOrThrow().getAsJsonObject();
+        var row = invalid.getAsJsonArray("areas").get(0).getAsJsonObject();
+        row.add("max", JsonOps.INSTANCE.createIntList(java.util.stream.IntStream.of(1, 1, 1)));
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, invalid).error().isPresent());
+        row.add("max", JsonOps.INSTANCE.createIntList(java.util.stream.IntStream.of(31, 31, 31)));
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, invalid).error().isPresent());
+    }
+}
