@@ -77,6 +77,43 @@ final class CitizenLessonScheduleTest {
     }
 
     @Test
+    void independentVisitsCanCancelExactPayloadAndTransferMemoryToLesson() {
+        long bytes = CitizenLessonSchedule.RETAINED_BYTES;
+        var budget = new MemoryBudget(3 * bytes);
+        var visits = new CitizenLessonSchedule<String>(budget, 3, 2);
+        var lessons = new CitizenLessonSchedule<String>(budget, 4, 2);
+        var first = new String("first");
+        var second = new String("second");
+        var third = new String("third");
+        assertTrue(visits.admit(lesson(HOME, 1, 2, 0, first)));
+        assertTrue(visits.admit(lesson(HOME, 3, 4, 0, second)));
+        assertFalse(visits.hasCapacity(HOME));
+        assertFalse(visits.admit(lesson(OTHER, 2, 5, 0, "conflict")));
+        assertTrue(visits.admit(lesson(OTHER, 5, 6, 0, third)));
+        assertEquals(0, budget.availableBytes());
+        assertTrue(lessons.hasCapacity(HOME));
+        assertFalse(lessons.hasRoom(HOME));
+        var snapshot = visits.snapshot();
+        assertEquals(List.of(first, second, third), snapshot);
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
+        assertFalse(visits.cancel(id(2), new String("first")));
+        assertTrue(visits.cancel(id(2), first));
+        assertFalse(visits.cancel(id(2), first));
+        assertTrue(lessons.admit(lesson(HOME, 1, 2, 100, first)));
+        assertFalse(visits.busy(id(1)));
+        assertTrue(lessons.busy(id(1)));
+        assertEquals(List.of(second, third), visits.snapshot());
+        assertEquals(List.of(first, second, third), snapshot);
+        assertTrue(visits.busy(id(3)));
+        assertTrue(visits.busy(id(6)));
+        assertEquals(3 * bytes, budget.reservedBytes());
+        visits.clear();
+        assertEquals(bytes, budget.reservedBytes());
+        lessons.clear();
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsInvalidContract() {
         var budget = new MemoryBudget(1024);
         assertThrows(IllegalArgumentException.class, () -> new CitizenLessonSchedule<String>(budget, 0, 1));
