@@ -256,3 +256,36 @@ tasks.register('profileEcsMemory', Test) {
         }
     }
 }
+
+// Citizen identity endurance and routing benchmarks run independently of coverage gates.
+// The ordinary test still executes the same fixture at 10,000 residents.
+tasks.register('citizenScale', Test) {
+    dependsOn testClasses
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulationScaleTest' }
+    maxParallelForks = 1
+    systemProperty 'livingrealms.profile.citizens', '100000'
+    testLogging { showStandardStreams = true }
+    reports.junitXml.outputLocation.set(layout.buildDirectory.dir('citizen-scale/test-results'))
+    reports.html.outputLocation.set(layout.buildDirectory.dir('citizen-scale/test-report'))
+    jacoco.enabled = false
+    outputs.upToDateWhen { false }
+}
+
+['jmhCitizenRoutesSmoke', 'jmhCitizenRoutes'].each { taskName ->
+    tasks.register(taskName, JavaExec) {
+        dependsOn jmhClasses
+        classpath = sourceSets.jmh.runtimeClasspath
+        mainClass = 'org.openjdk.jmh.Main'
+        def smoke = taskName == 'jmhCitizenRoutesSmoke'
+        args '.*CitizenRouteBenchmark.*',
+             '-f', smoke ? '1' : '2', '-wi', smoke ? '1' : '3', '-w', smoke ? '100ms' : '1s',
+             '-i', smoke ? '1' : '5', '-r', smoke ? '100ms' : '1s',
+             '-prof', 'gc', '-foe', 'true', '-rf', 'json',
+             '-rff', layout.buildDirectory.file(smoke ? 'jmh/citizen-routes-smoke.json' : 'jmh/citizen-routes.json').get().asFile.absolutePath
+        if (smoke) args '-p', 'residents=10000'
+        doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+    }
+}

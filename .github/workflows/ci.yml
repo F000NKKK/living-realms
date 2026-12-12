@@ -109,6 +109,29 @@ jobs:
             platform/minecraft/common/build/jmh/
             platform/minecraft/common/build/test-results/
           if-no-files-found: warn
+  citizen-scale:
+    name: Citizen population / scale and routing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify 100000 real citizen identities on both backends
+        run: ./gradlew -Pplatforms=none :modules:core:citizenScale --no-daemon
+      - name: Compare scan and indexed routes independently of coverage gates
+        run: ./gradlew -Pplatforms=none :modules:core:jmhCitizenRoutesSmoke --no-daemon
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: citizen-scale-evidence
+          path: |
+            modules/core/build/citizen-scale/
+            modules/core/build/jmh/citizen-routes-smoke.json
+          if-no-files-found: warn
   host-platforms:
     name: ${{ matrix.label }} / Core integration
     strategy:
