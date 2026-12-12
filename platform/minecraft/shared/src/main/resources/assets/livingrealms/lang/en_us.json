@@ -312,6 +312,7 @@
   "message.livingrealms.realm.settlement_route_result": "Citizen %s: next terrain step %s, distance %s. No movement performed.",
   "message.livingrealms.realm.settlement_shelter_blocked": "This site needs solid ground below the floor, clear space and a north entrance landing.",
   "message.livingrealms.realm.settlement_shelter_incomplete": "Part of the site is not loaded. Approach it and try again.",
+  "message.livingrealms.realm.settlement_shelter_personal_supplies": "The footprint is clear. %s: need %s, in your inventory %s, missing %s. Routes and settlement stock were not checked.",
   "message.livingrealms.realm.settlement_shelter_ready": "The shelter footprint is clear. It needs %s solid blocks. Routes, supplies and construction have not been approved.",
   "message.livingrealms.realm.settlement_shelter_route_open": "Found a route for %s placements with no temporary supports. Supplies have not been reserved.",
   "message.livingrealms.realm.settlement_shelter_route_refuge": "Stand on firm ground near the site, outside the future shelter.",

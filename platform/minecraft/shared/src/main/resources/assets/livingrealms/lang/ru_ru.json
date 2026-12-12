@@ -312,6 +312,7 @@
   "message.livingrealms.realm.settlement_route_result": "Житель %s: следующий шаг %s, длина маршрута %s. Перемещение не выполнялось.",
   "message.livingrealms.realm.settlement_shelter_blocked": "Нужны твёрдое основание под полом, свободное место и площадка у северного входа.",
   "message.livingrealms.realm.settlement_shelter_incomplete": "Часть площадки ещё не загружена. Подойдите ближе и повторите проверку.",
+  "message.livingrealms.realm.settlement_shelter_personal_supplies": "Площадка свободна. %s: нужно %s, у вас %s, не хватает %s. Маршрут и склад поселения не проверялись.",
   "message.livingrealms.realm.settlement_shelter_ready": "Площадка свободна. Для дома нужно %s блоков. Маршрут, материалы и начало работ ещё не подтверждены.",
   "message.livingrealms.realm.settlement_shelter_route_open": "Найден маршрут для установки %s блоков без временных опор. Материалы не зарезервированы.",
   "message.livingrealms.realm.settlement_shelter_route_refuge": "Встаньте на твёрдой поверхности рядом с площадкой, но за пределами будущего дома.",

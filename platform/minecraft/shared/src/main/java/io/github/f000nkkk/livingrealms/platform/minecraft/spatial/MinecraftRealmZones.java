@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionPalette;
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
 import net.minecraft.server.permissions.Permissions;
@@ -26,6 +27,7 @@ import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import java.util.Map;
@@ -2079,7 +2081,9 @@ public final class MinecraftRealmZones {
                 }
             }
             if (route) return previewShelterAccess(player, settlement, plan, solids);
-            settlementFeedback(player, "shelter_ready", solids);
+            if (!showPersonalShelterSupplies(player, plan, solids)) {
+                settlementFeedback(player, "shelter_ready", solids);
+            }
             return 1;
         });
     }
@@ -2106,13 +2110,7 @@ public final class MinecraftRealmZones {
                 (int) Math.min(allowed.max().y(), Math.max((long) bounds.max().y() + 2, (long) refuge.y() + 1)),
                 (int) Math.min(allowed.max().z(), Math.max((long) bounds.max().z() + 2, refuge.z())));
         var site = new Cuboid(min, max);
-        var family = id("starter_shelter_preview");
-        var preference = new MaterializedShelter.Preference(family, java.util.Set.of());
-        // A hypothetical all-cobblestone shell establishes only geometric feasibility.
-        var block = new NamespacedId("minecraft", "cobblestone");
-        var tags = java.util.Set.of(id("construction/floor"), id("construction/wall"), id("construction/roof"));
-        var model = MaterializedShelter.create(plan, preference, preference, preference,
-                List.of(new ConstructionPalette.Candidate(block, family, tags, solids, true)));
+        var model = starterShelterModel(plan, solids);
         if (model.isErr()) return settlementFeedback(player, "shelter_route_unknown");
         var occupying = new java.util.HashSet<BlockPoint>();
         for (var state : citizens.positionedCitizens(settlement.id())) {
@@ -2131,6 +2129,38 @@ public final class MinecraftRealmZones {
         settlementFeedback(player, schedule.install().isEmpty() ? "shelter_route_open" : "shelter_route_supports",
                 schedule.permanent().size(), schedule.install().size());
         return 1;
+    }
+
+    private static Result<MaterializedShelter, MaterializedShelter.Failure> starterShelterModel(
+            ShelterPlan plan, int solids) {
+        var family = id("starter_shelter_preview");
+        var preference = new MaterializedShelter.Preference(family, Set.of());
+        // The same reproducible single-material sample is priced and searched.
+        var block = new NamespacedId("minecraft", "cobblestone");
+        var tags = Set.of(id("construction/floor"), id("construction/wall"), id("construction/roof"));
+        return MaterializedShelter.create(plan, preference, preference, preference,
+                List.of(new ConstructionPalette.Candidate(block, family, tags, solids, true)));
+    }
+
+    /** Personal inventory checklist only: no container reads, reservations or transfers. */
+    private boolean showPersonalShelterSupplies(ServerPlayer player, ShelterPlan plan, int solids) {
+        var model = starterShelterModel(plan, solids);
+        if (model.isErr()) return false;
+        var requirements = ShelterMaterialRequirements.resolve(model.ok().toOptional().orElseThrow(),
+                MinecraftPlacementMaterials::resolve, activeWorldBudget.child(512_000));
+        if (requirements.isErr()) return false;
+        var demand = requirements.ok().toOptional().orElseThrow().demand();
+        if (demand.size() != 1 || !demand.getFirst().item().equals(new NamespacedId("minecraft", "cobblestone"))) return false;
+        int available = 0;
+        for (var stack : player.getInventory().getNonEquipmentItems()) {
+            if (stack.is(Items.COBBLESTONE) && !stack.isEmpty() && stack.getComponentsPatch().isEmpty()) {
+                available += stack.getCount();
+            }
+        }
+        int required = demand.getFirst().count();
+        settlementFeedback(player, "shelter_personal_supplies", Items.COBBLESTONE.getDefaultInstance().getHoverName(),
+                required, available, Math.max(0, required - available));
+        return true;
     }
 
     private static ShelterSiteSearch.Observation shelterSiteCell(ServerPlayer player, BlockPoint cell) {
