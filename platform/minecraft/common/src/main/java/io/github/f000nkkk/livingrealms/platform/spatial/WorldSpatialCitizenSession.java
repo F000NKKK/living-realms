@@ -302,6 +302,65 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    public record Unplacement(boolean changed, EntityRef reference,
+            Option<CitizenSpatialPool.Failure> migrationRefusal) {}
+
+    /** Remove physical rest without destroying identity, genome or lineage. */
+    public Result<Unplacement, CitizenPosition.Failure> unplace(UUID citizen, int chunkCapacity) {
+        checkOpen();
+        if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
+        var reference = referenceFor(citizen);
+        if (reference.isNone()) return err(CitizenPosition.Admission.NOT_CITIZEN);
+        var old = reference.toOptional().orElseThrow();
+        return positions(old).unplace(old).map(changed -> {
+            if (changed) markDirty();
+            var moved = synchronize(citizen, chunkCapacity);
+            return new Unplacement(changed, moved.ok().unwrapOr(old), moved.err());
+        });
+    }
+
+    /** At most four waiting residents per survey; occupied cells include pending migrations. */
+    public WorldCitizenSession.PlacementReport placeUnassigned(UUID settlement, BlockPoint anchor,
+            CitizenSpawnSearch.Reader reader, int chunkCapacity) {
+        checkOpen();
+        requireNonNull(settlement);
+        requireNonNull(anchor);
+        requireNonNull(reader);
+        if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
+        var territory = settlements.registry().find(settlement).toOptional().orElseThrow();
+        var occupied = new HashSet<BlockPoint>();
+        var missing = new ArrayList<UUID>();
+        for (var row : residentStates()) {
+            if (settlement.equals(row.identity().settlement())) {
+                row.position().match(point -> occupied.add(point), () -> missing.add(row.identity().citizen()));
+            }
+        }
+        if (missing.isEmpty()) return new WorldCitizenSession.PlacementReport(0, 0);
+        var surveyed = CitizenSpawnSearch.surveyFounding(territory.territory(), anchor,
+                Math.min(missing.size(), CitizenLifeProfile.FOUNDER_COUNT),
+                point -> occupied.contains(point) ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(point));
+        if (surveyed.isErr()) return new WorldCitizenSession.PlacementReport(0, missing.size());
+        int placed = 0;
+        for (var point : surveyed.ok().toOptional().orElseThrow().candidates()) {
+            var id = missing.get(placed);
+            if (placeRest(id, territory.dimension(), new CitizenPosition.Rest(point, 0), chunkCapacity).isErr()) break;
+            placed++;
+        }
+        return new WorldCitizenSession.PlacementReport(placed, missing.size() - placed);
+    }
+
+    /** Revalidate a detached candidate's exact physical rest through current UUID routing. */
+    public boolean projectionLocationCurrent(ProjectionCandidate candidate) {
+        checkOpen();
+        requireNonNull(candidate);
+        var identity = candidate.state().identity();
+        var actual = active.pool().identity(identity.citizen());
+        if (!actual.isSomeAnd(identity::equals)) return false;
+        var settlement = settlements.registry().find(identity.settlement()).toOptional().orElseThrow();
+        return settlement.dimension().equals(candidate.settlement().dimension())
+                && rest(identity.citizen()).equals(candidate.state().rest());
+    }
+
     /** Retry relocation without replaying the physical position change. */
     public Result<EntityRef, CitizenSpatialPool.Failure> synchronize(UUID citizen, int chunkCapacity) {
         checkOpen();
