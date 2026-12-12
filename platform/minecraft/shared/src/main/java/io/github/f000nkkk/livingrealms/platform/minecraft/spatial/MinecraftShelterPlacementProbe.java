@@ -37,12 +37,15 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
@@ -698,6 +701,83 @@ final class MinecraftShelterPlacementProbe {
         return (x != 0 && scaffoldFaceAccess(new BlockPoint(from.x() + x, from.y(), from.z()), target))
                 || (y != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y() + y, from.z()), target))
                 || (z != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y(), from.z() + z), target));
+    }
+
+    enum TargetClearance { CLEAR, MATCHES, REFUSED, CANDIDATE, CLEARED, UNCERTAIN }
+
+    /** Only the exact next permanent target, never nearby terrain or a matching block. */
+    TargetClearance clearWrongTarget(ShelterConstructionOrder.Step step, BlockPoint standing, Retreat retreat) {
+        var target = step.cell().point();
+        var desired = step.cell().block().toOptional().orElse(null);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
+                || player.isSpectator() || !player.mayBuild() || desired == null || !approved.test(step)
+                || !permitted(target)) return TargetClearance.REFUSED;
+        var chunk = loaded(target);
+        if (chunk == null) return TargetClearance.REFUSED;
+        var at = position(target);
+        var original = chunk.getBlockState(at);
+        var classification = classifyClearance(original, desired);
+        if (classification != TargetClearance.CANDIDATE) return classification;
+        if (!(level.getEntityInAnyDimension(step.worker()) instanceof CitizenEntity worker)
+                || worker.level() != level || !worker.isAlive() || !worker.belongsToProjection(step.settlement())
+                || !worker.blockPosition().equals(position(standing))
+                || !usableWorkStand(worker, standing, new MinecraftCitizenSpawnProbe(level))
+                || Math.abs((long) standing.x() - target.x()) + Math.abs((long) standing.y() - target.y())
+                        + Math.abs((long) standing.z() - target.z()) > ShelterConstructionOrder.MAX_REACH
+                || !MinecraftVanillaHomeSight.visible(standing, target, worker.getEyeHeight(), level.getMinY(),
+                        level.getHeight(), pos -> {
+                            if (pos.equals(at)) return Blocks.AIR.defaultBlockState();
+                            var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+                            return MinecraftShelterBuildSnapshot.loadedState(level, player, territory::contains, pos, point);
+                        })
+                || !pathKeepsFooting(target, retreat.witness())
+                || !canRetreat(step.worker(), step.settlement(), standing, target, retreat)) return TargetClearance.REFUSED;
+        // Don't break an occupied block, its supporting surface, a container, or
+        // a block adjacent to fluid, a dependent attachment or a special block.
+        var body = new AABB(at.getX(), at.getY(), at.getZ(), at.getX() + 1.0, at.getY() + 3.0, at.getZ() + 1.0);
+        if (!level.getEntities((Entity) null, body, entity -> !entity.isRemoved()).isEmpty()
+                || !original.isCollisionShapeFullBlock(level, at) || original.getDestroySpeed(level, at) < 0
+                || chunk.getBlockEntities().containsKey(at) || !passiveNeighbors(at)) return TargetClearance.REFUSED;
+        if (loaded(target) != chunk || chunk.getBlockState(at) != original) return TargetClearance.REFUSED;
+        // Native drops are preserved. Clearance is a separate action and never debits stock.
+        return level.destroyBlock(at, true, worker, Block.UPDATE_LIMIT)
+                && loaded(target) == chunk && chunk.getBlockState(at).isAir()
+                ? TargetClearance.CLEARED : TargetClearance.UNCERTAIN;
+    }
+
+    static TargetClearance classifyClearance(BlockState state, NamespacedId desired) {
+        var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (desired.namespace().equals(id.getNamespace()) && desired.path().equals(id.getPath())) {
+            return TargetClearance.MATCHES;
+        }
+        if (state.isAir()) return TargetClearance.CLEAR;
+        return passiveClearanceBlock(state) && state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) >= 0
+                ? TargetClearance.CANDIDATE : TargetClearance.REFUSED;
+    }
+
+    private static boolean passiveClearanceBlock(BlockState state) {
+        return "minecraft".equals(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace())
+                && state.getBlock().getClass() == Block.class && state.getProperties().isEmpty()
+                && !state.hasBlockEntity() && state.getFluidState().isEmpty();
+    }
+
+    private boolean passiveNeighbors(BlockPos at) {
+        for (var direction : Direction.values()) {
+            var adjacent = at.relative(direction);
+            var point = new BlockPoint(adjacent.getX(), adjacent.getY(), adjacent.getZ());
+            if (!permitted(point)) return false;
+            var chunk = loaded(point);
+            if (chunk == null) return false;
+            var state = chunk.getBlockState(adjacent);
+            if (!state.isAir() && (!passiveClearanceBlock(state) || !state.isCollisionShapeFullBlock(level, adjacent)
+                    || chunk.getBlockEntities().containsKey(adjacent))) return false;
+        }
+        return true;
+    }
+
+    static boolean pathKeepsFooting(BlockPoint target, List<BlockPoint> witness) {
+        return !witness.isEmpty() && witness.stream().noneMatch(feet -> feet.x() == target.x()
+                && feet.z() == target.z() && (long) feet.y() - target.y() == 1);
     }
 
     /**

@@ -3606,7 +3606,12 @@ public final class MinecraftRealmZones {
         if (preparation.isErr()) {
             switch (preparation.err().toOptional().orElseThrow()) {
                 case STOCK -> recordStarterObstruction(held, run, StarterBuildStall.Obstruction.MATERIAL);
-                case TARGET -> recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+                case TARGET -> {
+                    var proof = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);
+                    if (!clearStarterObstruction(held, run, probe, step, stance, proof)) {
+                        recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+                    }
+                }
                 case WORKER, UNAVAILABLE -> recordStarterObstruction(held, run, StarterBuildStall.Obstruction.APPROACH);
                 default -> stopStarterBuild(held);
             }
@@ -3636,6 +3641,27 @@ public final class MinecraftRealmZones {
         } finally {
             if (!accepted) admitted.value().close();
         }
+    }
+
+    /** Clearance is separate from the durable placement and does not advance its cursor. */
+    private boolean clearStarterObstruction(HeldShelter held, StarterBuild run, MinecraftShelterPlacementProbe probe,
+            ShelterConstructionOrder.Step step, BlockPoint stance, MinecraftShelterPlacementProbe.Retreat proof) {
+        if (!privateScaffoldOwner(held.player()) || build != run || !currentShelterJob(held, activeServer)) return false;
+        try {
+            var outcome = probe.clearWrongTarget(step, stance, proof);
+            if (outcome == MinecraftShelterPlacementProbe.TargetClearance.CLEARED) {
+                if (held.player().level().getEntityInAnyDimension(step.worker()) instanceof CitizenEntity worker) {
+                    worker.animateWorkStroke();
+                }
+                run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
+                return true; // Re-read terrain, entities, stock and retreat on the next beat.
+            }
+            if (outcome != MinecraftShelterPlacementProbe.TargetClearance.UNCERTAIN) return false;
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Shelter clearance must be reconciled, order {}", run.job, failure);
+        }
+        stopStarterBuild(held);
+        return true;
     }
 
     private boolean buildPrefixStillPlaced(HeldShelter held, StarterBuild run) {
@@ -3733,6 +3759,7 @@ public final class MinecraftRealmZones {
             if (!alternative.isEmpty()) witness = alternative;
         }
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);
+        if (run.editReported && clearStarterObstruction(held, run, probe, step, request.stance(), retreat)) return;
         // The native adapter guarantees NO_EFFECT only before the first write.
         // Consume admission across the callback and restore it only for that result.
         run.writeGate.enter();
