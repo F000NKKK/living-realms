@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import com.mojang.serialization.JsonOps;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSchoolPolicy;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -47,6 +48,33 @@ final class MinecraftStudyAreasTest {
         assertFalse(restored.clear(smaller));
         var cleared = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, restored).getOrThrow();
         assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, cleared).getOrThrow().entry(ID).isNone());
+    }
+
+    @Test
+    void policyPersistsAndOnlyCurrentOwnerCanChangeIt() {
+        var registry = new MinecraftStudyAreas();
+        var policy = new CitizenSchoolPolicy("miner", 1000, 9000);
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.configure(HOME, ANCHOR, policy));
+        registry.assign(HOME, ANCHOR, AREA);
+        var original = registry.entry(ID).toOptional().orElseThrow();
+        assertEquals(CitizenSchoolPolicy.DEFAULT, original.policy());
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.configure(wrongOwner, ANCHOR, policy));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.configure(HOME, ANCHOR, policy));
+        var configured = registry.entry(ID).toOptional().orElseThrow();
+        assertNotSame(original, configured);
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.configure(HOME, ANCHOR, policy));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.assign(HOME, ANCHOR, AREA));
+        assertSame(configured, registry.entry(ID).toOptional().orElseThrow());
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow().getAsJsonObject();
+        assertEquals(policy, MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow()
+                .entry(ID).toOptional().orElseThrow().policy());
+        var row = encoded.getAsJsonArray("areas").get(0).getAsJsonObject();
+        row.getAsJsonObject("policy").addProperty("subject", "unknown");
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
+        row.remove("policy");
+        assertEquals(CitizenSchoolPolicy.DEFAULT, MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow()
+                .entry(ID).toOptional().orElseThrow().policy());
     }
 
     @Test
