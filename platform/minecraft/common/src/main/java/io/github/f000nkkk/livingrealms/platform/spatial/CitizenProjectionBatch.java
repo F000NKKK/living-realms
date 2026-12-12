@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpatialArchive;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
@@ -21,6 +22,7 @@ public final class CitizenProjectionBatch {
 
     // Projection work budget is independent of founder population size.
     public static final int LIMIT = 3;
+    public static final int MAX_SNAPSHOT_ROWS = CitizenSpatialArchive.MAX_PARTITIONS * CitizenPopulation.MAX_ADMISSION_ROWS;
 
     public enum Identity { ABSENT, MATCHING, CONFLICT, UNKNOWN }
     public enum Site { READY, BLOCKED, UNAVAILABLE }
@@ -58,7 +60,7 @@ public final class CitizenProjectionBatch {
         requireNonNull(settlement);
         requireNonNull(adapter);
         int size = snapshot.size();
-        if (size > CitizenPopulation.MAX_ADMISSION_ROWS) {
+        if (size > MAX_SNAPSHOT_ROWS) {
             return err(Failure.CAPACITY);
         }
         if (start < 0 || start > size) {
