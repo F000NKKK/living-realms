@@ -820,4 +820,100 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void detachedCheckpointAcknowledgesOnlyMatchingMutationVersion() throws Exception {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("async-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.admit(MOTHER, HOME).isOk());
+                    var denied = budget.child(0);
+                    assertTrue(session.prepareCheckpoint(denied).isErr());
+                    assertEquals(0, denied.reservedBytes());
+                    assertTrue(session.isDirty());
+                    var checkpointBudget = budget.child(65536);
+                    var ticket = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                            .toOptional().orElseThrow();
+                    assertTrue(checkpointBudget.reservedBytes() > 0);
+                    assertThrows(IllegalStateException.class, () -> session.prepareCheckpoint(checkpointBudget));
+                    assertThrows(IllegalStateException.class, session::checkpoint);
+                    assertThrows(IllegalArgumentException.class, () -> session.finishCheckpoint(null));
+                    assertTrue(session.admit(FATHER, HOME).isOk());
+                    try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                        executor.submit(() -> { ticket.write(); return null; }).get();
+                    }
+                    assertThrows(IllegalStateException.class, ticket::write);
+                    assertTrue(session.finishCheckpoint(ticket));
+                    assertThrows(IllegalArgumentException.class, () -> session.finishCheckpoint(ticket));
+                    assertEquals(0, checkpointBudget.reservedBytes());
+                    assertTrue(session.isDirty());
+                    assertEquals(1, CitizenSpatialArchive.load(file).partitions().stream()
+                            .mapToInt(partition -> partition.citizens().size()).sum());
+                    var latest = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                            .toOptional().orElseThrow();
+                    latest.write();
+                    assertTrue(session.finishCheckpoint(latest));
+                    assertFalse(session.isDirty());
+                    assertTrue(session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow().isNone());
+                    assertEquals(0, checkpointBudget.reservedBytes());
+                    assertTrue(session.admit(new UUID(0, 4), HOME).isOk());
+                    var cancelled = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                            .toOptional().orElseThrow();
+                    assertFalse(session.finishCheckpoint(cancelled));
+                    assertThrows(IllegalStateException.class, cancelled::write);
+                    assertTrue(session.isDirty());
+                    assertEquals(0, checkpointBudget.reservedBytes());
+                    assertTrue(session.checkpoint());
+                    assertFalse(session.isDirty());
+                    assertTrue(session.admit(new UUID(0, 5), HOME).isOk());
+                    var abandoned = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                            .toOptional().orElseThrow();
+                    session.close();
+                    assertEquals(0, checkpointBudget.reservedBytes());
+                    assertThrows(IllegalStateException.class, abandoned::write);
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(3, session.count());
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void failedDetachedWriteRetainsDirtyStateAndPermitsRetry() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("blocked-async-" + backend + ".lrsp");
+            try (var settlements = settlements(budget);
+                 var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                assertTrue(session.admit(MOTHER, HOME).isOk());
+                var checkpointBudget = budget.child(65536);
+                var ticket = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                        .toOptional().orElseThrow();
+                Files.createDirectory(file);
+                Files.writeString(file.resolve("block"), "occupied");
+                assertThrows(IOException.class, ticket::write);
+                assertFalse(session.finishCheckpoint(ticket));
+                assertEquals(0, checkpointBudget.reservedBytes());
+                assertTrue(session.isDirty());
+                Files.delete(file.resolve("block"));
+                Files.delete(file);
+                var retry = session.prepareCheckpoint(checkpointBudget).ok().toOptional().orElseThrow()
+                        .toOptional().orElseThrow();
+                retry.write();
+                assertTrue(session.finishCheckpoint(retry));
+                assertFalse(session.isDirty());
+                assertEquals(0, checkpointBudget.reservedBytes());
+                assertEquals(1, CitizenSpatialArchive.load(file).partitions().stream()
+                        .mapToInt(partition -> partition.citizens().size()).sum());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
