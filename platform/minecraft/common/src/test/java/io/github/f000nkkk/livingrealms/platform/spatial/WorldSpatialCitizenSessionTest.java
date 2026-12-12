@@ -1456,6 +1456,74 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void demographicSnapshotReusesImmutableFactsAndRefreshesAfterPopulationChanges() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("demography-cache-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.admit(mother, HOME).isOk());
+                    assertTrue(session.householdAllows(mother, father));
+                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.checkpoint());
+                    var denied = new WorldSpatialCitizenSession.PairingReport(4, 0);
+                    assertEquals(denied, session.planFamilies(42, 4, (a, b) -> false, id -> true));
+                    long cached = session.demographicSnapshotReservedBytes();
+                    assertTrue(cached > 0);
+                    long withCache = budget.reservedBytes();
+                    assertEquals(denied, session.planFamilies(42, 4, (a, b) -> false, id -> true));
+                    assertEquals(withCache, budget.reservedBytes());
+                    assertFalse(session.isDirty());
+                    assertTrue(session.placeRest(mother, WORLD,
+                            new CitizenPosition.Rest(new BlockPoint(-1, 64, 0), 512), 8).isOk());
+                    assertEquals(cached, session.demographicSnapshotReservedBytes());
+                    session.advanceDemography(42, 1, 0, id -> true);
+                    assertEquals(cached, session.demographicSnapshotReservedBytes());
+                    assertEquals(denied, session.planFamilies(42, 4, (a, b) -> false, id -> true));
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(cached, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.admit(MOTHER, HOME).isOk());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertEquals(denied, session.planFamilies(42, 4, (a, b) -> false, id -> true));
+                    var event = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    assertTrue(session.householdAllows(mother, father));
+                    assertEquals(1, session.advanceDemography(42, event.dueDay(), 1, id -> true).completed());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.householdAllows(mother, father));
+                    assertTrue(session.checkpoint());
+                    long before = budget.reservedBytes();
+                    long reservation = session.demographicSnapshotReservedBytes();
+                    session.releaseDemographicSnapshot();
+                    assertEquals(before - reservation, budget.reservedBytes());
+                    assertFalse(session.isDirty());
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        assertTrue(session.householdAllows(mother, father));
+                        assertEquals(0, session.demographicSnapshotReservedBytes());
+                        assertFalse(session.isDirty());
+                    }
+                    assertTrue(session.householdAllows(mother, father));
+                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.householdAllows(mother, father));
+                    assertTrue(session.demographicSnapshotReservedBytes() > 0);
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void projectionOrderSurvivesRelocationAndRefreshesOnBirthAdmissionAndMemoryPressure() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

@@ -107,6 +107,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private MemoryReservation occupancyReservation;
     private MemoryReservation projectionReservation;
     private List<UUID> projectionOrder;
+    private MemoryReservation demographicReservation;
+    private List<CitizenPosition.DemographicRow> demographicRows;
     private long pairingCursor;
     private boolean dirty;
     private long mutationVersion;
@@ -223,6 +225,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         checkOpen();
         if (active.demography().reserves(citizen)) return err(CitizenSpatialPool.Admission.DUPLICATE);
         if (availableAdmissionSlots() == 0) return err(capacityRefusal());
+        releaseDemographicSnapshot();
         return active.pool().admit(settlements.registry(), citizen, settlement).map(ref -> {
             releaseProjectionOrder();
             markDirty();
@@ -270,6 +273,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             if (existing.isNone()) missing++;
         }
         if (missing > availableAdmissionSlots()) return err(CrewAdmission.CAPACITY);
+        if (missing != 0) releaseDemographicSnapshot();
         for (int i = 0; i < CitizenLifeProfile.FOUNDER_COUNT; i++) {
             var id = CitizenWorldContracts.initialIdentity(settlement, i);
             var existing = referenceFor(id);
@@ -303,17 +307,20 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var lives = new CitizenLifeStorage(storage, catalog);
         var lineages = new CitizenLineageStorage(storage, catalog);
         if (genomes.genome(ref).isNone()) {
+            releaseDemographicSnapshot();
             var result = genomes.initialize(ref, CitizenGenetics.founder(
                     settlement.getMostSignificantBits() ^ settlement.getLeastSignificantBits(), id));
             if (result.isErr()) return err(new CrewGenome(result.err().toOptional().orElseThrow()));
             markDirty();
         }
         if (lives.profile(ref).isNone()) {
+            releaseDemographicSnapshot();
             var result = lives.initialize(ref, CitizenLifeProfile.founder(id, index, day()));
             if (result.isErr()) return err(new CrewLife(result.err().toOptional().orElseThrow()));
             markDirty();
         }
         if (lineages.lineage(ref).isNone()) {
+            releaseDemographicSnapshot();
             var result = lineages.initialize(ref, new CitizenLineage.Founder());
             if (result.isErr()) return err(new CrewLineage(result.err().toOptional().orElseThrow()));
             markDirty();
@@ -653,8 +660,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Invalid birth inspection budget");
         advanceClock(targetDay, budget);
+        if (budget > 0 && pendingBirths() > 0) releaseDemographicSnapshot();
         var report = active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
-        if (report.completed() != 0) releaseProjectionOrder();
+        if (report.completed() != 0) {
+            releaseProjectionOrder();
+            releaseDemographicSnapshot();
+        }
         return report;
     }
 
@@ -688,16 +699,55 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return rows;
     }
 
-    /** Cold demographic view; UUID order is independent of storage migration. */
-    private List<CitizenPosition.DemographicRow> residentDemography() {
-        checkOpen();
-        var rows = new ArrayList<CitizenPosition.DemographicRow>();
+    /** Detached demographic facts are independent of rest, routing and the current day. */
+    private List<CitizenPosition.DemographicRow> captureDemography(int count) {
+        var rows = new ArrayList<CitizenPosition.DemographicRow>(count);
         for (var partition : registry.snapshot()) {
             rows.addAll(new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
                     .demographicSnapshot().ok().toOptional().orElseThrow());
         }
         rows.sort(Comparator.comparing(row -> row.identity().citizen()));
-        return rows;
+        return List.copyOf(rows);
+    }
+
+    /** Conservative policy for the retained Java object graph; not a measured heap size. */
+    private static long demographicSnapshotBytes(int count) {
+        return 128L + 512L * count;
+    }
+
+    private List<CitizenPosition.DemographicRow> residentDemography() {
+        checkOpen();
+        int count = count();
+        // Also detect a changed membership after an exceptional delivery callback.
+        if (demographicRows != null && demographicRows.size() == count) return demographicRows;
+        releaseDemographicSnapshot();
+        var reserved = budget.reserve(demographicSnapshotBytes(count));
+        if (reserved.isErr()) return captureDemography(count);
+        var reservation = reserved.ok().toOptional().orElseThrow();
+        try {
+            var rows = captureDemography(count);
+            demographicReservation = reservation;
+            demographicRows = rows;
+            return rows;
+        } catch (RuntimeException | Error failure) {
+            reservation.close();
+            throw failure;
+        }
+    }
+
+    public long demographicSnapshotReservedBytes() {
+        checkOpen();
+        return demographicRows == null ? 0 : demographicSnapshotBytes(demographicRows.size());
+    }
+
+    /** Dropping derived facts is not a persistent mutation. */
+    public void releaseDemographicSnapshot() {
+        checkOpen();
+        if (demographicReservation != null) {
+            demographicRows = null;
+            demographicReservation.close();
+            demographicReservation = null;
+        }
     }
 
     /** Aggregate only identity columns; resource checks never need detached citizen profiles. */
@@ -1010,6 +1060,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         advanceClock(targetDay, eventBudget);
         var deliveryResidents = populationBySettlement();
         var deliveryReservations = pendingBySettlement();
+        if (eventBudget > 0 && pendingBirths() > 0) releaseDemographicSnapshot();
         var deliveries = active.demography().processBirthsWithSupply(active.pool(), settlements.registry(),
                 seed, eventBudget, settlement -> {
                     var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
@@ -1017,7 +1068,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                             observation.beds(), deliveryResidents.getOrDefault(settlement, 0),
                             deliveryReservations.getOrDefault(settlement, 0));
                 });
-        if (deliveries.completed() != 0) releaseProjectionOrder();
+        if (deliveries.completed() != 0) {
+            releaseProjectionOrder();
+            releaseDemographicSnapshot();
+        }
         if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
         // Reuse phase snapshots when delivery left them unchanged.
         var residents = deliveries.completed() == 0 ? deliveryResidents : populationBySettlement();
@@ -1138,6 +1192,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         checkOpen();
         if (outstanding != null) finishCheckpoint(outstanding);
         releaseProjectionOrder();
+        releaseDemographicSnapshot();
         releaseOccupancyIndex();
         active.retire();
         scope.close();
