@@ -274,7 +274,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             var existing = referenceFor(id);
             if (existing.isSome()) {
                 var repaired = initializeFounder(settlement, id, existing.toOptional().orElseThrow(), i);
-                if (repaired.isErr()) return repaired.map(ignored -> 0);
+                if (repaired.isErr()) return err(repaired.err().toOptional().orElseThrow());
                 continue;
             }
             var admission = active.pool().admit(settlements.registry(), id, settlement);
@@ -283,7 +283,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             boolean committed = false;
             try {
                 var initialized = initializeFounder(settlement, id, ref, i);
-                if (initialized.isErr()) return initialized.map(ignored -> 0);
+                if (initialized.isErr()) return err(initialized.err().toOptional().orElseThrow());
                 releaseProjectionOrder();
                 markDirty();
                 committed = true;
@@ -609,17 +609,18 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Cold settlement diagnostic; the queue remains the authoritative source. */
     public int pendingBirthsFor(UUID settlement) {
         checkOpen();
-        requireNonNull(settlement);
-        int count = 0;
-        for (var event : active.demography().snapshot()) {
-            if (settlement.equals(event.settlement())) count++;
-        }
-        return count;
+        return active.demography().pendingCountFor(settlement);
     }
 
     public int countFor(UUID settlement) {
+        checkOpen();
         requireNonNull(settlement);
-        return populationBySettlement().getOrDefault(settlement, 0);
+        int count = 0;
+        for (var partition : registry.snapshot()) {
+            count += new CitizenPopulation(registry.storage(partition).toOptional().orElseThrow(), catalog)
+                    .countFor(settlement);
+        }
+        return count;
     }
 
     /** Include unplaced family members; retain the bounded display preview. */
@@ -838,11 +839,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     private HashMap<UUID, Integer> pendingBySettlement() {
-        var counts = new HashMap<UUID, Integer>();
-        for (var event : active.demography().snapshot()) {
-            counts.merge(event.settlement(), 1, Integer::sum);
-        }
-        return counts;
+        return new HashMap<>(active.demography().pendingBySettlement());
     }
 
     private static final class Households {
