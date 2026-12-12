@@ -44,6 +44,8 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -87,6 +89,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private final int residentLimit;
     private long pairingCursor;
     private boolean dirty;
+    private long mutationVersion;
+    private Checkpoint outstanding;
     private boolean closed;
 
     private WorldSpatialCitizenSession(Path path, WorldSettlementSession settlements, MemoryScope scope,
@@ -173,7 +177,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (active.demography().reserves(citizen)) return err(CitizenSpatialPool.Admission.DUPLICATE);
         if (availableAdmissionSlots() == 0) return err(capacityRefusal());
         return active.pool().admit(settlements.registry(), citizen, settlement).map(ref -> {
-            dirty = true;
+            markDirty();
             return ref;
         });
     }
@@ -233,7 +237,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             try {
                 var initialized = initializeFounder(settlement, id, ref, i);
                 if (initialized.isErr()) return initialized.map(ignored -> 0);
-                dirty = true;
+                markDirty();
                 committed = true;
             } finally {
                 if (!committed && !active.pool().remove(id, ref)) {
@@ -253,17 +257,17 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             var result = genomes.initialize(ref, CitizenGenetics.founder(
                     settlement.getMostSignificantBits() ^ settlement.getLeastSignificantBits(), id));
             if (result.isErr()) return err(new CrewGenome(result.err().toOptional().orElseThrow()));
-            dirty = true;
+            markDirty();
         }
         if (lives.profile(ref).isNone()) {
             var result = lives.initialize(ref, CitizenLifeProfile.founder(id, index, day()));
             if (result.isErr()) return err(new CrewLife(result.err().toOptional().orElseThrow()));
-            dirty = true;
+            markDirty();
         }
         if (lineages.lineage(ref).isNone()) {
             var result = lineages.initialize(ref, new CitizenLineage.Founder());
             if (result.isErr()) return err(new CrewLineage(result.err().toOptional().orElseThrow()));
-            dirty = true;
+            markDirty();
         }
         return ok(true);
     }
@@ -292,7 +296,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (reference.isNone()) return err(CitizenPosition.Admission.NOT_CITIZEN);
         var old = reference.toOptional().orElseThrow();
         return positions(old).placeRest(settlements.registry(), old, dimension, rest).map(committed -> {
-            dirty = true;
+            markDirty();
             var moved = synchronize(citizen, chunkCapacity);
             return new Placement(committed, moved.ok().unwrapOr(old), moved.err());
         });
@@ -303,7 +307,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         checkOpen();
         var before = active.pool().referenceFor(citizen);
         return active.pool().synchronize(settlements.registry(), citizen, chunkCapacity).map(ref -> {
-            if (!before.isSomeAnd(ref::equals)) dirty = true;
+            if (!before.isSomeAnd(ref::equals)) markDirty();
             return ref;
         });
     }
@@ -389,7 +393,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(event);
         if (availableAdmissionSlots() == 0) return err(CitizenDemographicState.Admission.CAPACITY);
         return active.demography().schedule(active.pool(), event).map(scheduled -> {
-            dirty = true;
+            markDirty();
             return scheduled;
         });
     }
@@ -407,7 +411,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         long old = day();
         active.demography().advanceTo(targetDay);
         // A retry can rotate the persisted cursor, even when no birth completes.
-        if (old != targetDay || (budget > 0 && pendingBirths() > 0)) dirty = true;
+        if (old != targetDay || (budget > 0 && pendingBirths() > 0)) markDirty();
     }
 
     /** Cold demographic view; UUID order is independent of storage migration. */
@@ -663,6 +667,77 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return new DemographyReport(deliveries, pairs);
     }
 
+    private void markDirty() {
+        mutationVersion = Math.incrementExact(mutationVersion);
+        dirty = true;
+    }
+
+    /** Conservative detached graph accounting, including partition metadata. */
+    public Result<Option<Checkpoint>, MemoryError> prepareCheckpoint(MemoryBudget budget) throws IOException {
+        checkOpen();
+        requireNonNull(budget);
+        if (outstanding != null) throw new IllegalStateException("Spatial checkpoint already outstanding");
+        if (!dirty) return ok(none());
+        long bytes = WorldZoneSession.checkpointMemoryBytes(count() + pendingBirths() + partitionCount());
+        var reserved = budget.reserve(bytes);
+        if (reserved.isErr()) return err(reserved.err().toOptional().orElseThrow());
+        var reservation = reserved.ok().toOptional().orElseThrow();
+        boolean retained = false;
+        try {
+            var ticket = new Checkpoint(path, reservation, mutationVersion, active.snapshot());
+            outstanding = ticket;
+            retained = true;
+            return ok(some(ticket));
+        } finally {
+            if (!retained) reservation.close();
+        }
+    }
+
+    /**
+     * Owner-only completion or cancellation. Waits for an in-progress write, if any.
+     * A stale successful write does not acknowledge newer world mutations.
+     */
+    public boolean finishCheckpoint(Checkpoint ticket) {
+        checkOpen();
+        if (ticket == null || ticket != outstanding) throw new IllegalArgumentException("Foreign spatial checkpoint");
+        boolean written = ticket.release();
+        outstanding = null;
+        if (written && mutationVersion == ticket.version) dirty = false;
+        return written;
+    }
+
+    /** Detached immutable LRSP data; the worker never accesses live ECS memory. */
+    public static final class Checkpoint {
+        private final Path path;
+        private final MemoryReservation reservation;
+        private final long version;
+        private CitizenSpatialArchive.Snapshot snapshot;
+        private boolean attempted;
+        private boolean written;
+
+        private Checkpoint(Path path, MemoryReservation reservation, long version,
+                CitizenSpatialArchive.Snapshot snapshot) {
+            this.path = path;
+            this.reservation = reservation;
+            this.version = version;
+            this.snapshot = snapshot;
+        }
+
+        /** Single attempt; the owner must finish the ticket even when writing fails. */
+        public synchronized void write() throws IOException {
+            if (snapshot == null || attempted) throw new IllegalStateException("Spatial checkpoint unavailable");
+            attempted = true;
+            CitizenSpatialArchive.save(path, snapshot);
+            written = true;
+        }
+
+        private synchronized boolean release() {
+            snapshot = null;
+            reservation.close();
+            return written;
+        }
+    }
+
     public boolean isDirty() {
         checkOpen();
         return dirty;
@@ -671,6 +746,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** No dirty acknowledgement until the atomic current-format save succeeds. */
     public boolean checkpoint() throws IOException {
         checkOpen();
+        if (outstanding != null) throw new IllegalStateException("Spatial checkpoint already outstanding");
         if (!dirty) return false;
         active.saveStreaming(path);
         dirty = false;
@@ -682,6 +758,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public void close() {
         if (closed) return;
         checkOpen();
+        if (outstanding != null) finishCheckpoint(outstanding);
         active.retire();
         scope.close();
         closed = true;
