@@ -12,6 +12,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMentorship;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSchoolPolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -34,7 +35,7 @@ final class MinecraftStudyAreas extends SavedData {
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "study_areas");
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos anchor,
-            BlockPos min, BlockPos max) {
+            BlockPos min, BlockPos max, CitizenSchoolPolicy policy) {
         Cuboid bounds() {
             return new Cuboid(point(min), point(max));
         }
@@ -47,13 +48,27 @@ final class MinecraftStudyAreas extends SavedData {
         }
     }
 
+    private record PolicyFields(String subject, int opens, int closes) {}
+    private static final Codec<CitizenSchoolPolicy> POLICY = RecordCodecBuilder.<PolicyFields>create(instance -> instance.group(
+            Codec.STRING.fieldOf("subject").forGetter(PolicyFields::subject),
+            Codec.intRange(0, CitizenSchoolPolicy.DAY_TICKS - 1).fieldOf("opens").forGetter(PolicyFields::opens),
+            Codec.intRange(0, CitizenSchoolPolicy.DAY_TICKS - 1).fieldOf("closes").forGetter(PolicyFields::closes)
+    ).apply(instance, PolicyFields::new)).comapFlatMap(fields -> {
+        try {
+            return DataResult.success(new CitizenSchoolPolicy(fields.subject(), fields.opens(), fields.closes()));
+        } catch (IllegalArgumentException invalid) {
+            return DataResult.error(() -> "Invalid school policy");
+        }
+    }, policy -> new PolicyFields(policy.subject(), policy.opens(), policy.closes()));
+
     private static final Codec<Entry> ENTRY = RecordCodecBuilder.create(instance -> instance.group(
             UUIDUtil.CODEC.fieldOf("settlement").forGetter(Entry::settlement),
             UUIDUtil.CODEC.fieldOf("founder").forGetter(Entry::founder),
             Identifier.CODEC.fieldOf("dimension").forGetter(Entry::dimension),
             BlockPos.CODEC.fieldOf("anchor").forGetter(Entry::anchor),
             BlockPos.CODEC.fieldOf("min").forGetter(Entry::min),
-            BlockPos.CODEC.fieldOf("max").forGetter(Entry::max)
+            BlockPos.CODEC.fieldOf("max").forGetter(Entry::max),
+            POLICY.optionalFieldOf("policy", CitizenSchoolPolicy.DEFAULT).forGetter(Entry::policy)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftStudyAreas> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -99,12 +114,25 @@ final class MinecraftStudyAreas extends SavedData {
     Change assign(Settlement settlement, BlockPoint anchor, Cuboid area) {
         if (!settlement.territory().contains(anchor)
                 || !CitizenMentorship.studyAreaEligible(area, settlement.territory())) return Change.REFUSED;
-        var assignment = new Entry(settlement.id(), settlement.founder(),
-                Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()));
         var previous = entries.get(settlement.id());
+        var policy = previous != null && previous.matches(settlement, anchor)
+                ? previous.policy() : CitizenSchoolPolicy.DEFAULT;
+        var assignment = new Entry(settlement.id(), settlement.founder(),
+                Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy);
         if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
+        return Change.ASSIGNED;
+    }
+
+    /** Change only the policy of a current owned designation. A real change replaces its identity. */
+    Change configure(Settlement settlement, BlockPoint anchor, CitizenSchoolPolicy policy) {
+        java.util.Objects.requireNonNull(policy);
+        var previous = entries.get(settlement.id());
+        if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
+        if (previous.policy().equals(policy)) return Change.SAME;
+        entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
+                previous.anchor(), previous.min(), previous.max(), policy));
         return Change.ASSIGNED;
     }
 
