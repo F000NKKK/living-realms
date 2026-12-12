@@ -743,4 +743,81 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void projectionBatchesPreservePersistentOrderAcrossPartitionsAndReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("projection-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                UUID third = new UUID(0, 4);
+                var west = new BlockPoint(-1, 64, 0);
+                var east = new BlockPoint(0, 64, 0);
+                var nether = new NamespacedId("minecraft", "the_nether");
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(Map.of(), session.placementBySettlement());
+                    assertEquals(new WorldSpatialCitizenSession.ProjectionBatch(0, List.of()), session.projectionBatch(9, 3));
+                    assertEquals(new WorldSpatialCitizenSession.ProjectionBatch(-7, List.of()), session.projectionBatch(-7, 0));
+                    assertThrows(IllegalArgumentException.class, () -> session.projectionBatch(0, -1));
+                    for (var id : List.of(third, FATHER, MOTHER)) assertTrue(session.admit(id, HOME).isOk());
+                    assertTrue(session.placeRest(MOTHER, WORLD, new CitizenPosition.Rest(west, 512), 8).isOk());
+                    assertTrue(session.placeRest(FATHER, WORLD, new CitizenPosition.Rest(east, 0), 8).isOk());
+                    assertTrue(session.partitionCount() > 1);
+                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(2, 1)), session.placementBySettlement());
+                    assertEquals(List.of(MOTHER, FATHER), session.positionedCitizens(HOME).stream()
+                            .map(row -> row.identity().citizen()).toList());
+                    assertEquals(List.of(), session.positionedCitizens(new UUID(9, 9)));
+                    var batch = session.projectionBatch(-1, 2);
+                    assertEquals(1, batch.nextIndex());
+                    assertEquals(List.of(third, MOTHER), batch.candidates().stream()
+                            .map(candidate -> candidate.state().identity().citizen()).toList());
+                    assertFalse(batch.candidates().getFirst().matchesLocation(WORLD, west));
+                    var candidate = batch.candidates().getLast();
+                    assertTrue(candidate.matchesLocation(WORLD, west));
+                    assertFalse(candidate.matchesLocation(nether, west));
+                    assertFalse(candidate.matchesLocation(WORLD, east));
+                    assertEquals(512, candidate.state().restOffset());
+                    assertThrows(UnsupportedOperationException.class, () -> batch.candidates().clear());
+                    assertTrue(session.checkpoint());
+                    assertFalse(session.isDirty());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    var batch = session.projectionBatch(1, 100);
+                    assertEquals(1, batch.nextIndex());
+                    assertEquals(List.of(FATHER, third, MOTHER), batch.candidates().stream()
+                            .map(candidate -> candidate.state().identity().citizen()).toList());
+                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(2, 1)), session.placementBySettlement());
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void cancellationWithoutDeliveryRefreshesReservationsForConception() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var settlements = settlements(budget);
+                 var session = WorldSpatialCitizenSession.open(directory.resolve("cancel-replan-" + backend + ".lrsp"),
+                         settlements, budget, backend, config(8))) {
+                assertTrue(session.ensureInitialCrew(HOME).isOk());
+                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var invalid = CitizenBirthEvent.schedule(HOME, father, mother, 0);
+                assertTrue(session.schedule(invalid).isOk());
+                var result = session.simulateDay(123, invalid.dueDay(), 1, 4,
+                        id -> new WorldCitizenSession.ResourceObservation(true, 105, 5),
+                        (a, b) -> a.equals(mother) && b.equals(father));
+                assertEquals(0, result.births().completed());
+                assertEquals(1, result.births().cancelled());
+                assertEquals(1, result.pairs().scheduled());
+                assertEquals(4, session.count());
+                assertEquals(1, session.pendingBirths());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
