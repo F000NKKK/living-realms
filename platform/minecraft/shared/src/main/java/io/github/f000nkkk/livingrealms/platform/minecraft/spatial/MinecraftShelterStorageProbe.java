@@ -6,6 +6,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -19,6 +20,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.HolderLookup;
@@ -57,7 +59,80 @@ final class MinecraftShelterStorageProbe {
 
     private record View(Container container, BlockPoint remote) {}
 
+    /**
+     * Bounded, cold pending transfer input. It owns the encoded bytes, carries no live
+     * Minecraft references and cannot mutate inventory. I/O belongs off the server thread.
+     */
+    static final class PreparedTransfer {
+        private final ShelterStorageTransferJournal.Selection selection;
+        private final byte[] stack;
+
+        private PreparedTransfer(ShelterStorageTransferJournal.Selection selection, byte[] stack) {
+            this.selection = selection;
+            this.stack = stack;
+        }
+
+        String publish(Path path, DirectorySync host) throws IOException {
+            return ShelterStorageTransferJournal.publish(path, selection, stack, host);
+        }
+    }
+
     private MinecraftShelterStorageProbe() {}
+
+    /**
+     * Check both independently selected endpoints on the owner thread. Revalidation
+     * of the active order, access and exact loaded containers is still required
+     * before consuming any future durable intent.
+     */
+    static Option<PreparedTransfer> prepare(ServerLevel level, ServerPlayer player, Cuboid territory,
+            ShelterStorageTransferJournal.Selection selection, MemoryBudget budget) {
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return none();
+        }
+        var dimension = level.dimension().identifier();
+        if (!selection.dimension().namespace().equals(dimension.getNamespace())
+                || !selection.dimension().path().equals(dimension.getPath())) return none();
+        var move = selection.move();
+        var source = resolve(level, player, territory, move.source());
+        if (source == null) return none();
+        var target = resolve(level, player, territory, move.target());
+        if (target == null) return none();
+        var admitted = budget.reserve(DIGEST_SCRATCH_BYTES + MAX_TAG_BYTES).ok().toOptional();
+        if (admitted.isEmpty()) return none();
+        try (var scratch = admitted.orElseThrow()) {
+            return prepareSlots(selection, source, target, level.registryAccess());
+        }
+    }
+
+    private static Container resolve(ServerLevel level, ServerPlayer player, Cuboid territory,
+            ShelterStorageRelocation.Site expected) {
+        var anchor = expected.footprint().min();
+        var at = position(anchor);
+        var state = MinecraftShelterBuildSnapshot.loadedState(level, player, territory::contains, at, anchor);
+        if (state == null) return null;
+        var block = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        if (!expected.kind().namespace().equals(block.getNamespace())
+                || !expected.kind().path().equals(block.getPath())) return null;
+        var view = storage(level, player, territory, anchor, at, state);
+        if (view == null || view.container().getContainerSize() != expected.slots()
+                || !Cuboid.between(anchor, view.remote()).equals(expected.footprint())) return null;
+        return view.container();
+    }
+
+    static Option<PreparedTransfer> prepareSlots(ShelterStorageTransferJournal.Selection selection,
+            Container source, Container target, HolderLookup.Provider registries) {
+        var move = selection.move();
+        if (source == target || source.getContainerSize() != move.source().slots()
+                || target.getContainerSize() != move.target().slots() || !target.getItem(move.targetSlot()).isEmpty()) {
+            return none();
+        }
+        var stack = source.getItem(move.sourceSlot());
+        if (stack.isEmpty() || !source.canTakeItem(target, move.sourceSlot(), stack)
+                || !target.canPlaceItem(move.targetSlot(), stack) || stack.getCount() > target.getMaxStackSize(stack)) {
+            return none();
+        }
+        return encodeStack(stack, move.expected(), registries).map(bytes -> new PreparedTransfer(selection, bytes));
+    }
 
     static Option<ShelterStorageRelocation.Observation> inspect(ServerLevel level, ServerPlayer player,
             Cuboid territory, BlockPoint source, MemoryBudget budget) {

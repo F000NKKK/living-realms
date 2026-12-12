@@ -1,9 +1,15 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.nio.file.Path;
+import java.util.UUID;
+
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponentMap;
@@ -17,6 +23,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -71,6 +78,57 @@ final class MinecraftShelterStorageProbeTest {
         assertSame(first, nativeInventory.getItem(0));
         assertEquals(7, nativeInventory.getItem(0).getDamageValue());
         assertTrue(MinecraftShelterStorageProbe.contents(site, new SimpleContainer(5), registries).isNone());
+    }
+
+    @Test
+    void journalsAnIndependentlySelectedSlotWithoutTakingAnything(@TempDir Path directory) throws Exception {
+        var from = new BlockPoint(3, 64, 1);
+        var to = new BlockPoint(4, 64, 1);
+        var kind = new NamespacedId("minecraft", "barrel");
+        var origin = new ShelterStorageRelocation.Site(kind, new Cuboid(from, from), 27);
+        var destination = new ShelterStorageRelocation.Site(kind, new Cuboid(to, to), 27);
+        var source = new SimpleContainer(27);
+        var target = new SimpleContainer(27);
+        var pickaxe = Items.DIAMOND_PICKAXE.builtInRegistryHolder();
+        pickaxe.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 1)
+                .set(DataComponents.MAX_DAMAGE, 1561).set(DataComponents.DAMAGE, 0).build());
+        var item = new ItemStack(pickaxe, 1);
+        item.setDamageValue(7);
+        item.set(DataComponents.CUSTOM_NAME, Component.literal("Survey pick"));
+        source.setItem(5, item);
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var original = MinecraftShelterStorageProbe.contents(origin, source, registries).toOptional().orElseThrow();
+        var empty = MinecraftShelterStorageProbe.contents(destination, target, registries).toOptional().orElseThrow();
+        var move = ShelterStorageRelocation.prepareSlotMove(original, 5, empty, 3).toOptional().orElseThrow();
+        var selected = new ShelterStorageTransferJournal.Selection(UUID.randomUUID(), new Revision(1),
+                new NamespacedId("minecraft", "overworld"), 0, move);
+        assertTrue(MinecraftShelterStorageProbe.prepareSlots(selected, source, source, registries).isNone());
+        assertTrue(MinecraftShelterStorageProbe.prepareSlots(selected, source, new SimpleContainer(5), registries).isNone());
+        target.setItem(3, item.copy());
+        assertTrue(MinecraftShelterStorageProbe.prepareSlots(selected, source, target, registries).isNone());
+        target.setItem(3, ItemStack.EMPTY);
+        var refusing = new SimpleContainer(27) {
+            @Override
+            public boolean canPlaceItem(int slot, ItemStack stack) { return false; }
+        };
+        assertTrue(MinecraftShelterStorageProbe.prepareSlots(selected, source, refusing, registries).isNone());
+
+        var prepared = MinecraftShelterStorageProbe.prepareSlots(selected, source, target, registries)
+                .toOptional().orElseThrow();
+        assertSame(item, source.getItem(5));
+        assertTrue(target.getItem(3).isEmpty());
+        item.setDamageValue(8);
+        assertTrue(MinecraftShelterStorageProbe.prepareSlots(selected, source, target, registries).isNone());
+
+        Path path = directory.resolve("pending.lrts");
+        String identity = prepared.publish(path, ignored -> DirectorySync.Outcome.FORCED);
+        var bytes = ShelterStorageTransferJournal.load(path, selected, identity);
+        var detached = MinecraftShelterStorageProbe.decodeStack(bytes, move.expected(), registries)
+                .toOptional().orElseThrow();
+        assertEquals(7, detached.getDamageValue());
+        assertEquals(Component.literal("Survey pick"), detached.get(DataComponents.CUSTOM_NAME));
+        assertEquals(8, source.getItem(5).getDamageValue());
+        assertTrue(target.getItem(3).isEmpty());
     }
 
     @Test
