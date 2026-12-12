@@ -335,6 +335,78 @@ final class CitizenPartitionPoolTest {
     }
 
     @Test
+    void explicitProvisionAndTargetedAdmissionNeverFallback() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
+                        new CitizenPartitionPool.Configuration(1, 2, 256, 4096));
+                var a = pool.provision().ok().toOptional().orElseThrow();
+                var b = pool.provision().ok().toOptional().orElseThrow();
+                assertEquals(2, pool.partitionCount());
+                assertEquals(0, registry.storage(a).toOptional().orElseThrow().size());
+                assertEquals(0, registry.storage(b).toOptional().orElseThrow().size());
+                assertEquals(new CitizenPartitionPool.RegistrationRejected(PartitionRegistrationError.CAPACITY_EXHAUSTED),
+                        pool.provision().err().toOptional().orElseThrow());
+                long emptyBytes = budget.reservedBytes();
+                assertEquals(new CitizenPartitionPool.DirectoryRejected(new CitizenPartitionDirectory.PopulationRejected(
+                        CitizenPopulation.Admission.UNKNOWN_SETTLEMENT)),
+                        pool.admitTo(b, settlements, FIRST, THIRD).err().toOptional().orElseThrow());
+                assertEquals(emptyBytes, budget.reservedBytes());
+                var first = pool.admitTo(b, settlements, FIRST, HOME).ok().toOptional().orElseThrow();
+                assertEquals(b, registry.route(first).toOptional().orElseThrow());
+                assertEquals(new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.DUPLICATE),
+                        pool.admitTo(a, settlements, FIRST, HOME).err().toOptional().orElseThrow());
+                assertEquals(new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.CAPACITY),
+                        pool.admitTo(b, settlements, SECOND, HOME).err().toOptional().orElseThrow());
+                assertEquals(0, registry.storage(a).toOptional().orElseThrow().size());
+                assertTrue(pool.beginDrain(a));
+                assertEquals(new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.DRAINING),
+                        pool.admitTo(a, settlements, SECOND, HOME).err().toOptional().orElseThrow());
+                assertEquals(1, pool.reclaimEmpty(1));
+                assertEquals(new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.PARTITION_NOT_ATTACHED),
+                        pool.admitTo(a, settlements, SECOND, HOME).err().toOptional().orElseThrow());
+                var replacement = pool.provision().ok().toOptional().orElseThrow();
+                assertNotEquals(a, replacement);
+                var second = pool.admitTo(replacement, settlements, SECOND, HOME).ok().toOptional().orElseThrow();
+                assertEquals(replacement, registry.route(second).toOptional().orElseThrow());
+                assertTrue(pool.remove(FIRST, first));
+                assertTrue(pool.remove(SECOND, second));
+                assertEquals(2, pool.reclaimEmpty(2));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void explicitEmptyProvisionRollsBackOnMemoryRefusal() {
+        for (var backend : MemoryBackend.values()) {
+            var root = new MemoryBudget(65536);
+            try (var scope = new MemoryScope(root, backend)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 1)
+                        .ok().toOptional().orElseThrow();
+                long baseline = root.reservedBytes();
+                for (long bytes : new long[]{0, 256}) {
+                    var budget = root.child(bytes);
+                    var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
+                            new CitizenPartitionPool.Configuration(1, 2, 256, 4096));
+                    assertInstanceOf(CitizenPartitionPool.MemoryRejected.class,
+                            pool.provision().err().toOptional().orElseThrow());
+                    assertEquals(0, pool.partitionCount());
+                    assertEquals(0, registry.size());
+                    assertEquals(0, budget.reservedBytes());
+                    assertEquals(baseline, root.reservedBytes());
+                }
+            }
+            assertEquals(0, root.reservedBytes());
+        }
+    }
+
+    @Test
     void failedProvisioningReleasesRegistrationStoreAndIndex() {
         for (var backend : MemoryBackend.values()) {
             var root = new MemoryBudget(65536);

@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
 /**
@@ -78,15 +79,40 @@ public final class CitizenPartitionPool {
         if (!existing.isErrAnd(CitizenPartitionDirectory::resourceRefusal)) {
             return existing.mapErr(DirectoryRejected::new);
         }
+        return provision().andThen(partition -> {
+            boolean admitted = false;
+            try {
+                var result = admitTo(partition, settlements, citizen, settlement);
+                admitted = result.isOk();
+                return result;
+            } finally {
+                if (!admitted) releaseEmpty(partition, indexScopes.get(partition));
+            }
+        });
+    }
+
+    /**
+     * Explicitly prepare one empty store for a caller-selected locality.
+     * Registration, storage and UUID index are published as a unit. The caller
+     * must reclaim unused stores or populate them; no persistent region mapping
+     * is implied by the process-local partition reference.
+     */
+    public Result<PartitionRef, Failure> provision() {
+        registry.size();
         long name = nextName;
         nextName = Math.incrementExact(nextName);
         return registry.register(new NamespacedId("livingrealms", "citizen_partition_" + name))
                 .<Failure>mapErr(RegistrationRejected::new)
-                .andThen(partition -> createAndAdmit(partition, settlements, citizen, settlement));
+                .andThen(this::openPartition);
     }
 
-    private Result<EntityRef, Failure> createAndAdmit(PartitionRef partition, SettlementRegistry settlements,
+    /** Targeted admission never falls back to another store or provisions memory implicitly. */
+    public Result<EntityRef, Failure> admitTo(PartitionRef partition, SettlementRegistry settlements,
             UUID citizen, UUID settlement) {
+        return directory.admit(partition, settlements, citizen, settlement).mapErr(DirectoryRejected::new);
+    }
+
+    private Result<PartitionRef, Failure> openPartition(PartitionRef partition) {
         var scope = new MemoryScope(budget, backend);
         boolean retained = false;
         boolean attached = false;
@@ -100,11 +126,9 @@ public final class CitizenPartitionPool {
                     configuration.indexSlots());
             if (attachment.isErr()) return err(new DirectoryRejected(attachment.err().toOptional().orElseThrow()));
             attached = true;
-            var admitted = directory.admit(partition, settlements, citizen, settlement);
-            if (admitted.isErr()) return err(new DirectoryRejected(admitted.err().toOptional().orElseThrow()));
             indexScopes.put(partition, scope);
             retained = true;
-            return admitted.mapErr(DirectoryRejected::new);
+            return ok(partition);
         } finally {
             if (!retained) {
                 if (attached) directory.detach(partition);
@@ -115,6 +139,14 @@ public final class CitizenPartitionPool {
                 }
             }
         }
+    }
+
+    private void releaseEmpty(PartitionRef partition, MemoryScope scope) {
+        if (!directory.detach(partition)) throw new IllegalStateException("Nonempty index for empty partition");
+        registry.closeStorage(partition);
+        scope.close();
+        registry.unregister(partition);
+        indexScopes.remove(partition);
     }
 
     public Result<EntityRef, CitizenPartitionDirectory.Failure> migrate(UUID citizen, PartitionRef destination,
@@ -158,11 +190,7 @@ public final class CitizenPartitionPool {
             if (registry.storage(partition).toOptional().orElseThrow().size() != 0) continue;
             if (registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)
                     && !registry.pollDrain(partition)) continue;
-            if (!directory.detach(partition)) throw new IllegalStateException("Nonempty index for empty partition");
-            registry.closeStorage(partition);
-            scope.close();
-            registry.unregister(partition);
-            indexScopes.remove(partition);
+            releaseEmpty(partition, scope);
             reclaimed++;
         }
         return reclaimed;
