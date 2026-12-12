@@ -4,6 +4,13 @@ import java.io.IOException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -12,6 +19,8 @@ import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthPlanner;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
@@ -74,6 +83,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private final ComponentTypeRegistry catalog;
     private final CitizenSpatialPool.ActiveCheckpoint active;
     private final int residentLimit;
+    private long pairingCursor;
     private boolean dirty;
     private boolean closed;
 
@@ -392,6 +402,176 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         // A retry can rotate the persisted cursor, even when no birth completes.
         if (old != targetDay || (budget > 0 && pendingBirths() > 0)) dirty = true;
         return active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
+    }
+
+    /** Cold demographic view; UUID order is independent of storage migration. */
+    private List<CitizenPosition.State> residentStates() {
+        checkOpen();
+        var rows = new ArrayList<CitizenPosition.State>();
+        for (var partition : registry.snapshot()) {
+            rows.addAll(new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
+                    .snapshot().ok().toOptional().orElseThrow());
+        }
+        rows.sort(Comparator.comparing(row -> row.identity().citizen()));
+        return rows;
+    }
+
+    public Map<UUID, Integer> populationBySettlement() {
+        var counts = new HashMap<UUID, Integer>();
+        for (var row : residentStates()) counts.merge(row.identity().settlement(), 1, Integer::sum);
+        return Map.copyOf(counts);
+    }
+
+    private int countFor(UUID settlement) {
+        return populationBySettlement().getOrDefault(settlement, 0);
+    }
+
+    private static final class Households {
+        private final Map<UUID, UUID> partners = new HashMap<>();
+        private final HashSet<UUID> conflicts = new HashSet<>();
+
+        void link(UUID first, UUID second) {
+            linkOne(first, second);
+            linkOne(second, first);
+        }
+
+        private void linkOne(UUID citizen, UUID partner) {
+            var previous = partners.putIfAbsent(citizen, partner);
+            if (previous != null && !previous.equals(partner)) {
+                conflicts.add(citizen);
+                conflicts.add(previous);
+                conflicts.add(partner);
+            }
+        }
+
+        boolean allows(UUID first, UUID second) {
+            return !first.equals(second) && !conflicts.contains(first) && !conflicts.contains(second)
+                    && partners.getOrDefault(first, second).equals(second)
+                    && partners.getOrDefault(second, first).equals(first);
+        }
+    }
+
+    private static Households households(List<CitizenPosition.State> rows, List<CitizenBirthEvent> pending) {
+        var index = new Households();
+        for (var event : pending) index.link(event.mother(), event.father());
+        for (var row : rows) {
+            if (row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
+                index.link(parents.mother(), parents.father());
+            }
+        }
+        return index;
+    }
+
+    public boolean householdAllows(UUID first, UUID second) {
+        requireNonNull(first);
+        requireNonNull(second);
+        return households(residentStates(), active.demography().snapshot()).allows(first, second);
+    }
+
+    public sealed interface ConceptionFailure permits ConceptionPlanning, ConceptionQueue {}
+    public record ConceptionPlanning(CitizenSpatialPool.BirthFailure cause) implements ConceptionFailure {}
+    public record ConceptionQueue(CitizenDemographicState.Failure cause) implements ConceptionFailure {}
+
+    /** Caller supplies trusted household and resource approval. Biological checks are shared with delivery. */
+    public Result<CitizenBirthEvent, ConceptionFailure> scheduleBirth(long seed, UUID mother, UUID father,
+            boolean resourcesAvailable) {
+        checkOpen();
+        requireNonNull(mother);
+        requireNonNull(father);
+        if (mother.equals(father)) return err(new ConceptionPlanning(
+                new CitizenSpatialPool.BirthPlanning(CitizenBirthPlanner.Failure.SAME_PARENT)));
+        var identity = active.pool().identity(mother);
+        if (identity.isNone()) return err(new ConceptionPlanning(CitizenSpatialPool.BirthAdmission.UNKNOWN_PARENT));
+        var event = CitizenBirthEvent.schedule(identity.toOptional().orElseThrow().settlement(), mother, father, day());
+        return active.pool().planBirth(settlements.registry(), seed, day(), event, resourcesAvailable)
+                .<ConceptionFailure>mapErr(ConceptionPlanning::new)
+                .andThen(ignored -> schedule(event).mapErr(ConceptionQueue::new));
+    }
+
+    public record PairingReport(int inspected, int scheduled) {}
+
+    /** One cold demographic snapshot per planning pass; no Cartesian pair list is allocated. */
+    public PairingReport planFamilies(long seed, int budget, BiPredicate<UUID, UUID> householdEligible,
+            Predicate<UUID> resourcesAvailable) {
+        checkOpen();
+        requireNonNull(householdEligible);
+        requireNonNull(resourcesAvailable);
+        if (budget < 0) throw new IllegalArgumentException("Negative pairing budget");
+        if (budget == 0) return new PairingReport(0, 0);
+        long now = day();
+        var rows = residentStates();
+        var pending = active.demography().snapshot();
+        var index = households(rows, pending);
+        var mothers = new ArrayList<CitizenPosition.State>();
+        var fathers = new ArrayList<CitizenPosition.State>();
+        var busy = new HashSet<UUID>();
+        var lastBirth = new HashMap<UUID, Long>();
+        for (var event : pending) busy.add(event.mother());
+        for (var row : rows) {
+            if (row.life().isNone()) continue;
+            var life = row.life().toOptional().orElseThrow();
+            if (row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
+                lastBirth.merge(parents.mother(), life.birthDay(), Math::max);
+            }
+            if (life.birthDay() > now || life.stage(now) != CitizenLifeProfile.Stage.ADULT
+                    || row.genome().isNone() || row.lineage().isNone()) continue;
+            (life.sex() == CitizenLifeProfile.Sex.FEMALE ? mothers : fathers).add(row);
+        }
+        long pairs = (long) mothers.size() * fathers.size();
+        if (pairs == 0) return new PairingReport(0, 0);
+        int slots = Math.max(0, residentLimit - rows.size() - pending.size());
+        int inspected = 0;
+        int scheduled = 0;
+        while (inspected < Math.min(pairs, budget) && scheduled < slots) {
+            long ordinal = Math.floorMod(pairingCursor, pairs);
+            pairingCursor = (ordinal + 1) % pairs;
+            inspected++;
+            var mother = mothers.get((int) (ordinal / fathers.size())).identity();
+            var father = fathers.get((int) (ordinal % fathers.size())).identity();
+            UUID maternal = mother.citizen();
+            UUID paternal = father.citizen();
+            if (!mother.settlement().equals(father.settlement()) || busy.contains(maternal)) continue;
+            Long previous = lastBirth.get(maternal);
+            if (previous != null && now - previous < WorldCitizenSession.BIRTH_COOLDOWN_DAYS) continue;
+            if (!index.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
+                    || !resourcesAvailable.test(mother.settlement())) continue;
+            if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
+                busy.add(maternal);
+                index.link(maternal, paternal);
+                scheduled++;
+            }
+        }
+        return new PairingReport(inspected, scheduled);
+    }
+
+    public record DemographyReport(CitizenBirthQueue.Report births, PairingReport pairs) {}
+
+    /** Trusted inventory observation is read once per settlement per cycle.
+     * Live counts and reservations are refreshed between successful deliveries/conceptions. */
+    public DemographyReport simulateDay(long seed, long targetDay, int eventBudget, int pairBudget,
+            Function<UUID, WorldCitizenSession.ResourceObservation> observations,
+            BiPredicate<UUID, UUID> householdEligible) {
+        checkOpen();
+        requireNonNull(observations);
+        requireNonNull(householdEligible);
+        if (eventBudget < 0 || pairBudget < 0 || targetDay < day()) {
+            throw new IllegalArgumentException("Invalid demographic cycle");
+        }
+        var observed = new HashMap<UUID, WorldCitizenSession.ResourceObservation>();
+        Function<UUID, CitizenResourcePolicy.Supply> supply = settlement -> {
+            var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
+            int pending = 0;
+            for (var event : active.demography().snapshot()) {
+                if (settlement.equals(event.settlement())) pending++;
+            }
+            return new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
+                    observation.beds(), countFor(settlement), pending);
+        };
+        var deliveries = advanceDemography(seed, targetDay, eventBudget, settlement ->
+                CitizenResourcePolicy.delivery(supply.apply(settlement)) == CitizenResourcePolicy.Decision.AVAILABLE);
+        var pairs = planFamilies(seed, pairBudget, householdEligible, settlement ->
+                CitizenResourcePolicy.conception(supply.apply(settlement)) == CitizenResourcePolicy.Decision.AVAILABLE);
+        return new DemographyReport(deliveries, pairs);
     }
 
     public boolean isDirty() {

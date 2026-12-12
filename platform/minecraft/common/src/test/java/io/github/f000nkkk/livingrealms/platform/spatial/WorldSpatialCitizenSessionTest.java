@@ -146,6 +146,72 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void resourceLimitedFamiliesRetainExclusivePartnersAndCooldownAcrossReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("families-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var otherFather = WorldCitizenSession.initialIdentity(HOME, 3);
+                var sufficient = new WorldCitizenSession.ResourceObservation(true, 1000, 5);
+                var unknown = new WorldCitizenSession.ResourceObservation(false, 1000, 5);
+                var noFood = new WorldCitizenSession.ResourceObservation(true, 0, 5);
+                var noBeds = new WorldCitizenSession.ResourceObservation(true, 1000, 4);
+                CitizenBirthEvent event;
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(Map.of(HOME, 4), session.populationBySettlement());
+                    assertTrue(session.scheduleBirth(123, mother, mother, true).isErr());
+                    assertTrue(session.scheduleBirth(123, father, mother, true).isErr());
+                    assertTrue(session.scheduleBirth(123, mother, father, false).isErr());
+                    for (var denied : List.of(unknown, noFood, noBeds)) {
+                        assertEquals(0, session.simulateDay(123, 0, 4, 4, id -> denied, (a, b) -> true).pairs().scheduled());
+                    }
+                    int[] observations = {0};
+                    var report = session.simulateDay(123, 0, 4, 4, id -> {
+                        observations[0]++;
+                        return sufficient;
+                    }, (a, b) -> a.equals(mother) && b.equals(father));
+                    assertEquals(1, report.pairs().scheduled());
+                    assertEquals(1, observations[0]);
+                    assertEquals(1, session.pendingBirths());
+                    assertFalse(session.householdAllows(mother, otherFather));
+                    assertTrue(session.householdAllows(mother, father));
+                    assertTrue(session.checkpoint());
+                    event = CitizenSpatialArchive.load(file).births().getFirst();
+                    assertEquals(mother, event.mother());
+                    assertEquals(father, event.father());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertFalse(session.householdAllows(mother, otherFather));
+                    var retry = session.simulateDay(123, event.dueDay(), 4, 0, id -> unknown, (a,b) -> true);
+                    assertEquals(0, retry.births().completed());
+                    assertEquals(1, session.pendingBirths());
+                    var delivered = session.simulateDay(123, event.dueDay(), 4, 0, id -> sufficient, (a,b) -> true);
+                    assertEquals(1, delivered.births().completed());
+                    assertEquals(5, session.count());
+                    assertEquals(0, session.pendingBirths());
+                    assertTrue(session.appearance(event.id()).isSome());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertFalse(session.householdAllows(mother, otherFather));
+                    assertEquals(0, session.planFamilies(123, 4, (a,b) -> a.equals(mother), id -> true).scheduled());
+                    session.advanceDemography(123, event.dueDay() + WorldCitizenSession.BIRTH_COOLDOWN_DAYS, 0, id -> true);
+                    assertEquals(1, session.planFamilies(123, 4, (a,b) -> a.equals(mother), id -> true).scheduled());
+                    assertEquals(1, session.pendingBirths());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void worldOwnerBirthsAndRejectsUnsupportedFilesWithoutResourceLeaks() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

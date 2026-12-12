@@ -486,6 +486,13 @@ public final class CitizenSpatialPool {
     /** Resolve biological parents and ancestry across all owned partitions. */
     Result<CitizenBirthPlanner.Newborn, BirthFailure> completeBirth(SettlementRegistry settlements,
             long seed, long day, CitizenBirthEvent event, boolean resourcesAvailable) {
+        return planBirth(settlements, seed, day, event, resourcesAvailable)
+                .andThen(child -> commitNewborn(settlements, child).map(reference -> child));
+    }
+
+    /** Read-only biological and membership preflight, shared by conception and delivery. */
+    public Result<CitizenBirthPlanner.Newborn, BirthFailure> planBirth(SettlementRegistry settlements,
+            long seed, long day, CitizenBirthEvent event, boolean resourcesAvailable) {
         registry.size();
         requireNonNull(settlements);
         requireNonNull(event);
@@ -501,8 +508,7 @@ public final class CitizenSpatialPool {
         if (!event.settlement().equals(first.settlement()) || !event.settlement().equals(second.settlement())
                 || settlements.find(event.settlement()).isNone()) return err(BirthAdmission.WRONG_SETTLEMENT);
         return CitizenBirthPlanner.plan(seed, day, event.id(), first, second, resourcesAvailable, this::lineage)
-                .<BirthFailure>mapErr(BirthPlanning::new)
-                .andThen(child -> commitNewborn(settlements, child).map(reference -> child));
+                .mapErr(BirthPlanning::new);
     }
 
     private io.github.f000nkkk.livingrealms.core.ecs.EcsStorage storeFor(EntityRef reference) {
