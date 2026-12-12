@@ -29,7 +29,7 @@ public final class CitizenWorkDispatch {
         return select(settlement, territory, goal, day, citizens, busy, false);
     }
 
-    /** Read-only planning may use the eligible adult already standing at the destination. */
+    /** Propose the eligible adult already at the exact whole-block rest, without granting movement authority. */
     public static Result<Assignment, Failure> inspectLanding(UUID settlement, Cuboid territory,
             BlockPoint goal, long day, List<CitizenPosition.State> citizens, Predicate<UUID> busy) {
         return select(settlement, territory, goal, day, citizens, busy, true);
@@ -58,7 +58,8 @@ public final class CitizenWorkDispatch {
             // variant may describe a zero-step route for the adult already there.
             UUID id = state.identity().citizen();
             if (point.equals(goal)) {
-                if (!inspectLanding || landingWorker != null || !state.identity().settlement().equals(settlement)
+                if (!inspectLanding || landingWorker != null || state.restOffset() != 0
+                        || !state.identity().settlement().equals(settlement)
                         || !adult(state, day) || busy.test(id)) return err(Failure.OCCUPIED);
                 landingWorker = id;
                 continue;

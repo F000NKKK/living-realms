@@ -44,7 +44,7 @@ final class MinecraftShelterBuildSnapshot {
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
             Predicate<BlockPoint> authorized, Set<BlockPoint> occupied) {
         return inspectSchedule(level, player, ownedTerritory, site, refuge, blueprint, attempts, budget,
-                authorized, occupied, List.of(), 0).map(ShelterBuildSite.Schedule::permanent);
+                authorized, occupied, List.of(), 0, player).map(ShelterBuildSite.Schedule::permanent);
     }
 
     /**
@@ -65,23 +65,23 @@ final class MinecraftShelterBuildSnapshot {
             return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         }
         return inspectSchedule(level, player, ownedTerritory, site, refuge, blueprint, attempts, budget,
-                authorized, occupied, List.copyOf(supportCandidates), availableSupports);
+                authorized, occupied, List.copyOf(supportCandidates), availableSupports, player);
     }
 
-    /** Bounded read-only route proposal, including access and reverse scaffold cleanup. */
+    /** During staging the verified worker is the moving body, not an obstacle to its own route. */
     static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectAutomaticAccess(
             ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
-            Set<BlockPoint> occupied, int possibleSupports) {
+            Set<BlockPoint> occupied, int possibleSupports, Entity routeActor) {
         if (!canInspect(level, player, ownedTerritory, site)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         // Prefer a complete route that the live level-walking builder can use.
         // Fall back to the existing stepped/scaffold preview on difficult terrain.
         var flat = inspectSchedule(level, player, ownedTerritory, site, refuge, blueprint, attempts, budget,
-                point -> true, occupied, List.of(), 0);
+                point -> true, occupied, List.of(), 0, routeActor);
         if (flat.isOk()) return flat;
         return ShelterBuildSite.planWithScaffolding(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
-                terrainReader(level, player, site, point -> true, occupied), possibleSupports)
+                terrainReader(level, player, site, point -> true, occupied, routeActor), possibleSupports)
                 .andThen(schedule -> prepareScaffolds(level, player, ownedTerritory, site, schedule)
                         .map(ignored -> schedule));
     }
@@ -128,7 +128,7 @@ final class MinecraftShelterBuildSnapshot {
             ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site,
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
             Predicate<BlockPoint> authorized, Set<BlockPoint> occupied,
-            List<BlockPoint> supportCandidates, int availableSupports) {
+            List<BlockPoint> supportCandidates, int availableSupports, Entity routeActor) {
         requireNonNull(authorized);
         requireNonNull(occupied);
         if (!canInspect(level, player, ownedTerritory, site)) {
@@ -138,7 +138,7 @@ final class MinecraftShelterBuildSnapshot {
         // does not grant authorization or replace live revalidation.
         return ShelterBuildSite.planWithSupports(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
-                terrainReader(level, player, site, authorized, occupied), supportCandidates, availableSupports);
+                terrainReader(level, player, site, authorized, occupied, routeActor), supportCandidates, availableSupports);
     }
 
     private static boolean canInspect(ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, Cuboid site) {
@@ -148,13 +148,13 @@ final class MinecraftShelterBuildSnapshot {
     }
 
     private static ShelterBuildSite.Reader terrainReader(ServerLevel level, ServerPlayer player, Cuboid site,
-            Predicate<BlockPoint> authorized, Set<BlockPoint> occupied) {
+            Predicate<BlockPoint> authorized, Set<BlockPoint> occupied, Entity routeActor) {
         var nativeOccupancy = new NativeOccupancy();
         var decks = new ExistingDecks(level, player, site, authorized);
         return point -> {
             var pos = new BlockPos(point.x(), point.y(), point.z());
             var state = loadedState(level, player, authorized, pos, point);
-            if (state == null || !nativeOccupancy.capture(level, player, site)) return UNKNOWN;
+            if (state == null || !nativeOccupancy.capture(level, routeActor, site)) return UNKNOWN;
             if (occupied.contains(point) || nativeOccupancy.intersects(pos)) return OBSTRUCTION;
             if (!state.getFluidState().isEmpty()) return OBSTRUCTION;
             var block = state.getBlock();

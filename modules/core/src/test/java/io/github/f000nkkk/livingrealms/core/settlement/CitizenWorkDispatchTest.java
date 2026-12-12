@@ -100,6 +100,16 @@ final class CitizenWorkDispatchTest {
     }
 
     @Test
+    void aResidentOnPartialSupportDoesNotCountAsReadyOnWholeBlockRefuge() {
+        var sameBlock = adult(1, GOAL.x(), GOAL.z());
+        var raised = new CitizenPosition.State(sameBlock.identity(), sameBlock.position(), sameBlock.genome(),
+                sameBlock.life(), sameBlock.lineage(), CitizenPosition.REST_UNITS_PER_BLOCK / 2);
+        assertTrue(CitizenWorkDispatch.inspectLanding(HOME, TERRITORY, GOAL, 0,
+                List.of(raised, adult(2, 1, 0)), id -> false)
+                .isErrAnd(CitizenWorkDispatch.Failure.OCCUPIED::equals));
+    }
+
+    @Test
     void admitsExactSearchRadiusOnBothAxesAndComparesDistanceFromTranslatedGoal() {
         int radius = CitizenPathSearch.HORIZONTAL_RADIUS;
         var goal = new BlockPoint(-23, 64, 37);

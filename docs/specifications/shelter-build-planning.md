@@ -262,3 +262,5 @@ the logical successor. Missing acknowledgement, partial physical effects, or
 an uncertain publication never authorize replay or cleanup. The old cursor
 and pending debit remain; ordinary game dispatch still has to call this
 coordinator with real world and stock exclusions.
+
+The ordinary Build-tab staging action can assign an idle adult already at the chosen refuge. That adult must have the exact saved whole-block rest and match the live projection. Only the assigned resident is excluded from that forecast; the founder and other physical occupants still count. The zero-step task uses the normal route arrival handler and cannot bypass a save, stock check or explicit approval.
