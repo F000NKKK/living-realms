@@ -222,6 +222,59 @@ final class CitizenPartitionDirectoryTest {
     }
 
     @Test
+    void evacuationRetriesMemoryRejectedDestinationWithoutLosingCitizen() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            var catalog = catalog();
+            try (var scope = new MemoryScope(budget, backend);
+                    var settlements = SettlementRegistry.create(Map.of(WORLD,
+                            new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                            1, budget).ok().toOptional().orElseThrow()) {
+                settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+                var registry = PartitionRegistry.allocate(scope.allocateArena(512).ok().toOptional().orElseThrow(), 3)
+                        .ok().toOptional().orElseThrow();
+                var a = partition(registry, "a_source");
+                var limited = partition(registry, "b_limited");
+                var b = partition(registry, "c_target");
+                var source = store(registry, a, budget, backend, catalog, 8192);
+                var blocked = store(registry, limited, budget, backend, catalog, 512);
+                var target = store(registry, b, budget, backend, catalog, 8192);
+                var directory = new CitizenPartitionDirectory(registry);
+                var arena = scope.allocateArena(1024).ok().toOptional().orElseThrow();
+                assertTrue(directory.attach(a, catalog, arena, 8).isOk());
+                assertTrue(directory.attach(limited, catalog, arena, 8).isOk());
+                var original = directory.admit(a, settlements, CITIZEN, HOME).ok().toOptional().orElseThrow();
+                assertTrue(registry.beginDrain(a));
+                long before = budget.reservedBytes();
+                var refused = directory.evacuate(a, 1, 2).ok().toOptional().orElseThrow();
+                assertTrue(refused.moves().isEmpty());
+                assertEquals(1, refused.remaining());
+                assertEquals(new CitizenPartitionDirectory.MigrationRejected(PartitionMigrationError.DESTINATION_ALLOCATION_REJECTED),
+                        refused.refusal().toOptional().orElseThrow());
+                assertEquals(original, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertEquals(before, budget.reservedBytes());
+                assertTrue(directory.attach(b, catalog, arena, 8).isOk());
+                var moved = directory.evacuate(a, 1, 2).ok().toOptional().orElseThrow();
+                assertEquals(0, moved.remaining());
+                assertTrue(moved.refusal().isNone());
+                assertEquals(1, moved.moves().size());
+                var current = moved.moves().getFirst().current();
+                assertEquals(b, registry.route(current).toOptional().orElseThrow());
+                assertEquals(current, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertFalse(source.isLive(original));
+                assertEquals(0, blocked.size());
+                assertEquals(1, target.size());
+                assertTrue(directory.remove(CITIZEN, current));
+                for (var partition : List.of(a, limited, b)) {
+                    assertTrue(directory.detach(partition));
+                    assertTrue(registry.closeStorage(partition));
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void attachPreflightsExistingPopulationAndMemoryBeforePublication() {
         var budget = new MemoryBudget(32768);
         var catalog = catalog();

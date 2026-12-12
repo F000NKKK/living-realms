@@ -37,7 +37,7 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenPartitionDirectory {
     public sealed interface Failure permits Admission, PopulationRejected, AllocationRejected, MigrationRejected {}
     public enum Admission implements Failure {
-        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, UNKNOWN_CITIZEN, DRAINING
+        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, UNKNOWN_CITIZEN, DRAINING, NOT_DRAINING
     }
     public record PopulationRejected(CitizenPopulation.Failure cause) implements Failure {}
     public record AllocationRejected(ScratchError cause) implements Failure {}
@@ -239,6 +239,65 @@ public final class CitizenPartitionDirectory {
             moves.add(new Move(citizen, old, result.ok().toOptional().orElseThrow()));
         }
         return new BalanceReport(moves, none());
+    }
+
+    public record EvacuationReport(List<Move> moves, int remaining, Option<Failure> refusal) {
+        public EvacuationReport {
+            moves = List.copyOf(moves);
+            requireNonNull(refusal);
+        }
+    }
+
+    /**
+     * Evacuate one explicitly draining partition without provisioning new stores.
+     * Each citizen is considered in stable UUID order. At most limit citizens
+     * are considered and each active target is attempted at most once per citizen.
+     * Resource refusal tries another target; exhaustion stops the batch without
+     * losing the source row. An incomplete report can be retried on a later tick.
+     */
+    public Result<EvacuationReport, Failure> evacuate(PartitionRef partition, int limit, int chunkCapacity) {
+        if (limit < 0 || chunkCapacity <= 0) throw new IllegalArgumentException("Invalid evacuation budget");
+        var source = binding(partition);
+        if (source == null) return err(Admission.PARTITION_NOT_ATTACHED);
+        if (!registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)) {
+            return err(Admission.NOT_DRAINING);
+        }
+        var moves = new ArrayList<Move>();
+        if (limit == 0 || source.index().size() == 0) {
+            return ok(new EvacuationReport(moves, source.index().size(), none()));
+        }
+        var captured = source.population().snapshot();
+        if (captured.isErr()) return err(new PopulationRejected(captured.err().toOptional().orElseThrow()));
+        var rows = captured.ok().toOptional().orElseThrow();
+        for (int i = 0; i < Math.min(limit, rows.size()); i++) {
+            UUID citizen = rows.get(i).citizen();
+            var old = referenceFor(citizen).toOptional().orElseThrow();
+            var targets = new ArrayList<PartitionRef>();
+            for (var candidate : registry.snapshot()) {
+                var target = binding(candidate);
+                if (target == null || !registry.state(candidate).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+                if (target.index().size() >= Math.min(target.index().capacity(), CitizenPopulation.MAX_ADMISSION_ROWS)) continue;
+                targets.add(candidate);
+            }
+            targets.sort(Comparator.comparingInt(candidate -> bindings.get(candidate).index().size()));
+            Result<EntityRef, Failure> result = err(Admission.CAPACITY);
+            for (var target : targets) {
+                result = migrate(citizen, target, chunkCapacity);
+                if (!result.isErrAnd(CitizenPartitionDirectory::retryableMigration)) break;
+            }
+            if (result.isErr()) {
+                return ok(new EvacuationReport(moves, source.index().size(), result.err()));
+            }
+            moves.add(new Move(citizen, old, result.ok().toOptional().orElseThrow()));
+        }
+        return ok(new EvacuationReport(moves, source.index().size(), none()));
+    }
+
+    private static boolean retryableMigration(Failure failure) {
+        return failure == Admission.CAPACITY
+                || failure instanceof MigrationRejected(var cause)
+                && (cause == PartitionMigrationError.DESTINATION_FULL
+                || cause == PartitionMigrationError.DESTINATION_ALLOCATION_REJECTED);
     }
 
     /** Owner-confined preflight, ECS transfer, then nonallocating index commit. */

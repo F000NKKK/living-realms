@@ -9,6 +9,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRef;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistrationError;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionState;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -126,6 +127,17 @@ public final class CitizenPartitionPool {
         return directory.rebalance(limit, chunkCapacity);
     }
 
+    /** Stop admissions to a managed store while leaving outgoing migration available. */
+    public boolean beginDrain(PartitionRef partition) {
+        registry.size();
+        return indexScopes.containsKey(requireNonNull(partition)) && registry.beginDrain(partition);
+    }
+
+    public Result<CitizenPartitionDirectory.EvacuationReport, CitizenPartitionDirectory.Failure> evacuate(
+            PartitionRef partition, int limit, int chunkCapacity) {
+        return directory.evacuate(partition, limit, chunkCapacity);
+    }
+
     /** Storage-only removal after the caller has resolved persistence and dependent state. */
     public boolean remove(UUID citizen, EntityRef expected) {
         return directory.remove(citizen, expected);
@@ -144,6 +156,8 @@ public final class CitizenPartitionPool {
             var scope = indexScopes.get(partition);
             if (scope == null) throw new IllegalStateException("Partition registered outside citizen pool");
             if (registry.storage(partition).toOptional().orElseThrow().size() != 0) continue;
+            if (registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)
+                    && !registry.pollDrain(partition)) continue;
             if (!directory.detach(partition)) throw new IllegalStateException("Nonempty index for empty partition");
             registry.closeStorage(partition);
             scope.close();

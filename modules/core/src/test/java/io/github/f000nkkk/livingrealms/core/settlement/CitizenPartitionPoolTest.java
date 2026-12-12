@@ -139,6 +139,57 @@ final class CitizenPartitionPoolTest {
     }
 
     @Test
+    void evacuationResumesAfterCapacityRefusalAndReleasesDrainedStore() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
+                        new CitizenPartitionPool.Configuration(2, 4, 512, 4096));
+                var first = pool.admit(settlements, FIRST, HOME).ok().toOptional().orElseThrow();
+                var second = pool.admit(settlements, SECOND, HOME).ok().toOptional().orElseThrow();
+                var third = pool.admit(settlements, THIRD, HOME).ok().toOptional().orElseThrow();
+                var a = registry.route(first).toOptional().orElseThrow();
+                var b = registry.route(third).toOptional().orElseThrow();
+                assertEquals(a, registry.route(second).toOptional().orElseThrow());
+                assertTrue(pool.evacuate(a, 2, 1).isErrAnd(CitizenPartitionDirectory.Admission.NOT_DRAINING::equals));
+                assertThrows(IllegalArgumentException.class, () -> pool.evacuate(a, -1, 1));
+                assertThrows(IllegalArgumentException.class, () -> pool.evacuate(a, 1, 0));
+                assertTrue(pool.beginDrain(a));
+                assertTrue(pool.beginDrain(a));
+                var zero = pool.evacuate(a, 0, 1).ok().toOptional().orElseThrow();
+                assertEquals(2, zero.remaining());
+                assertTrue(zero.moves().isEmpty());
+                var partial = pool.evacuate(a, 2, 1).ok().toOptional().orElseThrow();
+                assertEquals(1, partial.moves().size());
+                assertEquals(FIRST, partial.moves().getFirst().citizen());
+                assertEquals(1, partial.remaining());
+                assertTrue(partial.refusal().isSomeAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                assertTrue(registry.route(first).isNone());
+                assertEquals(second, pool.referenceFor(SECOND).toOptional().orElseThrow());
+                assertEquals(0, pool.reclaimEmpty(2));
+                assertTrue(pool.remove(THIRD, third));
+                var finished = pool.evacuate(a, 1, 1).ok().toOptional().orElseThrow();
+                assertEquals(1, finished.moves().size());
+                assertEquals(0, finished.remaining());
+                assertTrue(finished.refusal().isNone());
+                assertEquals(b, registry.route(finished.moves().getFirst().current()).toOptional().orElseThrow());
+                assertEquals(0, pool.evacuate(a, 5, 1).ok().toOptional().orElseThrow().remaining());
+                assertEquals(1, pool.reclaimEmpty(1));
+                assertFalse(pool.beginDrain(a));
+                assertTrue(pool.evacuate(a, 1, 1).isErrAnd(CitizenPartitionDirectory.Admission.PARTITION_NOT_ATTACHED::equals));
+                assertTrue(pool.remove(FIRST, pool.referenceFor(FIRST).toOptional().orElseThrow()));
+                assertTrue(pool.remove(SECOND, pool.referenceFor(SECOND).toOptional().orElseThrow()));
+                assertEquals(1, pool.reclaimEmpty(1));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void failedProvisioningReleasesRegistrationStoreAndIndex() {
         for (var backend : MemoryBackend.values()) {
             var root = new MemoryBudget(65536);
