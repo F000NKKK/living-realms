@@ -42,4 +42,34 @@ final class MinecraftVanillaHomeFirstPlacementTest {
                         ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED);
         assertTrue(result.isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
     }
+    @Test
+    void earlierBlockCanCloseTheOnlyRouteToTheNextGroup() {
+        var groups = List.of(List.of(new BlockPoint(2, 0, 0)), List.of(new BlockPoint(6, 0, 0)));
+        var result = MinecraftVanillaHomeFirstPlacement.inspectPrefix(TERRITORY, REFUGE, groups,
+                new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
+                (from, to) -> from.y() == to.y() && to.z() == 0
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED, point -> true);
+        assertEquals(new MinecraftVanillaHomeFirstPlacement.Prefix(1, 2), result);
+    }
+
+    @Test
+    void laterGroupNeverPassesIfAnEarlierTargetIsOccupied() {
+        var first = new BlockPoint(2, 0, 0);
+        var groups = List.of(List.of(first), List.of(new BlockPoint(3, 0, 0)));
+        var result = MinecraftVanillaHomeFirstPlacement.inspectPrefix(TERRITORY, REFUGE, groups,
+                new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
+                (from, to) -> fail("occupied target must be rejected before walking"), point -> !first.equals(point));
+        assertEquals(new MinecraftVanillaHomeFirstPlacement.Prefix(0, 2), result);
+    }
+
+    @Test
+    void keepsBothGroupsWhenThePreviousBlocksDoNotTrapTheWorker() {
+        var groups = List.of(List.of(new BlockPoint(2, 0, 0)), List.of(new BlockPoint(6, 0, 0)));
+        var result = MinecraftVanillaHomeFirstPlacement.inspectPrefix(TERRITORY, REFUGE, groups,
+                new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES),
+                (from, to) -> from.y() == to.y() ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED,
+                point -> true);
+        assertEquals(new MinecraftVanillaHomeFirstPlacement.Prefix(2, 2), result);
+    }
+
 }

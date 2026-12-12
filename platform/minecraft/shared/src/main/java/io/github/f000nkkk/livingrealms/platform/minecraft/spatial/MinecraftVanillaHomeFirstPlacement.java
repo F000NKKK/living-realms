@@ -1,9 +1,9 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
@@ -15,21 +15,40 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
-/** Bounded proof of one approach and retreat, never a placement permit or a complete schedule. */
+/** Bounded validation of an initial construction prefix, never a placement permit. */
 final class MinecraftVanillaHomeFirstPlacement {
     private static final int MAX_STANCE_TRIES = 8;
+    static final int MAX_GROUPS = 4;
 
     record Rehearsal(BlockPoint stance, int approachSteps, int retreatSteps) {}
+    record Prefix(int verified, int planned) {}
 
     private MinecraftVanillaHomeFirstPlacement() {}
 
-    static List<BlockPoint> targets(MinecraftVanillaHome.Plan plan, BlockPoint origin) {
-        var result = new ArrayList<BlockPoint>(2);
-        for (var cell : plan.placements().getFirst().cells()) {
-            var point = cell.point();
-            result.add(new BlockPoint(origin.x() + point.getX(), origin.y() + point.getY(), origin.z() + point.getZ()));
+    static List<List<BlockPoint>> groups(MinecraftVanillaHome.Plan plan, BlockPoint origin) {
+        return plan.placements().stream().limit(MAX_GROUPS).map(placement -> placement.cells().stream()
+                .map(cell -> {
+                    var point = cell.point();
+                    return new BlockPoint(origin.x() + point.getX(), origin.y() + point.getY(), origin.z() + point.getZ());
+                }).toList()).toList();
+    }
+
+    /** Retain previous groups as solid obstructions; a failed step cannot publish a later one. */
+    static Prefix inspectPrefix(Cuboid territory, BlockPoint refuge, List<List<BlockPoint>> groups,
+            MemoryBudget budget, CitizenPathSearch.Reader walk, Predicate<BlockPoint> targetFree) {
+        if (groups.isEmpty() || groups.size() > MAX_GROUPS) return new Prefix(0, groups.size());
+        var previous = new HashSet<BlockPoint>();
+        CitizenPathSearch.Reader before = (from, to) ->
+                clearBody(from, previous) && clearBody(to, previous)
+                        ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
+        int verified = 0;
+        for (var group : groups) {
+            if (group.stream().anyMatch(point -> previous.contains(point) || !targetFree.test(point))
+                    || inspect(territory, refuge, group, budget, before).isErr()) break;
+            previous.addAll(group);
+            verified++;
         }
-        return List.copyOf(result);
+        return new Prefix(verified, groups.size());
     }
 
     static Result<Rehearsal, CitizenPathSearch.Failure> inspect(Cuboid territory, BlockPoint refuge,

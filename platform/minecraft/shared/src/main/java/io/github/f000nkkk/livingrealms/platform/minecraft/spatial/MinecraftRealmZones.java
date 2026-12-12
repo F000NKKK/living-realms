@@ -2736,16 +2736,14 @@ public final class MinecraftRealmZones {
                         result -> {
                             settlementFeedback(player, "shelter_vanilla_access_ready",
                                     result.approachSteps(), result.retreatSteps());
-                            var targets = MinecraftVanillaHomeFirstPlacement.targets(plan, site.origin());
-                            if (targets.stream().anyMatch(target -> bodies.intersects(new BlockPos(target.x(),
-                                    target.y(), target.z())))) {
-                                return settlementFeedback(player, "shelter_vanilla_first_blocked");
-                            }
-                            return MinecraftVanillaHomeFirstPlacement.inspect(settlement.territory(), site.landing(),
-                                    targets, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied).match(
-                                            proof -> settlementFeedback(player, "shelter_vanilla_first_ready",
-                                                    proof.approachSteps(), proof.retreatSteps()), failure ->
-                                                    settlementFeedback(player, "shelter_vanilla_first_blocked"));
+                            var groups = MinecraftVanillaHomeFirstPlacement.groups(plan, site.origin());
+                            var proof = MinecraftVanillaHomeFirstPlacement.inspectPrefix(settlement.territory(),
+                                    site.landing(), groups, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied,
+                                    point -> !bodies.intersects(new BlockPos(point.x(), point.y(), point.z())));
+                            return proof.verified() == proof.planned()
+                                    ? settlementFeedback(player, "shelter_vanilla_prefix_ready", proof.verified())
+                                    : settlementFeedback(player, "shelter_vanilla_prefix_stopped",
+                                            proof.verified(), proof.planned());
                         },
                         failure -> settlementFeedback(player, switch (failure) {
                             case INCOMPLETE, MEMORY_REFUSED -> "shelter_incomplete";
