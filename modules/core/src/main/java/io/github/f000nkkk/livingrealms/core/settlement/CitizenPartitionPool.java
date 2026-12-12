@@ -141,6 +141,18 @@ public final class CitizenPartitionPool {
         }
     }
 
+    /** Reclaim only the specified managed, empty and quiescent store. */
+    public boolean reclaimEmpty(PartitionRef partition) {
+        registry.size();
+        var scope = indexScopes.get(requireNonNull(partition));
+        if (scope == null) return false;
+        if (registry.storage(partition).toOptional().orElseThrow().size() != 0) return false;
+        if (registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)
+                && !registry.pollDrain(partition)) return false;
+        releaseEmpty(partition, scope);
+        return true;
+    }
+
     private void releaseEmpty(PartitionRef partition, MemoryScope scope) {
         if (!directory.detach(partition)) throw new IllegalStateException("Nonempty index for empty partition");
         registry.closeStorage(partition);

@@ -1,0 +1,150 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
+
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRef;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionState;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Owner-local storage locality coordinator. Owns an initially empty pool;
+ * callers may edit resident profiles/positions through the borrowed stores,
+ * but must not change identities, partition membership or lifecycle directly.
+ * A missing region represents unplaced residents, never a world coordinate.
+ * A committed position may temporarily differ from storage locality if migration
+ * is refused; synchronize is retryable and never rewrites physical position.
+ */
+public final class CitizenSpatialPool {
+    public sealed interface Failure permits PoolRejected, RegionRejected, Admission {}
+    public record PoolRejected(CitizenPartitionPool.Failure cause) implements Failure {}
+    public record RegionRejected(CitizenRegion.Rejection cause) implements Failure {}
+    public enum Admission implements Failure { UNKNOWN_CITIZEN, DUPLICATE }
+
+    private final PartitionRegistry registry;
+    private final ComponentTypeRegistry catalog;
+    private final CitizenPartitionPool pool;
+    private final int width;
+    private final Map<PartitionRef, Option<CitizenRegion>> localities = new HashMap<>();
+
+    public CitizenSpatialPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration, int blocksPerRegion) {
+        if (blocksPerRegion <= 0) throw new IllegalArgumentException("Invalid region width");
+        this.registry = requireNonNull(registry);
+        this.catalog = requireNonNull(catalog);
+        var position = catalog.find(CitizenPosition.SCHEMA.id()).toOptional().orElseThrow(
+                () -> new IllegalArgumentException("Citizen position schema is not registered"));
+        if (!position.schema().equals(CitizenPosition.SCHEMA)) {
+            throw new IllegalArgumentException("Incompatible citizen position schema");
+        }
+        width = blocksPerRegion;
+        pool = new CitizenPartitionPool(registry, budget, backend, catalog, configuration);
+    }
+
+    /** Outer absence means no managed store; inner absence means unplaced locality. */
+    public Option<Option<CitizenRegion>> locality(PartitionRef partition) {
+        registry.size();
+        var location = localities.get(requireNonNull(partition));
+        return location == null ? none() : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(location);
+    }
+
+    public Option<EntityRef> referenceFor(UUID citizen) {
+        return pool.referenceFor(citizen);
+    }
+
+    public Result<EntityRef, Failure> admit(SettlementRegistry settlements, UUID citizen, UUID settlement) {
+        registry.size();
+        if (requireNonNull(settlements).find(settlement).isNone()) {
+            return err(new RegionRejected(CitizenRegion.Rejection.UNKNOWN_SETTLEMENT));
+        }
+        if (pool.referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        return inLocality(none(), partition -> pool.admitTo(partition, settlements, citizen, settlement),
+                cause -> cause instanceof CitizenPartitionPool.DirectoryRejected(var refusal)
+                        && CitizenPartitionDirectory.resourceRefusal(refusal));
+    }
+
+    /** Read actual committed ECS identity and position before choosing a storage destination. */
+    public Result<EntityRef, Failure> synchronize(SettlementRegistry settlements, UUID citizen, int chunkCapacity) {
+        registry.size();
+        requireNonNull(settlements);
+        if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
+        var reference = pool.referenceFor(citizen);
+        if (reference.isNone()) return err(Admission.UNKNOWN_CITIZEN);
+        var current = reference.toOptional().orElseThrow();
+        var source = registry.route(current).toOptional().orElseThrow();
+        var storage = registry.storage(source).toOptional().orElseThrow();
+        var identity = new CitizenPopulation(storage, catalog).identity(current).toOptional().orElseThrow();
+        var position = new CitizenPosition(storage, catalog).position(current);
+        var resolved = CitizenRegion.resolve(settlements, new CitizenPosition.State(identity, position), width);
+        Option<CitizenRegion> desired;
+        if (resolved.isOk()) {
+            desired = resolved.ok();
+        } else if (resolved.isErrAnd(CitizenRegion.Rejection.UNPLACED::equals)) {
+            desired = none();
+        } else {
+            return err(new RegionRejected(resolved.err().toOptional().orElseThrow()));
+        }
+        if (desired.equals(localities.get(source))) return ok(current);
+        return inLocality(desired, partition -> pool.migrate(citizen, partition, chunkCapacity)
+                        .mapErr(CitizenPartitionPool.DirectoryRejected::new),
+                cause -> cause instanceof CitizenPartitionPool.DirectoryRejected(var refusal)
+                        && CitizenPartitionDirectory.retryableMigration(refusal));
+    }
+
+    private Result<EntityRef, Failure> inLocality(Option<CitizenRegion> locality,
+            Function<PartitionRef, Result<EntityRef, CitizenPartitionPool.Failure>> action,
+            Predicate<CitizenPartitionPool.Failure> retryable) {
+        for (var partition : registry.snapshot()) {
+            if (!locality.equals(localities.get(partition))
+                    || !registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+            var result = action.apply(partition);
+            if (!result.isErrAnd(retryable)) return result.mapErr(PoolRejected::new);
+        }
+        return pool.provision().<Failure>mapErr(PoolRejected::new).andThen(partition -> {
+            boolean committed = false;
+            try {
+                var result = action.apply(partition);
+                if (result.isOk()) {
+                    localities.put(partition, locality);
+                    committed = true;
+                }
+                return result.mapErr(PoolRejected::new);
+            } finally {
+                if (!committed) pool.reclaimEmpty(partition);
+            }
+        });
+    }
+
+    public boolean remove(UUID citizen, EntityRef expected) {
+        return pool.remove(citizen, expected);
+    }
+
+    /** Reclaim at most limit empty partitions; retire their locality metadata together. */
+    public int reclaimEmpty(int limit) {
+        registry.size();
+        if (limit < 0) throw new IllegalArgumentException("Negative reclamation limit");
+        int reclaimed = 0;
+        for (var partition : registry.snapshot()) {
+            if (reclaimed == limit) break;
+            if (pool.reclaimEmpty(partition)) {
+                localities.remove(partition);
+                reclaimed++;
+            }
+        }
+        return reclaimed;
+    }
+}

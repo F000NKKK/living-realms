@@ -293,7 +293,7 @@ public final class CitizenPartitionDirectory {
         return ok(new EvacuationReport(moves, source.index().size(), none()));
     }
 
-    private static boolean retryableMigration(Failure failure) {
+    static boolean retryableMigration(Failure failure) {
         return failure == Admission.CAPACITY
                 || failure instanceof MigrationRejected(var cause)
                 && (cause == PartitionMigrationError.DESTINATION_FULL
