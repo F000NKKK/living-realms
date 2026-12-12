@@ -146,7 +146,7 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(WORK_PROP, WorkProp.NONE.ordinal());
     }
 
-    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, AXE, CARRY, CRAFTING_TABLE }
+    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, AXE, CARRY, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE }
     private static final WorkProp[] WORK_PROPS = WorkProp.values();
 
     /** Renderer cue only: no inventory, persistence or loot. */

@@ -1,0 +1,74 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+import java.util.List;
+
+import net.minecraft.SharedConstants;
+import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class MinecraftStarterToolsTest {
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
+
+    private static ItemStack stack(Item item, int count) {
+        return new ItemStack(Holder.direct(item, DataComponentMap.builder().set(
+                DataComponents.MAX_STACK_SIZE, item == Items.WOODEN_PICKAXE ? 1 : 64).build()), count);
+    }
+
+    private static MinecraftStarterTools.Output result() {
+        return new MinecraftStarterTools.Output(stack(Items.WOODEN_PICKAXE, 1),
+                stack(Items.OAK_PLANKS, 3), stack(Items.STICK, 2));
+    }
+
+    @Test
+    void firstPickaxeAndLeftoversArePreparedWithoutChangingTheBarrel() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
+        var plan = MinecraftStarterTools.plan(bin, result()).toOptional().orElseThrow();
+        assertEquals(1, plan.slots().getFirst().after().getCount());
+        assertTrue(plan.slots().get(1).after().is(Items.OAK_PLANKS));
+        assertEquals(3, plan.slots().get(1).after().getCount());
+        assertTrue(plan.slots().get(2).after().is(Items.STICK));
+        assertEquals(2, plan.slots().get(2).after().getCount());
+        assertTrue(plan.slots().getLast().after().is(Items.WOODEN_PICKAXE));
+        assertEquals(3, bin.getItem(0).getCount());
+        assertTrue(bin.getItem(1).isEmpty());
+        assertTrue(MinecraftStarterTools.current(bin, plan));
+        bin.setItem(2, stack(Items.COBBLESTONE, 2));
+        assertFalse(MinecraftStarterTools.current(bin, plan));
+    }
+
+    @Test
+    void reusesLogSlotsAndCoalescesLeftoversInFullBarrel() {
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 6), stack(Items.OAK_PLANKS, 61),
+                stack(Items.OAK_LOG, 1), stack(Items.OAK_LOG, 1), stack(Items.STICK, 63));
+        var plan = MinecraftStarterTools.plan(bin, result()).toOptional().orElseThrow();
+        assertEquals(List.of(1, 2, 3, 4), plan.slots().stream().map(MinecraftStarterTools.Slot::index).toList());
+        assertEquals(64, plan.slots().getFirst().after().getCount());
+        assertEquals(1, plan.slots().get(1).after().getCount());
+        assertTrue(plan.slots().get(1).after().is(Items.STICK));
+        assertTrue(plan.slots().get(2).after().is(Items.WOODEN_PICKAXE));
+        assertEquals(6, bin.getItem(0).getCount());
+    }
+
+    @Test
+    void refusesMissingLogsOrAnyUnstorableResult() {
+        var shortage = new SimpleContainer(stack(Items.OAK_LOG, 1), ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
+        var full = new SimpleContainer(stack(Items.OAK_LOG, 2), stack(Items.COBBLESTONE, 64));
+        assertTrue(MinecraftStarterTools.plan(shortage, result()).isNone());
+        assertTrue(MinecraftStarterTools.plan(full, result()).isNone());
+        assertEquals(2, full.getItem(0).getCount());
+        assertEquals(64, full.getItem(1).getCount());
+    }
+}

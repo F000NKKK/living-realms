@@ -78,6 +78,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private ItemStack shovelProp;
     private ItemStack axeProp;
     private ItemStack craftingTableProp;
+    private ItemStack oakPlanksProp;
+    private ItemStack woodenPickaxeProp;
     private final ItemModelResolver workItems;
     private final CitizenEyeLight pupilLight = new CitizenEyeLight();
     private final Map<CitizenEntity, GaitState> gait = new WeakHashMap<>();
@@ -154,6 +156,14 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             case BUILD_BLOCK -> {
                 if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
                 yield buildProp;
+            }
+            case WOODEN_PICKAXE -> {
+                if (woodenPickaxeProp == null) woodenPickaxeProp = new ItemStack(Items.WOODEN_PICKAXE);
+                yield woodenPickaxeProp;
+            }
+            case OAK_PLANKS -> {
+                if (oakPlanksProp == null) oakPlanksProp = new ItemStack(Items.OAK_PLANKS);
+                yield oakPlanksProp;
             }
             case CRAFTING_TABLE -> {
                 if (craftingTableProp == null) craftingTableProp = new ItemStack(Items.CRAFTING_TABLE);

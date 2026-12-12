@@ -51,6 +51,17 @@ final class MinecraftStarterWorkshop {
                 && world.getEntities((Entity) null, new AABB(pos), entity -> !entity.isRemoved()).isEmpty();
     }
 
+    static boolean installed(ServerPlayer owner, Cuboid territory, BlockPoint stock, BlockPoint target) {
+        var world = owner.level();
+        var pos = at(target);
+        if (!sameChunk(stock, target) || !territory.contains(target)
+                || target.y() < world.getMinY() || (long) target.y() >= (long) world.getMinY() + world.getHeight()
+                || !world.getWorldBorder().isWithinBounds(pos) || !world.mayInteract(owner, pos)) return false;
+        var chunk = world.getChunkSource().getChunkNow(Math.floorDiv(target.x(), CHUNK_BLOCKS),
+                Math.floorDiv(target.z(), CHUNK_BLOCKS));
+        return chunk != null && chunk.getBlockState(pos).is(Blocks.CRAFTING_TABLE);
+    }
+
     static Option<StockSlot> reserve(Container barrel) {
         for (int i = 0; i < barrel.getContainerSize(); i++) {
             var stack = barrel.getItem(i);

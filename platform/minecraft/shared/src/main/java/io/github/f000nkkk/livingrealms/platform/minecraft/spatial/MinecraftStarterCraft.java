@@ -87,7 +87,7 @@ final class MinecraftStarterCraft {
                 Items.CRAFTING_TABLE, 1);
     }
 
-    private static Optional<ItemStack> vanilla(ServerLevel world, Identifier recipe, CraftingInput input,
+    static Optional<ItemStack> vanilla(ServerLevel world, Identifier recipe, CraftingInput input,
             Item output, int count) {
         return world.recipeAccess().byKey(ResourceKey.create(Registries.RECIPE, recipe))
                 .filter(holder -> holder.value() instanceof CraftingRecipe)
