@@ -106,6 +106,8 @@ final class MinecraftShelterStorageProbe {
             this.stack = stack;
         }
 
+        boolean selected(ShelterStorageTransferJournal.Selection current) { return selection.equals(current); }
+
         DurableTransfer publish(Path path, DirectorySync host) throws IOException {
             if (!publishedOrPending.compareAndSet(false, true)) throw new IOException("Storage transfer already published or pending");
             return new DurableTransfer(selection, binding,

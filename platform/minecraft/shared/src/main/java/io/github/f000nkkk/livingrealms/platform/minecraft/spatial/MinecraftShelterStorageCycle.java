@@ -1,0 +1,213 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static java.util.Objects.requireNonNull;
+
+/** One approved slot, at most one worker operation, and no automatic replay or journal deletion. */
+final class MinecraftShelterStorageCycle implements AutoCloseable {
+    private static final long JOURNAL_BYTES = 8L * ShelterStorageTransferJournal.MAX_STACK_BYTES;
+    // At most the current and previous decoded chunk and a bounded encoded input.
+    private static final long SAVE_BYTES = 96L * 1024 * 1024;
+
+    enum Phase { NEW, JOURNALING, READY, APPLYING, WAITING_SAVE, VERIFYING, SAVED, STOPPED, UNCERTAIN, CLOSED }
+    private sealed interface Completion permits Published, Verified, Failed {}
+    private record Published(MinecraftShelterStorageProbe.DurableTransfer receipt) implements Completion {}
+    private record Verified(MinecraftSavedShelterObservation.StoragePhysicalEvidence evidence) implements Completion {}
+    private enum Failed implements Completion { MISMATCH }
+
+    /**
+     * Trusted host keeps writes excluded while the requested read and fsync run.
+     * The host supplies the authenticated dimension and frozen registries, not a live level.
+     */
+    record QuiescentSave(Path regions, int dataVersion, NamespacedId dimension,
+            HolderLookup.Provider registries, DirectorySync host) {}
+
+    @FunctionalInterface
+    interface Apply {
+        MinecraftShelterStorageProbe.TransferOutcome run(MinecraftShelterStorageProbe.DurableTransfer receipt);
+    }
+
+    private final Thread owner = Thread.currentThread();
+    private final SingleFlight<Result<Completion, IOException>> pending;
+    private final MemoryBudget memory;
+    private final ShelterStorageTransferJournal.Selection selected;
+    private final Path journal;
+    private Phase phase = Phase.NEW;
+    private MinecraftShelterStorageProbe.DurableTransfer receipt;
+    private MinecraftSavedShelterObservation.StoragePhysicalEvidence evidence;
+    private IOException fault;
+
+    MinecraftShelterStorageCycle(ShelterStorageTransferJournal.Selection selected, Path journal, MemoryBudget memory) {
+        this(selected, journal, memory, new SingleFlight<>());
+    }
+
+    MinecraftShelterStorageCycle(ShelterStorageTransferJournal.Selection selected, Path journal,
+            MemoryBudget memory, Executor worker) {
+        this(selected, journal, memory, new SingleFlight<>(worker));
+    }
+
+    private MinecraftShelterStorageCycle(ShelterStorageTransferJournal.Selection selected, Path journal,
+            MemoryBudget memory, SingleFlight<Result<Completion, IOException>> pending) {
+        this.selected = requireNonNull(selected);
+        this.journal = requireNonNull(journal).toAbsolutePath().normalize();
+        this.memory = requireNonNull(memory);
+        this.pending = pending;
+    }
+
+    Phase phase() { checkOwner(); return phase; }
+
+    Option<IOException> failure() { checkOwner(); return fault == null ? none() : some(fault); }
+
+    boolean begin(MinecraftShelterStorageProbe.OwnerTransfer prepared, DirectorySync host) {
+        return begin(prepared.detached(), host);
+    }
+
+    boolean begin(MinecraftShelterStorageProbe.PreparedTransfer prepared, DirectorySync host) {
+        checkOwner();
+        if (phase != Phase.NEW || !prepared.selected(selected)) return false;
+        var admission = memory.reserve(JOURNAL_BYTES).ok().toOptional();
+        if (admission.isEmpty()) return false;
+        var lease = admission.orElseThrow();
+        Path path = journal;
+        try {
+            if (!pending.submit(() -> {
+                try (lease) {
+                    return ok(new Published(prepared.publish(path, host)));
+                } catch (IOException failure) {
+                    return err(failure);
+                }
+            })) {
+                lease.close();
+                return false;
+            }
+        } catch (RejectedExecutionException unavailable) {
+            lease.close();
+            return false;
+        }
+        phase = Phase.JOURNALING;
+        return true;
+    }
+
+    Phase poll() {
+        checkOwner();
+        if (phase != Phase.JOURNALING && phase != Phase.VERIFYING) return phase;
+        try {
+            pending.poll().toOptional().ifPresent(result -> result.match(value -> {
+                phase = switch (value) {
+                    case Published(var durable) -> {
+                        receipt = durable;
+                        yield Phase.READY;
+                    }
+                    case Verified(var saved) -> {
+                        evidence = saved;
+                        yield Phase.SAVED;
+                    }
+                    case Failed ignored -> Phase.UNCERTAIN;
+                };
+                return phase;
+            }, failure -> {
+                fault = failure;
+                return phase = Phase.UNCERTAIN;
+            }));
+        } catch (RuntimeException unexpected) {
+            phase = Phase.UNCERTAIN;
+            throw unexpected;
+        }
+        return phase;
+    }
+
+    boolean apply(ServerLevel level, ServerPlayer player, Cuboid territory,
+            ShelterStorageTransferJournal.Selection current, MinecraftShelterStorageProbe.OwnerTransfer prepared) {
+        return apply(current, durable ->
+                MinecraftShelterStorageProbe.apply(level, player, territory, current, prepared, durable, memory));
+    }
+
+    boolean apply(ShelterStorageTransferJournal.Selection current, Apply slotWriter) {
+        checkOwner();
+        if (phase != Phase.READY || !selected.equals(current)) return false;
+        phase = Phase.APPLYING; // Disallow re-entry before invoking native inventory code.
+        try {
+            phase = switch (requireNonNull(slotWriter.run(receipt))) {
+                case MOVED_IN_MEMORY -> Phase.WAITING_SAVE;
+                case NO_EFFECT -> Phase.STOPPED;
+                case UNCERTAIN, RECEIPT_CONSUMED -> Phase.UNCERTAIN;
+            };
+            return true;
+        } finally {
+            if (phase == Phase.APPLYING) phase = Phase.UNCERTAIN;
+        }
+    }
+
+    boolean verifySave(QuiescentSave saved) {
+        checkOwner();
+        if (phase != Phase.WAITING_SAVE || !selected.dimension().equals(saved.dimension())) return false;
+        var admission = memory.reserve(SAVE_BYTES).ok().toOptional();
+        if (admission.isEmpty()) return false;
+        var lease = admission.orElseThrow();
+        Path path = journal;
+        var current = selected;
+        var identity = receipt.identity();
+        try {
+            if (!pending.submit(() -> {
+                try (lease) {
+                    var proof = MinecraftSavedShelterObservation.forceStoragePhysicalSave(saved.regions(),
+                            saved.dataVersion(), saved.dimension(), path, current, identity, saved.registries(), saved.host());
+                    return ok(proof.<Completion>map(Verified::new).toOptional().orElse(Failed.MISMATCH));
+                } catch (IOException failure) {
+                    return err(failure);
+                }
+            })) {
+                lease.close();
+                return false;
+            }
+        } catch (RejectedExecutionException unavailable) {
+            lease.close();
+            return false;
+        }
+        phase = Phase.VERIFYING;
+        return true;
+    }
+
+    Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence> saved(
+            ShelterStorageTransferJournal.Selection current) {
+        checkOwner();
+        return phase == Phase.SAVED && selected.equals(current) ? some(evidence) : none();
+    }
+
+    /** Blocking drain belongs to server shutdown, not the tick/cancel path. Never touches pending files. */
+    @Override public void close() {
+        checkOwner();
+        if (phase == Phase.APPLYING) throw new IllegalStateException("Cannot close while editing native storage");
+        try {
+            pending.await();
+        } finally {
+            receipt = null;
+            evidence = null;
+            phase = Phase.CLOSED;
+        }
+    }
+
+    private void checkOwner() {
+        if (Thread.currentThread() != owner) throw new IllegalStateException("Storage cycle belongs to another thread");
+    }
+}

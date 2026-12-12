@@ -145,6 +145,89 @@ final class MinecraftSavedShelterObservationTest {
                 VERSION, WORLD, pending, order, receipt.identity(), registries));
     }
 
+    @Test
+    void cycleMovesNativeStackOnceAndRequiresPersistedEffects() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var pickaxe = Items.DIAMOND_PICKAXE.builtInRegistryHolder();
+        pickaxe.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 1)
+                .set(DataComponents.MAX_DAMAGE, 1561).set(DataComponents.DAMAGE, 0).build());
+        var item = new ItemStack(pickaxe, 1);
+        item.setDamageValue(9);
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var from = new BlockPoint(-16, 64, 0);
+        var to = new BlockPoint(512, 64, 0);
+        var kind = new NamespacedId("minecraft", "barrel");
+        var origin = new ShelterStorageRelocation.Site(kind, new Cuboid(from, from), 27);
+        var dest = new ShelterStorageRelocation.Site(kind, new Cuboid(to, to), 27);
+        var source = new SimpleContainer(27);
+        var target = new SimpleContainer(27);
+        source.setItem(3, item);
+        var move = ShelterStorageRelocation.prepareSlotMove(
+                MinecraftShelterStorageProbe.contents(origin, source, registries).toOptional().orElseThrow(), 3,
+                MinecraftShelterStorageProbe.contents(dest, target, registries).toOptional().orElseThrow(), 4)
+                .toOptional().orElseThrow();
+        var selection = new ShelterStorageTransferJournal.Selection(new UUID(0, 7), new Revision(1), WORLD, 0, move);
+        var foreign = new ShelterStorageTransferJournal.Selection(selection.order(), new Revision(2), WORLD, 0, move);
+        var pending = directory.resolve("cycle.lrst");
+        var worker = new java.util.ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(128L * 1024 * 1024);
+        var prepared = MinecraftShelterStorageProbe.prepareSlots(selection, source, target, registries)
+                .toOptional().orElseThrow();
+        var save = new MinecraftShelterStorageCycle.QuiescentSave(directory, VERSION, WORLD, registries,
+                DirectorySync::forceNio);
+        try (var cycle = new MinecraftShelterStorageCycle(selection, pending, memory, worker::add)) {
+            assertFalse(cycle.verifySave(save));
+            assertTrue(cycle.begin(prepared, DirectorySync::forceNio));
+            assertFalse(cycle.begin(prepared, DirectorySync::forceNio));
+            assertFalse(cycle.apply(selection, ignored -> fail("Must not write before the journal")));
+            assertEquals(MinecraftShelterStorageCycle.Phase.JOURNALING, cycle.poll());
+            assertFalse(Files.exists(pending));
+            assertTrue(memory.reservedBytes() > 0);
+            Thread.ofVirtual().start(worker.remove()).join();
+            assertEquals(MinecraftShelterStorageCycle.Phase.READY, cycle.poll());
+            assertFalse(cycle.apply(foreign, ignored -> fail("Stale selection must not write")));
+            assertTrue(cycle.apply(selection, receipt -> {
+                assertFalse(cycle.apply(selection, ignored -> fail("Re-entry must not write")));
+                return MinecraftShelterStorageProbe.transferSlots(selection, receipt, source, target, registries);
+            }));
+            assertTrue(source.getItem(3).isEmpty());
+            assertTrue(ItemStack.matches(item, target.getItem(4)));
+            assertEquals(MinecraftShelterStorageCycle.Phase.WAITING_SAVE, cycle.poll());
+            assertTrue(cycle.saved(selection).isNone());
+            assertFalse(cycle.apply(selection, ignored -> fail("Must not replay after a memory move")));
+
+            var ops = RegistryOps.create(NbtOps.INSTANCE, registries);
+            var row = ItemStackWithSlot.CODEC.encodeStart(ops, new ItemStackWithSlot(4, target.getItem(4))).getOrThrow();
+            write(-1, 0, chunk(-1, 0, barrelState(), null, list(barrel(from, list()))));
+            write(32, 0, chunk(32, 0, barrelState(), null, list(barrel(to, list(row)))));
+            assertTrue(cycle.verifySave(save));
+            assertTrue(cycle.saved(selection).isNone());
+            assertEquals(MinecraftShelterStorageCycle.Phase.VERIFYING, cycle.poll());
+            Thread.ofVirtual().start(worker.remove()).join();
+            assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, cycle.poll());
+            assertTrue(cycle.saved(selection).isSome());
+            assertTrue(cycle.saved(foreign).isNone());
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertTrue(Files.isRegularFile(pending));
+
+        source.setItem(3, item);
+        target.setItem(4, ItemStack.EMPTY);
+        var again = MinecraftShelterStorageProbe.prepareSlots(selection, source, target, registries)
+                .toOptional().orElseThrow();
+        try (var cycle = new MinecraftShelterStorageCycle(selection, pending, memory, worker::add)) {
+            assertTrue(cycle.begin(again, DirectorySync::forceNio));
+            Thread.ofVirtual().start(worker.remove()).join();
+            assertEquals(MinecraftShelterStorageCycle.Phase.UNCERTAIN, cycle.poll());
+            assertTrue(cycle.failure().isSome());
+            assertFalse(cycle.apply(selection, ignored -> fail("A pending record must not be overwritten")));
+        }
+        assertEquals(0, memory.reservedBytes());
+        assertSame(item, source.getItem(3));
+        assertTrue(target.getItem(4).isEmpty());
+    }
+
     private static CompoundTag chestState(String type) {
         var state = new CompoundTag();
         state.putString("id", "minecraft:chest");
