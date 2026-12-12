@@ -528,6 +528,20 @@ final class WorldSpatialCitizenSessionTest {
                             session.step(mother, WORLD, edge, new BlockPoint(80, 64, 0), 8)
                                     .err().toOptional().orElseThrow());
                     assertTrue(session.step(mother, WORLD, edge, new BlockPoint(78, 64, 0), 8).isOk());
+                    var otherRest = new CitizenPosition.Rest(new BlockPoint(240, 64, 0), 512);
+                    assertTrue(session.placeRest(otherMother, WORLD, otherRest, 8).isOk());
+                    var local = session.positionedCitizens(HOME);
+                    assertEquals(List.of(mother), local.stream().map(row -> row.identity().citizen()).toList());
+                    assertTrue(local.getFirst().genome().isSome());
+                    assertTrue(local.getFirst().life().isSome());
+                    assertTrue(local.getFirst().lineage().isSome());
+                    var remote = session.positionedCitizens(other);
+                    assertEquals(List.of(otherMother), remote.stream().map(row -> row.identity().citizen()).toList());
+                    assertEquals(otherRest, remote.getFirst().rest().toOptional().orElseThrow());
+                    assertTrue(session.family(HOME, otherMother).isNone());
+                    assertTrue(session.family(other, mother).isNone());
+                    assertEquals(CitizenFamilySnapshot.Parentage.UNRECORDED,
+                            session.family(other, otherFather).toOptional().orElseThrow().parentage());
                     assertTrue(session.checkpoint());
                 }
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
@@ -539,6 +553,10 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(1, session.simulateDay(123, 280, 8, 0, id -> supply, (a, b) -> true)
                             .births().completed());
                     assertEquals(Map.of(HOME, 5, other, 5), session.populationBySettlement());
+                    assertEquals(1, session.family(HOME, mother).toOptional().orElseThrow().knownChildren());
+                    assertEquals(1, session.family(other, otherMother).toOptional().orElseThrow().knownChildren());
+                    assertEquals(1, session.positionedCitizens(HOME).size());
+                    assertEquals(1, session.positionedCitizens(other).size());
                 }
                 assertEquals(baseline, budget.reservedBytes());
             }
