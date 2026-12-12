@@ -55,10 +55,32 @@ public final class CitizenLessonSchedule<T> {
         return participants.contains(requireNonNull(citizen));
     }
 
-    public boolean hasRoom(UUID settlement) {
+    /** Capacity without memory availability, for a caller transferring an existing reservation. */
+    public boolean hasCapacity(UUID settlement) {
         requireNonNull(settlement);
-        return remaining() > 0 && settlements.getOrDefault(settlement, 0) < perSettlement
-                && budget.availableBytes() >= RETAINED_BYTES;
+        return remaining() > 0 && settlements.getOrDefault(settlement, 0) < perSettlement;
+    }
+
+    public boolean hasRoom(UUID settlement) {
+        return hasCapacity(settlement) && budget.availableBytes() >= RETAINED_BYTES;
+    }
+
+    /** Bounded detached snapshot in admission order, safe for cancellation while iterating. */
+    public List<T> snapshot() {
+        var result = new ArrayList<T>(entries.size());
+        for (var entry : entries.values()) result.add(entry.lesson().payload());
+        return List.copyOf(result);
+    }
+
+    /** Cancel exactly the expected payload for this learner, not a replacement reservation. */
+    public boolean cancel(UUID learner, T expected) {
+        requireNonNull(learner);
+        requireNonNull(expected);
+        var entry = entries.get(learner);
+        if (entry == null || entry.lesson().payload() != expected) return false;
+        entries.remove(learner);
+        release(entry);
+        return true;
     }
 
     /** Refusal leaves both participants free and allocates no retained entry. */
