@@ -1,7 +1,9 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -15,10 +17,14 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Bounded flat-site snapshot. Terrain reads stay on the owner; the solver consumes only detached bytes. */
 public final class ConstructionRetreatSnapshot implements AutoCloseable {
-    private static final long TOTAL_NS = 5_000_000_000L;
+    public static final int MAX_RADIUS = CitizenRouteTask.MAX_STEPS;
+    private static final int STARTER_VOLUME = 96;
+    private static final int MAX_EXTRA_BANDS = 10;
+    private static final long SECOND_NS = 1_000_000_000L;
+    private static final int[][] DIRECTIONS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final byte ORIGIN = 5;
     private static final long CAPTURE_SLICE_NS = 1_000_000L;
     private static final int CAPTURE_CELLS = 128;
-    private static final CitizenPathSearch.Reader NO_SHAFT = (from, to) -> CitizenPathSearch.Edge.BLOCKED;
 
     private final BlockPoint start;
     private final BlockPoint refuge;
@@ -27,12 +33,14 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
     private final byte[] open;
     private final MemoryBudget budget;
     private final MemoryReservation lease;
+    private final LongSupplier time;
     private final long began;
+    private final long allowance;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private int captured;
 
     private ConstructionRetreatSnapshot(BlockPoint start, BlockPoint refuge, Cuboid area, int width, int cells,
-            MemoryBudget budget, MemoryReservation lease) {
+            MemoryBudget budget, MemoryReservation lease, long allowance, LongSupplier time) {
         this.start = start;
         this.refuge = refuge;
         this.area = area;
@@ -40,75 +48,130 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
         this.open = new byte[cells];
         this.budget = budget;
         this.lease = lease;
-        began = System.nanoTime();
+        this.time = time;
+        this.allowance = allowance;
+        began = time.getAsLong();
     }
 
+    /** The caller supplies the approved placement count of the active work scope, not the entire settlement. */
     public static Option<ConstructionRetreatSnapshot> start(Cuboid territory, BlockPoint start,
-            BlockPoint refuge, MemoryBudget budget) {
-        if (!territory.contains(start) || !territory.contains(refuge) || start.y() != refuge.y()
-                || start.y() <= territory.min().y() || start.y() >= territory.max().y()) return none();
-        int radius = CitizenPathSearch.RetreatScan.RADIUS;
-        int x0 = (int) Math.max(territory.min().x(), (long) start.x() - radius);
-        int x1 = (int) Math.min(territory.max().x(), (long) start.x() + radius);
-        int z0 = (int) Math.max(territory.min().z(), (long) start.z() - radius);
-        int z1 = (int) Math.min(territory.max().z(), (long) start.z() + radius);
+            BlockPoint refuge, int placements, MemoryBudget budget) {
+        return start(territory, start, refuge, placements, budget, System::nanoTime);
+    }
+
+    static Option<ConstructionRetreatSnapshot> start(Cuboid territory, BlockPoint start,
+            BlockPoint refuge, int placements, MemoryBudget budget, LongSupplier time) {
+        long distance = distance(start.x(), start.z(), refuge);
+        if (placements <= 0 || !territory.contains(start) || !territory.contains(refuge) || start.y() != refuge.y()
+                || start.y() <= territory.min().y() || start.y() >= territory.max().y()
+                || distance > MAX_RADIUS) return none();
+        // A complete path via any candidate requires at least the endpoint
+        // distance, plus twice the distance outside their bounding rectangle.
+        long margin = (MAX_RADIUS - distance) / 2;
+        int x0 = (int) Math.max(territory.min().x(), Math.min(start.x(), refuge.x()) - margin);
+        int x1 = (int) Math.min(territory.max().x(), Math.max(start.x(), refuge.x()) + margin);
+        int z0 = (int) Math.max(territory.min().z(), Math.min(start.z(), refuge.z()) - margin);
+        int z1 = (int) Math.min(territory.max().z(), Math.max(start.z(), refuge.z()) + margin);
         var area = new Cuboid(new BlockPoint(x0, start.y() - 1, z0),
                 new BlockPoint(x1, start.y() + 1, z1));
-        if (!area.contains(refuge)) return none();
         int width = x1 - x0 + 1;
         int cells = width * (z1 - z0 + 1);
         var admitted = budget.reserve(cells + 512).ok().toOptional();
         if (admitted.isEmpty()) return none();
         var lease = admitted.orElseThrow();
         try {
-            return some(new ConstructionRetreatSnapshot(start, refuge, area, width, cells, budget, lease));
+            return some(new ConstructionRetreatSnapshot(start, refuge, area, width, cells, budget, lease, allowance(placements), time));
         } catch (RuntimeException | Error failure) {
             lease.close();
             throw failure;
         }
     }
 
+    private static long allowance(int placements) {
+        // Five seconds for up to one starter house. Each additional started
+        // volume band adds one second, with a hard worker/admission ceiling.
+        int extra = Math.min(MAX_EXTRA_BANDS, (placements - 1) / STARTER_VOLUME);
+        return (5L + extra) * SECOND_NS;
+    }
+
+    private static long distance(int x, int z, BlockPoint point) {
+        return Math.abs((long) x - point.x()) + Math.abs((long) z - point.z());
+    }
+
     public Cuboid area() { return area; }
 
     /** Called only by the owner before handing the complete snapshot to a worker. */
     public boolean capture(Predicate<BlockPoint> passable) {
-        long pulse = System.nanoTime();
+        long pulse = time.getAsLong();
         for (int i = 0; i < CAPTURE_CELLS && captured < open.length && !expired()
-                && System.nanoTime() - pulse < CAPTURE_SLICE_NS; i++, captured++) {
-            var point = new BlockPoint(area.min().x() + captured % width, start.y(),
-                    area.min().z() + captured / width);
-            if (passable.test(point)) open[captured] = 1;
+                && time.getAsLong() - pulse < CAPTURE_SLICE_NS; i++, captured++) {
+            int x = area.min().x() + captured % width;
+            int z = area.min().z() + captured / width;
+            if (distance(x, z, start) + distance(x, z, refuge) <= MAX_RADIUS
+                    && passable.test(new BlockPoint(x, start.y(), z))) open[captured] = 1;
         }
         return captured == open.length;
     }
 
-    public boolean expired() { return cancelled.get() || System.nanoTime() - began >= TOTAL_NS; }
+    public boolean expired() { return cancelled.get() || time.getAsLong() - began >= allowance; }
 
     public void cancel() { cancelled.set(true); }
 
-    private boolean open(BlockPoint point) {
-        return point.y() == start.y() && area.contains(point)
-                && open[(point.z() - area.min().z()) * width + point.x() - area.min().x()] != 0;
+    private int index(BlockPoint point) {
+        return (point.z() - area.min().z()) * width + point.x() - area.min().x();
     }
 
     /** Worker only. No server, entity, callback, or mutable world handle crosses the thread boundary. */
     public List<BlockPoint> solve() {
-        if (captured != open.length || expired() || !open(start) || !open(refuge)) return List.of();
-        var opened = CitizenPathSearch.RetreatScan.start(area, start, refuge, budget, () -> began)
-                .ok().toOptional();
-        if (opened.isEmpty()) return List.of();
-        try (var scan = opened.orElseThrow()) {
-            CitizenPathSearch.Reader walk = (from, to) -> open(to)
-                    ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
-            while (!expired()) {
-                var state = scan.advance(walk, NO_SHAFT);
-                if (state == CitizenPathSearch.RetreatScan.Status.FOUND) {
-                    return expired() ? List.of() : scan.witness();
-                }
-                if (state != CitizenPathSearch.RetreatScan.Status.RUNNING) break;
-            }
-            return List.of();
+        int origin = index(start), target = index(refuge);
+        if (captured != open.length || expired() || open[origin] == 0 || open[target] == 0) return List.of();
+        var held = budget.reserve((long) open.length * (Integer.BYTES + Byte.BYTES) + 2048).ok().toOptional();
+        if (held.isEmpty()) return List.of();
+        try (var scratch = held.orElseThrow()) {
+            return flatRoute(origin, target);
         }
+    }
+
+    private List<BlockPoint> flatRoute(int origin, int target) {
+        // Four integer neighbors, no per-edge position objects or vertical probes.
+        int[] queue = new int[open.length];
+        byte[] parent = new byte[open.length];
+        queue[0] = origin;
+        parent[origin] = ORIGIN;
+        int depth = 0, tail = 1, layerEnd = 1;
+        int rows = open.length / width;
+        for (int head = 0; head < tail && !expired(); head++) {
+            int cell = queue[head];
+            if (cell == target) return witness(cell, parent);
+            if (depth < MAX_RADIUS) {
+                int x = cell % width, z = cell / width;
+                for (int i = 0; i < DIRECTIONS.length; i++) {
+                    int nx = x + DIRECTIONS[i][0], nz = z + DIRECTIONS[i][1];
+                    if (nx < 0 || nz < 0 || nx >= width || nz >= rows) continue;
+                    int next = nz * width + nx;
+                    if (open[next] != 0 && parent[next] == 0) {
+                        parent[next] = (byte) (i + 1);
+                        queue[tail++] = next;
+                    }
+                }
+            }
+            if (head + 1 == layerEnd) {
+                layerEnd = tail;
+                depth++;
+            }
+        }
+        return List.of();
+    }
+
+    private List<BlockPoint> witness(int target, byte[] parent) {
+        var reversed = new ArrayList<BlockPoint>();
+        for (int cell = target;;) {
+            reversed.add(new BlockPoint(area.min().x() + cell % width, start.y(), area.min().z() + cell / width));
+            byte direction = parent[cell];
+            if (direction == ORIGIN) break;
+            cell -= DIRECTIONS[direction - 1][0] + DIRECTIONS[direction - 1][1] * width;
+        }
+        return expired() ? List.of() : List.copyOf(reversed.reversed());
     }
 
     @Override public void close() {

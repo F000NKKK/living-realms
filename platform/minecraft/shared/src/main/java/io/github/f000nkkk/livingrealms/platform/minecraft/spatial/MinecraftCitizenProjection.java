@@ -379,7 +379,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
 
     private boolean dryScaffold(BlockPoint point) {
         return permittedCell(territory, point)
-                && MinecraftCitizenSpawnProbe.isUsableScaffolding(level.getBlockState(block(point)));
+                && probe.anchoredScaffold(point);
     }
 
     /** The verified column is passable when climbing; all other solid, wet or occupied cells refuse. */

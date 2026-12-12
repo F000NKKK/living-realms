@@ -71,6 +71,11 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
         return candidate;
     }
 
+    boolean anchoredScaffold(BlockPoint point) {
+        var state = loadedState(position.set(point.x(), point.y(), point.z()));
+        return state != null && scaffoldSupport.confirmed(point.x(), point.y(), point.z(), state);
+    }
+
     private BlockState loadedState(BlockPos at) {
         if (at.getY() < level.getMinY() || (long) at.getY() >= (long) level.getMinY() + level.getHeight()) return null;
         var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(at.getX(), CHUNK_BLOCKS),

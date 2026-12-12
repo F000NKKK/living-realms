@@ -3362,7 +3362,7 @@ public final class MinecraftRealmZones {
             return;
         }
         lastCitizenPathTick = uiTick;
-        var occupied = occupiedRouteCells(rows, job.worker(), start, CitizenPathSearch.RetreatScan.RADIUS);
+        var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, start);
         if (!start.equals(stance)) {
             var destination = stance;
@@ -3425,7 +3425,7 @@ public final class MinecraftRealmZones {
                 if (!run.retreatSubmitted) {
                     if (run.retreatSnapshot == null) {
                         run.retreatSnapshot = ConstructionRetreatSnapshot.start(settlement.territory(), stance,
-                                job.refuge(), room).toOptional().orElse(null);
+                                job.refuge(), run.count, room).toOptional().orElse(null);
                     }
                     var snapshot = run.retreatSnapshot;
                     if (snapshot == null || snapshot.expired()) {
@@ -3555,7 +3555,7 @@ public final class MinecraftRealmZones {
                     step::equals, job.stock()::equals, some(citizenProjectionAdapter(player, settlement, job.marker())));
             var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), request.stance(),
                     request.retreatWitness().isEmpty() ? CitizenPathSearch.CONSTRUCTION_RADIUS
-                            : CitizenPathSearch.RetreatScan.RADIUS);
+                            : ConstructionRetreatSnapshot.MAX_RADIUS);
             avoidBuilderOwner(occupied, player, request.stance());
             var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied,
                     activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), true, request.retreatWitness());
