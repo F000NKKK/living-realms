@@ -39,6 +39,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
@@ -355,7 +356,7 @@ final class MinecraftSavedShelterObservationTest {
 
         var continuation = new MinecraftSavedShelterObservation.ScaffoldContinuation(checkpointFile, chosen,
                 pending, receiptFile, successorFile, successorIdentity, journals.resolve("next.lrsf"));
-        var first = new MinecraftShelterPlacementProbe.ScaffoldInstall(order, checkpoint, prepared, permit);
+        var first = new MinecraftShelterPlacementProbe.ScaffoldInstall(order, checkpoint, prepared, permit, List.of());
         var follow = new UUID(8, 11);
         ShelterScaffoldOrder.Reader observations = point -> point.equals(target)
                 ? ShelterScaffoldOrder.Observation.OWNED : point.equals(secondTarget)
@@ -392,6 +393,23 @@ final class MinecraftSavedShelterObservationTest {
         assertEquals(secondTarget, secondInstall.permit().target());
         assertEquals(next, secondInstall.before());
         assertEquals(2, secondInstall.permit().expectedSuccessor().progress().installed());
+        var expectedClaim = new RealmScaffoldClaim.Installation(permit.orderId(), token,
+                new BlockPos(target.x(), target.y(), target.z()));
+        assertEquals(List.of(expectedClaim), secondInstall.installed());
+        assertTrue(secondInstall.matchesInstalled(pos -> java.util.Optional.of(expectedClaim)));
+        assertFalse(secondInstall.matchesInstalled(pos -> java.util.Optional.empty()));
+        assertFalse(secondInstall.matchesInstalled(pos -> java.util.Optional.of(
+                new RealmScaffoldClaim.Installation(permit.orderId(), follow, pos))));
+        assertThrows(IllegalArgumentException.class, () -> new MinecraftShelterPlacementProbe.ScaffoldInstall(
+                order, secondInstall.before(), secondInstall.prepared(), secondInstall.permit(), List.of()));
+
+        var wrongOrder = new RealmScaffoldClaim.Installation(new UUID(100, 200), token, expectedClaim.position());
+        var wrongPoint = new RealmScaffoldClaim.Installation(permit.orderId(), token,
+                expectedClaim.position().above());
+        for (var claim : List.of(wrongOrder, wrongPoint)) {
+            assertThrows(IllegalArgumentException.class, () -> new MinecraftShelterPlacementProbe.ScaffoldInstall(
+                    order, secondInstall.before(), secondInstall.prepared(), secondInstall.permit(), List.of(claim)));
+        }
         assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
                 approved, territory, first, continuation, observations, follow, sync).isNone());
         assertArrayEquals(originalStock, Files.readAllBytes(stock));

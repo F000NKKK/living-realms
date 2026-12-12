@@ -373,7 +373,9 @@ final class MinecraftSavedShelterObservation {
         var permit = previous.permit();
         var order = previous.order();
         var nextFile = files.nextIntent().toAbsolutePath().normalize();
-        if (permit.token().equals(token) || !permit.matches(order, previous.before(), previous.prepared(), territory)
+        if (previous.prepared().decision().kind() != ShelterScaffoldOrder.Kind.INSTALL
+                || permit.token().equals(token) || previous.installed().stream().anyMatch(claim -> claim.token().equals(token))
+                || !permit.matches(order, previous.before(), previous.prepared(), territory)
                 || !Files.notExists(nextFile, LinkOption.NOFOLLOW_LINKS)
                 || observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
                         != ShelterPlacementIntent.Recovery.APPLIED) {
@@ -407,7 +409,11 @@ final class MinecraftSavedShelterObservation {
                 || !savedScaffoldCellEmpty(regionDirectory, dataVersion, dimension, target)) return none();
         var following = ShelterPlacementJournal.loadScaffoldInstall(nextFile, files.successor(), approved,
                 territory, files.successorIdentity(), identity, order, next, proposal, token);
-        return some(new MinecraftShelterPlacementProbe.ScaffoldInstall(order, next, proposal, following));
+        var prefix = new java.util.ArrayList<>(previous.installed());
+        var prior = permit.target();
+        prefix.add(new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(),
+                new BlockPos(prior.x(), prior.y(), prior.z())));
+        return some(new MinecraftShelterPlacementProbe.ScaffoldInstall(order, next, proposal, following, prefix));
     }
 
     @FunctionalInterface

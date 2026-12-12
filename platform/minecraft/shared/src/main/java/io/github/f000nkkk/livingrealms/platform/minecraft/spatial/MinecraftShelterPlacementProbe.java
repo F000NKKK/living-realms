@@ -447,12 +447,38 @@ final class MinecraftShelterPlacementProbe {
     }
 
     record ScaffoldInstall(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
-            ShelterScaffoldOrder.Prepared prepared, ShelterPlacementJournal.ScaffoldInstallPermit permit) {
+            ShelterScaffoldOrder.Prepared prepared, ShelterPlacementJournal.ScaffoldInstallPermit permit,
+            List<RealmScaffoldClaim.Installation> installed) {
         ScaffoldInstall {
             requireNonNull(order);
             requireNonNull(before);
             requireNonNull(prepared);
             requireNonNull(permit);
+            requireNonNull(installed);
+            if (installed.size() != before.progress().installed() || installed.size() > order.supportCount()) {
+                throw new IllegalArgumentException("Invalid scaffold proof prefix");
+            }
+            installed = List.copyOf(installed);
+            for (int i = 0; i < installed.size(); i++) {
+                var claim = installed.get(i);
+                if (!claim.order().equals(order.identity().order())
+                        || !claim.position().equals(position(order.installPoint(i))) || claim.token().equals(permit.token())) {
+                    throw new IllegalArgumentException("Scaffold proof does not match the ordered prefix");
+                }
+                for (int j = 0; j < i; j++) {
+                    if (installed.get(j).token().equals(claim.token())) {
+                        throw new IllegalArgumentException("Repeated scaffold claim token");
+                    }
+                }
+            }
+        }
+
+        boolean matchesInstalled(java.util.function.Function<BlockPos,
+                java.util.Optional<RealmScaffoldClaim.Installation>> observed) {
+            for (var claim : installed) {
+                if (observed.apply(claim.position()).filter(claim::equals).isEmpty()) return false;
+            }
+            return true;
         }
     }
 
@@ -472,7 +498,7 @@ final class MinecraftShelterPlacementProbe {
                 || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
                 || !order.refuge().equals(retreat.refuge())
                 || !request.permit().matches(order, request.before(), request.prepared(), territory)
-                || !heldInstall.test(request)) {
+                || !heldInstall.test(request) || !matchesAnchoredInstallations(request)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         var pending = order.pendingInstallation(request.before(), request.prepared());
@@ -533,13 +559,25 @@ final class MinecraftShelterPlacementProbe {
                 && dryScaffoldPlacement(point, scaffold) != null;
     }
 
-    private BlockState dryScaffoldPlacement(BlockPoint point, RealmScaffolding scaffold) {
-        var support = new MinecraftScaffoldSupport(pos -> {
-            var next = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
-            var available = permitted(next) ? loaded(next) : null;
-            return available == null ? null : available.getBlockState(pos);
+    private boolean matchesAnchoredInstallations(ScaffoldInstall request) {
+        if (request.installed().isEmpty()) return true;
+        var support = new MinecraftScaffoldSupport(this::loadedScaffoldState);
+        return request.matchesInstalled(pos -> {
+            var state = loadedScaffoldState(pos);
+            return state != null && support.confirmed(pos.getX(), pos.getY(), pos.getZ(), state)
+                    ? RealmScaffoldClaim.observed(level, pos) : java.util.Optional.empty();
         });
-        return support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
+    }
+
+    private BlockState loadedScaffoldState(BlockPos pos) {
+        var next = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        var available = permitted(next) ? loaded(next) : null;
+        return available == null ? null : available.getBlockState(pos);
+    }
+
+    private BlockState dryScaffoldPlacement(BlockPoint point, RealmScaffolding scaffold) {
+        return new MinecraftScaffoldSupport(this::loadedScaffoldState).dryPlacement(
+                point.x(), point.y(), point.z(), scaffold);
     }
 
     private static boolean matchesOrdinaryItem(ItemStack stack, NamespacedId item, int count) {

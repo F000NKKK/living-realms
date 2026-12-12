@@ -154,7 +154,7 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
             verify();
             var permit = ShelterPlacementJournal.loadScaffoldInstall(intent, checkpoint, plan, territory,
                     checkpointDigest, digest, order, before, prepared, token);
-            return new MinecraftShelterPlacementProbe.ScaffoldInstall(order, before, prepared, permit);
+            return new MinecraftShelterPlacementProbe.ScaffoldInstall(order, before, prepared, permit, java.util.List.of());
         }
     }
 

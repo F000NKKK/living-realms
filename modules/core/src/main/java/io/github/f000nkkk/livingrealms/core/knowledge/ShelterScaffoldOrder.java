@@ -95,6 +95,11 @@ public final class ShelterScaffoldOrder {
     ShelterBuildSite.Schedule schedule() { return schedule; }
     public int supportCount() { return schedule.install().size(); }
 
+    /** Exact planned section by index; no claim that it has been installed. */
+    public BlockPoint installPoint(int index) {
+        return schedule.install().get(index).point();
+    }
+
     /**
      * Read-only next-action proposal. Recheck the whole small support set
      * before building; a broken, still-required section takes precedence.
