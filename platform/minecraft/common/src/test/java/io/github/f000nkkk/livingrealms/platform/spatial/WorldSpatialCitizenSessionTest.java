@@ -93,8 +93,8 @@ final class WorldSpatialCitizenSessionTest {
             var file = directory.resolve("crew-" + backend + ".lrsp");
             try (var settlements = settlements(budget)) {
                 long baseline = budget.reservedBytes();
-                var first = WorldCitizenSession.initialIdentity(HOME, 0);
-                var second = WorldCitizenSession.initialIdentity(HOME, 1);
+                var first = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var second = CitizenWorldContracts.initialIdentity(HOME, 1);
                 var west = new BlockPoint(-1, 64, 0);
                 var east = new BlockPoint(0, 64, 0);
                 var appearances = new java.util.HashMap<UUID, CitizenAppearance>();
@@ -102,7 +102,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(4, session.ensureInitialCrew(HOME).ok().toOptional().orElseThrow());
                     assertEquals(4, session.count());
                     for (int i = 0; i < 4; i++) {
-                        var id = WorldCitizenSession.initialIdentity(HOME, i);
+                        var id = CitizenWorldContracts.initialIdentity(HOME, i);
                         var appearance = session.appearance(id).toOptional().orElseThrow();
                         assertEquals(i < 2 ? CitizenLifeProfile.Sex.FEMALE : CitizenLifeProfile.Sex.MALE, appearance.sex());
                         assertEquals(CitizenLifeProfile.Stage.ADULT, appearance.stage());
@@ -152,13 +152,13 @@ final class WorldSpatialCitizenSessionTest {
             var file = directory.resolve("families-" + backend + ".lrsp");
             try (var settlements = settlements(budget)) {
                 long baseline = budget.reservedBytes();
-                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                var father = WorldCitizenSession.initialIdentity(HOME, 2);
-                var otherFather = WorldCitizenSession.initialIdentity(HOME, 3);
-                var sufficient = new WorldCitizenSession.ResourceObservation(true, 1000, 5);
-                var unknown = new WorldCitizenSession.ResourceObservation(false, 1000, 5);
-                var noFood = new WorldCitizenSession.ResourceObservation(true, 0, 5);
-                var noBeds = new WorldCitizenSession.ResourceObservation(true, 1000, 4);
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                var sufficient = new CitizenWorldContracts.ResourceObservation(true, 1000, 5);
+                var unknown = new CitizenWorldContracts.ResourceObservation(false, 1000, 5);
+                var noFood = new CitizenWorldContracts.ResourceObservation(true, 0, 5);
+                var noBeds = new CitizenWorldContracts.ResourceObservation(true, 1000, 4);
                 CitizenBirthEvent event;
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertTrue(session.ensureInitialCrew(HOME).isOk());
@@ -200,7 +200,7 @@ final class WorldSpatialCitizenSessionTest {
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertFalse(session.householdAllows(mother, otherFather));
                     assertEquals(0, session.planFamilies(123, 4, (a,b) -> a.equals(mother), id -> true).scheduled());
-                    session.advanceDemography(123, event.dueDay() + WorldCitizenSession.BIRTH_COOLDOWN_DAYS, 0, id -> true);
+                    session.advanceDemography(123, event.dueDay() + CitizenWorldContracts.BIRTH_COOLDOWN_DAYS, 0, id -> true);
                     assertEquals(1, session.planFamilies(123, 4, (a,b) -> a.equals(mother), id -> true).scheduled());
                     assertEquals(1, session.pendingBirths());
                     assertTrue(session.checkpoint());
@@ -318,8 +318,8 @@ final class WorldSpatialCitizenSessionTest {
             var file = directory.resolve("capacity-" + backend + ".lrsp");
             try (var settlements = settlements(budget);
                     var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
-                UUID mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                UUID father = WorldCitizenSession.initialIdentity(HOME, 2);
+                UUID mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                UUID father = CitizenWorldContracts.initialIdentity(HOME, 2);
                 assertTrue(session.admit(mother, HOME).isOk());
                 assertTrue(session.appearance(mother).isNone());
                 assertTrue(session.ensureInitialCrew(HOME).isOk());
@@ -408,10 +408,10 @@ final class WorldSpatialCitizenSessionTest {
             var budget = new MemoryBudget(1 << 20);
             var file = directory.resolve("conflicts-" + backend + ".lrsp");
             try (var settlements = settlements(budget)) {
-                UUID first = WorldCitizenSession.initialIdentity(HOME, 0);
-                UUID second = WorldCitizenSession.initialIdentity(HOME, 1);
-                UUID father = WorldCitizenSession.initialIdentity(HOME, 2);
-                UUID other = WorldCitizenSession.initialIdentity(HOME, 3);
+                UUID first = CitizenWorldContracts.initialIdentity(HOME, 0);
+                UUID second = CitizenWorldContracts.initialIdentity(HOME, 1);
+                UUID father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                UUID other = CitizenWorldContracts.initialIdentity(HOME, 3);
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertTrue(session.ensureInitialCrew(HOME).isOk());
                     // Low-level trusted event API can represent contradictory household evidence.
@@ -453,7 +453,7 @@ final class WorldSpatialCitizenSessionTest {
                             failures.add(refusal.getClass());
                             assertEquals(0, session.count(), "First founder must roll back at " + bytes);
                             for (int i = 0; i < 4; i++) {
-                                assertTrue(session.referenceFor(WorldCitizenSession.initialIdentity(HOME, i)).isNone());
+                                assertTrue(session.referenceFor(CitizenWorldContracts.initialIdentity(HOME, i)).isNone());
                             }
                         } else {
                             assertEquals(4, session.count());
@@ -462,7 +462,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(baseline, budget.reservedBytes());
                     if (failures.contains(WorldSpatialCitizenSession.CrewGenome.class) && !repairedRefusal) {
                         try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, limited)) {
-                            UUID founder = WorldCitizenSession.initialIdentity(HOME, 0);
+                            UUID founder = CitizenWorldContracts.initialIdentity(HOME, 0);
                             assertTrue(session.admit(founder, HOME).isOk());
                             var ref = session.referenceFor(founder);
                             assertTrue(session.ensureInitialCrew(HOME).isErr());
@@ -503,11 +503,11 @@ final class WorldSpatialCitizenSessionTest {
                 assertTrue(settlements.found(HOME, MOTHER, WORLD, CENTER).isOk());
                 assertTrue(settlements.found(other, owner, WORLD, new BlockPoint(240, 64, 0)).isOk());
                 long baseline = budget.reservedBytes();
-                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                var father = WorldCitizenSession.initialIdentity(HOME, 2);
-                var otherMother = WorldCitizenSession.initialIdentity(other, 0);
-                var otherFather = WorldCitizenSession.initialIdentity(other, 2);
-                var supply = new WorldCitizenSession.ResourceObservation(true, 1000, 5);
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherMother = CitizenWorldContracts.initialIdentity(other, 0);
+                var otherFather = CitizenWorldContracts.initialIdentity(other, 2);
+                var supply = new CitizenWorldContracts.ResourceObservation(true, 1000, 5);
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertTrue(session.ensureInitialCrew(HOME).isOk());
                     assertTrue(session.ensureInitialCrew(other).isOk());
@@ -532,7 +532,7 @@ final class WorldSpatialCitizenSessionTest {
                 }
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     var report = session.simulateDay(123, 280, 8, 0, id -> id.equals(HOME) ? supply :
-                            new WorldCitizenSession.ResourceObservation(false, 0, 0), (a, b) -> true);
+                            new CitizenWorldContracts.ResourceObservation(false, 0, 0), (a, b) -> true);
                     assertEquals(1, report.births().completed());
                     assertEquals(Map.of(HOME, 5, other, 4), session.populationBySettlement());
                     assertEquals(1, session.pendingBirths());
@@ -605,14 +605,14 @@ final class WorldSpatialCitizenSessionTest {
             var file = directory.resolve("reservation-demand-" + backend + ".lrsp");
             try (var settlements = settlements(budget)) {
                 long baseline = budget.reservedBytes();
-                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                var father = WorldCitizenSession.initialIdentity(HOME, 2);
-                var otherMother = WorldCitizenSession.initialIdentity(HOME, 1);
-                var otherFather = WorldCitizenSession.initialIdentity(HOME, 3);
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherMother = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
                 java.util.function.BiPredicate<UUID, UUID> eligible = (a, b) ->
                         (a.equals(mother) && b.equals(father)) || (a.equals(otherMother) && b.equals(otherFather));
-                var fiveBeds = new WorldCitizenSession.ResourceObservation(true, 1000, 5);
-                var sixBeds = new WorldCitizenSession.ResourceObservation(true, 1000, 6);
+                var fiveBeds = new CitizenWorldContracts.ResourceObservation(true, 1000, 5);
+                var sixBeds = new CitizenWorldContracts.ResourceObservation(true, 1000, 6);
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertTrue(session.ensureInitialCrew(HOME).isOk());
                     assertEquals(1, session.simulateDay(123, 0, 0, 4, id -> fiveBeds, eligible).pairs().scheduled());
@@ -673,7 +673,7 @@ final class WorldSpatialCitizenSessionTest {
                 long baseline = budget.reservedBytes();
                 try (var session = WorldSpatialCitizenSession.open(
                         directory.resolve("crew-conflict-" + backend + ".lrsp"), settlements, budget, backend, config(1))) {
-                    var conflict = WorldCitizenSession.initialIdentity(HOME, 0);
+                    var conflict = CitizenWorldContracts.initialIdentity(HOME, 0);
                     assertTrue(session.admit(conflict, other).isOk());
                     assertTrue(session.checkpoint());
                     assertEquals(WorldSpatialCitizenSession.CrewAdmission.IDENTITY_CONFLICT,
@@ -702,8 +702,8 @@ final class WorldSpatialCitizenSessionTest {
             var file = directory.resolve("cancelled-demand-" + backend + ".lrsp");
             try (var settlements = settlements(budget)) {
                 long baseline = budget.reservedBytes();
-                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
                 // The trusted queue accepts known identities, but biological preflight
                 // cancels the deliberately reversed parents at delivery.
                 var invalid = CitizenBirthEvent.schedule(HOME, father, mother, 0);
@@ -720,7 +720,7 @@ final class WorldSpatialCitizenSessionTest {
                         assertEquals(HOME, id);
                         reads[0]++;
                         // Four residents + two reservations initially exceed five beds.
-                        return new WorldCitizenSession.ResourceObservation(true, 105, 5);
+                        return new CitizenWorldContracts.ResourceObservation(true, 105, 5);
                     }, (a, b) -> fail("Pairing disabled"));
                     assertEquals(2, report.births().inspected());
                     assertEquals(1, report.births().cancelled());
@@ -764,7 +764,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertTrue(session.placeRest(MOTHER, WORLD, new CitizenPosition.Rest(west, 512), 8).isOk());
                     assertTrue(session.placeRest(FATHER, WORLD, new CitizenPosition.Rest(east, 0), 8).isOk());
                     assertTrue(session.partitionCount() > 1);
-                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(2, 1)), session.placementBySettlement());
+                    assertEquals(Map.of(HOME, new CitizenWorldContracts.PopulationStatus(2, 1)), session.placementBySettlement());
                     assertEquals(List.of(MOTHER, FATHER), session.positionedCitizens(HOME).stream()
                             .map(row -> row.identity().citizen()).toList());
                     assertEquals(List.of(), session.positionedCitizens(new UUID(9, 9)));
@@ -787,7 +787,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(1, batch.nextIndex());
                     assertEquals(List.of(FATHER, third, MOTHER), batch.candidates().stream()
                             .map(candidate -> candidate.state().identity().citizen()).toList());
-                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(2, 1)), session.placementBySettlement());
+                    assertEquals(Map.of(HOME, new CitizenWorldContracts.PopulationStatus(2, 1)), session.placementBySettlement());
                     assertFalse(session.isDirty());
                 }
                 assertEquals(baseline, budget.reservedBytes());
@@ -804,12 +804,12 @@ final class WorldSpatialCitizenSessionTest {
                  var session = WorldSpatialCitizenSession.open(directory.resolve("cancel-replan-" + backend + ".lrsp"),
                          settlements, budget, backend, config(8))) {
                 assertTrue(session.ensureInitialCrew(HOME).isOk());
-                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
                 var invalid = CitizenBirthEvent.schedule(HOME, father, mother, 0);
                 assertTrue(session.schedule(invalid).isOk());
                 var result = session.simulateDay(123, invalid.dueDay(), 1, 4,
-                        id -> new WorldCitizenSession.ResourceObservation(true, 105, 5),
+                        id -> new CitizenWorldContracts.ResourceObservation(true, 105, 5),
                         (a, b) -> a.equals(mother) && b.equals(father));
                 assertEquals(0, result.births().completed());
                 assertEquals(1, result.births().cancelled());
@@ -927,7 +927,7 @@ final class WorldSpatialCitizenSessionTest {
                 var outside = new BlockPoint(100, 64, 0);
                 var west = new BlockPoint(-1, 64, 0);
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
-                    assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
+                    assertEquals(new CitizenWorldContracts.PlacementReport(0, 0),
                             session.placeUnassigned(HOME, CENTER, p -> fail("No waiting residents"), 8));
                     assertThrows(IllegalArgumentException.class,
                             () -> session.placeUnassigned(HOME, CENTER, p -> fail("Invalid budget"), 0));
@@ -944,15 +944,15 @@ final class WorldSpatialCitizenSessionTest {
                             before.settlement(), new CitizenPosition.State(
                                     new CitizenPopulation.Identity(new UUID(9, 9), HOME), none()))));
                     assertTrue(session.checkpoint());
-                    assertEquals(new WorldCitizenSession.PlacementReport(0, 5),
+                    assertEquals(new CitizenWorldContracts.PlacementReport(0, 5),
                             session.placeUnassigned(HOME, outside, p -> fail("Outside territory"), 8));
                     assertFalse(session.isDirty());
-                    assertEquals(new WorldCitizenSession.PlacementReport(0, 5),
+                    assertEquals(new CitizenWorldContracts.PlacementReport(0, 5),
                             session.placeUnassigned(HOME, CENTER, p -> CitizenSpawnSearch.Observation.UNAVAILABLE, 8));
                     assertFalse(session.isDirty());
                     try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
                         pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
-                        assertEquals(new WorldCitizenSession.PlacementReport(0, 5),
+                        assertEquals(new CitizenWorldContracts.PlacementReport(0, 5),
                                 session.placeUnassigned(HOME, CENTER, p -> CitizenSpawnSearch.Observation.CANDIDATE, 8));
                     }
                     assertFalse(session.isDirty());
@@ -961,7 +961,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertFalse(session.projectionLocationCurrent(before));
                     var old = session.projectionBatch(0, 1).candidates().getFirst();
                     assertTrue(session.projectionLocationCurrent(old));
-                    assertEquals(new WorldCitizenSession.PlacementReport(4, 0),
+                    assertEquals(new CitizenWorldContracts.PlacementReport(4, 0),
                             session.placeUnassigned(HOME, CENTER, p -> {
                                 assertNotEquals(west, p);
                                 return CitizenSpawnSearch.Observation.CANDIDATE;
@@ -974,7 +974,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertTrue(session.rest(first).isNone());
                     assertFalse(session.projectionLocationCurrent(old));
                     assertTrue(session.projectionLocationCurrent(before));
-                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(4, 1)),
+                    assertEquals(Map.of(HOME, new CitizenWorldContracts.PopulationStatus(4, 1)),
                             session.placementBySettlement());
                     assertTrue(session.checkpoint());
                     assertFalse(session.unplace(first, 8).ok().toOptional().orElseThrow().changed());
@@ -983,7 +983,7 @@ final class WorldSpatialCitizenSessionTest {
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertEquals(5, session.count());
                     assertEquals(1, session.placementBySettlement().get(HOME).waiting());
-                    assertEquals(new WorldCitizenSession.PlacementReport(1, 0),
+                    assertEquals(new CitizenWorldContracts.PlacementReport(1, 0),
                             session.placeUnassigned(HOME, CENTER, p -> CitizenSpawnSearch.Observation.CANDIDATE, 8));
                     assertEquals(5, session.positionedCitizens(HOME).stream()
                             .map(row -> row.position().toOptional().orElseThrow()).distinct().count());
@@ -1003,10 +1003,10 @@ final class WorldSpatialCitizenSessionTest {
                  var session = WorldCitizenSession.open(directory.resolve("outside-founder-" + backend + ".lrct"),
                          settlements, budget, backend)) {
                 assertTrue(session.ensureInitialCrew(HOME).isOk());
-                assertEquals(new WorldCitizenSession.PlacementReport(0, 4),
+                assertEquals(new CitizenWorldContracts.PlacementReport(0, 4),
                         session.placeUnassigned(HOME, new BlockPoint(100, 64, 0),
                                 p -> fail("Outside anchor cannot query terrain")));
-                assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(0, 4)), session.placementBySettlement());
+                assertEquals(Map.of(HOME, new CitizenWorldContracts.PopulationStatus(0, 4)), session.placementBySettlement());
             }
             assertEquals(0, budget.reservedBytes());
         }
@@ -1056,7 +1056,7 @@ final class WorldSpatialCitizenSessionTest {
                             session.step(fourth, WORLD, west, east, 8).err().toOptional().orElseThrow());
                     assertTrue(session.unplace(MOTHER, 8).ok().toOptional().orElseThrow().changed());
                     assertTrue(session.step(fourth, WORLD, west, east, 8).isOk());
-                    assertEquals(Map.of(HOME, new WorldCitizenSession.PopulationStatus(1, 3)),
+                    assertEquals(Map.of(HOME, new CitizenWorldContracts.PopulationStatus(1, 3)),
                             session.placementBySettlement());
                     assertTrue(session.checkpoint());
                 }
@@ -1093,7 +1093,7 @@ final class WorldSpatialCitizenSessionTest {
                         assertTrue(session.step(FATHER, WORLD, east, south, 8).isOk());
                         assertTrue(session.step(MOTHER, WORLD, west, east, 8).isOk());
                         assertEquals(0, session.occupancyReservedBytes());
-                        assertEquals(new WorldCitizenSession.PlacementReport(0, 1),
+                        assertEquals(new CitizenWorldContracts.PlacementReport(0, 1),
                                 session.placeUnassigned(HOME, CENTER, point -> {
                                     assertNotEquals(east, point);
                                     assertNotEquals(south, point);
@@ -1147,8 +1147,8 @@ final class WorldSpatialCitizenSessionTest {
                 assertFalse(Files.exists(current));
                 assertEquals(baseline, budget.reservedBytes());
                 Files.delete(obsolete);
-                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
-                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
                 CitizenBirthEvent event;
                 try (var session = WorldSpatialCitizenSession.openRuntime(root, settlements, budget, backend)) {
                     assertTrue(session.ensureInitialCrew(HOME).isOk());
@@ -1179,7 +1179,7 @@ final class WorldSpatialCitizenSessionTest {
                     assertEquals(264, session.countFor(HOME));
                     assertEquals(1, session.pendingBirthsFor(HOME));
                     var report = session.simulateDay(123, event.dueDay(), 1, 0,
-                            id -> new WorldCitizenSession.ResourceObservation(true, 10000, 300),
+                            id -> new CitizenWorldContracts.ResourceObservation(true, 10000, 300),
                             (a, b) -> fail("Pairing disabled"));
                     assertEquals(1, report.births().completed());
                     assertEquals(265, session.countFor(HOME));
