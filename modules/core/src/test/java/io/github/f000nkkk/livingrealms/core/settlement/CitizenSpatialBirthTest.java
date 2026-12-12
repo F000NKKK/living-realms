@@ -72,8 +72,14 @@ final class CitizenSpatialBirthTest {
                     var fatherRef = pool.referenceFor(FATHER).toOptional().orElseThrow();
                     assertNotEquals(registry.route(motherRef), registry.route(fatherRef));
                     assertEquals(1, state.processBirths(pool, settlements, SEED, 1, id -> fail("not due")).inspected());
+                    assertEquals(1, state.processBirthsWithSupply(pool, settlements, SEED, 1,
+                            id -> fail("not due")).inspected());
                     state.advanceTo(EVENT.dueDay());
-                    assertEquals(0, state.processBirths(pool, settlements, SEED, 1, id -> false).completed());
+                    assertThrows(IllegalArgumentException.class, () -> state.processBirthsWithSupply(pool, settlements,
+                            SEED, 1, id -> new CitizenResourcePolicy.Supply(true, 1000, 3, 2, 0)));
+                    assertEquals(List.of(EVENT), state.snapshot());
+                    assertEquals(0, state.processBirthsWithSupply(pool, settlements, SEED, 1,
+                            id -> new CitizenResourcePolicy.Supply(false, 1000, 3, 2, 1)).completed());
                     assertEquals(List.of(EVENT), state.snapshot());
                     assertTrue(pool.referenceFor(EVENT.id()).isNone());
 
@@ -89,7 +95,8 @@ final class CitizenSpatialBirthTest {
                         pressure.allocateArena(Math.toIntExact(root.availableBytes() - admissionBytes))
                                 .ok().toOptional().orElseThrow();
                         long constrained = root.reservedBytes();
-                        assertEquals(0, state.processBirths(pool, settlements, SEED, 1, id -> true).completed());
+                        assertEquals(0, state.processBirthsWithSupply(pool, settlements, SEED, 1,
+                                id -> new CitizenResourcePolicy.Supply(true, 1000, 3, 2, 1)).completed());
                         assertEquals(List.of(EVENT), state.snapshot());
                         assertTrue(pool.referenceFor(EVENT.id()).isNone());
                         assertEquals(2, registry.size());
@@ -99,7 +106,8 @@ final class CitizenSpatialBirthTest {
                         assertEquals(constrained, root.reservedBytes());
                     }
                     assertEquals(before, root.reservedBytes());
-                    assertEquals(1, state.processBirths(pool, settlements, SEED, 1, id -> true).completed());
+                    assertEquals(1, state.processBirthsWithSupply(pool, settlements, SEED, 1,
+                            id -> new CitizenResourcePolicy.Supply(true, 1000, 3, 2, 1)).completed());
                     assertEquals(0, state.pendingCount());
                     assertFalse(state.reserves(EVENT.id()));
                     var childRef = pool.referenceFor(EVENT.id()).toOptional().orElseThrow();
@@ -198,7 +206,8 @@ final class CitizenSpatialBirthTest {
                     try (var state = active.demography()) {
                         if (missing) assertTrue(pool.remove(FATHER, pool.referenceFor(FATHER).toOptional().orElseThrow()));
                         state.advanceTo(EVENT.dueDay());
-                        assertEquals(1, state.processBirths(pool, settlements, SEED, 1, id -> true).cancelled());
+                        assertEquals(1, state.processBirthsWithSupply(pool, settlements, SEED, 1,
+                                id -> new CitizenResourcePolicy.Supply(true, 1000, 3, missing ? 1 : 2, 1)).cancelled());
                         assertFalse(state.reserves(EVENT.id()));
                         assertTrue(pool.referenceFor(EVENT.id()).isNone());
                         assertTrue(pool.remove(MOTHER, pool.referenceFor(MOTHER).toOptional().orElseThrow()));
