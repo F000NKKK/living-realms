@@ -40,13 +40,15 @@ public final class ShelterSectionPlanning implements AutoCloseable {
     public record Outcome(Scope scope, Result<ShelterBuildPlan.Section, ShelterBuildPlan.Failure> plan) {}
 
     public enum Admission { CAPTURING, BUSY, INVALID, MEMORY_REFUSED }
-    public enum Pulse { CAPTURING, WORKING, IDLE, STALE }
+    public enum Pulse { CAPTURING, WORKING, VALIDATING, IDLE, STALE }
 
     private final Thread owner = Thread.currentThread();
     private final SingleFlight<Outcome> flight;
     private final LongSupplier time;
     private Snapshot capturing;
-    private Scope forecast;
+    private Snapshot pending;
+    private Outcome review;
+    private int validated;
     private boolean obsolete;
     private boolean closed;
 
@@ -63,7 +65,7 @@ public final class ShelterSectionPlanning implements AutoCloseable {
             Predicate<NamespacedId> fullSolid) {
         checkOwner();
         if (closed) return Admission.INVALID;
-        if (capturing != null || flight.isOccupied()) return Admission.BUSY;
+        if (capturing != null || pending != null) return Admission.BUSY;
         int cells = ShelterBuildSite.sectionVolume(blueprint, scope.cube(), scope.halo(), scope.refuge(), attempts);
         if (cells == 0 || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))) {
             return Admission.INVALID;
@@ -84,9 +86,10 @@ public final class ShelterSectionPlanning implements AutoCloseable {
     public Pulse pulse(Scope current, ShelterBuildSite.Reader ownerRead) {
         checkOwner();
         if (capturing == null) {
-            if (forecast == null) return Pulse.IDLE;
-            if (!forecast.equals(current)) obsolete = true;
-            return obsolete ? Pulse.STALE : Pulse.WORKING;
+            if (pending == null) return Pulse.IDLE;
+            if (!pending.scope.equals(current)) invalidate();
+            if (obsolete) return Pulse.STALE;
+            return review == null ? Pulse.WORKING : Pulse.VALIDATING;
         }
         if (!capturing.scope.equals(current)) {
             invalidate();
@@ -104,7 +107,7 @@ public final class ShelterSectionPlanning implements AutoCloseable {
             if (snapshot.count != snapshot.samples.length) return Pulse.CAPTURING;
             if (!flight.submit(snapshot::solve)) throw new IllegalStateException("Section worker already occupied");
             capturing = null;
-            forecast = current;
+            pending = snapshot;
             obsolete = false;
             return Pulse.WORKING;
         } catch (RuntimeException | Error failure) {
@@ -114,20 +117,56 @@ public final class ShelterSectionPlanning implements AutoCloseable {
         }
     }
 
-    /** Nonblocking. A mismatched scope permanently invalidates the in-flight answer. */
-    public Option<Outcome> poll(Scope current) {
+    /**
+     * Nonblocking. A successful answer is returned only after the owner has
+     * re-read the complete halo, in bounded pulses, and matched the original
+     * samples. The scope revision must still track changes between pulses.
+     * Loss of an observed route, footing, or clearance invalidates the plan
+     * even if the scope revision was not advanced.
+     */
+    public Option<Outcome> poll(Scope current, ShelterBuildSite.Reader ownerRead) {
         checkOwner();
-        if (forecast == null) return none();
-        if (!forecast.equals(current)) obsolete = true;
+        if (pending == null) return none();
+        if (!pending.scope.equals(current)) obsolete = true;
         try {
-            var answer = flight.poll().toOptional();
-            if (answer.isEmpty()) return none();
-            forecast = null;
-            return obsolete ? none() : some(answer.orElseThrow());
+            if (review == null) {
+                var answer = flight.poll().toOptional();
+                if (answer.isEmpty()) return none();
+                if (obsolete) {
+                    retire();
+                    return none();
+                }
+                review = answer.orElseThrow();
+            }
+            if (obsolete) {
+                retire();
+                return none();
+            }
+            if (review.plan().isOk()) {
+                long start = time.getAsLong();
+                for (int i = 0; i < CAPTURE_CELLS && validated < pending.samples.length
+                        && time.getAsLong() - start < CAPTURE_NANOS; i++, validated++) {
+                    if (requireNonNull(ownerRead.read(pending.point(validated))).ordinal() != pending.samples[validated]) {
+                        retire();
+                        return none();
+                    }
+                }
+                if (validated != pending.samples.length) return none();
+            }
+            var answer = review;
+            retire();
+            return some(answer);
         } catch (RuntimeException | Error failure) {
-            forecast = null;
+            retire();
             throw failure;
         }
+    }
+
+    private void retire() {
+        pending.lease.close();
+        pending = null;
+        review = null;
+        validated = 0;
     }
 
     public void invalidate() {
@@ -137,14 +176,19 @@ public final class ShelterSectionPlanning implements AutoCloseable {
             capturing.lease.close();
             capturing = null;
         }
+        // The worker borrows the snapshot until its completion is consumed.
+        if (review != null) retire();
     }
 
     /** Drain only when shutting down the owner; never call this from a tick. */
     @Override public void close() {
         invalidate();
         closed = true;
-        forecast = null;
-        flight.await();
+        try {
+            flight.await();
+        } finally {
+            if (pending != null) retire();
+        }
     }
 
     private void checkOwner() {
@@ -189,11 +233,9 @@ public final class ShelterSectionPlanning implements AutoCloseable {
         }
 
         Outcome solve() {
-            try (lease) {
-                // Materials were checked by the owner before sampling; the worker needs no live registry.
-                return new Outcome(scope, ShelterBuildSite.planSection(blueprint, scope.cube(), scope.halo(),
-                        scope.refuge(), attempts, budget, material -> true, this::sample));
-            }
+            // Materials were checked by the owner before sampling; the worker needs no live registry.
+            return new Outcome(scope, ShelterBuildSite.planSection(blueprint, scope.cube(), scope.halo(),
+                    scope.refuge(), attempts, budget, material -> true, this::sample));
         }
     }
 }

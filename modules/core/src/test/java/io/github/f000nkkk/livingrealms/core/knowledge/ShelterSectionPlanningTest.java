@@ -72,12 +72,25 @@ final class ShelterSectionPlanningTest {
             assertEquals(ShelterSectionPlanning.Pulse.WORKING, planning.pulse(current, reader));
             assertEquals(150, reads.size());
             assertEquals(ShelterSectionPlanning.Pulse.WORKING, planning.pulse(current, point -> fail("already detached")));
-            assertTrue(planning.poll(current).isNone());
+            assertTrue(planning.poll(current, p -> fail("no outcome to validate")).isNone());
             Thread.startVirtualThread(deferred.get()).join();
-            var result = planning.poll(current).toOptional().orElseThrow();
+            assertTrue(memory.reservedBytes() > 0);
+            var rechecked = new java.util.HashSet<BlockPoint>();
+            ShelterBuildSite.Reader review = point -> {
+                assertSame(owner, Thread.currentThread());
+                assertTrue(rechecked.add(point));
+                return terrain(point);
+            };
+            assertTrue(planning.poll(current, review).isNone());
+            assertEquals(128, rechecked.size());
+            assertEquals(ShelterSectionPlanning.Pulse.VALIDATING, planning.pulse(current, p -> fail("already detached")));
+            assertEquals(ShelterSectionPlanning.Admission.BUSY,
+                    planning.begin(model(), current, 1024, memory, COBBLE::equals));
+            var result = planning.poll(current, review).toOptional().orElseThrow();
+            assertEquals(reads, rechecked);
             assertEquals(current, result.scope());
             assertEquals(7, result.plan().ok().toOptional().orElseThrow().order().size());
-            assertTrue(planning.poll(current).isNone());
+            assertTrue(planning.poll(current, p -> fail("no outcome to validate")).isNone());
         }
         assertEquals(0, memory.reservedBytes());
     }
@@ -106,12 +119,65 @@ final class ShelterSectionPlanningTest {
                     planning.begin(model(), before, 1024, memory, COBBLE::equals));
             assertEquals(ShelterSectionPlanning.Pulse.CAPTURING, planning.pulse(before, ShelterSectionPlanningTest::terrain));
             assertEquals(ShelterSectionPlanning.Pulse.WORKING, planning.pulse(before, ShelterSectionPlanningTest::terrain));
-            assertTrue(planning.poll(now).isNone()); // Invalidate while the worker is still outstanding.
+            assertTrue(planning.poll(now, p -> fail("stale revision")).isNone()); // Invalidate while the worker is still outstanding.
             assertEquals(ShelterSectionPlanning.Pulse.STALE, planning.pulse(before, p -> fail("revoked answer")));
             Thread.startVirtualThread(deferred.get()).join();
-            assertTrue(planning.poll(before).isNone());
+            assertTrue(planning.poll(before, p -> fail("stale revision")).isNone());
         }
         assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void rejectsLostFootingAndBlockedHeadroomEvenWhenTheScopeWasNotAdvanced() throws InterruptedException {
+        var current = scope(0);
+        var memory = new MemoryBudget(5000);
+        var deferred = new AtomicReference<Runnable>();
+        try (var planning = new ShelterSectionPlanning(new SingleFlight<>(deferred::set), () -> 0)) {
+            for (var changed : java.util.List.of(new BlockPoint(7, 63, 8), new BlockPoint(7, 65, 8))) {
+                assertEquals(ShelterSectionPlanning.Admission.CAPTURING,
+                        planning.begin(model(), current, 1024, memory, COBBLE::equals));
+                planning.pulse(current, ShelterSectionPlanningTest::terrain);
+                planning.pulse(current, ShelterSectionPlanningTest::terrain);
+                Thread.startVirtualThread(deferred.get()).join();
+                assertTrue(planning.poll(current, point -> point.equals(changed)
+                        ? ShelterBuildSite.Sample.UNKNOWN : terrain(point)).isNone());
+                assertEquals(ShelterSectionPlanning.Pulse.IDLE, planning.pulse(current, p -> fail("retired proof")));
+                assertEquals(0, memory.reservedBytes());
+            }
+        }
+    }
+
+    @Test
+    void watchesScopeAcrossVerificationPulsesAndRetiresWithoutDoingAnyMoreReads() throws InterruptedException {
+        var current = scope(0);
+        var memory = new MemoryBudget(5000);
+        var deferred = new AtomicReference<Runnable>();
+        try (var planning = new ShelterSectionPlanning(new SingleFlight<>(deferred::set), () -> 0)) {
+            planning.begin(model(), current, 1024, memory, COBBLE::equals);
+            planning.pulse(current, ShelterSectionPlanningTest::terrain);
+            planning.pulse(current, ShelterSectionPlanningTest::terrain);
+            Thread.startVirtualThread(deferred.get()).join();
+            assertTrue(planning.poll(current, ShelterSectionPlanningTest::terrain).isNone());
+            assertEquals(ShelterSectionPlanning.Pulse.STALE, planning.pulse(scope(1), p -> fail("stale proof")));
+            assertEquals(0, memory.reservedBytes());
+            assertTrue(planning.poll(current, p -> fail("the old revision cannot revive it")).isNone());
+        }
+    }
+
+    @Test
+    void returnsDetachedRefusalsWithoutReReadingAndDrainsItsLease() throws InterruptedException {
+        var current = scope(0);
+        var memory = new MemoryBudget(5000);
+        var deferred = new AtomicReference<Runnable>();
+        try (var planning = new ShelterSectionPlanning(new SingleFlight<>(deferred::set), () -> 0)) {
+            planning.begin(model(), current, 1024, memory, COBBLE::equals);
+            planning.pulse(current, p -> OPEN);
+            planning.pulse(current, p -> OPEN);
+            Thread.startVirtualThread(deferred.get()).join();
+            var out = planning.poll(current, p -> fail("no successful route to validate")).toOptional().orElseThrow();
+            assertTrue(out.plan().isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+            assertEquals(0, memory.reservedBytes());
+        }
     }
 
     @Test
