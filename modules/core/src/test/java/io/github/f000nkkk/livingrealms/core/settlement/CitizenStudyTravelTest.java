@@ -82,6 +82,27 @@ final class CitizenStudyTravelTest {
     }
 
     @Test
+    void reservedSchoolSeatsRespectBodyClearanceAndCoordinateLimits() {
+        var seat = new BlockPoint(3, 64, 5);
+        var cells = CitizenStudyTravel.blockedSeatCells(seat);
+        assertEquals(List.of(new BlockPoint(3, 63, 5), seat, new BlockPoint(3, 65, 5)), cells);
+        for (var point : cells) {
+            assertTrue(CitizenStudyTravel.seatsOverlap(seat, point));
+            assertTrue(CitizenStudyTravel.seatsOverlap(point, seat));
+        }
+        assertFalse(CitizenStudyTravel.seatsOverlap(seat, new BlockPoint(3, 66, 5)));
+        assertFalse(CitizenStudyTravel.seatsOverlap(seat, new BlockPoint(4, 64, 5)));
+        var min = new BlockPoint(3, Integer.MIN_VALUE, 5);
+        var max = new BlockPoint(3, Integer.MAX_VALUE, 5);
+        assertFalse(CitizenStudyTravel.seatsOverlap(min, max));
+        assertEquals(List.of(min, new BlockPoint(3, Integer.MIN_VALUE + 1, 5)),
+                CitizenStudyTravel.blockedSeatCells(min));
+        assertEquals(List.of(new BlockPoint(3, Integer.MAX_VALUE - 1, 5), max),
+                CitizenStudyTravel.blockedSeatCells(max));
+        assertThrows(UnsupportedOperationException.class, cells::clear);
+    }
+
+    @Test
     void extremeCoordinatesNeverWrapToOppositeSide() {
         int min = Integer.MIN_VALUE, max = Integer.MAX_VALUE;
         var west = new Cuboid(new BlockPoint(min, 64, min), new BlockPoint(min + 3, 66, min + 3));
