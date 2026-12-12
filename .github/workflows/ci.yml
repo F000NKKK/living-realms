@@ -122,6 +122,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify 100000 real citizen identities on both backends
         run: ./gradlew -Pplatforms=none :modules:core:citizenScale --no-daemon
+      - name: Verify demographic births and queue lifecycle at scale
+        run: ./gradlew -Pplatforms=none :modules:core:citizenDemographyScale --no-daemon
+      - name: Measure indexed birth queue
+        run: ./gradlew -Pplatforms=none :modules:core:jmhCitizenBirthQueueSmoke --no-daemon
       - name: Compare scan and indexed routes independently of coverage gates
         run: ./gradlew -Pplatforms=none :modules:core:jmhCitizenRoutesSmoke --no-daemon
       - uses: actions/upload-artifact@v4
@@ -130,6 +134,8 @@ jobs:
           name: citizen-scale-evidence
           path: |
             modules/core/build/citizen-scale/
+            modules/core/build/citizen-demography/
+            modules/core/build/jmh/citizen-birth-queue-smoke.json
             modules/core/build/jmh/citizen-routes-smoke.json
           if-no-files-found: warn
   host-platforms:

@@ -289,3 +289,28 @@ tasks.register('citizenScale', Test) {
         doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
     }
 }
+
+tasks.register('citizenDemographyScale', Test) {
+    dependsOn testClasses
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform()
+    filter { includeTestsMatching 'io.github.f000nkkk.livingrealms.core.settlement.CitizenDemographicScaleTest' }
+    maxParallelForks = 1
+    systemProperty 'livingrealms.profile.demography', 'true'
+    testLogging { showStandardStreams = true }
+    reports.junitXml.outputLocation.set(layout.buildDirectory.dir('citizen-demography/test-results'))
+    reports.html.outputLocation.set(layout.buildDirectory.dir('citizen-demography/test-report'))
+    jacoco.enabled = false
+    outputs.upToDateWhen { false }
+}
+
+tasks.register('jmhCitizenBirthQueueSmoke', JavaExec) {
+    dependsOn jmhClasses
+    classpath = sourceSets.jmh.runtimeClasspath
+    mainClass = 'org.openjdk.jmh.Main'
+    args '.*CitizenBirthQueueBenchmark.*', '-f', '1', '-wi', '1', '-w', '100ms',
+         '-i', '1', '-r', '100ms', '-prof', 'gc', '-foe', 'true', '-rf', 'json',
+         '-rff', layout.buildDirectory.file('jmh/citizen-birth-queue-smoke.json').get().asFile.absolutePath
+    doFirst { layout.buildDirectory.dir('jmh').get().asFile.mkdirs() }
+}
