@@ -309,7 +309,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         boolean retained = false;
         try {
             var cells = new HashMap<OccupiedCell, Set<UUID>>();
-            for (var row : residentStates()) {
+            for (var row : residentLocations()) {
                 row.position().map(point -> {
                     var identity = row.identity();
                     cells.computeIfAbsent(new OccupiedCell(identity.settlement(), point), ignored -> new HashSet<>())
@@ -365,14 +365,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
         // Allocation refusal must not disable collision checking.
         for (var partition : registry.snapshot()) {
-            var rows = new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
-                    .snapshot().ok().toOptional().orElseThrow();
-            for (var row : rows) {
-                if (settlement.equals(row.identity().settlement())
-                        && !citizen.equals(row.identity().citizen()) && row.position().isSomeAnd(point::equals)) {
-                    return true;
-                }
-            }
+            var positions = new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog);
+            if (positions.occupiedByOther(settlement, point, citizen)) return true;
         }
         return false;
     }
@@ -431,7 +425,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         boolean indexed = ensureOccupancy();
         var fallbackCells = new HashSet<BlockPoint>();
         var missing = new ArrayList<UUID>();
-        for (var row : residentStates()) {
+        for (var row : residentLocations()) {
             if (!settlement.equals(row.identity().settlement())) continue;
             if (row.position().isNone()) missing.add(row.identity().citizen());
             else if (!indexed) fallbackCells.add(row.position().toOptional().orElseThrow());
@@ -564,6 +558,18 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         active.demography().advanceTo(targetDay);
         // A retry can rotate the persisted cursor, even when no birth completes.
         if (old != targetDay || (budget > 0 && pendingBirths() > 0)) markDirty();
+    }
+
+    /** Lightweight placement view; never capture demographic profiles for terrain work. */
+    private List<CitizenPosition.Location> residentLocations() {
+        checkOpen();
+        var rows = new ArrayList<CitizenPosition.Location>();
+        for (var partition : registry.snapshot()) {
+            rows.addAll(new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
+                    .locations().ok().toOptional().orElseThrow());
+        }
+        rows.sort(Comparator.comparing(row -> row.identity().citizen()));
+        return rows;
     }
 
     /** Cold demographic view; UUID order is independent of storage migration. */
