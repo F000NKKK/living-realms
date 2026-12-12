@@ -126,6 +126,18 @@ public final class CitizenSpatialPool {
         public void saveStreaming(java.nio.file.Path path) throws java.io.IOException {
             pool.saveStreaming(path, demography);
         }
+
+        /**
+         * Terminal owner-local teardown without persisting or performing gameplay
+         * deaths. The caller still owns the partition registry arena and any
+         * externally supplied route arena. All resident stores are retired.
+         */
+        public void retire() {
+            demography.checkpointReady();
+            demography.close();
+            pool.rollbackStagedResidents();
+            if (pool.managedRoutes != null) pool.closeManagedRoutes();
+        }
     }
 
     /**
