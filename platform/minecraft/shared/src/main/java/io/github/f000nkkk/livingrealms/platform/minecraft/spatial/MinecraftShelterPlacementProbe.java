@@ -9,6 +9,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
@@ -492,12 +493,7 @@ final class MinecraftShelterPlacementProbe {
                 || !(BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
-        var support = new MinecraftScaffoldSupport(pos -> {
-            var next = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
-            var available = permitted(next) ? loaded(next) : null;
-            return available == null ? null : available.getBlockState(pos);
-        });
-        var proposed = support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
+        var proposed = dryScaffoldPlacement(point, scaffold);
         var barrel = scaffoldBarrel(debit);
         if (proposed == null || barrel == null || !scaffoldCount(barrel, debit, debit.beforeCount())
                 || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()) {
@@ -523,6 +519,44 @@ final class MinecraftShelterPlacementProbe {
                 && scaffoldBarrel(debit) == barrel && scaffoldCount(barrel, debit, debit.afterCount())
                 && RealmScaffoldClaim.observed(level, target).filter(claim::equals).isPresent()
                 ? ShelterWorkReservations.NativeOutcome.APPLIED : ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+    }
+
+    /** Read one exact ordinary slot before journaling; never withdraw from it here. */
+    Option<ShelterPlacementJournal.ScaffoldDebit> firstScaffoldDebit(BlockPoint source,
+            PlacementMaterialDemand.Cost cost, ShelterBuildSite.SupportAction action,
+            UUID worker, UUID settlement, Retreat retreat) {
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()
+                || !permitted(source) || !extractionAuthorized.test(source)) return none();
+        var from = action.stance();
+        var point = action.point();
+        var target = position(point);
+        var chunk = permitted(point) ? loaded(point) : null;
+        if (chunk == null || !chunk.getBlockState(target).isAir()
+                || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()
+                || !(BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold)
+                || !permitted(from) || !scaffoldFaceAccess(from, point)
+                || !canRetreat(worker, settlement, from, point, retreat)) return none();
+        if (dryScaffoldPlacement(point, scaffold) == null) return none();
+        var stock = loaded(source);
+        var barrel = stock == null ? null : ordinaryBarrel(stock, position(source));
+        if (barrel == null) return none();
+        for (int slot = 0; slot < BARREL_SLOTS; slot++) {
+            var stack = barrel.getItem(slot);
+            int before = stack.getCount();
+            if (before >= cost.itemsPerCell() && matchesOrdinaryItem(stack, cost.item(), before)) {
+                return some(new ShelterPlacementJournal.ScaffoldDebit(source, slot, cost, before));
+            }
+        }
+        return none();
+    }
+
+    private BlockState dryScaffoldPlacement(BlockPoint point, RealmScaffolding scaffold) {
+        var support = new MinecraftScaffoldSupport(pos -> {
+            var next = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+            var available = permitted(next) ? loaded(next) : null;
+            return available == null ? null : available.getBlockState(pos);
+        });
+        return support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
     }
 
     private BarrelBlockEntity scaffoldBarrel(ShelterPlacementJournal.ScaffoldDebit debit) {

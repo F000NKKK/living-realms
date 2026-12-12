@@ -7,7 +7,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
@@ -17,6 +19,9 @@ import static java.util.Objects.requireNonNull;
 
 /** Cold, exclusive publication of an inert starter authorization. No game objects cross into this writer. */
 record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRequirements requirements) {
+    static final PlacementMaterialDemand.Cost SCAFFOLD_COST =
+            new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1);
+
     private static final String DIRECTORY = "livingrealms-starter-approvals";
     private static final String APPROVAL = "approved.lra";
 
@@ -30,7 +35,7 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
     }
 
     /** One exclusive approval directory per settlement; never auto-adopt or replace an earlier publication. */
-    void publish(Path worldRoot, DirectorySync sync) throws IOException {
+    java.util.Optional<ScaffoldSelection> publish(Path worldRoot, DirectorySync sync) throws IOException {
         var world = worldRoot.toAbsolutePath().normalize();
         var root = world.resolve(DIRECTORY);
         try {
@@ -42,8 +47,7 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         force(sync, root);
         var settlement = stage.settlement();
         var opportunity = root.resolve(settlement.id().toString());
-        var plan = new ShelterPlacementJournal.SavedPlan(stage.token(), settlement.id(), stage.worker(),
-                settlement.revision(), settlement.dimension(), requirements);
+        var plan = savedPlan();
         // Validate the detached bundle before creating the exclusive destination.
         var sequence = new ShelterPlacementJournal.SavedSchedule(stage.refuge(), stage.schedule().permanent());
         var scaffold = stage.schedule().install().isEmpty() ? null
@@ -55,12 +59,12 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         var scheduleFile = opportunity.resolve(scaffold == null ? "ordered.lrso" : "scaffold.lrsc");
         ShelterPlacementJournal.savePlan(planFile, plan);
         var loaded = ShelterPlacementJournal.loadPlan(planFile);
+        var before = scaffold == null ? null : new ShelterScaffoldOrder.Checkpoint(scaffold.identity(),
+                new ShelterScaffoldOrder.Progress(0, false, 0), 0);
         var scheduleIdentity = scaffold == null
                 ? ShelterPlacementJournal.saveSchedule(scheduleFile, plan, sequence)
                 : ShelterPlacementJournal.saveScaffold(scheduleFile, plan, settlement.territory(),
-                        new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(),
-                                new ShelterScaffoldOrder.Checkpoint(scaffold.identity(),
-                                        new ShelterScaffoldOrder.Progress(0, false, 0), 0)));
+                        new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), before));
         if (scaffold == null) {
             ShelterPlacementJournal.loadSchedule(scheduleFile, loaded, scheduleIdentity);
         } else {
@@ -69,17 +73,75 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         force(sync, opportunity);
         // The metadata naming the exact approved source is written last. Without it
         // an interrupted publication is not an approval and is never replayed.
-        byte[] authorization = ("LRA1\n" + stage.token() + "\n" + settlement.id() + "\n" + settlement.founder()
-                + "\n" + stage.worker() + "\n" + settlement.dimension() + "\n" + settlement.revision().value()
-                + "\n" + coordinates(stage.marker()) + "\n" + coordinates(stage.stock())
-                + "\n" + scheduleFile.getFileName() + "\n" + scheduleIdentity + "\n").getBytes(StandardCharsets.US_ASCII);
+        byte[] authorization = authorization(scheduleFile, scheduleIdentity);
         var selection = opportunity.resolve(APPROVAL);
         AtomicFile.replace(selection, out -> out.write(authorization));
         force(sync, opportunity);
-        try (var input = Files.newInputStream(selection, LinkOption.NOFOLLOW_LINKS)) {
-            if (!java.util.Arrays.equals(authorization, input.readNBytes(authorization.length + 1))) {
+        verifyAuthorization(selection, authorization);
+        return scaffold == null ? java.util.Optional.empty() : java.util.Optional.of(
+                new ScaffoldSelection(this, opportunity, scheduleIdentity, scaffold, before));
+    }
+
+    private ShelterPlacementJournal.SavedPlan savedPlan() {
+        var settlement = stage.settlement();
+        return new ShelterPlacementJournal.SavedPlan(stage.token(), settlement.id(), stage.worker(),
+                settlement.revision(), settlement.dimension(), requirements);
+    }
+
+    private byte[] authorization(Path schedule, String digest) {
+        var settlement = stage.settlement();
+        return ("LRA1\n" + stage.token() + "\n" + settlement.id() + "\n" + settlement.founder()
+                + "\n" + stage.worker() + "\n" + settlement.dimension() + "\n" + settlement.revision().value()
+                + "\n" + coordinates(stage.marker()) + "\n" + coordinates(stage.stock())
+                + "\n" + schedule.getFileName() + "\n" + digest + "\n").getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static void verifyAuthorization(Path marker, byte[] expected) throws IOException {
+        try (var input = Files.newInputStream(marker, LinkOption.NOFOLLOW_LINKS)) {
+            if (!java.util.Arrays.equals(expected, input.readNBytes(expected.length + 1))) {
                 throw new IOException("Starter approval differs from the selected authorization");
             }
+        }
+    }
+
+    /** Exact selected zero checkpoint retained by the live approval owner, never rediscovered from a directory. */
+    record ScaffoldSelection(MinecraftStarterApproval approval, Path directory, String checkpointDigest,
+            ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before) {
+        MinecraftShelterPlacementProbe.ScaffoldInstall publishInstall(
+                ShelterPlacementJournal.ScaffoldDebit debit, java.util.UUID token, DirectorySync sync) throws IOException {
+            var stage = approval.stage();
+            if (!stage.stock().equals(debit.source()) || !SCAFFOLD_COST.equals(debit.cost())) {
+                throw new IOException("Wrong approved scaffold barrel or cost");
+            }
+            Path marker = directory.resolve(APPROVAL);
+            Path checkpoint = directory.resolve("scaffold.lrsc");
+            Path intent = directory.resolve("first-scaffold.lrsd");
+            byte[] expected = approval.authorization(checkpoint, checkpointDigest);
+            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isDirectory(directory.getParent(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Missing or replaced scaffold approval directory");
+            }
+            verifyAuthorization(marker, expected);
+            var plan = approval.savedPlan();
+            var territory = stage.settlement().territory();
+            var selected = ShelterPlacementJournal.loadScaffold(checkpoint, plan, territory, checkpointDigest);
+            if (!selected.checkpoint().equals(before) || !selected.schedule().equals(stage.schedule())
+                    || !selected.refuge().equals(stage.refuge())) {
+                throw new IOException("Selected first scaffold does not match the live approval");
+            }
+            // Native preflight already checked this one exact unoccupied support.
+            // No other coordinate or action may be inferred by the cold writer.
+            var target = stage.schedule().install().getFirst().point();
+            var prepared = order.prepare(before, 1, point -> point.equals(target)
+                    ? ShelterScaffoldOrder.Observation.ABSENT : ShelterScaffoldOrder.Observation.UNKNOWN)
+                    .ok().toOptional().orElseThrow(() -> new IOException("No approved first scaffold install"));
+            var digest = ShelterPlacementJournal.saveScaffoldInstall(intent, plan, territory, checkpointDigest,
+                    order, before, prepared, token, debit);
+            force(sync, directory);
+            verifyAuthorization(marker, expected);
+            var permit = ShelterPlacementJournal.loadScaffoldInstall(intent, checkpoint, plan, territory,
+                    checkpointDigest, digest, order, before, prepared, token, debit);
+            return new MinecraftShelterPlacementProbe.ScaffoldInstall(order, before, prepared, permit);
         }
     }
 
