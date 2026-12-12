@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
@@ -2740,7 +2741,10 @@ public final class MinecraftRealmZones {
         var terrain = new MinecraftCitizenPathProbe(player.level(), player, occupied);
         var bodies = new MinecraftShelterBuildSnapshot.NativeOccupancy();
         var area = MinecraftVanillaHomeAccess.searchArea(settlement.territory(), start, site.landing());
-        if (!bodies.capture(player.level(), worker, area)) return settlementFeedback(player, "shelter_incomplete");
+        int top = (int) Math.min(settlement.territory().max().y(),
+                Math.max(area.max().y(), (long) site.landing().y() + quote.height() + 1));
+        var siteAndAir = new Cuboid(area.min(), new BlockPoint(area.max().x(), top, area.max().z()));
+        if (!bodies.capture(player.level(), worker, siteAndAir)) return settlementFeedback(player, "shelter_incomplete");
         CitizenPathSearch.Reader unoccupied = (from, to) -> {
             var next = new BlockPos(to.x(), to.y(), to.z());
             if (bodies.intersects(next) || bodies.intersects(next.above())) return CitizenPathSearch.Edge.BLOCKED;
@@ -2751,11 +2755,14 @@ public final class MinecraftRealmZones {
                         result -> {
                             settlementFeedback(player, "shelter_vanilla_access_ready",
                                     result.approachSteps(), result.retreatSteps());
+                            var sight = MinecraftVanillaHomeSight.forWorker(player.level(), player, worker.getEyeHeight());
+                            previewVanillaRoofScaffold(player, settlement, site, footprint, work,
+                                    unoccupied, bodies, resident, sight);
                             var groups = MinecraftVanillaHomeFirstPlacement.groups(work);
                             var proof = MinecraftVanillaHomeFirstPlacement.inspectPrefix(settlement.territory(),
                                     site.landing(), groups, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied,
                                     point -> !bodies.intersects(new BlockPos(point.x(), point.y(), point.z())),
-                                    MinecraftVanillaHomeSight.forWorker(player.level(), player, worker.getEyeHeight()));
+                                    sight);
                             return proof.verified() == proof.planned()
                                     ? settlementFeedback(player, "shelter_vanilla_prefix_ready", proof.verified())
                                     : settlementFeedback(player, "shelter_vanilla_prefix_stopped",
@@ -2765,6 +2772,25 @@ public final class MinecraftRealmZones {
                             case INCOMPLETE, MEMORY_REFUSED -> "shelter_incomplete";
                             default -> "shelter_vanilla_access_blocked";
                         }));
+    }
+
+    private void previewVanillaRoofScaffold(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            MinecraftVanillaHomeSite.Site site, Cuboid footprint, MinecraftVanillaHomeWorkPlan work,
+            CitizenPathSearch.Reader walk, MinecraftShelterBuildSnapshot.NativeOccupancy bodies, CitizenEntity worker,
+            MinecraftVanillaHomeFirstPlacement.StanceSight sight) {
+        if (worker.getBbWidth() >= 1.0F || worker.getBbHeight() > 2.0F) return;
+        var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier());
+        if (!(block instanceof RealmScaffolding scaffold)) return;
+        var territory = settlement.territory();
+        var proposal = MinecraftVanillaHomeScaffolds.inspect(work, footprint, territory, site.landing(),
+                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), walk,
+                pos -> MinecraftShelterBuildSnapshot.loadedState(player.level(), player, territory::contains,
+                        pos, new BlockPoint(pos.getX(), pos.getY(), pos.getZ())),
+                cell -> !bodies.intersects(new BlockPos(cell.x(), cell.y(), cell.z())), scaffold, sight);
+        if (proposal.isEmpty()) return;
+        var result = proposal.orElseThrow();
+        settlementFeedback(player, "shelter_vanilla_scaffold_preview", result.install().size(),
+                result.covered(), result.elevatedGroups(), result.groundApproach(), result.groundRetreat());
     }
 
     /** Check the full plan before staging a builder. Sending the worker does not approve any block writes. */

@@ -164,7 +164,7 @@ final class MinecraftShelterBuildSnapshot {
         };
     }
 
-    private static BlockState loadedState(ServerLevel level, ServerPlayer player, Predicate<BlockPoint> authorized,
+    static BlockState loadedState(ServerLevel level, ServerPlayer player, Predicate<BlockPoint> authorized,
             BlockPos pos, BlockPoint point) {
         if (point.y() < level.getMinY() || (long) point.y() >= (long) level.getMinY() + level.getHeight()
                 || !level.getWorldBorder().isWithinBounds(pos) || !level.mayInteract(player, pos)
