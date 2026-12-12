@@ -103,16 +103,53 @@ public final class ShelterStorageRelocation {
             transfers = List.copyOf(transfers);
         }
 
+        /**
+         * The caller supplies the number of physically confirmed outbound moves.
+         * Never infer progress from inventory. Refuse changes anywhere in the
+         * source or the temporary containers, not just at the next two slots.
+         */
+        public Option<SlotMove> nextToBuffer(int confirmed, Observation sourceNow, List<Observation> stored) {
+            if (confirmed < 0 || confirmed >= transfers.size() || !original.site().equals(sourceNow.site())
+                    || !matchesProgress(sourceNow, stored, confirmed, false)) return none();
+            var step = transfers.get(confirmed);
+            return original.slots().get(step.originalSlot()).map(stack -> new SlotMove(original.site(),
+                    step.originalSlot(), buffers.get(step.buffer()), step.bufferSlot(), stack));
+        }
+
+        /**
+         * After the separately authorized swap of the empty original for an
+         * identical outside footprint, return only the next unconfirmed stack.
+         * A journal/save receipt for a return is independent of its outbound move.
+         */
+        public Option<SlotMove> nextToRestored(int confirmed, Observation destination, List<Observation> stored) {
+            if (confirmed < 0 || confirmed >= transfers.size() || !restored.equals(destination.site())
+                    || !matchesProgress(destination, stored, confirmed, true)) return none();
+            var step = transfers.get(confirmed);
+            return original.slots().get(step.originalSlot()).map(stack -> new SlotMove(buffers.get(step.buffer()),
+                    step.bufferSlot(), restored, step.originalSlot(), stack));
+        }
+
         /** Require independently observed emptiness and every exact buffered item before removing the source. */
         public boolean canRemoveOriginal(Observation sourceNow, List<Observation> stored) {
-            if (!original.site().equals(sourceNow.site()) || !empty(sourceNow) || !matchingBuffers(stored)) return false;
-            for (var transfer : transfers) {
+            return original.site().equals(sourceNow.site()) && matchesProgress(sourceNow, stored, transfers.size(), false);
+        }
+
+        // Slots before the outbound cursor live in the buffers. On the return
+        // leg, a prefix has moved back to original logical slot numbers.
+        private boolean matchesProgress(Observation site, List<Observation> stored, int confirmed, boolean returning) {
+            if (!matchingBuffers(stored)) return false;
+            for (int i = 0; i < transfers.size(); i++) {
+                var transfer = transfers.get(i);
+                boolean inBuffer = returning ? i >= confirmed : i < confirmed;
                 var expected = original.slots().get(transfer.originalSlot());
-                if (!expected.equals(stored.get(transfer.buffer()).slots().get(transfer.bufferSlot()))) return false;
+                var ownSlot = site.slots().get(transfer.originalSlot());
+                var bufferSlot = stored.get(transfer.buffer()).slots().get(transfer.bufferSlot());
+                if (inBuffer ? ownSlot.isSome() || !expected.equals(bufferSlot)
+                        : bufferSlot.isSome() || !expected.equals(ownSlot)) return false;
             }
-            // Also forbid extras, even if an unrelated player inserted a matching stack.
-            long present = stored.stream().flatMap(view -> view.slots().stream()).filter(Option::isSome).count();
-            return present == transfers.size();
+            int expectedBufferCount = returning ? transfers.size() - confirmed : confirmed;
+            return present(site) == transfers.size() - expectedBufferCount
+                    && stored.stream().mapToLong(Plan::present).sum() == expectedBufferCount;
         }
 
         /** Require the same kind, geometry and slot contents before removing any temporary storage. */
@@ -127,6 +164,10 @@ public final class ShelterStorageRelocation {
                 if (!buffers.get(i).equals(observed.get(i).site())) return false;
             }
             return true;
+        }
+
+        private static long present(Observation view) {
+            return view.slots().stream().filter(Option::isSome).count();
         }
 
         private static boolean empty(Observation view) {

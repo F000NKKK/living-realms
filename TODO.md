@@ -912,6 +912,7 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Coordinate one slot across detached journal I/O, owner-only native apply and physical save confirmation; no owner waits, replay or teardown.
 - [x] Verify exact saved slots inside the native terrain I/O lane, after pending writes complete and without a synchronous save on the server tick.
 - [x] In the live starter builder distinguish a loaded container in the next approved placement from ordinary terrain. Report its coordinates, retain the exact journalled step if one exists, and retry within the existing bound without reading or mutating inventory. Automatic relocation remains separate.
+- [x] Select the next outbound and return stack solely from the physically confirmed caller cursor and exact snapshots of all involved slots. Reject extra, changed or duplicated stacks and refuse to advance from inventory appearance alone. The shared per-slot native journal/save cycle still needs a live relocation order.
 - [ ] Relocate eligible obstructing storage outside the active construction site: new verified destination, journalled exact item transfer, no source removal before verified empty, reject concurrent storage edits.
 - [ ] Bind the section prefetch to real world updates and revalidate live access and claims before making any change.
 - [ ] Split long construction orders into verified work sections linked by shared refuges and live scaffold access. Prove a safe return per section, keep shared supports until dependants leave and replan only uncommitted sections.

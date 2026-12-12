@@ -67,6 +67,70 @@ final class ShelterStorageRelocationTest {
     }
 
     @Test
+    void selectsEachOfTheTwoLegsOnlyFromTheIndependentlyConfirmedPrefix() {
+        var source = doubleChest(1);
+        var target = doubleChest(7);
+        var a = barrel(10);
+        var b = barrel(11);
+        var origin = slots(54, 54);
+        var emerald = new ShelterStorageRelocation.Stack(new NamespacedId("minecraft", "emerald"), 7, "91".repeat(32));
+        origin.set(27, some(emerald));
+        var originalState = new ShelterStorageRelocation.Observation(source, origin);
+        var plan = ShelterStorageRelocation.plan(originalState, WORK, TERRITORY, target, List.of(a, b),
+                new MemoryBudget(5000)).ok().toOptional().orElseThrow();
+        var buffers = List.of(slots(27, 0), slots(27, 0));
+        java.util.function.Supplier<List<ShelterStorageRelocation.Observation>> observed = () -> List.of(
+                new ShelterStorageRelocation.Observation(a, buffers.get(0)),
+                new ShelterStorageRelocation.Observation(b, buffers.get(1)));
+        for (int i = 0; i < 54; i++) {
+            var sourceNow = new ShelterStorageRelocation.Observation(source, origin);
+            assertTrue(plan.nextToBuffer(i + 1, sourceNow, observed.get()).isNone());
+            var move = plan.nextToBuffer(i, sourceNow, observed.get()).toOptional().orElseThrow();
+            assertEquals(source, move.source());
+            assertEquals(i, move.sourceSlot());
+            assertEquals(i == 27 ? emerald : STACK, move.expected());
+            buffers.get(i / 27).set(move.targetSlot(), origin.set(i, none()));
+            assertTrue(plan.nextToBuffer(i, new ShelterStorageRelocation.Observation(source, origin), observed.get()).isNone());
+        }
+        assertTrue(plan.canRemoveOriginal(new ShelterStorageRelocation.Observation(source, origin), observed.get()));
+        var restoredSlots = slots(54, 0);
+        for (int i = 0; i < 54; i++) {
+            var restored = new ShelterStorageRelocation.Observation(target, restoredSlots);
+            assertTrue(plan.nextToRestored(i + 1, restored, observed.get()).isNone());
+            var move = plan.nextToRestored(i, restored, observed.get()).toOptional().orElseThrow();
+            assertEquals(target, move.target());
+            assertEquals(i, move.targetSlot());
+            assertEquals(i == 27 ? emerald : STACK, move.expected());
+            restoredSlots.set(i, buffers.get(i / 27).set(move.sourceSlot(), none()));
+            assertTrue(plan.nextToRestored(i, new ShelterStorageRelocation.Observation(target, restoredSlots),
+                    observed.get()).isNone());
+        }
+        assertEquals(originalState.slots(), restoredSlots);
+        assertTrue(plan.canRemoveBuffers(new ShelterStorageRelocation.Observation(target, restoredSlots), observed.get()));
+    }
+
+    @Test
+    void unrelatedSlotsAndChangedFingerprintsPreventTheNextMove() {
+        var source = doubleChest(1);
+        var target = doubleChest(7);
+        var buffer = barrel(10);
+        var contents = slots(54, 2);
+        var sourceView = new ShelterStorageRelocation.Observation(source, contents);
+        var plan = ShelterStorageRelocation.plan(sourceView, WORK, TERRITORY, target, List.of(buffer),
+                new MemoryBudget(5000)).ok().toOptional().orElseThrow();
+        var foreignBuffer = new ShelterStorageRelocation.Observation(barrel(11), slots(27, 0));
+        assertTrue(plan.nextToBuffer(0, sourceView, List.of(foreignBuffer)).isNone());
+        var extra = slots(27, 0);
+        extra.set(26, some(STACK));
+        assertTrue(plan.nextToBuffer(0, sourceView, List.of(new ShelterStorageRelocation.Observation(buffer, extra))).isNone());
+        var changed = new ShelterStorageRelocation.Stack(STACK.item(), STACK.count(), "cd".repeat(32));
+        var all = slots(27, 2);
+        all.set(1, some(changed));
+        assertTrue(plan.nextToRestored(0, new ShelterStorageRelocation.Observation(target, slots(54, 0)),
+                List.of(new ShelterStorageRelocation.Observation(buffer, all))).isNone());
+    }
+
+    @Test
     void refusesLossExtrasAndDifferentComponentsEvenWhenTheItemTypeAndCountMatch() {
         var source = doubleChest(1);
         var originalSlots = slots(54, 1);
