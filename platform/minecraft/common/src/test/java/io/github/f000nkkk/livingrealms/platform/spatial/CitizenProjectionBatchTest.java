@@ -8,7 +8,6 @@ import java.util.Set;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
-import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.Rest;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -134,7 +133,7 @@ final class CitizenProjectionBatchTest {
             assertTrue(CitizenProjectionBatch.reconcile(rows, SETTLEMENT, start, host)
                     .isErrAnd(CitizenProjectionBatch.Failure.INVALID_CURSOR::equals));
         }
-        var oversized = Collections.nCopies(CitizenPopulation.MAX_ADMISSION_ROWS + 1, row(1));
+        var oversized = Collections.nCopies(CitizenProjectionBatch.MAX_SNAPSHOT_ROWS + 1, row(1));
         assertTrue(CitizenProjectionBatch.reconcile(oversized, SETTLEMENT, 0, host)
                 .isErrAnd(CitizenProjectionBatch.Failure.CAPACITY::equals));
         assertEquals(new CitizenProjectionBatch.Report(0, 0, 0, 0, 0, 0, 0, 0), run(List.of(), 0, host));
@@ -149,5 +148,17 @@ final class CitizenProjectionBatchTest {
         assertThrows(NullPointerException.class, () -> CitizenProjectionBatch.reconcile(null, SETTLEMENT, 0, host));
         assertThrows(NullPointerException.class, () -> CitizenProjectionBatch.reconcile(rows, null, 0, host));
         assertThrows(NullPointerException.class, () -> CitizenProjectionBatch.reconcile(rows, SETTLEMENT, 0, null));
+    }
+
+    @Test
+    void projectionContinuationSupportsSettlementsLargerThanOneStore() {
+        var rows = new ArrayList<CitizenPosition.State>();
+        for (int i = 1; i <= CitizenPopulation.MAX_ADMISSION_ROWS + 8; i++) rows.add(row(i));
+        var host = new Host();
+        int start = CitizenPopulation.MAX_ADMISSION_ROWS;
+        assertEquals(new CitizenProjectionBatch.Report(start + 3, 3, 0, 0, 0, 0, 0, 0),
+                run(rows, start, host));
+        assertEquals(3, host.queries.size());
+        assertEquals(3, host.attempts);
     }
 }
