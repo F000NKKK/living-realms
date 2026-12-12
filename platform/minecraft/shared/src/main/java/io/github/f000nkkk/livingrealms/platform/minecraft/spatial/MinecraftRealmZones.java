@@ -59,6 +59,8 @@ import io.github.f000nkkk.livingrealms.core.spatial.SpatialZone;
 import io.github.f000nkkk.livingrealms.core.spatial.SpatialZoneRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
@@ -142,7 +144,7 @@ public final class MinecraftRealmZones {
     private static final String AUTOSAVE_REQUEST = "request";
     private static final String STOCK_SOURCE = "source";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, BARREL, ASSIGN_STOCK }
+    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -266,7 +268,14 @@ public final class MinecraftRealmZones {
     private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
 
     private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
-            MemoryReservation memory) {}
+            MemoryReservation memory, boolean approved) {}
+    private record ApprovalWork(MinecraftStarterApproval approval, MemoryReservation memory) {}
+    private record ApprovalResult(MinecraftShelterStaging stage, java.util.Optional<IOException> failure) {}
+    private SingleFlight<ApprovalResult> shelterApprovals;
+    private ApprovalWork pendingShelterApproval;
+    private DirectorySync shelterApprovalSync;
+    private java.nio.file.Path shelterApprovalRoot;
+    private static final long APPROVAL_IO_BUDGET = 160_000;
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt) {}
@@ -386,6 +395,9 @@ public final class MinecraftRealmZones {
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES + SETTLEMENT_CHECKPOINT_BYTES
                             + WorldCitizenSession.checkpointMemoryBytes()),
                     fromNullable(settlements), fromNullable(citizens), some(host.directorySync()));
+            shelterApprovalRoot = server.getWorldPath(LevelResource.ROOT);
+            shelterApprovalSync = host.directorySync();
+            shelterApprovals = new SingleFlight<>();
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
             activeServer = server;
@@ -423,6 +435,7 @@ public final class MinecraftRealmZones {
             pendingMarkerPickups.values().removeIf(pending -> !currentUiPlayer(pending.player())
                     || uiTick >= pending.expires() || !dimension(pending.player().level()).equals(pending.dimension()));
             tickShelterStaging(server);
+            tickShelterApproval();
             tickCitizenMotion(server);
             tickCitizenRoute(server);
             tickCitizenProjection(server);
@@ -523,6 +536,17 @@ public final class MinecraftRealmZones {
             }
             activeCitizenSteps.clear();
             activeCitizenRoutes.clear();
+            if (shelterApprovals != null) {
+                try {
+                    shelterApprovals.await();
+                } finally {
+                    if (pendingShelterApproval != null) pendingShelterApproval.memory().close();
+                }
+            }
+            pendingShelterApproval = null;
+            shelterApprovals = null;
+            shelterApprovalRoot = null;
+            shelterApprovalSync = null;
             stagedShelters.values().forEach(staged -> staged.memory().close());
             stagedShelters.clear();
             citizenArrivalFacing.clear();
@@ -642,6 +666,10 @@ public final class MinecraftRealmZones {
                                                 .then(Commands.argument("stage_token", StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
                                                                 StarterShelterCheck.CANCEL_STAGING))))
+                                        .then(Commands.literal("stage_approve")
+                                                .then(Commands.argument("stage_token", StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.APPROVE_STAGING))))
                                         .then(Commands.literal("barrel")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
                                         .then(Commands.literal("assign")
@@ -1615,7 +1643,7 @@ public final class MinecraftRealmZones {
                         continue;
                     }
                     var waiting = held.job().arrived(route.task().expected(), uiTick, uiTick + SHELTER_WAIT_TICKS);
-                    stagedShelters.put(route.settlement().id(), new HeldShelter(player, waiting, held.memory()));
+                    stagedShelters.put(route.settlement().id(), new HeldShelter(player, waiting, held.memory(), false));
                     settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
                             waiting.refuge().y(), waiting.refuge().z());
                 } else {
@@ -2130,7 +2158,8 @@ public final class MinecraftRealmZones {
         var held = stagedShelters.get(view.settlement().id());
         var builder = held != null && held.player() == player
                 ? java.util.Optional.of(new SettlementDialog.BuilderStatus(held.job().token(), held.job().refuge(),
-                        held.job().phase() == MinecraftShelterStaging.Phase.WAITING))
+                        held.job().phase() == MinecraftShelterStaging.Phase.WAITING,
+                        approvalPending(held.job()), held.approved()))
                 : java.util.Optional.<SettlementDialog.BuilderStatus>empty();
         SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
                 citizens.placementBySettlement(),
@@ -2157,10 +2186,14 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "marker_access_denied");
             }
             var held = stagedShelters.get(settlement.id());
-            if (check == StarterShelterCheck.CANCEL_STAGING) {
+            if (check == StarterShelterCheck.CANCEL_STAGING || check == StarterShelterCheck.APPROVE_STAGING) {
                 if (held == null || held.player() != player
                         || !held.job().token().toString().equals(StringArgumentType.getString(context, "stage_token"))) {
                     return settlementFeedback(player, "shelter_stage_stale");
+                }
+                if (approvalPending(held.job())) return settlementFeedback(player, "shelter_approval_pending");
+                if (check == StarterShelterCheck.APPROVE_STAGING) {
+                    return approveStagedShelter(player, settlement, held);
                 }
                 releaseShelterStaging(held, activeServer);
                 settlementFeedback(player, "shelter_stage_released");
@@ -2322,13 +2355,90 @@ public final class MinecraftRealmZones {
         try {
             int started = enqueueCitizenRoute(player, settlement, anchor, assignment.citizen(), assignment.route());
             if (started == 0) return 0;
-            stagedShelters.put(settlement.id(), new HeldShelter(player, job, memory));
+            stagedShelters.put(settlement.id(), new HeldShelter(player, job, memory, false));
             registered = true;
             settlementFeedback(player, "shelter_stage_started");
             return 1;
         } finally {
             if (!registered) memory.close();
         }
+    }
+
+    private boolean approvalPending(MinecraftShelterStaging job) {
+        return pendingShelterApproval != null && pendingShelterApproval.approval().stage().token().equals(job.token());
+    }
+
+    private int approveStagedShelter(ServerPlayer player, SettlementRegistry.Settlement settlement, HeldShelter held) {
+        var job = held.job();
+        if (held.approved() || job.phase() != MinecraftShelterStaging.Phase.WAITING || !workerAtShelterRefuge(held)) {
+            return settlementFeedback(player, "shelter_stage_stale");
+        }
+        if (shelterApprovals.isOccupied()) return settlementFeedback(player, "busy");
+        if (!constructionStocks.andThen(stock -> stock.source(settlement)).isSomeAnd(source ->
+                job.matches(settlement, source, uiTick))) {
+            return settlementFeedback(player, "shelter_stage_stale");
+        }
+        if (!ShelterSiteSearch.find(List.of(job.plan().bounds().min()), StarterShelterBlueprint.SIDE,
+                StarterShelterBlueprint.SIDE, StarterShelterBlueprint.WALL_HEIGHT, settlement.territory(),
+                cell -> shelterSiteCell(player, cell)).isOk()) {
+            return settlementFeedback(player, "shelter_stage_stale");
+        }
+        var demand = starterShelterRequirements(job.plan());
+        if (!(demand instanceof Some<ShelterMaterialRequirements>(var requirements))) {
+            return settlementFeedback(player, "shelter_barrel_cost_unknown");
+        }
+        var line = inspectStarterStock(player, settlement, job.stock(), requirements);
+        if (!(line instanceof Some<PlacementMaterialAvailability.Line>(var stock))) {
+            return settlementFeedback(player, "shelter_barrel_unavailable");
+        }
+        int supports = job.schedule().install().size();
+        var quote = StarterShelterBlueprint.quote(stock.required(), supports, stock.available());
+        if (quote.missing() != 0) {
+            return settlementFeedback(player, "shelter_readiness_shortage", job.schedule().permanent().size(), supports,
+                    quote.required(), quote.available(), quote.missing());
+        }
+        var budget = activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
+        if (!(budget instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        var approval = new MinecraftStarterApproval(job, requirements);
+        var root = shelterApprovalRoot;
+        var sync = shelterApprovalSync;
+        boolean accepted = false;
+        try {
+            accepted = shelterApprovals.submit(() -> {
+                try {
+                    approval.publish(root, sync);
+                    return new ApprovalResult(job, java.util.Optional.empty());
+                } catch (IOException failure) {
+                    return new ApprovalResult(job, java.util.Optional.of(failure));
+                } catch (RuntimeException failure) {
+                    return new ApprovalResult(job, java.util.Optional.of(
+                            new IOException("Unexpected starter approval failure", failure)));
+                }
+            });
+            if (!accepted) return settlementFeedback(player, "busy");
+            pendingShelterApproval = new ApprovalWork(approval, admitted.value());
+            settlementFeedback(player, "shelter_approval_pending");
+            return 1;
+        } finally {
+            if (!accepted) admitted.value().close();
+        }
+    }
+
+    private void tickShelterApproval() {
+        shelterApprovals.poll().inspect(result -> {
+            var pending = pendingShelterApproval;
+            pendingShelterApproval = null;
+            pending.memory().close();
+            var job = result.stage();
+            var held = stagedShelters.get(job.settlement().id());
+            if (result.failure().isPresent()) {
+                LOGGER.warn("Cannot publish starter approval {}: {}", job.token(), result.failure().orElseThrow().toString());
+                if (held != null && held.job().equals(job)) settlementFeedback(held.player(), "shelter_approval_failed");
+            } else if (held != null && held.job().equals(job)) {
+                stagedShelters.put(job.settlement().id(), new HeldShelter(held.player(), job, held.memory(), true));
+                settlementFeedback(held.player(), "shelter_approval_saved");
+            }
+        });
     }
 
     private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {

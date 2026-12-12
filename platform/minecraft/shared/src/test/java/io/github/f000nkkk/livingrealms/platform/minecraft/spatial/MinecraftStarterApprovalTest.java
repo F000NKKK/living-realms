@@ -1,0 +1,96 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildPlan;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class MinecraftStarterApprovalTest {
+    @Test
+    void exclusivelySavesApprovedBarrelAndOrderedScaffoldWithoutAdvancingIt(@TempDir Path file) throws IOException {
+        for (boolean scaffold : new boolean[]{true, false}) {
+            Path world = Files.createDirectory(file.resolve(Boolean.toString(scaffold)));
+            var approved = fixture(scaffold);
+            var stage = approved.stage();
+            approved.publish(world, directory -> DirectorySync.Outcome.FORCED);
+            var root = world.resolve("livingrealms-starter-approvals").resolve(stage.settlement().id().toString());
+            var selected = root.resolve("approved.lra");
+            var bytes = Files.readAllBytes(selected);
+            var authors = Files.readAllLines(selected);
+            assertEquals(stage.token().toString(), authors.get(1));
+            assertEquals(stage.worker().toString(), authors.get(4));
+            assertEquals("1,64,2", authors.get(8));
+            var plan = ShelterPlacementJournal.loadPlan(root.resolve("starter.lrsp"));
+            assertEquals(stage.worker(), plan.worker());
+            var route = root.resolve(authors.get(9));
+            if (scaffold) {
+                var saved = ShelterPlacementJournal.loadScaffold(route, plan, stage.settlement().territory(), authors.get(10));
+                assertEquals(stage.schedule(), saved.schedule());
+                assertEquals(0, saved.checkpoint().progress().installed());
+                assertEquals(0, saved.checkpoint().serial());
+            } else {
+                var saved = ShelterPlacementJournal.loadSchedule(route, plan, authors.get(10));
+                assertEquals(stage.schedule().permanent(), saved.placements());
+            }
+            assertThrows(IOException.class, () -> approved.publish(world, directory -> DirectorySync.Outcome.FORCED));
+            assertArrayEquals(bytes, Files.readAllBytes(selected));
+        }
+    }
+
+    @Test
+    void unsupportedDurabilityDoesNotSelectAnOrder(@TempDir Path world) {
+        var approved = fixture(true);
+        assertThrows(IOException.class, () -> approved.publish(world, directory -> DirectorySync.Outcome.UNSUPPORTED));
+        assertFalse(Files.exists(world.resolve("livingrealms-starter-approvals")
+                .resolve(approved.stage().settlement().id().toString())));
+    }
+
+    private static MinecraftStarterApproval fixture(boolean scaffold) {
+        var territory = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(20, 72, 20));
+        var origin = new BlockPoint(5, 64, 5);
+        var plan = ShelterPlan.create(origin, 5, 5, 3, territory).ok().toOptional().orElseThrow();
+        var model = StarterShelterBlueprint.materialize(plan).ok().toOptional().orElseThrow();
+        var cost = new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1);
+        var demand = ShelterMaterialRequirements.resolve(model, b -> some(cost), new MemoryBudget(512_000))
+                .ok().toOptional().orElseThrow();
+        var placements = new ArrayList<ShelterBuildPlan.Placement>();
+        for (int i = 0; i < model.cellCount(); i++) {
+            var cell = model.cellAt(i);
+            var target = cell.point();
+            if (cell.block().isSome()) {
+                placements.add(new ShelterBuildPlan.Placement(i, new BlockPoint(target.x(), target.y() + 1, target.z())));
+            }
+        }
+        var realm = new Settlement(new UUID(0, 1), new UUID(0, 2), new NamespacedId("minecraft", "overworld"),
+                territory, new Revision(9));
+        var refuge = new BlockPoint(3, 64, 5);
+        List<ShelterBuildSite.SupportAction> supports = scaffold
+                ? List.of(new ShelterBuildSite.SupportAction(new BlockPoint(4, 63, 5), refuge)) : List.of();
+        var stage = new MinecraftShelterStaging(new UUID(0, 3), new UUID(0, 4), realm, new BlockPoint(1, 64, 1),
+                true, new BlockPoint(1, 64, 2), plan, territory, refuge,
+                new ShelterBuildSite.Schedule(supports, placements, supports), 25, MinecraftShelterStaging.Phase.WAITING);
+        return new MinecraftStarterApproval(stage, demand);
+    }
+}

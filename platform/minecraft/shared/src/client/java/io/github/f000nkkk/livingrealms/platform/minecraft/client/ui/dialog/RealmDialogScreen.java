@@ -259,7 +259,7 @@ public final class RealmDialogScreen extends Screen {
         if (!key.startsWith(SETTLEMENT_KEY)) return Tab.OVERVIEW;
         return switch (key.substring(SETTLEMENT_KEY.length())) {
             case "shelter_hint", "shelter_barrel_hint", "shelter_stock_location",
-                    "shelter_builder_waiting", "shelter_builder_walking" -> Tab.CONSTRUCTION;
+                    "shelter_builder_waiting", "shelter_builder_walking", "shelter_approval_pending", "shelter_approval_saved" -> Tab.CONSTRUCTION;
             case "population", "placement_status", "waiting_hint" -> Tab.RESIDENTS;
             case "polity_summary", "roster_page", "member_capital", "member_dependent" -> Tab.SETTLEMENTS;
             default -> Tab.OVERVIEW;
@@ -273,6 +273,7 @@ public final class RealmDialogScreen extends Screen {
         }
         if (key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")
                 || key.equals(SETTLEMENT_KEY + "shelter_stage") || key.equals(SETTLEMENT_KEY + "shelter_stage_cancel")
+                || key.equals(SETTLEMENT_KEY + "shelter_stage_approve")
                 || key.equals(SETTLEMENT_KEY + "shelter_barrel") || key.equals(SETTLEMENT_KEY + "shelter_stock_assign")) {
             return Tab.CONSTRUCTION;
         }

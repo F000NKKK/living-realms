@@ -18,3 +18,15 @@ not resume idle roaming while waiting (up to two minutes, or until **Release
 builder**). Leaving the settlement, losing the marker or refuge, changing the
 stock assignment or revising the settlement cancels the intent. Staging is
 not persisted on restart and grants no right to take inventory or place blocks.
+
+**Approve and save plan** appears only while the same builder is verified at
+the held refuge. The founder must still own the current marker revision and
+the assigned barrel must be available and sufficiently stocked. Admission
+rechecks the footprint; it does not replace the retained order with a new one.
+One bounded off-thread write saves the exact blueprint and ordered route
+(or scaffold checkpoint at cursor zero). The owner, worker, revision and
+barrel coordinates are published last with the checked schedule identity.
+An earlier or uncertain publication is not overwritten. Saving this approval
+neither reserves inventory nor places anything, and no files are auto-replayed
+when the world opens. A later execution step must independently confirm the
+live route, stock, permissions, placement and save evidence.

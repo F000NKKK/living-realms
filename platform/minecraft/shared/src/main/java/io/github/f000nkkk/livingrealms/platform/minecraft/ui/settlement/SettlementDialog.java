@@ -50,7 +50,7 @@ public final class SettlementDialog {
     public static final String PICKUP_CONFIRM = "settlement_pickup_confirm";
     public static final String PICKUP_CANCEL = "settlement_pickup_cancel";
 
-    public record BuilderStatus(UUID token, BlockPoint refuge, boolean waiting) {}
+    public record BuilderStatus(UUID token, BlockPoint refuge, boolean waiting, boolean approvalPending, boolean approved) {}
 
     private SettlementDialog() {}
 
@@ -80,8 +80,13 @@ public final class SettlementDialog {
         body.add(line("shelter_hint"));
         body.add(line("shelter_barrel_hint"));
         constructionStock.ifPresent(point -> body.add(line("shelter_stock_location", point.x(), point.y(), point.z())));
-        builder.ifPresent(value -> body.add(line(value.waiting() ? "shelter_builder_waiting" : "shelter_builder_walking",
-                value.refuge().x(), value.refuge().y(), value.refuge().z())));
+        builder.ifPresent(value -> {
+            body.add(line(value.waiting() ? "shelter_builder_waiting" : "shelter_builder_walking",
+                    value.refuge().x(), value.refuge().y(), value.refuge().z()));
+            if (value.approved() || value.approvalPending()) {
+                body.add(line(value.approved() ? "shelter_approval_saved" : "shelter_approval_pending"));
+            }
+        });
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
         var actions = new ArrayList<ActionButton>();
@@ -104,7 +109,13 @@ public final class SettlementDialog {
         String buildCommand = "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value();
         if (builder.isPresent()) {
-            actions.add(action("shelter_stage_cancel", buildCommand + " stage_cancel " + builder.orElseThrow().token()));
+            var status = builder.orElseThrow();
+            if (!status.approvalPending()) {
+                if (status.waiting() && !status.approved()) {
+                    actions.add(action("shelter_stage_approve", buildCommand + " stage_approve " + status.token()));
+                }
+                actions.add(action("shelter_stage_cancel", buildCommand + " stage_cancel " + status.token()));
+            }
         } else if (constructionStock.isPresent()) {
             actions.add(action("shelter_stage", buildCommand + " stage"));
         }
