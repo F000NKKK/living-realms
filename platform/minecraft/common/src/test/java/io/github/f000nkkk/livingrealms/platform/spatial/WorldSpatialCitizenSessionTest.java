@@ -565,6 +565,70 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void pairingBudgetWalksOnlyLocalCandidatesInUuidOrderAndWraps() throws IOException {
+        var other = new UUID(0, 40);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var folder = Files.createDirectory(directory.resolve("local-pairs-" + backend));
+            try (var settlements = WorldSettlementSession.open(folder.resolve("settlements.lrzn"),
+                    Map.of(WORLD, new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(400, 319, 100))),
+                    2, budget)) {
+                assertTrue(settlements.found(HOME, MOTHER, WORLD, CENTER).isOk());
+                assertTrue(settlements.found(other, FATHER, WORLD, new BlockPoint(240, 64, 0)).isOk());
+                var split = folder.resolve("split.lrsp");
+                var founder = some((CitizenLineage) new CitizenLineage.Founder());
+                CitizenSpatialArchive.save(split, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(
+                                new CitizenPosition.State(new CitizenPopulation.Identity(MOTHER, HOME), none(),
+                                        some(CitizenGenetics.founder(123, MOTHER)),
+                                        some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -25L * 365)), founder),
+                                new CitizenPosition.State(new CitizenPopulation.Identity(FATHER, other), none(),
+                                        some(CitizenGenetics.founder(123, FATHER)),
+                                        some(new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, -25L * 365)), founder))))));
+                try (var session = WorldSpatialCitizenSession.open(split, settlements, budget, backend, config(8))) {
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                            session.planFamilies(123, 32, (a, b) -> fail("Foreign pair"), id -> fail("Foreign demand")));
+                }
+                try (var session = WorldSpatialCitizenSession.open(folder.resolve("crews.lrsp"),
+                        settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.ensureInitialCrew(other).isOk());
+                    assertTrue(session.checkpoint());
+                    var expected = new java.util.ArrayList<List<UUID>>();
+                    for (var home : List.of(HOME, other)) {
+                        for (int m = 0; m < 2; m++) {
+                            for (int f = 2; f < 4; f++) {
+                                expected.add(List.of(CitizenWorldContracts.initialIdentity(home, m),
+                                        CitizenWorldContracts.initialIdentity(home, f)));
+                            }
+                        }
+                    }
+                    expected.sort(java.util.Comparator.<List<UUID>, UUID>comparing(pair -> pair.getFirst())
+                            .thenComparing(pair -> pair.getLast()));
+                    var visited = new java.util.ArrayList<List<UUID>>();
+                    java.util.function.BiPredicate<UUID, UUID> reject = (mother, father) -> {
+                        visited.add(List.of(mother, father));
+                        return false;
+                    };
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(3, 0),
+                            session.planFamilies(123, 3, reject, id -> fail("Rejected pair")));
+                    assertEquals(expected.subList(0, 3), visited);
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(5, 0),
+                            session.planFamilies(123, 5, reject, id -> fail("Rejected pair")));
+                    assertEquals(expected, visited);
+                    visited.clear();
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(8, 0),
+                            session.planFamilies(123, 32, reject, id -> fail("Rejected pair")));
+                    assertEquals(expected, visited);
+                    assertEquals(0, session.pendingBirths());
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void incompleteProfilesCannotParticipateInDemographyUntilEligible() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
