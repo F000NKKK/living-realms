@@ -432,4 +432,117 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void founderAllocationRefusalsRollbackNewRowsAndRetainExistingIdentity() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("founder-pressure-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var valid = config(4);
+                var failures = new java.util.HashSet<Class<?>>();
+                boolean repairedRefusal = false;
+                for (int bytes = 1024; bytes <= 8192; bytes += 64) {
+                    var limited = new WorldSpatialCitizenSession.Configuration(4, 16, 8,
+                            new CitizenPartitionPool.Configuration(8, 16, 1024, bytes), valid.routing());
+                    try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, limited)) {
+                        var result = session.ensureInitialCrew(HOME);
+                        if (result.isErr()) {
+                            var refusal = result.err().toOptional().orElseThrow();
+                            failures.add(refusal.getClass());
+                            assertEquals(0, session.count(), "First founder must roll back at " + bytes);
+                            for (int i = 0; i < 4; i++) {
+                                assertTrue(session.referenceFor(WorldCitizenSession.initialIdentity(HOME, i)).isNone());
+                            }
+                        } else {
+                            assertEquals(4, session.count());
+                        }
+                    }
+                    assertEquals(baseline, budget.reservedBytes());
+                    if (failures.contains(WorldSpatialCitizenSession.CrewGenome.class) && !repairedRefusal) {
+                        try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, limited)) {
+                            UUID founder = WorldCitizenSession.initialIdentity(HOME, 0);
+                            assertTrue(session.admit(founder, HOME).isOk());
+                            var ref = session.referenceFor(founder);
+                            assertTrue(session.ensureInitialCrew(HOME).isErr());
+                            assertEquals(1, session.count());
+                            assertEquals(ref, session.referenceFor(founder));
+                            repairedRefusal = true;
+                        }
+                        assertEquals(baseline, budget.reservedBytes());
+                    }
+                    if (failures.containsAll(List.of(WorldSpatialCitizenSession.CrewStorage.class,
+                            WorldSpatialCitizenSession.CrewGenome.class, WorldSpatialCitizenSession.CrewLife.class,
+                            WorldSpatialCitizenSession.CrewLineage.class)) && repairedRefusal) break;
+                }
+                assertTrue(failures.containsAll(List.of(WorldSpatialCitizenSession.CrewStorage.class,
+                        WorldSpatialCitizenSession.CrewGenome.class, WorldSpatialCitizenSession.CrewLife.class,
+                        WorldSpatialCitizenSession.CrewLineage.class)), failures::toString);
+                assertTrue(repairedRefusal);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, valid)) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(4, session.count());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void independentSettlementsDoNotSharePartnersOrBirthReservations() throws IOException {
+        UUID other = new UUID(0, 40);
+        UUID owner = new UUID(0, 41);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("independent-" + backend + ".lrsp");
+            try (var settlements = WorldSettlementSession.open(directory.resolve("independent-settlements.lrzn"),
+                    Map.of(WORLD, new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(400, 319, 100))),
+                    2, budget)) {
+                assertTrue(settlements.found(HOME, MOTHER, WORLD, CENTER).isOk());
+                assertTrue(settlements.found(other, owner, WORLD, new BlockPoint(240, 64, 0)).isOk());
+                long baseline = budget.reservedBytes();
+                var mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                var father = WorldCitizenSession.initialIdentity(HOME, 2);
+                var otherMother = WorldCitizenSession.initialIdentity(other, 0);
+                var otherFather = WorldCitizenSession.initialIdentity(other, 2);
+                var supply = new WorldCitizenSession.ResourceObservation(true, 1000, 5);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.ensureInitialCrew(other).isOk());
+                    assertEquals(Map.of(HOME, 4, other, 4), session.populationBySettlement());
+                    assertTrue(session.scheduleBirth(123, mother, otherFather, true).isErr());
+                    var observations = new java.util.HashMap<UUID, Integer>();
+                    var report = session.simulateDay(123, 0, 4, 16, id -> {
+                        observations.merge(id, 1, Integer::sum);
+                        return supply;
+                    }, (a, b) -> (a.equals(mother) && b.equals(father))
+                            || (a.equals(otherMother) && b.equals(otherFather)));
+                    assertEquals(2, report.pairs().scheduled());
+                    assertEquals(Map.of(HOME, 1, other, 1), observations);
+                    assertEquals(2, session.pendingBirths());
+                    var edge = new BlockPoint(79, 64, 0);
+                    assertTrue(session.placeRest(mother, WORLD, new CitizenPosition.Rest(edge, 0), 8).isOk());
+                    assertEquals(WorldSpatialCitizenSession.StepFailure.OUTSIDE_TERRITORY,
+                            session.step(mother, WORLD, edge, new BlockPoint(80, 64, 0), 8)
+                                    .err().toOptional().orElseThrow());
+                    assertTrue(session.step(mother, WORLD, edge, new BlockPoint(78, 64, 0), 8).isOk());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    var report = session.simulateDay(123, 280, 8, 0, id -> id.equals(HOME) ? supply :
+                            new WorldCitizenSession.ResourceObservation(false, 0, 0), (a, b) -> true);
+                    assertEquals(1, report.births().completed());
+                    assertEquals(Map.of(HOME, 5, other, 4), session.populationBySettlement());
+                    assertEquals(1, session.pendingBirths());
+                    assertEquals(1, session.simulateDay(123, 280, 8, 0, id -> supply, (a, b) -> true)
+                            .births().completed());
+                    assertEquals(Map.of(HOME, 5, other, 5), session.populationBySettlement());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
