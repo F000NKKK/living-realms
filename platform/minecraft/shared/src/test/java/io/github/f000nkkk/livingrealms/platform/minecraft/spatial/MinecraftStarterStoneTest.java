@@ -94,4 +94,16 @@ final class MinecraftStarterStoneTest {
         tool.setDamageValue(1);
         assertFalse(MinecraftStarterStone.current(stock, order));
     }
+
+    @Test
+    void timberCargoAcceptsOnlyAnOrdinaryBoundedBatch() {
+        var logs = stack(Items.OAK_LOG);
+        logs.setCount(4);
+        assertTrue(MinecraftStarterWoodSurvey.oakCargo(logs));
+        assertFalse(MinecraftStarterWoodSurvey.oneOakLog(logs));
+        logs.setCount(6);
+        assertFalse(MinecraftStarterWoodSurvey.oakCargo(logs));
+        assertFalse(MinecraftStarterWoodSurvey.oakCargo(stack(Items.RAW_IRON)));
+        assertFalse(MinecraftStarterWoodSurvey.oakCargo(ItemStack.EMPTY));
+    }
 }

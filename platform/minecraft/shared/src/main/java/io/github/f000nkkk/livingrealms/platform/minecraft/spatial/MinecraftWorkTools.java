@@ -5,7 +5,8 @@ import java.util.function.Function;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.tags.ItemTags;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.Blocks;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -39,15 +40,18 @@ final class MinecraftWorkTools {
         return ItemStack.matches(expected, tool);
     }
 
-    static Option<Slot> axe(Container stock, int requiredDurability) {
-        var log = Blocks.OAK_LOG.defaultBlockState();
+    static Option<Slot> forBlock(Container stock, BlockState block, int workUnits) {
         return best(stock, stack -> {
-            if (!stack.is(holder -> holder.is(ItemTags.AXES))
-                    || !plainDurableTool(stack, new ItemStack(stack.getItem()))) return null;
+            if (stack.get(DataComponents.TOOL) == null
+                    || !plainDurableTool(stack, new ItemStack(stack.getItem()))
+                    || (block.requiresCorrectToolForDrops() && !stack.isCorrectToolForDrops(block))) return null;
             int remaining = stack.getMaxDamage() - stack.getDamageValue();
-            float speed = stack.getDestroySpeed(log);
-            return speed > 1 && remaining >= requiredDurability
-                    ? new Fit(stack.getMaxDamage(), speed, remaining) : null;
+            float speed = stack.getDestroySpeed(block);
+            if (!(speed > 1) || remaining < workUnits) return null;
+            int grade = stack.isCorrectToolForDrops(Blocks.OBSIDIAN.defaultBlockState()) ? 3
+                    : stack.isCorrectToolForDrops(Blocks.GOLD_ORE.defaultBlockState()) ? 2
+                    : stack.isCorrectToolForDrops(Blocks.IRON_ORE.defaultBlockState()) ? 1 : 0;
+            return new Fit(grade * 10_000 + Math.min(stack.getMaxDamage(), 9_999), speed, remaining);
         });
     }
 

@@ -343,6 +343,7 @@ public final class MinecraftRealmZones {
         private UUID reservedDrop;
         private BlockPoint pickup;
         private CitizenEntity carrier;
+        private boolean returning;
         private net.minecraft.world.phys.Vec3 looseOrigin;
         private BlockPoint berth;
 
@@ -3325,7 +3326,8 @@ public final class MinecraftRealmZones {
             Cuboid grove, StarterWoodSearch.Work work, WoodRoute approach) {
         if (approach == null) return settlementFeedback(player, "wood_incomplete");
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
-        var axe = MinecraftWorkTools.axe(survey.barrel(work.stock()), work.logCount());
+        var axe = MinecraftWorkTools.forBlock(survey.barrel(work.stock()),
+                net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState(), work.logCount());
         var start = approach.approach().expected();
         Option<WoodTool> tool = none();
         var route = approach.approach();
@@ -3539,13 +3541,13 @@ public final class MinecraftRealmZones {
         var survey = new MinecraftStarterWoodSurvey(player, job.settlement().territory());
         var stock = constructionStocks.andThen(stocks -> stocks.source(job.settlement())).filter(work.stock()::equals)
                 .andThen(survey::stock);
-        if (!stock.isSomeAnd(s -> s.logsOnHand() < MinecraftStarterWoodSurvey.TARGET_LOGS && s.freeLogSpace() > 0)) {
+        if (!stock.isSomeAnd(s -> s.freeLogSpace() > 0)) {
             finishWoodHaul(haul, false);
             return;
         }
-        if (haul.carrier != null) {
+        if (haul.returning) {
             var position = worker.blockPosition();
-            if (worker != haul.carrier || !MinecraftStarterWoodSurvey.oneOakLog(worker.workCargo().getItem(0))
+            if (worker != haul.carrier || !MinecraftStarterWoodSurvey.oakCargo(worker.workCargo().getItem(0))
                     || !job.settlement().territory().contains(
                             new BlockPoint(position.getX(), position.getY(), position.getZ()))) {
                 finishWoodHaul(haul, false);
@@ -3557,30 +3559,16 @@ public final class MinecraftRealmZones {
                 finishWoodHaul(haul, false);
                 return;
             }
-            boolean stored;
             try {
-                stored = survey.deposit(work.stock(), haul.berth, worker.workCargo());
+                haul.stored += survey.deposit(work.stock(), haul.berth, worker.workCargo());
             } catch (RuntimeException failure) {
                 LOGGER.warn("Cannot confirm timber transfer at {}", work.stock(), failure);
-                finishWoodHaul(haul, false);
-                return;
             }
-            if (!stored) {
-                finishWoodHaul(haul, false);
-                return;
+            if (worker.workCargo().getItem(0).isEmpty()) {
+                haul.carrier = null;
+                haul.looseOrigin = null;
             }
-            haul.carrier = null;
-            haul.looseOrigin = null;
-            haul.stored++;
-            worker.showWorkProp(CitizenEntity.WorkProp.NONE);
-            if (haul.stored == haul.looseLogs.size()) {
-                finishWoodHaul(haul, true);
-                return;
-            }
-            haul.origin = haul.berth;
-            haul.berth = null;
-            haul.pickup = null;
-            haul.reservedDrop = null;
+            finishWoodHaul(haul, haul.stored == haul.looseLogs.size());
             return;
         }
         if (uiTick < haul.settleBy || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
@@ -3601,23 +3589,47 @@ public final class MinecraftRealmZones {
         }
         var candidate = heldWoodLog(player, haul.reservedDrop, survey);
         if (candidate == null || !candidate.onGround() || candidate.distanceToSqr(worker) > WOOD_REACH_SQUARED
-                || !worker.workCargo().getItem(0).isEmpty()
-                || woodBerth(player, job.settlement(), survey, standing, work.stock(), occupied,
-                        berth -> haul.berth = berth) != StarterWoodSearch.Access.REACHABLE
-                || (!standing.equals(haul.berth) && enqueueCitizenRoute(player, job.settlement(), job.marker(), job.worker(),
-                        CitizenRouteTask.start(standing, haul.berth), false) == 0)) {
+                || (haul.carrier != null && haul.carrier != worker)
+                || (haul.carrier == null && !worker.workCargo().getItem(0).isEmpty())) {
             finishWoodHaul(haul, false);
             return;
         }
-        var origin = candidate.position();
-        if (!net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(worker.workCargo(), candidate)) {
+        // Pick up everything within reach at this stance. Walk to other drops before unloading.
+        for (var id : haul.looseLogs) {
+            var nearby = heldWoodLog(player, id, survey);
+            if (nearby == null || !nearby.onGround() || nearby.distanceToSqr(worker) > WOOD_REACH_SQUARED) continue;
+            var origin = nearby.position();
+            if (net.minecraft.world.level.block.entity.HopperBlockEntity.addItem(worker.workCargo(), nearby)) {
+                if (haul.looseOrigin == null) haul.looseOrigin = origin;
+                haul.carrier = worker;
+            }
+        }
+        if (haul.carrier == null) {
             finishWoodHaul(haul, false);
             return;
         }
-        haul.carrier = worker;
-        haul.looseOrigin = origin;
         worker.showWorkItem(worker.workCargo().getItem(0));
-        if (haul.stored == 0) settlementFeedback(player, "wood_carry_started");
+        haul.origin = standing;
+        haul.pickup = null;
+        haul.reservedDrop = null;
+        if (worker.workCargo().getItem(0).getCount() == haul.looseLogs.size()) {
+            returnWoodBatch(haul, worker, survey, occupied);
+        }
+    }
+
+    private void returnWoodBatch(WoodHaul haul, CitizenEntity worker, MinecraftStarterWoodSurvey survey,
+            Set<BlockPoint> occupied) {
+        var job = haul.order;
+        var standing = haul.origin;
+        if (haul.carrier != worker || woodBerth(job.owner(), job.settlement(), survey, standing,
+                    job.work().stock(), occupied, berth -> haul.berth = berth) != StarterWoodSearch.Access.REACHABLE
+                || (!standing.equals(haul.berth) && enqueueCitizenRoute(job.owner(), job.settlement(), job.marker(),
+                        job.worker(), CitizenRouteTask.start(standing, haul.berth), false) == 0)) {
+            finishWoodHaul(haul, false);
+            return;
+        }
+        haul.returning = true;
+        settlementFeedback(job.owner(), "wood_carry_started");
     }
 
     private void planWoodPickup(WoodHaul haul, CitizenEntity worker, MinecraftStarterWoodSurvey survey,
@@ -3647,7 +3659,8 @@ public final class MinecraftRealmZones {
                 return;
             }
         }
-        finishWoodHaul(haul, false);
+        if (haul.carrier == worker) returnWoodBatch(haul, worker, survey, occupied);
+        else finishWoodHaul(haul, false);
     }
 
     private static void setCarriedLog(net.minecraft.world.entity.item.ItemEntity item, CitizenEntity worker) {
@@ -3666,7 +3679,7 @@ public final class MinecraftRealmZones {
                 || !(haul.carrier.level() instanceof ServerLevel world)) return;
         var inventory = haul.carrier.workCargo();
         var item = inventory.getItem(0);
-        if (!MinecraftStarterWoodSurvey.oneOakLog(item)) return;
+        if (!MinecraftStarterWoodSurvey.oakCargo(item)) return;
         var origin = haul.looseOrigin;
         var loose = new net.minecraft.world.entity.item.ItemEntity(world, origin.x(), origin.y(), origin.z(), item.copy());
         loose.setDefaultPickUpDelay();

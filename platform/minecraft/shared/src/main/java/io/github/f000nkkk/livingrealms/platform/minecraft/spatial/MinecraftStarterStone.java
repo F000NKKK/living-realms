@@ -12,7 +12,6 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Item;
-import net.minecraft.tags.ItemTags;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -46,16 +45,8 @@ final class MinecraftStarterStone {
         if (target == null) return none();
         var drop = dropFor(target);
         if (drop == null || !room(barrel, drop)) return none();
-        return MinecraftWorkTools.best(barrel, tool -> {
-            if (!tool.is(holder -> holder.is(ItemTags.PICKAXES)) || !tool.isCorrectToolForDrops(target)
-                    || !MinecraftWorkTools.plainDurableTool(tool, new ItemStack(tool.getItem()))) return null;
-            int remaining = tool.getMaxDamage() - tool.getDamageValue();
-            // Derive harvest grade from the tool's real data, rather than its registry name.
-            int capability = tool.isCorrectToolForDrops(Blocks.OBSIDIAN.defaultBlockState()) ? 3
-                    : tool.isCorrectToolForDrops(Blocks.GOLD_ORE.defaultBlockState()) ? 2
-                    : tool.isCorrectToolForDrops(Blocks.IRON_ORE.defaultBlockState()) ? 1 : 0;
-            return new MinecraftWorkTools.Fit(capability, tool.getDestroySpeed(target), remaining);
-        }).map(pick -> new Order(target, drop, pick));
+        return MinecraftWorkTools.forBlock(barrel, target, 1)
+                .map(pick -> new Order(target, drop, pick));
     }
 
     private static boolean room(Container stock, Item drop) {

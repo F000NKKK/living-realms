@@ -907,7 +907,8 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Craft a stone pickaxe at the installed workbench using the actual server recipe, three cobblestone and two sticks from construction stock. The resident carries the finished tool back; ingredients and output are applied together on arrival.
 - [x] Mine marked stone, coal ore and iron ore with the most capable eligible pickaxe in stock. Native harvest capability, target speed and remaining durability determine the choice; only the selected tool is damaged.
 - [x] For a marked tree, borrow the best eligible axe from the stock barrel and wear it only for logs actually removed. Keep bare-handed gathering as the resource-free start.
-- [x] Pick up timber from a safe nearby stance, carry it in a real one-item work slot, and transfer it into the stock barrel without dragging a world entity.
-- [ ] Use a settlement-backed personal inventory and extend work-slot transfers to mined materials.
+- [x] Pick up timber from a safe nearby stance, carry the full bounded batch in a real work slot, and unload it in one stock-barrel trip without dragging a world entity.
+- [x] Use the same block/tool capability selector for timber and marked rock, without separate axe and pickaxe filters.
+- [ ] Use a settlement-backed personal inventory and extend work-slot transfers to mined materials and roadwork.
 - [ ] Extend the reusable stock selector to other jobs and turn delivered raw iron into ingots; automate dispatch when the inputs are ready.
 - [ ] Produce stone tools from cobblestone and connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.

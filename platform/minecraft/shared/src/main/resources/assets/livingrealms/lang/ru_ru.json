@@ -426,7 +426,7 @@
   "message.livingrealms.realm.settlement_walk_stopped": "Маршрут жителя остановлен или исчерпан лимит.",
   "message.livingrealms.realm.settlement_wood_bad_roots": "Размер выделенного участка не подходит для проверки.",
   "message.livingrealms.realm.settlement_wood_carry_arrived": "В бочку сложено дубовых брёвен: %s из %s.",
-  "message.livingrealms.realm.settlement_wood_carry_started": "Поселенец несёт бревно к строительному складу.",
+  "message.livingrealms.realm.settlement_wood_carry_started": "Поселенец несёт брёвна к строительному складу.",
   "message.livingrealms.realm.settlement_wood_carry_stopped": "Работа остановлена. В бочку сложено брёвен: %s из %s.",
   "message.livingrealms.realm.settlement_wood_felled": "Срублено дубовых брёвен: %s из %s.",
   "message.livingrealms.realm.settlement_wood_incomplete": "Не хватает сведений о местности или маршруте. Работа не назначена.",

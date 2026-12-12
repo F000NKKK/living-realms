@@ -82,15 +82,21 @@ final class MinecraftStarterWoodSurvey {
     }
 
     /** Transfer the worker's actual inventory stack, with no loose-item copy. */
-    boolean deposit(BlockPoint stock, BlockPoint standing, net.minecraft.world.Container carrier) {
-        if (!StarterWoodSearch.stockAdjacent(standing, stock) || !safeBerth(standing)) return false;
+    int deposit(BlockPoint stock, BlockPoint standing, net.minecraft.world.Container carrier) {
+        if (!StarterWoodSearch.stockAdjacent(standing, stock) || !safeBerth(standing)) return 0;
         var held = carrier.getItem(0);
         var barrel = barrel(stock);
-        if (!oneOakLog(held) || barrel == null || !stock(stock).isSomeAnd(state ->
-                state.logsOnHand() < TARGET_LOGS && state.freeLogSpace() > 0)) return false;
+        int count = held.getCount();
+        if (!oakCargo(held) || barrel == null || !stock(stock).isSomeAnd(state ->
+                state.freeLogSpace() >= count)) return 0;
         var remaining = HopperBlockEntity.addItem(carrier, barrel, held, null);
         carrier.setItem(0, remaining);
-        return remaining.isEmpty();
+        return count - remaining.getCount();
+    }
+
+    static boolean oakCargo(ItemStack stack) {
+        return stack.is(Items.OAK_LOG) && stack.getCount() > 0 && stack.getCount() <= StarterWoodSearch.MAX_TRUNK
+                && stack.getComponentsPatch().isEmpty();
     }
 
     static boolean oneOakLog(ItemStack stack) {

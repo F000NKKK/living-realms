@@ -426,7 +426,7 @@
   "message.livingrealms.realm.settlement_walk_stopped": "Citizen route stopped or its budget expired.",
   "message.livingrealms.realm.settlement_wood_bad_roots": "The grove is outside the bounded survey shape.",
   "message.livingrealms.realm.settlement_wood_carry_arrived": "Stored %s of %s oak logs in the assigned barrel.",
-  "message.livingrealms.realm.settlement_wood_carry_started": "The resident is carrying a log to the construction stock.",
+  "message.livingrealms.realm.settlement_wood_carry_started": "The resident is carrying the logs to the construction stock.",
   "message.livingrealms.realm.settlement_wood_carry_stopped": "Transport stopped. Stored %s of %s oak logs.",
   "message.livingrealms.realm.settlement_wood_felled": "Felled %s of %s oak logs.",
   "message.livingrealms.realm.settlement_wood_incomplete": "Terrain or route information is incomplete. No work was assigned.",
