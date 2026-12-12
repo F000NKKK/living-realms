@@ -227,13 +227,30 @@ public final class CitizenPosition {
 
     /** Single bounded query captures identities and optional positions together, sorted by UUID. */
     public Result<List<State>, CitizenPopulation.Admission> snapshot() {
-        return population.snapshotRows((identity, chunk, row) -> new State(identity,
-                chunk.signature().contains(component)
-                        ? some(new BlockPoint(chunk.getInt(row, component, X),
-                                chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
-                        : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row), snapshotLineage(chunk, row),
-                chunk.signature().contains(component) ? chunk.getInt(row, component, REST_OFFSET) : 0),
+        return population.snapshotRows(this::captureState, Comparator.comparing(state -> state.identity().citizen()));
+    }
+
+    /** Settlement-local positioned profiles; foreign and waiting rows never allocate payloads. */
+    public Result<List<State>, CitizenPopulation.Admission> positionedSnapshot(UUID settlement) {
+        return population.snapshotSettlementRows(settlement, (chunk, row) -> chunk.signature().contains(component),
+                this::captureState, Comparator.comparing(state -> state.identity().citizen()));
+    }
+
+    /** Only identity and lineage are needed for a family view, including waiting residents. */
+    public Result<List<State>, CitizenPopulation.Admission> familySnapshot(UUID settlement) {
+        return population.snapshotSettlementRows(settlement, (chunk, row) -> true,
+                (identity, chunk, row) -> new State(identity, none(), none(), none(), snapshotLineage(chunk, row)),
                 Comparator.comparing(state -> state.identity().citizen()));
+    }
+
+    private State captureState(CitizenPopulation.Identity identity,
+            io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
+        boolean placed = chunk.signature().contains(component);
+        return new State(identity, placed
+                ? some(new BlockPoint(chunk.getInt(row, component, X),
+                        chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
+                : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row), snapshotLineage(chunk, row),
+                placed ? chunk.getInt(row, component, REST_OFFSET) : 0);
     }
 
     private Option<CitizenGenetics.Genome> snapshotGenome(
