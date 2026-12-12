@@ -72,8 +72,54 @@ final class MinecraftShelterStorageProbe {
             this.stack = stack;
         }
 
-        String publish(Path path, DirectorySync host) throws IOException {
-            return ShelterStorageTransferJournal.publish(path, selection, stack, host);
+        DurableTransfer publish(Path path, DirectorySync host) throws IOException {
+            return new DurableTransfer(selection, ShelterStorageTransferJournal.publish(path, selection, stack, host));
+        }
+    }
+
+    /** Single-use in-memory receipt from successful I/O, not a save acknowledgement or recovery token. */
+    static final class DurableTransfer {
+        private final ShelterStorageTransferJournal.Selection selection;
+        private final String identity;
+        private boolean attempted;
+
+        private DurableTransfer(ShelterStorageTransferJournal.Selection selection, String identity) {
+            this.selection = selection;
+            this.identity = identity;
+        }
+
+        String identity() { return identity; }
+    }
+
+    enum TransferOutcome { NO_EFFECT, MOVED_IN_MEMORY, UNCERTAIN, RECEIPT_CONSUMED }
+
+    /**
+     * Single owner-thread step for already resolved and access-checked native storage.
+     * The caller must independently verify the active order and exact live block entities.
+     * Do not dispatch this from a disk journal, use it for an open container, or retry a receipt.
+     */
+    static TransferOutcome transferSlots(ShelterStorageTransferJournal.Selection current, DurableTransfer intent,
+            Container source, Container target, HolderLookup.Provider registries) {
+        if (!intent.selection.equals(current)) return TransferOutcome.NO_EFFECT;
+        if (intent.attempted) return TransferOutcome.RECEIPT_CONSUMED;
+        intent.attempted = true;
+        var move = current.move();
+        var original = transferableStack(move, source, target);
+        if (original.isEmpty() || !exactStack(original, move.expected(), registries)) return TransferOutcome.NO_EFFECT;
+        try {
+            // Keep the original in place until the target is proven exact. After the
+            // first write, any unexpected observation is uncertain, not a replay signal.
+            target.setItem(move.targetSlot(), original.copy());
+            if (!exactStack(target.getItem(move.targetSlot()), move.expected(), registries)
+                    || !exactStack(source.getItem(move.sourceSlot()), move.expected(), registries)) {
+                return TransferOutcome.UNCERTAIN;
+            }
+            source.setItem(move.sourceSlot(), ItemStack.EMPTY);
+            return source.getItem(move.sourceSlot()).isEmpty()
+                    && exactStack(target.getItem(move.targetSlot()), move.expected(), registries)
+                    ? TransferOutcome.MOVED_IN_MEMORY : TransferOutcome.UNCERTAIN;
+        } catch (RuntimeException nativeFailure) {
+            return TransferOutcome.UNCERTAIN;
         }
     }
 
@@ -122,16 +168,22 @@ final class MinecraftShelterStorageProbe {
     static Option<PreparedTransfer> prepareSlots(ShelterStorageTransferJournal.Selection selection,
             Container source, Container target, HolderLookup.Provider registries) {
         var move = selection.move();
+        var stack = transferableStack(move, source, target);
+        return encodeStack(stack, move.expected(), registries).map(bytes -> new PreparedTransfer(selection, bytes));
+    }
+
+    private static ItemStack transferableStack(ShelterStorageRelocation.SlotMove move,
+            Container source, Container target) {
         if (source == target || source.getContainerSize() != move.source().slots()
                 || target.getContainerSize() != move.target().slots() || !target.getItem(move.targetSlot()).isEmpty()) {
-            return none();
+            return ItemStack.EMPTY;
         }
         var stack = source.getItem(move.sourceSlot());
         if (stack.isEmpty() || !source.canTakeItem(target, move.sourceSlot(), stack)
                 || !target.canPlaceItem(move.targetSlot(), stack) || stack.getCount() > target.getMaxStackSize(stack)) {
-            return none();
+            return ItemStack.EMPTY;
         }
-        return encodeStack(stack, move.expected(), registries).map(bytes -> new PreparedTransfer(selection, bytes));
+        return stack;
     }
 
     static Option<ShelterStorageRelocation.Observation> inspect(ServerLevel level, ServerPlayer player,
@@ -207,13 +259,11 @@ final class MinecraftShelterStorageProbe {
 
     /** Detached native item bytes; only a caller with an exact source observation can select this payload. */
     static Option<byte[]> encodeStack(ItemStack item, ShelterStorageRelocation.Stack expected, HolderLookup.Provider registries) {
-        if (!matchesStackIdentity(item, expected)) return none();
-        var tag = ItemStack.CODEC.encodeStart(RegistryOps.create(NbtOps.INSTANCE, registries), item).result();
-        if (tag.isEmpty() || !(tag.orElseThrow() instanceof CompoundTag compound)
-                || !fingerprint(compound).isSomeAnd(expected.componentsDigest()::equals)) return none();
+        var tag = verifiedStackTag(item, expected, registries);
+        if (tag.isNone()) return none();
         var result = new ByteArrayOutputStream();
         try (var sink = new DataOutputStream(new BoundedOutput(result))) {
-            NbtIo.write(compound, sink);
+            NbtIo.write(tag.toOptional().orElseThrow(), sink);
             return some(result.toByteArray());
         } catch (IOException outsideProfile) {
             return none();
@@ -232,6 +282,20 @@ final class MinecraftShelterStorageProbe {
         } catch (IOException | NbtException | ReportedNbtException outsideProfile) {
             return none();
         }
+    }
+
+    private static boolean exactStack(ItemStack item, ShelterStorageRelocation.Stack expected,
+            HolderLookup.Provider registries) {
+        return verifiedStackTag(item, expected, registries).isSome();
+    }
+
+    private static Option<CompoundTag> verifiedStackTag(ItemStack item, ShelterStorageRelocation.Stack expected,
+            HolderLookup.Provider registries) {
+        if (!matchesStackIdentity(item, expected)) return none();
+        var tag = ItemStack.CODEC.encodeStart(RegistryOps.create(NbtOps.INSTANCE, registries), item).result();
+        if (tag.isEmpty() || !(tag.orElseThrow() instanceof CompoundTag compound)
+                || !fingerprint(compound).isSomeAnd(expected.componentsDigest()::equals)) return none();
+        return some(compound);
     }
 
     private static boolean matchesStackIdentity(ItemStack item, ShelterStorageRelocation.Stack expected) {

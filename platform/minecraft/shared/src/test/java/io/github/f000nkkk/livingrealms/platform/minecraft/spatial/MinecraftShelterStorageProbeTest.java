@@ -121,14 +121,51 @@ final class MinecraftShelterStorageProbeTest {
         assertTrue(MinecraftShelterStorageProbe.prepareSlots(selected, source, target, registries).isNone());
 
         Path path = directory.resolve("pending.lrts");
-        String identity = prepared.publish(path, ignored -> DirectorySync.Outcome.FORCED);
-        var bytes = ShelterStorageTransferJournal.load(path, selected, identity);
+        var durable = prepared.publish(path, ignored -> DirectorySync.Outcome.FORCED);
+        var bytes = ShelterStorageTransferJournal.load(path, selected, durable.identity());
         var detached = MinecraftShelterStorageProbe.decodeStack(bytes, move.expected(), registries)
                 .toOptional().orElseThrow();
         assertEquals(7, detached.getDamageValue());
         assertEquals(Component.literal("Survey pick"), detached.get(DataComponents.CUSTOM_NAME));
         assertEquals(8, source.getItem(5).getDamageValue());
         assertTrue(target.getItem(3).isEmpty());
+
+        assertEquals(MinecraftShelterStorageProbe.TransferOutcome.NO_EFFECT,
+                MinecraftShelterStorageProbe.transferSlots(selected, durable, source, target, registries));
+        item.setDamageValue(7);
+        // A refusal consumes this particular receipt even if the old item returns.
+        assertEquals(MinecraftShelterStorageProbe.TransferOutcome.RECEIPT_CONSUMED,
+                MinecraftShelterStorageProbe.transferSlots(selected, durable, source, target, registries));
+        assertSame(item, source.getItem(5));
+        assertTrue(target.getItem(3).isEmpty());
+
+        var live = prepared.publish(directory.resolve("live.lrst"), ignored -> DirectorySync.Outcome.FORCED);
+        var stale = new ShelterStorageTransferJournal.Selection(selected.order(), new Revision(2),
+                selected.dimension(), selected.ordinal(), move);
+        assertEquals(MinecraftShelterStorageProbe.TransferOutcome.NO_EFFECT,
+                MinecraftShelterStorageProbe.transferSlots(stale, live, source, target, registries));
+        assertSame(item, source.getItem(5));
+        assertEquals(MinecraftShelterStorageProbe.TransferOutcome.MOVED_IN_MEMORY,
+                MinecraftShelterStorageProbe.transferSlots(selected, live, source, target, registries));
+        assertTrue(source.getItem(5).isEmpty());
+        assertTrue(ItemStack.matches(item, target.getItem(3)));
+        assertNotSame(item, target.getItem(3));
+
+        source.setItem(5, item);
+        var faulty = new SimpleContainer(27) {
+            @Override
+            public void setItem(int slot, ItemStack stack) {
+                super.setItem(slot, stack);
+                throw new IllegalStateException("Injected failure after writing the target");
+            }
+        };
+        var uncertain = prepared.publish(directory.resolve("fault.lrst"), ignored -> DirectorySync.Outcome.FORCED);
+        assertEquals(MinecraftShelterStorageProbe.TransferOutcome.UNCERTAIN,
+                MinecraftShelterStorageProbe.transferSlots(selected, uncertain, source, faulty, registries));
+        assertSame(item, source.getItem(5));
+        assertTrue(ItemStack.matches(item, faulty.getItem(3)));
+        assertEquals(MinecraftShelterStorageProbe.TransferOutcome.RECEIPT_CONSUMED,
+                MinecraftShelterStorageProbe.transferSlots(selected, uncertain, source, new SimpleContainer(27), registries));
     }
 
     @Test
