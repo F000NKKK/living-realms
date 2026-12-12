@@ -288,7 +288,23 @@ public final class MinecraftRealmZones {
     // Independent bounded travel reservations; route searches still share the server tick gate.
     private static final int STUDY_VISIT_CAPACITY = 8;
     private static final int STUDY_VISITS_PER_SETTLEMENT = 2;
-    private record StudyVisit(ActiveLesson offer, boolean mentorTravels, BlockPoint goal, long startedAt) {
+    private static final class StudyVisit {
+        private ActiveLesson offer;
+        private boolean mentorTravels;
+        private BlockPoint goal;
+        private final long startedAt;
+        private long routeStartedAt;
+        private boolean needsSecondLeg;
+
+        StudyVisit(ActiveLesson offer, boolean mentorTravels, BlockPoint goal, long startedAt, boolean needsSecondLeg) {
+            this.offer = offer;
+            this.mentorTravels = mentorTravels;
+            this.goal = goal;
+            this.startedAt = startedAt;
+            this.routeStartedAt = startedAt;
+            this.needsSecondLeg = needsSecondLeg;
+        }
+
         UUID mover() {
             return mentorTravels ? offer.mentor() : offer.learner();
         }
@@ -2658,7 +2674,7 @@ public final class MinecraftRealmZones {
             boolean direct = CitizenMentorship.lessonAreaAllows(studyBounds, parent, standing.point(), rest.point())
                     && learner.hasLineOfSight(teacher);
             boolean travel = !direct && !parent && area != null && studyVisits.hasRoom(settlement.id())
-                    && (area.bounds().contains(standing.point()) != area.bounds().contains(rest.point()))
+                    && !(area.bounds().contains(standing.point()) && area.bounds().contains(rest.point()))
                     && standing.offset() == 0 && rest.offset() == 0;
             if (!direct && !travel) continue;
             var knowledge = citizens.skills(id).unwrapOr(CitizenSkills.EMPTY);
@@ -2690,7 +2706,7 @@ public final class MinecraftRealmZones {
     }
 
     /** At most one extra local route search, sharing the existing path tick gate.
-     * Exactly one participant is already in the area; route the other. */
+     * If both participants are outside, route the mentor first, then the pupil. */
     private void startStudyVisit(ActiveLesson offer) {
         if (!studyVisits.hasRoom(offer.settlement().id()) || visitingSchool(offer.mentor())
                 || visitingSchool(offer.learner()) || lessons.busy(offer.mentor()) || lessons.busy(offer.learner())
@@ -2702,8 +2718,9 @@ public final class MinecraftRealmZones {
         var bounds = offer.area().bounds();
         boolean mentorInside = bounds.contains(offer.mentorRest().point());
         boolean learnerInside = bounds.contains(offer.learnerRest().point());
-        if (mentorInside == learnerInside || offer.mentorRest().offset() != 0 || offer.learnerRest().offset() != 0) return;
-        boolean mentorTravels = learnerInside;
+        if ((mentorInside && learnerInside) || offer.mentorRest().offset() != 0 || offer.learnerRest().offset() != 0) return;
+        boolean bothOutside = !mentorInside && !learnerInside;
+        boolean mentorTravels = !mentorInside;
         UUID mover = mentorTravels ? offer.mentor() : offer.learner();
         var start = (mentorTravels ? offer.mentorRest() : offer.learnerRest()).point();
         var stationary = (mentorTravels ? offer.learnerRest() : offer.mentorRest()).point();
@@ -2711,42 +2728,83 @@ public final class MinecraftRealmZones {
         avoidBuilderOwner(occupied, owner, start);
         var adapter = citizenProjectionAdapter(owner, settlement, offer.anchor());
         var goals = new HashSet<BlockPoint>();
-        for (var point : CitizenStudyTravel.goals(bounds, start, stationary)) {
-            if (!occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
-                    && activeCitizenRoutes.values().stream().noneMatch(route ->
-                            route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
-                    && adapter.site(settlement.id(), new CitizenPosition.Rest(point, 0)) == CitizenProjectionBatch.Site.READY) {
-                goals.add(point);
-            }
+        var candidates = bothOutside ? CitizenStudyTravel.rendezvousAnchors(bounds, start, stationary)
+                : CitizenStudyTravel.goals(bounds, start, stationary);
+        for (var point : candidates) {
+            if (!studyGoalReady(settlement, adapter, occupied, point)) continue;
+            if (bothOutside && CitizenStudyTravel.goals(bounds, stationary, point).stream().noneMatch(neighbour ->
+                    studyGoalReady(settlement, adapter, occupied, neighbour))) continue;
+            goals.add(point);
         }
-        if (goals.isEmpty()) return;
-        lastCitizenPathTick = uiTick;
-        var path = CitizenPathSearch.findAny(settlement.territory(), start, goals, activeWorldBudget,
-                new MinecraftCitizenPathProbe(owner.level(), owner, occupied));
-        if (path.isErr()) return;
-        var chosen = path.ok().toOptional().orElseThrow();
-        if (chosen.route().distance() > CitizenRouteTask.MAX_STEPS) return;
-        var visit = new StudyVisit(offer, mentorTravels, chosen.goal(), uiTick);
+        var goal = findStudyGoal(offer, start, goals, occupied);
+        if (goal == null) return;
+        var visit = new StudyVisit(offer, mentorTravels, goal, uiTick, bothOutside);
         if (!studyVisits.admit(new CitizenLessonSchedule.Lesson<>(settlement.id(), offer.mentor(),
                 offer.learner(), uiTick, visit))) return;
         boolean accepted = false;
         try {
             accepted = enqueueCitizenRoute(owner, settlement, offer.anchor(), mover,
-                    CitizenRouteTask.start(start, chosen.goal()), false) != 0;
+                    CitizenRouteTask.start(start, goal), false) != 0;
         } finally {
             if (!accepted) studyVisits.cancel(offer.learner(), visit);
         }
     }
 
+    private boolean studyGoalReady(SettlementRegistry.Settlement settlement, MinecraftCitizenProjection adapter,
+            Set<BlockPoint> occupied, BlockPoint point) {
+        return !occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
+                && activeCitizenRoutes.values().stream().noneMatch(route ->
+                        route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
+                && adapter.site(settlement.id(), new CitizenPosition.Rest(point, 0)) == CitizenProjectionBatch.Site.READY;
+    }
+
+    private BlockPoint findStudyGoal(ActiveLesson offer, BlockPoint start, Set<BlockPoint> goals, Set<BlockPoint> occupied) {
+        if (goals.isEmpty() || lastCitizenPathTick == uiTick) return null;
+        lastCitizenPathTick = uiTick;
+        var path = CitizenPathSearch.findAny(offer.settlement().territory(), start, goals, activeWorldBudget,
+                new MinecraftCitizenPathProbe(offer.owner().level(), offer.owner(), occupied));
+        if (path.isErr()) return null;
+        var chosen = path.ok().toOptional().orElseThrow();
+        return chosen.route().distance() <= CitizenRouteTask.MAX_STEPS ? chosen.goal() : null;
+    }
+
+    /** The first arrival remains reserved while the second route awaits the shared tick gate. */
+    private void startSecondStudyLeg(StudyVisit visit, CitizenPosition.Rest mentorRest) {
+        var offer = visit.offer;
+        if (lastCitizenPathTick == uiTick || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return;
+        var settlement = offer.settlement();
+        var owner = offer.owner();
+        var start = offer.learnerRest().point();
+        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), offer.learner(), start);
+        avoidBuilderOwner(occupied, owner, start);
+        var adapter = citizenProjectionAdapter(owner, settlement, offer.anchor());
+        var goals = new HashSet<BlockPoint>();
+        for (var point : CitizenStudyTravel.goals(offer.area().bounds(), start, mentorRest.point())) {
+            if (studyGoalReady(settlement, adapter, occupied, point)) goals.add(point);
+        }
+        var goal = findStudyGoal(offer, start, goals, occupied);
+        if (goal == null || enqueueCitizenRoute(owner, settlement, offer.anchor(), offer.learner(),
+                CitizenRouteTask.start(start, goal), false) == 0) {
+            finishStudyVisit(visit);
+            return;
+        }
+        visit.offer = new ActiveLesson(owner, settlement, offer.anchor(), offer.mentor(), mentorRest,
+                offer.learner(), offer.learnerRest(), offer.trade(), offer.day(), offer.finishes(), offer.area());
+        visit.mentorTravels = false;
+        visit.goal = goal;
+        visit.routeStartedAt = uiTick;
+        visit.needsSecondLeg = false;
+    }
+
     private boolean ownsStudyRoute(StudyVisit visit, ActiveCitizenRoute route) {
-        var offer = visit.offer();
+        var offer = visit.offer;
         return route != null && route.player() == offer.owner() && route.settlement().equals(offer.settlement())
-                && route.citizen().equals(visit.mover()) && route.startedAt() == visit.startedAt()
-                && route.task().goal().equals(visit.goal());
+                && route.citizen().equals(visit.mover()) && route.startedAt() == visit.routeStartedAt
+                && route.task().goal().equals(visit.goal);
     }
 
     private void finishStudyVisit(StudyVisit visit) {
-        if (!studyVisits.cancel(visit.offer().learner(), visit)) return;
+        if (!studyVisits.cancel(visit.offer.learner(), visit)) return;
         var route = activeCitizenRoutes.get(visit.mover());
         if (ownsStudyRoute(visit, route) && activeCitizenRoutes.remove(route.citizen(), route)) {
             cancelCitizenRouteStep(activeServer, route.citizen());
@@ -2754,15 +2812,15 @@ public final class MinecraftRealmZones {
     }
 
     private void tickStudyVisit(StudyVisit visit) {
-        var offer = visit.offer();
+        var offer = visit.offer;
         var owner = offer.owner();
         var settlement = offer.settlement();
-        if (!lessonScopeCurrent(offer) || uiTick - visit.startedAt() >= ROUTE_TIMEOUT_TICKS
+        if (!lessonScopeCurrent(offer) || uiTick - visit.startedAt >= ROUTE_TIMEOUT_TICKS
                 || !(owner.level().getEntityInAnyDimension(offer.mentor()) instanceof CitizenEntity teacher)
                 || !(owner.level().getEntityInAnyDimension(offer.learner()) instanceof CitizenEntity student)
                 || !teacher.isAlive() || teacher.level() != owner.level() || !teacher.belongsToProjection(settlement.id())
                 || !student.isAlive() || student.level() != owner.level() || !student.belongsToProjection(settlement.id())
-                || (visit.mentorTravels()
+                || (visit.mentorTravels
                         ? !availableLessonParticipant(owner, settlement, offer.learner(), offer.learnerRest(), student)
                         : !availableLessonParticipant(owner, settlement, offer.mentor(), offer.mentorRest(), teacher))
                 || !citizens.lifeProfile(offer.learner()).isSomeAnd(life -> CitizenMentorship.learnerEligible(life, offer.day()))
@@ -2774,17 +2832,22 @@ public final class MinecraftRealmZones {
         if (ownsStudyRoute(visit, route)) return;
         // A missing route may be arrival, cancellation or failure. Only the exact
         // saved destination and physical projection can begin a fresh lesson.
-        var rest = new CitizenPosition.Rest(visit.goal(), 0);
+        var rest = new CitizenPosition.Rest(visit.goal, 0);
         if (route != null || !availableLessonParticipant(owner, settlement, visit.mover(), rest,
-                visit.mentorTravels() ? teacher : student)) {
+                visit.mentorTravels ? teacher : student)) {
             finishStudyVisit(visit);
             return;
         }
-        if (citizens.isDirty() || settlements.isDirty() || !lessons.hasCapacity(settlement.id())) return;
+        if (citizens.isDirty() || settlements.isDirty()) return;
+        if (visit.needsSecondLeg) {
+            startSecondStudyLeg(visit, rest);
+            return;
+        }
+        if (!lessons.hasCapacity(settlement.id())) return;
         finishStudyVisit(visit);
         var lesson = new ActiveLesson(owner, settlement, offer.anchor(), offer.mentor(),
-                visit.mentorTravels() ? rest : offer.mentorRest(), offer.learner(),
-                visit.mentorTravels() ? offer.learnerRest() : rest,
+                visit.mentorTravels ? rest : offer.mentorRest(), offer.learner(),
+                visit.mentorTravels ? offer.learnerRest() : rest,
                 offer.trade(), offer.day(), uiTick + LESSON_TICKS, offer.area());
         if (lessonCurrent(lesson)) admitLesson(lesson);
     }
