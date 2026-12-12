@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistrationError;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionState;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
@@ -79,6 +80,11 @@ public final class CitizenPartitionPool {
     public int partitionCount() {
         registry.size();
         return indexScopes.size();
+    }
+
+    /** Replace the global table at an explicit owner-local maintenance boundary. */
+    public Result<CitizenIdentityIndex, Failure> growGlobalRoutes(ArenaStorage arena, int slots) {
+        return directory.growGlobalRoutes(arena, slots).mapErr(DirectoryRejected::new);
     }
 
     boolean hasRouteCapacity() {

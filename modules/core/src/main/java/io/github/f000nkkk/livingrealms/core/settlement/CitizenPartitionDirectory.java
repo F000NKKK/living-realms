@@ -38,7 +38,7 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenPartitionDirectory {
     public sealed interface Failure permits Admission, PopulationRejected, AllocationRejected, MigrationRejected {}
     public enum Admission implements Failure {
-        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, GLOBAL_CAPACITY, UNKNOWN_CITIZEN, DRAINING, NOT_DRAINING
+        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, GLOBAL_CAPACITY, GLOBAL_INDEX_DISABLED, UNKNOWN_CITIZEN, DRAINING, NOT_DRAINING
     }
     public record PopulationRejected(CitizenPopulation.Failure cause) implements Failure {}
     public record AllocationRejected(ScratchError cause) implements Failure {}
@@ -49,7 +49,7 @@ public final class CitizenPartitionDirectory {
     private final PartitionRegistry registry;
     private final Map<PartitionRef, Binding> bindings = new HashMap<>();
     private final Map<Long, PartitionRef> partitionsByHandle = new HashMap<>();
-    private final Option<CitizenIdentityIndex> routes;
+    private Option<CitizenIdentityIndex> routes;
 
     public CitizenPartitionDirectory(PartitionRegistry registry) {
         this(registry, none());
@@ -70,6 +70,27 @@ public final class CitizenPartitionDirectory {
 
     boolean routeCapacity(int count) {
         return !routes.isSomeAnd(index -> count > index.capacity() - index.size());
+    }
+
+    /**
+     * Cold owner-local growth of an enabled global index. The caller supplies
+     * an independently owned destination arena and keeps the previous arena
+     * alive until success. Refusal leaves the active table and all routes intact.
+     * Neither arena is closed here; the old table is retired after publication.
+     */
+    public Result<CitizenIdentityIndex, Failure> growGlobalRoutes(ArenaStorage arena, int slots) {
+        registry.size();
+        requireNonNull(arena);
+        CitizenIdentityIndex.memoryBytes(slots);
+        if (routes.isNone()) return err(Admission.GLOBAL_INDEX_DISABLED);
+        var previous = routes.toOptional().orElseThrow();
+        if (slots / 2 <= previous.capacity()) {
+            throw new IllegalArgumentException("Global route growth requires greater capacity");
+        }
+        return previous.copyTo(arena, slots).<Failure>mapErr(AllocationRejected::new).map(expanded -> {
+            routes = some(expanded);
+            return expanded;
+        });
     }
 
     private void publishRoute(UUID citizen, PartitionRef partition) {

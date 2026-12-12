@@ -414,6 +414,24 @@ final class CitizenPartitionDirectoryTest {
     }
 
     @Test
+    void routeGrowthIsExplicitAndDisabledForScanMode() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(4096);
+            try (var scope = new MemoryScope(budget, backend)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                var destination = scope.allocateArena(512).ok().toOptional().orElseThrow();
+                var directory = new CitizenPartitionDirectory(registry);
+                assertEquals(CitizenPartitionDirectory.Admission.GLOBAL_INDEX_DISABLED,
+                        directory.growGlobalRoutes(destination, 8).err().toOptional().orElseThrow());
+                assertEquals(0, destination.usedBytes());
+                assertTrue(directory.referenceFor(CITIZEN).isNone());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void globalRoutesPreflightExistingRowsAndTrackMigrationAtCapacity() {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(65536);

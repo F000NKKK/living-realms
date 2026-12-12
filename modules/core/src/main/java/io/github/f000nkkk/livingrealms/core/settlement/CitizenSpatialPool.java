@@ -11,6 +11,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRef;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionState;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -219,6 +220,11 @@ public final class CitizenSpatialPool {
         registry.size();
         var location = localities.get(requireNonNull(partition));
         return location == null ? none() : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(location);
+    }
+
+    /** Cold explicit global index growth; the caller retires the previous arena on success. */
+    public Result<CitizenIdentityIndex, Failure> growGlobalRoutes(ArenaStorage arena, int slots) {
+        return pool.growGlobalRoutes(arena, slots).mapErr(PoolRejected::new);
     }
 
     public Option<EntityRef> referenceFor(UUID citizen) {
