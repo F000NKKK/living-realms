@@ -626,7 +626,9 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public Option<CitizenFamilySnapshot> family(UUID settlement, UUID citizen) {
         requireNonNull(settlement);
         requireNonNull(citizen);
-        return CitizenFamilySnapshot.inspectSpatial(settlement, citizen, residentStates());
+        checkOpen();
+        if (!active.pool().identity(citizen).isSomeAnd(identity -> settlement.equals(identity.settlement()))) return none();
+        return CitizenFamilySnapshot.inspectSpatial(settlement, citizen, settlementStates(settlement, false));
     }
 
     public int pendingBirths() {
@@ -715,8 +717,20 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** Detached, persistently ordered positioned rows, including pending spatial migrations. */
     public List<CitizenPosition.State> positionedCitizens(UUID settlement) {
         requireNonNull(settlement);
-        return residentStates().stream().filter(row -> settlement.equals(row.identity().settlement())
-                && row.position().isSome()).toList();
+        return settlementStates(settlement, true);
+    }
+
+    /** Filter borrowed identity columns before detaching local profiles or family lineage. */
+    private List<CitizenPosition.State> settlementStates(UUID settlement, boolean positioned) {
+        checkOpen();
+        var rows = new ArrayList<CitizenPosition.State>();
+        for (var partition : registry.snapshot()) {
+            var positions = new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog);
+            var captured = positioned ? positions.positionedSnapshot(settlement) : positions.familySnapshot(settlement);
+            rows.addAll(captured.ok().toOptional().orElseThrow());
+        }
+        rows.sort(Comparator.comparing(row -> row.identity().citizen()));
+        return List.copyOf(rows);
     }
 
     public record ProjectionCandidate(SettlementRegistry.Settlement settlement, CitizenPosition.State state) {
