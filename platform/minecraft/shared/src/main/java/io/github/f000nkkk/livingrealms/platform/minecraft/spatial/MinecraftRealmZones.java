@@ -2651,6 +2651,8 @@ public final class MinecraftRealmZones {
                                 if (proposal.isErr()) return settlementFeedback(player, "shelter_vanilla_site_blocked");
                                 var work = proposal.ok().toOptional().orElseThrow();
                                 reportVanillaHomeStock(player, settlement, site, quote, work);
+                                long elevated = work.slices().stream().filter(slice -> slice.needsElevatedStance(site.landing())).count();
+                                settlementFeedback(player, "shelter_vanilla_slices", work.slices().size() - 1, elevated);
                                 if (site.terrainEdits() == 0) {
                                     settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
                                     return reportVanillaHomeAccess(player, settlement, site, quote, work);

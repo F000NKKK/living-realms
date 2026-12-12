@@ -404,6 +404,7 @@
   "message.livingrealms.realm.settlement_shelter_vanilla_site_foundation": "House at Y=%s needs %s extra cobblestone for its foundation (up to %s blocks deep). No order created.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_ready": "House fits at Y=%s without terrain work.",
   "message.livingrealms.realm.settlement_shelter_vanilla_site_select": "Select a 7 × 7 plot with the Realm Wand to check where this house fits.",
+  "message.livingrealms.realm.settlement_shelter_vanilla_slices": "Work plan: %s layers, %s need a higher stance. Fit the entrance door last.",
   "message.livingrealms.realm.settlement_shelter_vanilla_stock_missing": "Missing from the designated barrel for this house and its foundation: %s.",
   "message.livingrealms.realm.settlement_shelter_vanilla_stock_ready": "The designated barrel contains all materials for this house and its foundation. Nothing reserved.",
   "message.livingrealms.realm.settlement_shelter_vanilla_unavailable": "Could not read the built-in plains house template. No order created.",

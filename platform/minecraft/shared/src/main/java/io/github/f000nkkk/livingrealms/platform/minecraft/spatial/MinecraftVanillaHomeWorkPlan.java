@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.TreeMap;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
@@ -21,7 +22,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 
 /** A cold, position-bound work proposal. Routes, physical ground and write authority are not implied. */
-record MinecraftVanillaHomeWorkPlan(List<BlockPoint> excavation, List<Placement> placements,
+record MinecraftVanillaHomeWorkPlan(List<BlockPoint> excavation, List<MinecraftVanillaHomeSlices.Slice> slices,
         List<PlacementMaterialDemand.ItemCount> demand) {
     enum Failure { OUTSIDE, INVALID_PLAN }
 
@@ -37,8 +38,12 @@ record MinecraftVanillaHomeWorkPlan(List<BlockPoint> excavation, List<Placement>
 
     MinecraftVanillaHomeWorkPlan {
         excavation = List.copyOf(excavation);
-        placements = List.copyOf(placements);
+        slices = List.copyOf(slices);
         demand = List.copyOf(demand);
+    }
+
+    List<Placement> placements() {
+        return slices.stream().flatMap(slice -> slice.placements().stream()).toList();
     }
 
     static Result<MinecraftVanillaHomeWorkPlan, Failure> at(MinecraftVanillaHome.Plan house,
@@ -91,7 +96,16 @@ record MinecraftVanillaHomeWorkPlan(List<BlockPoint> excavation, List<Placement>
             placements.add(new Placement(step.item(), cells, supports));
         }
         if (blocks != quote.blocks()) return err(Failure.INVALID_PLAN);
-        return ok(new MinecraftVanillaHomeWorkPlan(site.excavation(), placements, price(placements)));
+        var surveyedGround = new HashSet<>(ground);
+        // The bottom of each verified fill column rests on native terrain.
+        var fillCells = Set.copyOf(site.foundation());
+        for (var step : placements.subList(0, fill.ok().toOptional().orElseThrow())) {
+            var support = step.supports().getFirst();
+            if (!fillCells.contains(support)) surveyedGround.add(support);
+        }
+        return MinecraftVanillaHomeSlices.order(placements, surveyedGround, origin.y())
+                .map(slices -> new MinecraftVanillaHomeWorkPlan(site.excavation(), slices, price(placements)))
+                .mapErr(failure -> Failure.INVALID_PLAN);
     }
 
     private static Result<Integer, Failure> appendFoundation(MinecraftVanillaHomeSite.Site site, Cuboid territory,

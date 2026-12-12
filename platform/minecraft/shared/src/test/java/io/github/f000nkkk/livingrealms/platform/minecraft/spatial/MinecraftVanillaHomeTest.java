@@ -303,6 +303,50 @@ final class MinecraftVanillaHomeTest {
         assertThrows(UnsupportedOperationException.class, () -> work.placements().clear());
     }
 
+    @Test
+    void wholeHouseHasGroundedSlicesAndOnlyClosesEntranceAfterTheRoof() {
+        var house = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var origin = new BlockPoint(3, 10, 4);
+        var landing = new BlockPoint(2, 10, 7);
+        var site = new MinecraftVanillaHomeSite.Site(origin, landing, java.util.List.of(), java.util.List.of(), 0);
+        var work = MinecraftVanillaHomeWorkPlan.at(house, site, testTerritory()).ok().toOptional().orElseThrow();
+        assertEquals(151, work.placements().size());
+        assertEquals(153, work.placements().stream().mapToInt(g -> g.cells().size()).sum());
+        assertEquals(java.util.List.of(10, 11, 12, 13, 14, 15, 16),
+                work.slices().stream().filter(s -> s.phase() == MinecraftVanillaHomeSlices.Phase.STRUCTURE)
+                        .map(MinecraftVanillaHomeSlices.Slice::y).toList());
+        assertEquals(3, work.slices().stream().filter(slice -> slice.needsElevatedStance(landing)).count());
+        var closure = work.slices().getLast();
+        assertEquals(MinecraftVanillaHomeSlices.Phase.CLOSE_ENTRANCE, closure.phase());
+        assertEquals(Items.OAK_DOOR, closure.placements().getFirst().item());
+        assertEquals(2, closure.placements().getFirst().cells().size());
+        assertEquals(1, closure.placements().size());
+
+        var prior = new HashSet<BlockPoint>();
+        for (var point : house.groundSupports()) {
+            prior.add(new BlockPoint(origin.x() + point.getX(), origin.y() + point.getY(), origin.z() + point.getZ()));
+        }
+        for (var step : work.placements()) {
+            assertFalse(step.supports().isEmpty());
+            assertTrue(prior.containsAll(step.supports()), () -> "unmet dependency: " + step);
+            for (var cell : step.cells()) assertTrue(prior.add(cell.point()));
+        }
+    }
+
+    @Test
+    void disconnectedOverhangDoesNotInventScaffoldingOrACompletedSlice() {
+        var point = new BlockPoint(3, 12, 4);
+        var state = Blocks.OAK_PLANKS.defaultBlockState();
+        var group = new MinecraftVanillaHomeWorkPlan.Placement(Items.OAK_PLANKS,
+                java.util.List.of(new MinecraftVanillaHomeWorkPlan.Cell(point, state)), java.util.List.of());
+        assertTrue(MinecraftVanillaHomeSlices.order(java.util.List.of(group),
+                        java.util.Set.of(new BlockPoint(3, 10, 4)), 10)
+                .isErrAnd(MinecraftVanillaHomeSlices.Failure.DISCONNECTED::equals));
+        assertTrue(MinecraftVanillaHomeSlices.order(java.util.List.of(group),
+                        java.util.Set.of(new BlockPoint(3, 11, 4)), 10)
+                .isErrAnd(MinecraftVanillaHomeSlices.Failure.ENTRANCE::equals));
+    }
+
     private static Cuboid testTerritory() {
         return new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
     }
