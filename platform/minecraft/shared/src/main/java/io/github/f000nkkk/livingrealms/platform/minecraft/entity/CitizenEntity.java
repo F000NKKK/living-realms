@@ -28,6 +28,10 @@ import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -82,6 +86,30 @@ public final class CitizenEntity extends PathfinderMob {
     private static final int STAGE_BITS = 3;
     private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
     private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
+
+    private static final String WORK_CARGO_SAVE_KEY = "LivingRealmsWorkCargo";
+    private final SimpleContainer workCargo = new SimpleContainer(1);
+
+    /** One actual work item, separate from the synchronized rendering cue. */
+    public SimpleContainer workCargo() {
+        return workCargo;
+    }
+
+    @Override
+    protected void addAdditionalSaveData(ValueOutput output) {
+        super.addAdditionalSaveData(output);
+        var item = workCargo.getItem(0);
+        if (!item.isEmpty()) output.store(WORK_CARGO_SAVE_KEY, ItemStack.CODEC, item);
+    }
+
+    @Override
+    protected void readAdditionalSaveData(ValueInput input) {
+        super.readAdditionalSaveData(input);
+        var item = input.read(WORK_CARGO_SAVE_KEY, ItemStack.CODEC).orElse(ItemStack.EMPTY);
+        if (item.is(Items.OAK_LOG) && item.getCount() == 1 && item.getComponentsPatch().isEmpty()) {
+            workCargo.setItem(0, item);
+        }
+    }
 
     private UUID projectionSettlement;
     private FamilyLookup familyLookup;

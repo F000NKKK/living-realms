@@ -290,4 +290,15 @@ final class StarterWoodSearchTest {
     private static BlockPoint p(int x, int y, int z) {
         return new BlockPoint(x, y, z);
     }
+
+    @Test
+    void pickupStancesIncludeReachableSidesAndLowerGroundButNotDistantTiles() {
+        var here = new BlockPoint(1, 0, 0);
+        var candidates = StarterWoodSearch.pickupStances(here, .95, .19, .5, 2.25);
+        assertEquals(here, candidates.getFirst());
+        assertTrue(candidates.contains(new BlockPoint(0, 0, 0)));
+        assertTrue(candidates.contains(new BlockPoint(1, -1, 0)));
+        assertFalse(candidates.contains(new BlockPoint(2, 0, 0)));
+        assertEquals(candidates.size(), new java.util.HashSet<>(candidates).size());
+    }
 }

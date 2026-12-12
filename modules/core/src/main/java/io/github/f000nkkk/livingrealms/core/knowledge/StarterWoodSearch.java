@@ -121,6 +121,32 @@ public final class StarterWoodSearch {
         return fresh.size() == expected ? List.copyOf(fresh) : List.of();
     }
 
+    /** Bounded standing positions within reach of the actual drop, not just its block cell. */
+    public static List<BlockPoint> pickupStances(BlockPoint here, double x, double y, double z, double reachSquared) {
+        requireNonNull(here);
+        int px = (int) Math.floor(x), py = (int) Math.floor(y), pz = (int) Math.floor(z);
+        var candidates = new ArrayList<BlockPoint>(28);
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    var stand = new BlockPoint(px + dx, py + dy, pz + dz);
+                    if (pickupDistance(stand, x, y, z) <= reachSquared) candidates.add(stand);
+                }
+            }
+        }
+        candidates.sort(java.util.Comparator.comparingDouble(stand -> pickupDistance(stand, x, y, z)));
+        if (pickupDistance(here, x, y, z) <= reachSquared) {
+            candidates.remove(here);
+            candidates.addFirst(here);
+        }
+        return List.copyOf(candidates);
+    }
+
+    private static double pickupDistance(BlockPoint stand, double x, double y, double z) {
+        double dx = stand.x() + .5 - x, dy = stand.y() - y, dz = stand.z() + .5 - z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
     /** Stock must be adjacent; a point above the barrel is not an unloading stance. */
     public static boolean stockAdjacent(BlockPoint stance, BlockPoint stock) {
         requireNonNull(stance);

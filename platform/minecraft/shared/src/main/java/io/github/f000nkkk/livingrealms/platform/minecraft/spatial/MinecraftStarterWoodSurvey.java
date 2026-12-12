@@ -81,14 +81,20 @@ final class MinecraftStarterWoodSurvey {
                 ? MinecraftShelterPlacementProbe.ordinaryBarrel(chunk, nativePoint, world) : null;
     }
 
-    /** Use vanilla's owner-thread insertion of the real, single-item drop. No mod replay. */
-    boolean deposit(BlockPoint stock, BlockPoint standing, ItemEntity item) {
-        if (!StarterWoodSearch.stockAdjacent(standing, stock) || !safeBerth(standing)
-                || !allowedItem(item) || !singleLog(item)
-                || !(item instanceof StarterTimberDrop drop) || !drop.livingRealms$isHeld()) return false;
+    /** Transfer the worker's actual inventory stack, with no loose-item copy. */
+    boolean deposit(BlockPoint stock, BlockPoint standing, net.minecraft.world.Container carrier) {
+        if (!StarterWoodSearch.stockAdjacent(standing, stock) || !safeBerth(standing)) return false;
+        var held = carrier.getItem(0);
         var barrel = barrel(stock);
-        return barrel != null && stock(stock).isSomeAnd(state ->
-                state.logsOnHand() < TARGET_LOGS && state.freeLogSpace() > 0) && HopperBlockEntity.addItem(barrel, item);
+        if (!oneOakLog(held) || barrel == null || !stock(stock).isSomeAnd(state ->
+                state.logsOnHand() < TARGET_LOGS && state.freeLogSpace() > 0)) return false;
+        var remaining = HopperBlockEntity.addItem(carrier, barrel, held, null);
+        carrier.setItem(0, remaining);
+        return remaining.isEmpty();
+    }
+
+    static boolean oneOakLog(ItemStack stack) {
+        return stack.is(Items.OAK_LOG) && stack.getCount() == 1 && stack.getComponentsPatch().isEmpty();
     }
 
     static boolean dropsEnabled(ServerPlayer player) {
@@ -129,8 +135,7 @@ final class MinecraftStarterWoodSurvey {
 
     static boolean singleLog(ItemEntity item) {
         var stack = item.getItem();
-        return item.isAlive() && !item.isPassenger() && item.getOwner() == null && stack.is(Items.OAK_LOG)
-                && stack.getCount() == 1 && stack.getComponentsPatch().isEmpty();
+        return item.isAlive() && !item.isPassenger() && item.getOwner() == null && oneOakLog(stack);
     }
 
     BlockState rock(BlockPoint point) {
