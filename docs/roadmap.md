@@ -40,6 +40,8 @@ Migration is a separate, deliberately confirmed story: choose new site, preview 
 
 ### Autonomous architectural development
 
+The interim plains-village house catalogue compiles Minecraft's shipped template to a detached plan with exact block states, explicit ground dependencies, and paired doors and beds. Its material quote uses the same placement groups. Terrain fitting, worker approach and exit checks, mixed-stock debits and grouped recovery are still required before accepting a build order.
+
 See [autonomous architecture and cultural knowledge](specifications/autonomous-architecture.md): functional procedural building rules work without any examples, optional demonstrations guide style, and migrating polities may evolve independently. Begin with shelter geometry, then plot selection, real materials and autonomous construction. No player commands or restarts in the normal story.
 
 Founding with a marker reuses one bounded terrain survey for all four starter residents. The ordinary two-block horizontal, one-block vertical neighborhood is preferred; if it is too small, the survey checks up to three blocks horizontally and two vertically without rescanning the inner cells. Preview still requires all four valid sites, excludes the marker column and never counts protected, obstructed or unloaded positions. This does not grade the terrain or choose a house footprint.

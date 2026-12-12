@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -45,20 +46,40 @@ final class MinecraftVanillaHome {
 
     enum Failure { UNAVAILABLE, INVALID_TEMPLATE, UNSUPPORTED_BLOCK }
     record Need(Item item, int count) {}
-    record Quote(int width, int height, int depth, int blocks, java.util.List<Need> items) {}
+    record Quote(int width, int height, int depth, int blocks, List<Need> items) {}
+    record Cell(BlockPos point, BlockState state) {}
+    /** Paired cells consume one item; the eventual executor must accept or refuse them together. */
+    record Placement(Item item, List<Cell> cells, List<BlockPos> supports) {
+        Placement {
+            cells = List.copyOf(cells);
+            supports = List.copyOf(supports);
+        }
+    }
+
+    /** Bounded cold catalogue data, not a route or approval to mutate the world. */
+    record Plan(Quote quote, List<Placement> placements, List<BlockPos> groundSupports) {
+        Plan {
+            placements = List.copyOf(placements);
+            groundSupports = List.copyOf(groundSupports);
+        }
+    }
 
     private MinecraftVanillaHome() {}
 
     static Result<Quote, Failure> read() {
+        return readPlan().map(Plan::quote);
+    }
+
+    static Result<Plan, Failure> readPlan() {
         try (var input = StructureTemplate.class.getResourceAsStream(RESOURCE)) {
             if (input == null) return err(Failure.UNAVAILABLE);
-            return quote(NbtIo.readCompressed(input, NbtAccounter.create(MAX_TEMPLATE_BYTES)));
+            return plan(NbtIo.readCompressed(input, NbtAccounter.create(MAX_TEMPLATE_BYTES)));
         } catch (IOException failure) {
             return err(Failure.UNAVAILABLE);
         }
     }
 
-    static Result<Quote, Failure> quote(CompoundTag root) {
+    static Result<Plan, Failure> plan(CompoundTag root) {
         var size = root.getListOrEmpty("size");
         var palette = root.getListOrEmpty("palette");
         var rows = root.getListOrEmpty("blocks");
@@ -106,11 +127,13 @@ final class MinecraftVanillaHome {
             }
             grid[key] = state;
         }
-        return count(grid);
+        return placements(grid);
     }
 
-    private static Result<Quote, Failure> count(BlockState[] grid) {
+    private static Result<Plan, Failure> placements(BlockState[] grid) {
         var totals = new TreeMap<Identifier, Integer>();
+        var pending = new ArrayList<Placement>(CELLS);
+        var ground = new ArrayList<BlockPos>();
         int blocks = 0;
         for (int y = 0; y < SIDE; y++) {
             for (int z = 0; z < SIDE; z++) {
@@ -119,6 +142,10 @@ final class MinecraftVanillaHome {
                     var state = grid[index(point)];
                     if (state.isAir()) continue;
                     blocks++;
+                    var group = new ArrayList<Cell>(2);
+                    group.add(new Cell(point, state));
+                    var supports = new ArrayList<BlockPos>(2);
+                    if (y == 0) require(supports, point.below());
                     if (state.is(Blocks.OAK_DOOR)) {
                         var half = state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF);
                         boolean upper = half == DoubleBlockHalf.UPPER;
@@ -128,6 +155,8 @@ final class MinecraftVanillaHome {
                             return err(Failure.INVALID_TEMPLATE);
                         }
                         if (upper) continue;
+                        group.add(new Cell(point.above(), grid[index(point.above())]));
+                        require(supports, point.below());
                     } else if (state.is(Blocks.BED.white())) {
                         var part = state.getValue(BlockStateProperties.BED_PART);
                         boolean head = part == BedPart.HEAD;
@@ -137,9 +166,27 @@ final class MinecraftVanillaHome {
                             return err(Failure.INVALID_TEMPLATE);
                         }
                         if (head) continue;
+                        var headPoint = point.relative(facing);
+                        group.add(new Cell(headPoint, grid[index(headPoint)]));
+                        require(supports, point.below());
+                        require(supports, headPoint.below());
+                    } else if (state.is(Blocks.WALL_TORCH)) {
+                        var facing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+                        require(supports, point.relative(facing.getOpposite()));
                     }
                     var item = state.is(Blocks.WALL_TORCH) ? Items.TORCH : state.getBlock().asItem();
                     if (item == Items.AIR) return err(Failure.UNSUPPORTED_BLOCK);
+                    for (var support : supports) {
+                        if (support.getY() == -1) {
+                            require(ground, support);
+                        } else {
+                            int supportIndex = index(support);
+                            if (supportIndex < 0 || !structural(grid[supportIndex])) {
+                                return err(Failure.INVALID_TEMPLATE);
+                            }
+                        }
+                    }
+                    pending.add(new Placement(item, group, supports));
                     totals.merge(BuiltInRegistries.ITEM.getKey(item), 1, Integer::sum);
                 }
             }
@@ -148,7 +195,32 @@ final class MinecraftVanillaHome {
         for (Map.Entry<Identifier, Integer> entry : totals.entrySet()) {
             items.add(new Need(BuiltInRegistries.ITEM.getValue(entry.getKey()), entry.getValue()));
         }
-        return ok(new Quote(SIDE, SIDE, SIDE, blocks, java.util.List.copyOf(items)));
+        // Preserve scan order within each pass. A same-level wall must precede its torch.
+        var ordered = new ArrayList<Placement>(pending.size());
+        var placed = new boolean[CELLS];
+        while (!pending.isEmpty()) {
+            int before = pending.size();
+            for (var iter = pending.iterator(); iter.hasNext();) {
+                var placement = iter.next();
+                if (placement.supports().stream().anyMatch(at -> at.getY() >= 0 && !placed[index(at)])) continue;
+                for (var cell : placement.cells()) placed[index(cell.point())] = true;
+                ordered.add(placement);
+                iter.remove();
+            }
+            if (pending.size() == before) return err(Failure.INVALID_TEMPLATE);
+        }
+        return ok(new Plan(new Quote(SIDE, SIDE, SIDE, blocks, List.copyOf(items)), ordered, ground));
+    }
+
+    private static void require(List<BlockPos> positions, BlockPos support) {
+        if (!positions.contains(support)) positions.add(support);
+    }
+
+    // Only the known structural palette may support attached furniture in this catalogue.
+    // The corresponding native survival check still belongs to the world placement adapter.
+    private static boolean structural(BlockState state) {
+        return state.is(Blocks.COBBLESTONE) || state.is(Blocks.OAK_PLANKS)
+                || state.is(Blocks.STRIPPED_OAK_LOG) || state.is(Blocks.OAK_STAIRS);
     }
 
     private static boolean same(BlockState[] grid, BlockPos point, BlockState expected) {
