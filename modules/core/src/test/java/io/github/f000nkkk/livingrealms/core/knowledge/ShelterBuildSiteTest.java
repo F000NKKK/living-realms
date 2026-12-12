@@ -84,6 +84,43 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void validatesSectionHaloAndBothBudgetStagesBeforePublishingAnything() {
+        var model = model();
+        var cube = new Cuboid(ORIGIN, new BlockPoint(9, 65, 9));
+        var halo = new Cuboid(new BlockPoint(6, 63, 6), new BlockPoint(10, 68, 10));
+        var refuge = new BlockPoint(7, 64, 8);
+        var memory = new MemoryBudget(5000);
+        ShelterBuildSite.Reader unreadable = point -> fail("invalid section cannot read terrain");
+        for (var invalid : List.of(
+                new Cuboid(halo.min(), new BlockPoint(24, 68, 10)),
+                new Cuboid(halo.min(), new BlockPoint(10, 68, 24)),
+                new Cuboid(halo.min(), new BlockPoint(10, 74, 10)),
+                new Cuboid(new BlockPoint(9, 63, 6), halo.max()),
+                new Cuboid(halo.min(), new BlockPoint(8, 68, 10)),
+                new Cuboid(new BlockPoint(8, 63, 6), halo.max()),
+                new Cuboid(new BlockPoint(6, 64, 6), halo.max()))) {
+            assertTrue(ShelterBuildSite.planSection(model, cube, invalid, refuge, 1024, memory,
+                    COBBLE::equals, unreadable).isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        }
+        var highRefuge = new BlockPoint(7, 68, 8);
+        assertTrue(ShelterBuildSite.planSection(model, cube, halo, highRefuge, 1024, memory,
+                COBBLE::equals, unreadable).isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        assertTrue(ShelterBuildSite.planSection(model, cube, halo, refuge, 0, memory,
+                COBBLE::equals, unreadable).isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        assertTrue(ShelterBuildSite.planSection(model, cube, halo, refuge, 1024, memory,
+                material -> false, unreadable).isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        var tiny = new MemoryBudget(899);
+        assertTrue(ShelterBuildSite.planSection(model, cube, halo, refuge, 1024, tiny,
+                COBBLE::equals, unreadable).isErrAnd(ShelterBuildPlan.Failure.MEMORY_REFUSED::equals));
+        var haloOnly = new MemoryBudget(900);
+        assertTrue(ShelterBuildSite.planSection(model, cube, halo, refuge, 1024, haloOnly,
+                COBBLE::equals, point -> point.y() == 63 ? SOLID_SUPPORT : OPEN)
+                .isErrAnd(ShelterBuildPlan.Failure.MEMORY_REFUSED::equals));
+        assertEquals(0, memory.reservedBytes());
+        assertEquals(0, haloOnly.reservedBytes());
+    }
+
+    @Test
     void plansAndIndependentlyReplaysAllNinetySixBlocksOverASiteWithAnInitiallyMissingFloor() {
         var model = model();
         var budget = new MemoryBudget(512_000);

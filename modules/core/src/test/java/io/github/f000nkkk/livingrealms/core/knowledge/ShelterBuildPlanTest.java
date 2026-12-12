@@ -115,6 +115,36 @@ final class ShelterBuildPlanTest {
     }
 
     @Test
+    void rejectsMisalignedOrUnreachableSectionsWithoutConsultingTerrain() {
+        var model = blueprint();
+        var cube = new Cuboid(new BlockPoint(8, 67, 8), new BlockPoint(9, 68, 9));
+        var checks = new Checks() {
+            @Override public boolean clear(BlockPoint cell) { return fail("invalid section cannot read terrain"); }
+        };
+        var memory = new MemoryBudget(2500);
+        for (var invalid : List.of(
+                new Cuboid(ORIGIN, new BlockPoint(20, 76, 20)),
+                new Cuboid(ORIGIN, new BlockPoint(9, 65, 10)),
+                new Cuboid(new BlockPoint(19, 67, 8), new BlockPoint(20, 68, 9)),
+                new Cuboid(new BlockPoint(8, 70, 8), new BlockPoint(9, 71, 9)),
+                new Cuboid(new BlockPoint(8, 67, 19), new BlockPoint(9, 68, 20)))) {
+            assertTrue(ShelterBuildPlan.searchSection(model, invalid, REFUGE, 512, memory, checks)
+                    .isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        }
+        for (var feet : List.of(cube.min(), new BlockPoint(8, 66, 8), new BlockPoint(7, Integer.MAX_VALUE, 8),
+                new BlockPoint(10, 67, 10))) {
+            // Last case: feet on planned clearance, but the future roof intersects the head.
+            assertTrue(ShelterBuildPlan.searchSection(model, cube, feet, 512, memory, checks)
+                    .isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        }
+        for (int attempts : new int[]{0, ShelterBuildPlan.MAX_ATTEMPTS + 1}) {
+            assertTrue(ShelterBuildPlan.searchSection(model, cube, REFUGE, attempts, memory, checks)
+                    .isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void calculatingAnIndependentCubeDoesNotWaitForGameplayOnTheOwner() throws Exception {
         var model = blueprint();
         var edge = new BlockPoint(12, 68, 12);
