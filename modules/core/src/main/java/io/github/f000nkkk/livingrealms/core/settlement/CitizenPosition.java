@@ -236,6 +236,18 @@ public final class CitizenPosition {
                 ? new PlacementCounts(1, 0) : new PlacementCounts(0, 1), PlacementCounts::plus);
     }
 
+    /** Detached demographic facts; the genome value and physical rest are not required for pairing. */
+    public record DemographicRow(CitizenPopulation.Identity identity, boolean hasGenome,
+            Option<CitizenLifeProfile> life, Option<CitizenLineage> lineage) {}
+
+    /** Includes incomplete and unplaced residents for capacity and household accounting. */
+    public Result<List<DemographicRow>, CitizenPopulation.Admission> demographicSnapshot() {
+        return population.snapshotRows((identity, chunk, row) -> new DemographicRow(identity,
+                genomeComponent.isSomeAnd(chunk.signature()::contains),
+                snapshotLife(chunk, row), snapshotLineage(chunk, row)),
+                Comparator.comparing(row -> row.identity().citizen()));
+    }
+
     /** Single bounded query captures identities and optional positions together, sorted by UUID. */
     public Result<List<State>, CitizenPopulation.Admission> snapshot() {
         return population.snapshotRows(this::captureState, Comparator.comparing(state -> state.identity().citizen()));

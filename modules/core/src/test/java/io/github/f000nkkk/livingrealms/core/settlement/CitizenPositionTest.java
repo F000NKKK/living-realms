@@ -45,6 +45,50 @@ final class CitizenPositionTest {
     }
 
     @Test
+    void demographicSnapshotRetainsOnlyPairingFactsAcrossPlacementAndProfileInitialization() {
+        for (var backend : MemoryBackend.values()) {
+            var builder = new ComponentTypeRegistry.Builder();
+            for (var schema : List.of(CitizenPopulation.SCHEMA, CitizenPosition.SCHEMA,
+                    CitizenGenomeStorage.SCHEMA, CitizenLifeStorage.SCHEMA, CitizenLineageStorage.SCHEMA)) {
+                assertTrue(builder.register(schema).isOk());
+            }
+            var catalog = builder.build(Revision.INITIAL);
+            var budget = new MemoryBudget(65536);
+            try (var settlements = settlements();
+                 var store = EcsStorage.open(budget, backend, 65536, 4, catalog).ok().toOptional().orElseThrow()) {
+                assertTrue(settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).isOk());
+                var population = new CitizenPopulation(store, catalog);
+                var positions = new CitizenPosition(store, catalog);
+                var second = population.admit(settlements, SECOND, SETTLEMENT).ok().toOptional().orElseThrow();
+                var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
+                var life = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0);
+                assertTrue(new CitizenGenomeStorage(store, catalog).initialize(first, new CitizenGenetics.Genome(0)).isOk());
+                assertTrue(new CitizenLifeStorage(store, catalog).initialize(first, life).isOk());
+                assertTrue(new CitizenLineageStorage(store, catalog).initialize(first, new CitizenLineage.Founder()).isOk());
+                var original = positions.demographicSnapshot().ok().toOptional().orElseThrow();
+                assertEquals(List.of(CITIZEN, SECOND), original.stream().map(row -> row.identity().citizen()).toList());
+                assertTrue(original.getFirst().hasGenome());
+                assertEquals(life, original.getFirst().life().toOptional().orElseThrow());
+                assertEquals(new CitizenLineage.Founder(), original.getFirst().lineage().toOptional().orElseThrow());
+                assertFalse(original.getLast().hasGenome());
+                assertTrue(original.getLast().life().isNone());
+                assertTrue(original.getLast().lineage().isNone());
+                assertThrows(UnsupportedOperationException.class, original::clear);
+                assertTrue(positions.placeRest(settlements, first, WORLD, new CitizenPosition.Rest(CENTER, 512)).isOk());
+                assertEquals(original, positions.demographicSnapshot().ok().toOptional().orElseThrow());
+                assertTrue(new CitizenGenomeStorage(store, catalog).initialize(second, new CitizenGenetics.Genome(-1)).isOk());
+                var changed = positions.demographicSnapshot().ok().toOptional().orElseThrow();
+                assertTrue(changed.getLast().hasGenome());
+                assertFalse(original.getLast().hasGenome());
+                assertEquals(positions.snapshot().ok().toOptional().orElseThrow().stream()
+                        .map(row -> new CitizenPosition.DemographicRow(row.identity(), row.genome().isSome(),
+                                row.life(), row.lineage())).toList(), changed);
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void assignAndUpdateKeepIdentityAcrossArchetypeRelocation() {
         assertEquals(16, CitizenPosition.SCHEMA.rowBytes());
         for (var backend : MemoryBackend.values()) {
@@ -232,6 +276,11 @@ final class CitizenPositionTest {
                 assertTrue(locations.get(1).position().isNone());
                 assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
                 assertThrows(UnsupportedOperationException.class, locations::clear);
+                var demographic = positions.demographicSnapshot().ok().toOptional().orElseThrow();
+                assertEquals(List.of(FOUNDER, CITIZEN, SECOND), demographic.stream()
+                        .map(row -> row.identity().citizen()).toList());
+                assertTrue(demographic.stream().allMatch(row -> !row.hasGenome()
+                        && row.life().isNone() && row.lineage().isNone()));
                 var localLocations = positions.locations(SETTLEMENT).ok().toOptional().orElseThrow();
                 assertEquals(List.of(CITIZEN, SECOND), localLocations.stream()
                         .map(location -> location.identity().citizen()).toList());

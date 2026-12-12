@@ -688,12 +688,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     /** Cold demographic view; UUID order is independent of storage migration. */
-    private List<CitizenPosition.State> residentStates() {
+    private List<CitizenPosition.DemographicRow> residentDemography() {
         checkOpen();
-        var rows = new ArrayList<CitizenPosition.State>();
+        var rows = new ArrayList<CitizenPosition.DemographicRow>();
         for (var partition : registry.snapshot()) {
             rows.addAll(new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
-                    .snapshot().ok().toOptional().orElseThrow());
+                    .demographicSnapshot().ok().toOptional().orElseThrow());
         }
         rows.sort(Comparator.comparing(row -> row.identity().citizen()));
         return rows;
@@ -877,7 +877,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
     }
 
-    private static Households households(List<CitizenPosition.State> rows, List<CitizenBirthEvent> pending) {
+    private static Households households(List<CitizenPosition.DemographicRow> rows, List<CitizenBirthEvent> pending) {
         var index = new Households();
         for (var event : pending) index.link(event.mother(), event.father());
         for (var row : rows) {
@@ -891,7 +891,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public boolean householdAllows(UUID first, UUID second) {
         requireNonNull(first);
         requireNonNull(second);
-        return households(residentStates(), active.demography().snapshot()).allows(first, second);
+        return households(residentDemography(), active.demography().snapshot()).allows(first, second);
     }
 
     public sealed interface ConceptionFailure permits ConceptionPlanning, ConceptionQueue {}
@@ -931,11 +931,11 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (budget < 0) throw new IllegalArgumentException("Negative pairing budget");
         if (budget == 0) return new PairingReport(0, 0);
         long now = day();
-        var rows = residentStates();
+        var rows = residentDemography();
         var pending = active.demography().snapshot();
         var index = households(rows, pending);
-        var mothers = new ArrayList<CitizenPosition.State>();
-        var fathers = new ArrayList<CitizenPosition.State>();
+        var mothers = new ArrayList<CitizenPosition.DemographicRow>();
+        var fathers = new ArrayList<CitizenPosition.DemographicRow>();
         var busy = new HashSet<UUID>();
         var lastBirth = new HashMap<UUID, Long>();
         for (var event : pending) busy.add(event.mother());
@@ -946,7 +946,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 lastBirth.merge(parents.mother(), life.birthDay(), Math::max);
             }
             if (life.birthDay() > now || life.stage(now) != CitizenLifeProfile.Stage.ADULT
-                    || row.genome().isNone() || row.lineage().isNone()) continue;
+                    || !row.hasGenome() || row.lineage().isNone()) continue;
             (life.sex() == CitizenLifeProfile.Sex.FEMALE ? mothers : fathers).add(row);
         }
         long pairs = (long) mothers.size() * fathers.size();
