@@ -1,5 +1,9 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
 import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Cell;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
@@ -9,7 +13,10 @@ import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -20,6 +27,8 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Loaded, permitted observations only. Never materializes a pending container. */
 final class MinecraftStarterWoodSurvey {
     static final int TARGET_LOGS = 2 * StarterWoodSearch.MIN_TRUNK;
+    record FellingReceipt(int logs, List<UUID> looseLogs) {}
+
     private final ServerPlayer owner;
     private final Cuboid territory;
 
@@ -69,14 +78,33 @@ final class MinecraftStarterWoodSurvey {
     }
 
     /** After exact live admission, remove from the crown down; only vanilla block drops are produced. */
-    int fell(StarterWoodSearch.Work work) {
+    FellingReceipt fell(StarterWoodSearch.Work work) {
+        var root = pos(work.root());
+        var dropBox = new AABB(root.getX() - 1, root.getY() - 1, root.getZ() - 1,
+                root.getX() + 2, root.getY() + work.logCount() + 1, root.getZ() + 2);
+        var before = looseLogs(dropBox).stream().map(ItemEntity::getUUID).toList();
         int count = 0;
         for (int height = work.logCount() - 1; height >= 0; height--) {
             var log = new BlockPoint(work.root().x(), work.root().y() + height, work.root().z());
             if (!dropsEnabled(owner) || terrain(log) != Cell.OAK_TRUNK || !owner.level().destroyBlock(pos(log), true)) break;
             count++;
         }
-        return count;
+        var after = looseLogs(dropBox).stream().map(ItemEntity::getUUID).toList();
+        // Only a complete, unambiguous set of newly spawned vanilla drops grants custody.
+        return new FellingReceipt(count, StarterWoodSearch.freshDropIds(before, after, count, work.logCount()));
+    }
+
+    private List<ItemEntity> looseLogs(AABB bounds) {
+        var result = new ArrayList<ItemEntity>(StarterWoodSearch.DROP_SCAN_LIMIT);
+        owner.level().getEntities(EntityTypeTest.forClass(ItemEntity.class), bounds, MinecraftStarterWoodSurvey::singleLog,
+                result, StarterWoodSearch.DROP_SCAN_LIMIT);
+        return result;
+    }
+
+    static boolean singleLog(ItemEntity item) {
+        var stack = item.getItem();
+        return item.isAlive() && !item.isPassenger() && item.getOwner() == null && stack.is(Items.OAK_LOG)
+                && stack.getCount() == 1 && stack.getComponentsPatch().isEmpty();
     }
 
     boolean safeBerth(BlockPoint point) {

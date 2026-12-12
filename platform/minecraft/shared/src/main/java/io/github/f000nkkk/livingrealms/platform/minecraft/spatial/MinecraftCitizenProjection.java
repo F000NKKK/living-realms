@@ -29,6 +29,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.AABB;
 
@@ -290,9 +291,10 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 contact.x() + halfWidth, contact.y() + 2 * halfWidth, contact.z() + halfWidth);
     }
 
+    // Loose vanilla items, including timber in transit, do not obstruct a walking body.
     private boolean clearExtent(Cuboid territory, CitizenEntity projection, AABB extent) {
         return permittedExtent(territory, extent) && level.noCollision(projection, extent)
-                && level.getEntities(projection, extent, candidate -> true).isEmpty();
+                && level.getEntities(projection, extent, candidate -> !(candidate instanceof ItemEntity)).isEmpty();
     }
 
     static boolean atFeet(CitizenEntity projection, CitizenFootSupport.Feet feet) {
@@ -470,7 +472,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var end = relative(box, current, motion.endRest().feet());
         var swept = start.minmax(end);
         return level.noCollision(projection, swept)
-                && level.getEntities(projection, swept, candidate -> true).isEmpty();
+                && level.getEntities(projection, swept, candidate -> !(candidate instanceof ItemEntity)).isEmpty();
     }
 
     private static boolean atSample(CitizenEntity projection, CitizenStepMotion.Sample sample) {

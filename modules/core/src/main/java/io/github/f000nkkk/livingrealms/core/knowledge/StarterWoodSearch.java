@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -17,6 +18,7 @@ public final class StarterWoodSearch {
     public static final int MAX_ROOTS = 16;
     public static final int MIN_TRUNK = 4;
     public static final int MAX_TRUNK = 5;
+    public static final int DROP_SCAN_LIMIT = 32;
     // Soil + trunk/potential cap + four columns alongside the trunk/stand.
     public static final int MAX_TERRAIN_READS = MAX_ROOTS * (1 + MAX_TRUNK + 1 + 4 * (MAX_TRUNK + 2));
     private static final int DIRECTIONS = 4;
@@ -98,6 +100,25 @@ public final class StarterWoodSearch {
             if (inspection.evidence() == Evidence.UNAVAILABLE) incomplete = true;
         }
         return err(incomplete ? Failure.INCOMPLETE : Failure.NO_TREE);
+    }
+
+    /**
+     * Identify the exact materialized output of a completed vanilla felling.
+     * A truncated or mismatched observation, or duplicate new ID, cannot claim cargo.
+     */
+    public static List<UUID> freshDropIds(List<UUID> before, List<UUID> after, int felled, int expected) {
+        requireNonNull(before);
+        requireNonNull(after);
+        if (felled != expected || expected < MIN_TRUNK || expected > MAX_TRUNK
+                || before.size() >= DROP_SCAN_LIMIT || after.size() >= DROP_SCAN_LIMIT) return List.of();
+        var fresh = new ArrayList<UUID>(MAX_TRUNK);
+        for (var id : after) {
+            requireNonNull(id);
+            if (before.contains(id)) continue;
+            if (fresh.contains(id) || fresh.size() == expected) return List.of();
+            fresh.add(id);
+        }
+        return fresh.size() == expected ? List.copyOf(fresh) : List.of();
     }
 
     /** Recheck a previously approved job without retargeting its tree, stance or stock. */

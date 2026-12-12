@@ -147,8 +147,9 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     @Override
     public void extractRenderState(CitizenEntity entity, State state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
-        var prop = switch (entity.workProp()) {
-            case NONE -> ItemStack.EMPTY;
+        var workProp = entity.workProp();
+        var prop = switch (workProp) {
+            case NONE, CARRY -> ItemStack.EMPTY;
             case BUILD_BLOCK -> {
                 if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
                 yield buildProp;
@@ -162,6 +163,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 yield axeProp;
             }
         };
+        if (workProp == CitizenEntity.WorkProp.CARRY) {
+            // The cargo is a real ItemEntity; the renderer supplies only the arm pose.
+            if (state.mainArm == HumanoidArm.RIGHT) state.rightArmPose = HumanoidModel.ArmPose.ITEM;
+            else state.leftArmPose = HumanoidModel.ArmPose.ITEM;
+        }
         if (!prop.isEmpty()) {
             if (state.mainArm == HumanoidArm.RIGHT) {
                 state.rightArmPose = HumanoidModel.ArmPose.ITEM;

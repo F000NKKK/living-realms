@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
@@ -85,6 +86,37 @@ final class StarterWoodSearchTest {
         assertEquals(List.of(p(6, 65, 5), p(4, 65, 5), p(5, 65, 6)), calls);
         assertEquals(new StarterWoodSearch.Work(ROOT, 4, p(5, 65, 6), STOCK),
                 result.ok().toOptional().orElseThrow());
+    }
+
+    @Test
+    void freshHarvestReceiptsDoNotClaimEarlierOrAmbiguousGroundItems() {
+        var old = new UUID(0, 1);
+        var a = new UUID(0, 2);
+        var b = new UUID(0, 3);
+        var c = new UUID(0, 4);
+        var d = new UUID(0, 5);
+        var e = new UUID(0, 6);
+        var f = new UUID(0, 7);
+        var four = List.of(a, b, c, d);
+        var five = List.of(a, b, c, d, e);
+        assertEquals(four, StarterWoodSearch.freshDropIds(List.of(old), List.of(a, old, b, c, d), 4, 4));
+        assertEquals(five, StarterWoodSearch.freshDropIds(List.of(), five, 5, 5));
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(), four, 4, 5).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(), List.of(a, b, c), 3, 3).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(), List.of(a, b, c, d, e, f), 6, 6).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(Collections.nCopies(32, old), four, 4, 4).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(), Collections.nCopies(32, old), 4, 4).isEmpty());
+        assertEquals(four, StarterWoodSearch.freshDropIds(Collections.nCopies(31, old), four, 4, 4));
+        var almostFull = new ArrayList<>(Collections.nCopies(27, old));
+        almostFull.addAll(four);
+        assertEquals(four, StarterWoodSearch.freshDropIds(List.of(old), almostFull, 4, 4));
+        almostFull.add(old);
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(old), almostFull, 4, 4).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(), List.of(a, a, b, c), 4, 4).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(), five, 4, 4).isEmpty());
+        assertTrue(StarterWoodSearch.freshDropIds(List.of(a), four, 4, 4).isEmpty());
+        assertThrows(UnsupportedOperationException.class,
+                () -> StarterWoodSearch.freshDropIds(List.of(), four, 4, 4).clear());
     }
 
     @Test
