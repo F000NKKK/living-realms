@@ -26,6 +26,21 @@ final class CitizenStudyTravelTest {
     }
 
     @Test
+    void schoolGoalsAreIndependentOfWhichParticipantTravels() {
+        var area = new Cuboid(new BlockPoint(0, 64, 0), new BlockPoint(4, 66, 4));
+        var inside = new BlockPoint(0, 64, 2);
+        var outside = new BlockPoint(-1, 64, 2);
+        // The first point is always the mover, regardless of lesson role.
+        var expected = List.of(new BlockPoint(0, 64, 1),
+                new BlockPoint(0, 64, 3), new BlockPoint(1, 64, 2));
+        assertEquals(expected, CitizenStudyTravel.goals(area, outside, inside));
+        assertTrue(CitizenStudyTravel.goals(area, inside, outside).isEmpty());
+        assertTrue(CitizenStudyTravel.goals(area, outside, new BlockPoint(-2, 64, 2)).isEmpty());
+        assertTrue(CitizenStudyTravel.goals(area, inside, new BlockPoint(1, 64, 2)).isEmpty());
+        assertFalse(expected.contains(inside));
+    }
+
+    @Test
     void extremeCoordinatesNeverWrapToOppositeSide() {
         int min = Integer.MIN_VALUE, max = Integer.MAX_VALUE;
         var west = new Cuboid(new BlockPoint(min, 64, min), new BlockPoint(min + 3, 66, min + 3));
