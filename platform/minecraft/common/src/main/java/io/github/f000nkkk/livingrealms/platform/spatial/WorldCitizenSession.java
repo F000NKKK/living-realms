@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -50,6 +49,12 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.INITIAL_CREW;
+import static io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.BIRTH_COOLDOWN_DAYS;
+import static io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.initialIdentity;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.ResourceObservation;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.PopulationStatus;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.PlacementReport;
 
 /** First-slice logical population; owner confined, one bounded ECS store. */
 public final class WorldCitizenSession implements AutoCloseable {
@@ -59,8 +64,6 @@ public final class WorldCitizenSession implements AutoCloseable {
     private static final int ECS_BYTES = 65536;
     public static final int ARENA_BYTES = ECS_BYTES + CitizenBirthQueue.memoryBytes(BIRTH_CAPACITY)
             + CitizenIdentityIndex.MEMORY_BYTES;
-    public static final int INITIAL_CREW = CitizenLifeProfile.FOUNDER_COUNT;
-    private static final String INITIAL_ID_PREFIX = "livingrealms:initial_citizen:v1:";
 
     private final Path path;
 
@@ -172,11 +175,6 @@ public final class WorldCitizenSession implements AutoCloseable {
             revision = next;
             return reference;
         });
-    }
-
-    /** Stable initial identities make an explicit retry safe after a partial save. */
-    static UUID initialIdentity(UUID settlement, int index) {
-        return UUID.nameUUIDFromBytes((INITIAL_ID_PREFIX + settlement + ":" + index).getBytes(StandardCharsets.UTF_8));
     }
 
     /**
@@ -380,7 +378,6 @@ public final class WorldCitizenSession implements AutoCloseable {
                 .allows(first, second);
     }
 
-    public static final long BIRTH_COOLDOWN_DAYS = 365;
     public record PairingReport(int inspected, int scheduled) {}
 
     /** Bounded candidate-pair rotation. Household eligibility is an external policy;
@@ -437,13 +434,6 @@ public final class WorldCitizenSession implements AutoCloseable {
             }
         }
         return new PairingReport(inspected, scheduled);
-    }
-
-    /** Verified supply is provided by an external settlement inventory adapter. */
-    public record ResourceObservation(boolean verified, long foodUnits, int beds) {
-        public ResourceObservation {
-            if (foodUnits < 0 || beds < 0) throw new IllegalArgumentException("Negative supply");
-        }
     }
 
     public record DemographyReport(CitizenBirthQueue.Report births, PairingReport pairs) {}
@@ -559,18 +549,6 @@ public final class WorldCitizenSession implements AutoCloseable {
         return population.countBySettlement().ok().toOptional().orElseThrow();
     }
 
-    public record PopulationStatus(int placed, int waiting) {
-        public static final PopulationStatus EMPTY = new PopulationStatus(0, 0);
-
-        public int total() {
-            return placed + waiting;
-        }
-
-        public PopulationStatus plus(PopulationStatus other) {
-            return new PopulationStatus(placed + other.placed, waiting + other.waiting);
-        }
-    }
-
     /** Direct ECS aggregation, independent of physical entity loading. */
     public Map<UUID, PopulationStatus> placementBySettlement() {
         var counts = new HashMap<UUID, PopulationStatus>();
@@ -578,8 +556,6 @@ public final class WorldCitizenSession implements AutoCloseable {
                 counts.put(settlement, new PopulationStatus(status.placed(), status.waiting())));
         return Map.copyOf(counts);
     }
-
-    public record PlacementReport(int placed, int remaining) {}
 
     /** At most one initial crew per invocation. Caller authenticates the anchor and terrain reader. */
     public PlacementReport placeUnassigned(UUID settlement, BlockPoint anchor, CitizenSpawnSearch.Reader reader) {
