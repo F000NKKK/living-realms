@@ -1321,4 +1321,69 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, memory.reservedBytes());
         }
     }
+
+    @Test
+    void projectionOrderSurvivesRelocationAndRefreshesOnBirthAdmissionAndMemoryPressure() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("projection-order-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertTrue(session.checkpoint());
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    var batch = session.projectionBatch(0, 4);
+                    long cached = session.projectionOrderReservedBytes();
+                    assertTrue(cached > 0);
+                    var ids = batch.candidates().stream().map(c -> c.state().identity().citizen()).toList();
+                    assertEquals(ids.stream().sorted().toList(), ids);
+                    assertFalse(session.isDirty());
+                    var west = new CitizenPosition.Rest(new BlockPoint(-1, 64, 0), 512);
+                    assertTrue(session.placeRest(mother, WORLD, west, 8).isOk());
+                    assertEquals(cached, session.projectionOrderReservedBytes());
+                    var refreshed = session.projectionBatch(0, 4);
+                    assertEquals(ids, refreshed.candidates().stream().map(c -> c.state().identity().citizen()).toList());
+                    assertEquals(some(west), refreshed.candidates().stream()
+                            .filter(c -> c.state().identity().citizen().equals(mother)).findFirst().orElseThrow().state().rest());
+                    assertEquals(cached, session.projectionOrderReservedBytes());
+                    assertTrue(session.admit(MOTHER, HOME).isOk());
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertEquals(5, session.projectionBatch(0, 10).candidates().size());
+                    var event = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    assertEquals(1, session.advanceDemography(42, event.dueDay(), 1, ignored -> true).completed());
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    var after = session.projectionBatch(0, 10);
+                    assertEquals(6, after.candidates().size());
+                    assertTrue(after.candidates().stream().anyMatch(c -> c.state().identity().citizen().equals(event.id())));
+                    assertTrue(session.checkpoint());
+                    long withCache = budget.reservedBytes();
+                    long cache = session.projectionOrderReservedBytes();
+                    session.releaseProjectionOrder();
+                    assertEquals(withCache - cache, budget.reservedBytes());
+                    assertFalse(session.isDirty());
+                    try (var pressure = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope(budget, backend)) {
+                        pressure.allocateArena(Math.toIntExact(budget.availableBytes())).ok().toOptional().orElseThrow();
+                        assertEquals(after, session.projectionBatch(0, 10));
+                        assertEquals(0, session.projectionOrderReservedBytes());
+                        assertFalse(session.isDirty());
+                    }
+                    assertEquals(after, session.projectionBatch(0, 10));
+                    assertTrue(session.projectionOrderReservedBytes() > 0);
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(0, session.projectionOrderReservedBytes());
+                    assertEquals(6, session.projectionBatch(0, 10).candidates().size());
+                    assertTrue(session.projectionOrderReservedBytes() > 0);
+                    assertFalse(session.isDirty());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
