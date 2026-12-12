@@ -629,6 +629,53 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void pairingBudgetExcludesPendingMothersAndCooldownUntilEligibilityReturns() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("eligible-pairs-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var otherMother = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var otherFather = CitizenWorldContracts.initialIdentity(HOME, 3);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    var event = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                    java.util.function.BiPredicate<UUID, UUID> rejectOther = (a, b) -> {
+                        assertEquals(otherMother, a);
+                        assertEquals(otherFather, b);
+                        return false;
+                    };
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(2, 0),
+                            session.planFamilies(42, 16, rejectOther, id -> fail("Rejected pair")));
+                    assertEquals(1, session.advanceDemography(42, event.dueDay(), 1, id -> true).completed());
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(2, 0),
+                            session.planFamilies(42, 16, rejectOther, id -> fail("Rejected pair")));
+                    session.advanceDemography(42, event.dueDay()
+                            + CitizenWorldContracts.BIRTH_COOLDOWN_DAYS - 1, 0, id -> true);
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(2, 0),
+                            session.planFamilies(42, 16, rejectOther, id -> fail("Rejected pair")));
+                    session.advanceDemography(42, event.dueDay()
+                            + CitizenWorldContracts.BIRTH_COOLDOWN_DAYS, 0, id -> true);
+                    var visited = new java.util.HashSet<UUID>();
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(4, 0),
+                            session.planFamilies(42, 16, (a, b) -> {
+                                visited.add(a);
+                                return false;
+                            }, id -> fail("Rejected pair")));
+                    assertEquals(java.util.Set.of(mother, otherMother), visited);
+                    assertTrue(session.scheduleBirth(42, mother, father, true).isOk());
+                    assertTrue(session.scheduleBirth(42, otherMother, otherFather, true).isOk());
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                            session.planFamilies(42, 16, (a, b) -> fail("No eligible mother"), id -> true));
+                    assertEquals(2, session.pendingBirths());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void incompleteProfilesCannotParticipateInDemographyUntilEligible() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

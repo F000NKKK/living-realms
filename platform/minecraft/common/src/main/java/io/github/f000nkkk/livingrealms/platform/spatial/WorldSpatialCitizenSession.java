@@ -982,20 +982,30 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (budget < 0) throw new IllegalArgumentException("Negative pairing budget");
         if (budget == 0) return new PairingReport(0, 0);
         long now = day();
+        // A full world cannot reserve a conception. Do not detach demographic
+        // facts or pending events just to discover that no slot is available.
+        int slots = availableAdmissionSlots();
+        if (slots == 0) return new PairingReport(0, 0);
         var rows = residentDemography();
         var pending = active.demography().snapshot();
-        var index = households(rows, pending);
+        var index = new Households();
         var mothers = new ArrayList<CitizenPopulation.Identity>();
         var fathersBySettlement = new HashMap<UUID, ArrayList<UUID>>();
         var busy = new HashSet<UUID>();
         var lastBirth = new HashMap<UUID, Long>();
-        for (var event : pending) busy.add(event.mother());
+        for (var event : pending) {
+            busy.add(event.mother());
+            index.link(event.mother(), event.father());
+        }
         for (var row : rows) {
+            // Keep lineage evidence even when the child's life profile is absent.
+            // Household conflict resolution retains pending-first, UUID-row order.
+            if (row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
+                index.link(parents.mother(), parents.father());
+                row.life().inspect(life -> lastBirth.merge(parents.mother(), life.birthDay(), Math::max));
+            }
             if (row.life().isNone()) continue;
             var life = row.life().toOptional().orElseThrow();
-            if (row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents parents) {
-                lastBirth.merge(parents.mother(), life.birthDay(), Math::max);
-            }
             if (life.birthDay() > now || life.stage(now) != CitizenLifeProfile.Stage.ADULT
                     || !row.hasGenome() || row.lineage().isNone()) continue;
             var identity = row.identity();
@@ -1003,10 +1013,15 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             else fathersBySettlement.computeIfAbsent(identity.settlement(), ignored -> new ArrayList<>())
                     .add(identity.citizen());
         }
-        // Keep the relative UUID order of the old Cartesian walk, but omit foreign
-        // fathers and mothers without local candidates. Prefix ends are strictly
-        // increasing, so a cursor can seek directly without enumerating pairs.
-        mothers.removeIf(mother -> !fathersBySettlement.containsKey(mother.settlement()));
+        // Build ranges only for mothers currently able to conceive. Cooldown
+        // cannot change during this pass; busy can grow on successful reservations.
+        mothers.removeIf(mother -> {
+            if (!fathersBySettlement.containsKey(mother.settlement()) || busy.contains(mother.citizen())) return true;
+            Long previous = lastBirth.get(mother.citizen());
+            return previous != null && now - previous < CitizenWorldContracts.BIRTH_COOLDOWN_DAYS;
+        });
+        // Preserve the relative UUID order of the remaining local pairs. Prefix
+        // ends are strictly increasing, so the cursor seeks without enumerating pairs.
         if (mothers.isEmpty()) return new PairingReport(0, 0);
         var pairEnds = new long[mothers.size()];
         long pairs = 0;
@@ -1014,7 +1029,6 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             pairs += fathersBySettlement.get(mothers.get(i).settlement()).size();
             pairEnds[i] = pairs;
         }
-        int slots = Math.max(0, residentLimit - rows.size() - pending.size());
         int inspected = 0;
         int scheduled = 0;
         while (inspected < Math.min(pairs, budget) && scheduled < slots) {
@@ -1024,12 +1038,11 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             int motherIndex = Arrays.binarySearch(pairEnds, ordinal + 1);
             if (motherIndex < 0) motherIndex = -motherIndex - 1;
             var mother = mothers.get(motherIndex);
-            long start = pairEnds[motherIndex] - fathersBySettlement.get(mother.settlement()).size();
+            var fathers = fathersBySettlement.get(mother.settlement());
+            long start = pairEnds[motherIndex] - fathers.size();
             UUID maternal = mother.citizen();
-            UUID paternal = fathersBySettlement.get(mother.settlement()).get((int) (ordinal - start));
+            UUID paternal = fathers.get((int) (ordinal - start));
             if (busy.contains(maternal)) continue;
-            Long previous = lastBirth.get(maternal);
-            if (previous != null && now - previous < CitizenWorldContracts.BIRTH_COOLDOWN_DAYS) continue;
             if (!index.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
                     || !resourcesAvailable.test(mother.settlement())) continue;
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
