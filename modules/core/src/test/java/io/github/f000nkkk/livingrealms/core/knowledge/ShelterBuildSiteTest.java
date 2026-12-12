@@ -172,6 +172,34 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void unreachableAirBelowTheSiteDoesNotHideTheCrossing() {
+        var site = new Cuboid(new BlockPoint(0, 62, -1), new BlockPoint(15, 69, 15));
+        var refuge = new BlockPoint(5, 64, 10);
+        var gap = new BlockPoint(6, 63, 10);
+        ShelterBuildSite.Reader cut = point -> {
+            if (point.z() <= 3) return OPEN;
+            if (point.y() == 62 && point.x() == 6) return OBSTRUCTION;
+            if (point.y() == 64 && point.x() >= 7 && !PLOT.contains(point)) return SOLID_SUPPORT;
+            if (point.y() == 63 && point.x() != 6) return SOLID_SUPPORT;
+            return OPEN;
+        };
+        var budget = new MemoryBudget(512_000);
+        assertTrue(ShelterBuildSite.planAutomatically(model(), site, refuge, 512, budget,
+                COBBLE::equals, cut, 0, true).isErr());
+        var result = ShelterBuildSite.planAutomatically(model(), site, refuge, 512, budget,
+                COBBLE::equals, cut, 1, true);
+        assertTrue(result.isOk(), result.toString());
+        var schedule = result.ok().toOptional().orElseThrow();
+        assertEquals(96, schedule.permanent().size());
+        assertEquals(1, schedule.install().size());
+        var bridge = schedule.install().getFirst().point();
+        assertEquals(gap.x(), bridge.x());
+        assertEquals(gap.y(), bridge.y());
+        assertEquals(bridge, schedule.remove().getFirst().point());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsInvalidTemporaryAllowanceAndUnapprovedExplicitSupports() {
         var model = model();
         var budget = new MemoryBudget(512_000);

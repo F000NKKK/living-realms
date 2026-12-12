@@ -126,8 +126,9 @@ public final class ShelterBuildSite {
                 || availableSupports > MAX_TEMPORARY_SUPPORTS) {
             return err(ShelterBuildPlan.Failure.INVALID_INPUT);
         }
-        // One byte per site sample, plus the single reusable connected-component scratch.
-        var reservation = budget.reserve(width * depth * (height + 5 * (stepped ? height : 1)));
+        // Sample bytes, component queue/marks, and immutable marks during automatic trials.
+        int routeBytes = automatic && availableSupports > 0 ? 6 : 5;
+        var reservation = budget.reserve(width * depth * (height + routeBytes * (stepped ? height : 1)));
         if (reservation.isErr()) return err(ShelterBuildPlan.Failure.MEMORY_REFUSED);
         var scratch = reservation.ok().toOptional().orElseThrow();
         try {
@@ -145,8 +146,9 @@ public final class ShelterBuildSite {
             Result<List<ShelterBuildPlan.Placement>, ShelterBuildPlan.Failure> planned;
             if (automatic) {
                 planned = ordinary;
+                var baselineMarks = availableSupports == 0 ? null : new boolean[grid.seen.length];
                 for (int count = 0; count < availableSupports; count++) {
-                    var action = chooseSupport(blueprint, grid);
+                    var action = chooseSupport(blueprint, grid, baselineMarks);
                     if (action == null) break;
                     grid.set(action.point(), Sample.SOLID_SUPPORT);
                     install.add(action);
@@ -212,8 +214,9 @@ public final class ShelterBuildSite {
         return null;
     }
 
-    private static SupportAction chooseSupport(MaterializedShelter blueprint, Grid grid) {
+    private static SupportAction chooseSupport(MaterializedShelter blueprint, Grid grid, boolean[] baselineMarks) {
         int baseline = grid.component(null);
+        System.arraycopy(grid.seen, 0, baselineMarks, 0, baselineMarks.length);
         int best = baseline;
         int probes = 0;
         SupportAction selected = null;
@@ -226,7 +229,7 @@ public final class ShelterBuildSite {
                     || (long) point.y() + 2 > grid.site.max().y() || !grid.clear(point)) continue;
             var feet = new BlockPoint(point.x(), point.y() + 1, point.z());
             var head = new BlockPoint(point.x(), point.y() + 2, point.z());
-            if (!grid.clear(feet) || !grid.clear(head)) continue;
+            if (!grid.clear(feet) || !grid.clear(head) || !grid.hasReachableAccess(point, baselineMarks)) continue;
             probes++;
             var action = installSupport(grid, point);
             if (action == null) continue;
@@ -309,6 +312,29 @@ public final class ShelterBuildSite {
                 }
             }
             return result;
+        }
+
+        /** Cheap exact prefilter: empty volume outside the reachable work area
+         * does not consume any of the bounded component trials. */
+        private boolean hasReachableAccess(BlockPoint target, boolean[] baseline) {
+            int reach = ShelterConstructionOrder.MAX_REACH;
+            for (int dy = -reach; dy <= reach; dy++) {
+                long y = (long) target.y() + dy;
+                if (y <= site.min().y() || y >= site.max().y() || (!stepped && y != refuge.y())) continue;
+                int horizontalReach = reach - Math.abs(dy);
+                for (int dx = -horizontalReach; dx <= horizontalReach; dx++) {
+                    long x = (long) target.x() + dx;
+                    if (x < site.min().x() || x > site.max().x()) continue;
+                    int depthReach = horizontalReach - Math.abs(dx);
+                    for (int dz = -depthReach; dz <= depthReach; dz++) {
+                        long z = (long) target.z() + dz;
+                        if (z < site.min().z() || z > site.max().z()) continue;
+                        var stance = new BlockPoint((int) x, (int) y, (int) z);
+                        if (baseline[routeIndex(stance)] && access(null, stance, target)) return true;
+                    }
+                }
+            }
+            return false;
         }
 
         @Override
