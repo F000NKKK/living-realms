@@ -59,14 +59,14 @@ final class WorldCitizenCrewTest {
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(directory.resolve("exact-crew.lrct"),
                         settlements, memory, MemoryBackend.HEAP)) {
-            for (int i = 0; i < WorldCitizenSession.CAPACITY - WorldCitizenSession.INITIAL_CREW; i++) {
+            for (int i = 0; i < WorldCitizenSession.CAPACITY - CitizenWorldContracts.INITIAL_CREW; i++) {
                 assertTrue(citizens.admit(new UUID(11, i), SECOND).isOk());
             }
-            assertTrue(citizens.ensureInitialCrew(FIRST).isOkAnd(n -> n == WorldCitizenSession.INITIAL_CREW));
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOkAnd(n -> n == CitizenWorldContracts.INITIAL_CREW));
             assertEquals(WorldCitizenSession.CAPACITY, citizens.count());
             long seed = FIRST.getMostSignificantBits() ^ FIRST.getLeastSignificantBits();
-            for (int i = 0; i < WorldCitizenSession.INITIAL_CREW; i++) {
-                var id = WorldCitizenSession.initialIdentity(FIRST, i);
+            for (int i = 0; i < CitizenWorldContracts.INITIAL_CREW; i++) {
+                var id = CitizenWorldContracts.initialIdentity(FIRST, i);
                 var founderLife = CitizenLifeProfile.founder(id, i, 0);
                 assertTrue(citizens.appearance(id).isSomeAnd(appearance ->
                         appearance.equals(CitizenAppearance.derive(CitizenGenetics.founder(seed, id), founderLife, 0))));
@@ -88,20 +88,20 @@ final class WorldCitizenCrewTest {
                 assertThrows(NullPointerException.class, () -> citizens.countFor(null));
                 assertEquals(0, citizens.countFor(FIRST));
                 assertEquals(Map.of(), citizens.populationBySettlement());
-                var partial = WorldCitizenSession.initialIdentity(FIRST, 1);
+                var partial = CitizenWorldContracts.initialIdentity(FIRST, 1);
                 assertTrue(citizens.admit(partial, FIRST).isOk());
-                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
-                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
-                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.ensureInitialCrew(SECOND).ok().toOptional().orElseThrow());
-                assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
-                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(FIRST));
-                assertEquals(WorldCitizenSession.INITIAL_CREW, citizens.countFor(SECOND));
-                assertEquals(Map.of(FIRST, WorldCitizenSession.INITIAL_CREW, SECOND, WorldCitizenSession.INITIAL_CREW),
+                assertEquals(CitizenWorldContracts.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
+                assertEquals(CitizenWorldContracts.INITIAL_CREW, citizens.ensureInitialCrew(FIRST).ok().toOptional().orElseThrow());
+                assertEquals(CitizenWorldContracts.INITIAL_CREW, citizens.ensureInitialCrew(SECOND).ok().toOptional().orElseThrow());
+                assertEquals(2 * CitizenWorldContracts.INITIAL_CREW, citizens.count());
+                assertEquals(CitizenWorldContracts.INITIAL_CREW, citizens.countFor(FIRST));
+                assertEquals(CitizenWorldContracts.INITIAL_CREW, citizens.countFor(SECOND));
+                assertEquals(Map.of(FIRST, CitizenWorldContracts.INITIAL_CREW, SECOND, CitizenWorldContracts.INITIAL_CREW),
                         citizens.populationBySettlement());
                 var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
                 try (var snapshot = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
                     snapshot.write();
-                    assertEquals(2 * WorldCitizenSession.INITIAL_CREW, CitizenArchiveFile.load(path).size());
+                    assertEquals(2 * CitizenWorldContracts.INITIAL_CREW, CitizenArchiveFile.load(path).size());
                     assertTrue(CitizenArchiveFile.load(path).stream().allMatch(state -> state.genome().isSome()));
                 }
                 assertEquals(0, staging.reservedBytes());
@@ -111,12 +111,12 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
                 assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
                 assertFalse(citizens.isDirty());
-                assertEquals(Map.of(FIRST, WorldCitizenSession.INITIAL_CREW, SECOND, WorldCitizenSession.INITIAL_CREW),
+                assertEquals(Map.of(FIRST, CitizenWorldContracts.INITIAL_CREW, SECOND, CitizenWorldContracts.INITIAL_CREW),
                         citizens.populationBySettlement());
-                assertEquals(2 * WorldCitizenSession.INITIAL_CREW, citizens.count());
-                for (int index = 0; index < WorldCitizenSession.INITIAL_CREW; index++) {
+                assertEquals(2 * CitizenWorldContracts.INITIAL_CREW, citizens.count());
+                for (int index = 0; index < CitizenWorldContracts.INITIAL_CREW; index++) {
                     assertTrue(CitizenArchiveFile.load(path).stream().map(io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State::identity).toList().contains(new CitizenPopulation.Identity(
-                            WorldCitizenSession.initialIdentity(FIRST, index), FIRST)));
+                            CitizenWorldContracts.initialIdentity(FIRST, index), FIRST)));
                 }
             }
         }
@@ -128,8 +128,8 @@ final class WorldCitizenCrewTest {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
         var path = directory.resolve("birth.lrct");
-        var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
-        var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+        var mother = CitizenWorldContracts.initialIdentity(FIRST, 0);
+        var father = CitizenWorldContracts.initialIdentity(FIRST, 2);
         var child = new UUID(101, 103);
         try (var settlements = settlements(memory)) {
             try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
@@ -177,8 +177,8 @@ final class WorldCitizenCrewTest {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
         var path = directory.resolve("scheduled.lrct");
-        var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
-        var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+        var mother = CitizenWorldContracts.initialIdentity(FIRST, 0);
+        var father = CitizenWorldContracts.initialIdentity(FIRST, 2);
         io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthEvent event;
         try (var settlements = settlements(memory)) {
             try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
@@ -226,20 +226,20 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
                 assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
                 var unknown = citizens.simulateDay(42, 0, 8, 32,
-                        id -> new WorldCitizenSession.ResourceObservation(false, 1000, 10), (m, f) -> true);
+                        id -> new CitizenWorldContracts.ResourceObservation(false, 1000, 10), (m, f) -> true);
                 assertEquals(0, unknown.pairs().scheduled());
                 var denied = citizens.simulateDay(42, 0, 8, 32,
-                        id -> new WorldCitizenSession.ResourceObservation(true, 1000, 10), (m, f) -> false);
+                        id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 10), (m, f) -> false);
                 assertEquals(0, denied.pairs().scheduled());
                 var report = citizens.simulateDay(42, 1, 8, 32,
-                        id -> new WorldCitizenSession.ResourceObservation(true, 105, id.equals(FIRST) ? 5 : 4),
+                        id -> new CitizenWorldContracts.ResourceObservation(true, 105, id.equals(FIRST) ? 5 : 4),
                         (m, f) -> true);
                 assertEquals(1, report.pairs().scheduled());
                 assertEquals(1, citizens.pendingBirths().size());
                 assertEquals(FIRST, citizens.pendingBirths().getFirst().settlement());
                 due = citizens.pendingBirths().getFirst().dueDay();
                 assertEquals(0, citizens.simulateDay(42, 2, 8, 32,
-                        id -> new WorldCitizenSession.ResourceObservation(true, 105, id.equals(FIRST) ? 5 : 4),
+                        id -> new CitizenWorldContracts.ResourceObservation(true, 105, id.equals(FIRST) ? 5 : 4),
                         (m, f) -> true).pairs().scheduled());
                 try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
                     citizens.acknowledgeCheckpoint(checkpoint.write());
@@ -248,10 +248,10 @@ final class WorldCitizenCrewTest {
             try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
                 assertEquals(1, citizens.pendingBirths().size());
                 assertEquals(0, citizens.simulateDay(42, due, 8, 0,
-                        id -> new WorldCitizenSession.ResourceObservation(true, 104, 5),
+                        id -> new CitizenWorldContracts.ResourceObservation(true, 104, 5),
                         (m, f) -> true).births().completed());
                 assertEquals(1, citizens.simulateDay(42, due, 8, 0,
-                        id -> new WorldCitizenSession.ResourceObservation(true, 105, 5),
+                        id -> new CitizenWorldContracts.ResourceObservation(true, 105, 5),
                         (m, f) -> true).births().completed());
                 assertEquals(5, citizens.countFor(FIRST));
                 assertEquals(4, citizens.countFor(SECOND));
@@ -271,10 +271,10 @@ final class WorldCitizenCrewTest {
         var memory = memory();
         var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
         var path = directory.resolve("households.lrct");
-        var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
-        var otherMother = WorldCitizenSession.initialIdentity(FIRST, 1);
-        var father = WorldCitizenSession.initialIdentity(FIRST, 2);
-        var otherFather = WorldCitizenSession.initialIdentity(FIRST, 3);
+        var mother = CitizenWorldContracts.initialIdentity(FIRST, 0);
+        var otherMother = CitizenWorldContracts.initialIdentity(FIRST, 1);
+        var father = CitizenWorldContracts.initialIdentity(FIRST, 2);
+        var otherFather = CitizenWorldContracts.initialIdentity(FIRST, 3);
         try (var settlements = settlements(memory)) {
             try (var citizens = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.HEAP)) {
                 assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
@@ -313,8 +313,8 @@ final class WorldCitizenCrewTest {
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(directory.resolve("capacity-birth.lrct"), settlements, memory, MemoryBackend.HEAP)) {
             assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
-            var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
-            var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+            var mother = CitizenWorldContracts.initialIdentity(FIRST, 0);
+            var father = CitizenWorldContracts.initialIdentity(FIRST, 2);
             var child = new UUID(0, 900);
             assertTrue(citizens.scheduleBirth(42, UNKNOWN, father, true).isErr());
             assertTrue(citizens.scheduleBirth(42, mother, mother, true).isErr());
@@ -337,8 +337,8 @@ final class WorldCitizenCrewTest {
             assertTrue(citizens.admit(new UUID(0, 9999), FIRST)
                     .isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
             assertTrue(citizens.ensureInitialCrew(SECOND).isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
-            assertTrue(citizens.scheduleBirth(42, WorldCitizenSession.initialIdentity(FIRST, 1),
-                    WorldCitizenSession.initialIdentity(FIRST, 3), true).isErr());
+            assertTrue(citizens.scheduleBirth(42, CitizenWorldContracts.initialIdentity(FIRST, 1),
+                    CitizenWorldContracts.initialIdentity(FIRST, 3), true).isErr());
             assertTrue(citizens.birth(42, 0, child, mother, father, true)
                     .isErrAnd(error -> error.equals(new WorldCitizenSession.BirthPopulation(CitizenPopulation.Admission.CAPACITY))));
             assertEquals(new WorldCitizenSession.PairingReport(0, 0),
@@ -351,13 +351,13 @@ final class WorldCitizenCrewTest {
             assertThrows(IllegalArgumentException.class, () -> citizens.advanceDemography(42, 0, 8, id -> true));
             assertThrows(IllegalArgumentException.class, () -> citizens.advanceDemography(42, citizens.day(), -1, id -> true));
             assertThrows(IllegalArgumentException.class, () -> citizens.simulateDay(42, citizens.day(), 0, -1,
-                    id -> new WorldCitizenSession.ResourceObservation(true, 1000, 1000), (m, f) -> true));
+                    id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 1000), (m, f) -> true));
             assertThrows(IllegalArgumentException.class, () -> citizens.simulateDay(42, citizens.day(), -1, 0,
-                    id -> new WorldCitizenSession.ResourceObservation(true, 1000, 1000), (m, f) -> true));
+                    id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 1000), (m, f) -> true));
             assertThrows(IllegalArgumentException.class, () -> citizens.simulateDay(42, 0, 0, 0,
-                    id -> new WorldCitizenSession.ResourceObservation(true, 1000, 1000), (m, f) -> true));
-            assertThrows(IllegalArgumentException.class, () -> new WorldCitizenSession.ResourceObservation(true, -1, 0));
-            assertThrows(IllegalArgumentException.class, () -> new WorldCitizenSession.ResourceObservation(true, 0, -1));
+                    id -> new CitizenWorldContracts.ResourceObservation(true, 1000, 1000), (m, f) -> true));
+            assertThrows(IllegalArgumentException.class, () -> new CitizenWorldContracts.ResourceObservation(true, -1, 0));
+            assertThrows(IllegalArgumentException.class, () -> new CitizenWorldContracts.ResourceObservation(true, 0, -1));
         }
         assertEquals(0, memory.reservedBytes());
     }
@@ -368,10 +368,10 @@ final class WorldCitizenCrewTest {
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(directory.resolve("conflicts.lrct"), settlements, memory, MemoryBackend.HEAP)) {
             assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
-            var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
-            var otherMother = WorldCitizenSession.initialIdentity(FIRST, 1);
-            var father = WorldCitizenSession.initialIdentity(FIRST, 2);
-            var otherFather = WorldCitizenSession.initialIdentity(FIRST, 3);
+            var mother = CitizenWorldContracts.initialIdentity(FIRST, 0);
+            var otherMother = CitizenWorldContracts.initialIdentity(FIRST, 1);
+            var father = CitizenWorldContracts.initialIdentity(FIRST, 2);
+            var otherFather = CitizenWorldContracts.initialIdentity(FIRST, 3);
             // Trusted direct admission can represent previously existing historical links.
             assertTrue(citizens.birth(42, 0, new UUID(0, 500), mother, father, true).isOk());
             assertTrue(citizens.birth(42, 0, new UUID(0, 501), mother, otherFather, true).isOk());
@@ -379,8 +379,8 @@ final class WorldCitizenCrewTest {
             assertFalse(citizens.householdAllows(otherMother, otherFather));
             assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> true, id -> true).scheduled());
             assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
-            var event = citizens.scheduleBirth(42, WorldCitizenSession.initialIdentity(SECOND, 0),
-                    WorldCitizenSession.initialIdentity(SECOND, 2), true).ok().toOptional().orElseThrow();
+            var event = citizens.scheduleBirth(42, CitizenWorldContracts.initialIdentity(SECOND, 0),
+                    CitizenWorldContracts.initialIdentity(SECOND, 2), true).ok().toOptional().orElseThrow();
             var report = citizens.advanceDemography(42, 65L * 365, 8, id -> true);
             assertEquals(1, report.cancelled());
             assertFalse(citizens.pendingBirths().contains(event));
@@ -421,12 +421,12 @@ final class WorldCitizenCrewTest {
                 var citizens = WorldCitizenSession.open(directory.resolve("pairing.lrct"), settlements, memory, MemoryBackend.HEAP)) {
             assertEquals(new WorldCitizenSession.PairingReport(0, 0), citizens.planFamilies(42, 32, (m, f) -> true, id -> true));
             assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
-            var mother = WorldCitizenSession.initialIdentity(FIRST, 0);
-            var father = WorldCitizenSession.initialIdentity(FIRST, 2);
+            var mother = CitizenWorldContracts.initialIdentity(FIRST, 0);
+            var father = CitizenWorldContracts.initialIdentity(FIRST, 2);
             assertTrue(citizens.birth(42, 0, new UUID(101, 105), mother, father, true).isOk());
             assertEquals(new WorldCitizenSession.PairingReport(0, 0), citizens.planFamilies(42, 0, (m, f) -> true, id -> true));
             assertEquals(0, citizens.planFamilies(42, 32, (m, f) -> m.equals(mother), id -> true).scheduled());
-            citizens.advanceDemography(42, WorldCitizenSession.BIRTH_COOLDOWN_DAYS, 0, id -> true);
+            citizens.advanceDemography(42, CitizenWorldContracts.BIRTH_COOLDOWN_DAYS, 0, id -> true);
             assertEquals(1, citizens.planFamilies(42, 32, (m, f) -> m.equals(mother), id -> true).scheduled());
             assertThrows(IllegalArgumentException.class, () -> citizens.planFamilies(42, -1, (m, f) -> true, id -> true));
         }
@@ -444,7 +444,7 @@ final class WorldCitizenCrewTest {
                         settlements, memory, MemoryBackend.HEAP)) {
             assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
             var visits = new java.util.HashSet<BlockPoint>();
-            assertEquals(new WorldCitizenSession.PlacementReport(4, 0),
+            assertEquals(new CitizenWorldContracts.PlacementReport(4, 0),
                     citizens.placeUnassigned(FIRST, anchor, point -> {
                         assertTrue(visits.add(point));
                         return terrace.contains(point) ? CitizenSpawnSearch.Observation.CANDIDATE
@@ -469,27 +469,27 @@ final class WorldCitizenCrewTest {
                 assertTrue(citizens.ensureInitialCrew(SECOND).isOk());
                 assertTrue(citizens.admit(new UUID(0, 99), FIRST).isOk());
                 var unplaced = citizens.placementBySettlement();
-                assertEquals(new WorldCitizenSession.PopulationStatus(0, 5), unplaced.get(FIRST));
-                assertEquals(new WorldCitizenSession.PopulationStatus(0, 4), unplaced.get(SECOND));
-                assertEquals(9, unplaced.values().stream().reduce(WorldCitizenSession.PopulationStatus.EMPTY,
-                        WorldCitizenSession.PopulationStatus::plus).total());
+                assertEquals(new CitizenWorldContracts.PopulationStatus(0, 5), unplaced.get(FIRST));
+                assertEquals(new CitizenWorldContracts.PopulationStatus(0, 4), unplaced.get(SECOND));
+                assertEquals(9, unplaced.values().stream().reduce(CitizenWorldContracts.PopulationStatus.EMPTY,
+                        CitizenWorldContracts.PopulationStatus::plus).total());
                 assertThrows(UnsupportedOperationException.class, () -> unplaced.clear());
                 assertTrue(citizens.positionedCitizens(FIRST).isEmpty());
                 var blocked = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.UNAVAILABLE);
-                assertEquals(new WorldCitizenSession.PlacementReport(0, 5), blocked);
+                assertEquals(new CitizenWorldContracts.PlacementReport(0, 5), blocked);
                 var first = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
-                assertEquals(new WorldCitizenSession.PlacementReport(4, 1), first);
-                assertEquals(new WorldCitizenSession.PopulationStatus(4, 1), citizens.placementBySettlement().get(FIRST));
-                assertEquals(new WorldCitizenSession.PopulationStatus(0, 5), unplaced.get(FIRST));
+                assertEquals(new CitizenWorldContracts.PlacementReport(4, 1), first);
+                assertEquals(new CitizenWorldContracts.PopulationStatus(4, 1), citizens.placementBySettlement().get(FIRST));
+                assertEquals(new CitizenWorldContracts.PopulationStatus(0, 5), unplaced.get(FIRST));
                 var second = citizens.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE);
-                assertEquals(new WorldCitizenSession.PlacementReport(1, 0), second);
-                assertEquals(new WorldCitizenSession.PopulationStatus(5, 4),
-                        citizens.placementBySettlement().values().stream().reduce(WorldCitizenSession.PopulationStatus.EMPTY,
-                                WorldCitizenSession.PopulationStatus::plus));
+                assertEquals(new CitizenWorldContracts.PlacementReport(1, 0), second);
+                assertEquals(new CitizenWorldContracts.PopulationStatus(5, 4),
+                        citizens.placementBySettlement().values().stream().reduce(CitizenWorldContracts.PopulationStatus.EMPTY,
+                                CitizenWorldContracts.PopulationStatus::plus));
                 assertEquals(5, citizens.positionedCitizens(FIRST).size());
                 assertTrue(citizens.positionedCitizens(SECOND).isEmpty());
                 assertThrows(NullPointerException.class, () -> citizens.positionedCitizens(null));
-                assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
+                assertEquals(new CitizenWorldContracts.PlacementReport(0, 0),
                         citizens.placeUnassigned(FIRST, anchor, ignored -> { throw new AssertionError("Unexpected probe"); }));
                 var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
                 try (var snapshot = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
@@ -504,11 +504,11 @@ final class WorldCitizenCrewTest {
                 assertEquals(0, staging.reservedBytes());
             }
             try (var restored = WorldCitizenSession.open(path, settlements, memory, MemoryBackend.NATIVE)) {
-                assertEquals(new WorldCitizenSession.PlacementReport(0, 0),
+                assertEquals(new CitizenWorldContracts.PlacementReport(0, 0),
                         restored.placeUnassigned(FIRST, anchor, ignored -> { throw new AssertionError("Unexpected probe"); }));
                 assertFalse(restored.isDirty());
                 assertEquals(9, restored.count());
-                assertEquals(new WorldCitizenSession.PopulationStatus(5, 0), restored.placementBySettlement().get(FIRST));
+                assertEquals(new CitizenWorldContracts.PopulationStatus(5, 0), restored.placementBySettlement().get(FIRST));
                 assertThrows(NullPointerException.class, () -> restored.placeUnassigned(null, anchor, ignored -> null));
                 assertThrows(NullPointerException.class, () -> restored.placeUnassigned(FIRST, null, ignored -> null));
                 assertThrows(NullPointerException.class, () -> restored.placeUnassigned(FIRST, anchor, null));
@@ -843,7 +843,7 @@ final class WorldCitizenCrewTest {
                 assertFalse(restored.isDirty());
                 assertEquals(1, restored.countFor(FIRST));
                 assertTrue(restored.positionedCitizens(FIRST).isEmpty());
-                assertEquals(new WorldCitizenSession.PlacementReport(1, 0),
+                assertEquals(new CitizenWorldContracts.PlacementReport(1, 0),
                         restored.placeUnassigned(FIRST, anchor, ignored -> CitizenSpawnSearch.Observation.CANDIDATE));
                 assertTrue(restored.isDirty());
                 assertEquals(new UUID(0, 77), restored.positionedCitizens(FIRST).getFirst().identity().citizen());
@@ -858,11 +858,11 @@ final class WorldCitizenCrewTest {
         var memory = memory();
         try (var settlements = settlements(memory);
                 var citizens = WorldCitizenSession.open(directory.resolve("citizens.lrct"), settlements, memory, MemoryBackend.HEAP)) {
-            assertTrue(citizens.admit(WorldCitizenSession.initialIdentity(FIRST, 2), SECOND).isOk());
+            assertTrue(citizens.admit(CitizenWorldContracts.initialIdentity(FIRST, 2), SECOND).isOk());
             assertTrue(citizens.ensureInitialCrew(FIRST).isErrAnd(CitizenPopulation.Admission.DUPLICATE::equals));
             assertEquals(1, citizens.count());
             assertEquals(0, citizens.countFor(FIRST));
-            for (int index = 1; index < WorldCitizenSession.CAPACITY - WorldCitizenSession.INITIAL_CREW + 1; index++) {
+            for (int index = 1; index < WorldCitizenSession.CAPACITY - CitizenWorldContracts.INITIAL_CREW + 1; index++) {
                 assertTrue(citizens.admit(new UUID(0, index), SECOND).isOk());
             }
             int before = citizens.count();
@@ -1033,7 +1033,7 @@ final class WorldCitizenCrewTest {
                     .isErrAnd(error -> error instanceof CitizenPopulation.AllocationRejected));
             assertEquals(chunkRows, citizens.count());
             assertEquals(1, citizens.countFor(FIRST));
-            assertEquals(new WorldCitizenSession.PlacementReport(0, 1),
+            assertEquals(new CitizenWorldContracts.PlacementReport(0, 1),
                     citizens.placeUnassigned(FIRST, new BlockPoint(0, 64, 0), ignored -> CitizenSpawnSearch.Observation.CANDIDATE));
             assertTrue(citizens.positionedCitizens(FIRST).isEmpty());
             assertTrue(citizens.isDirty());
