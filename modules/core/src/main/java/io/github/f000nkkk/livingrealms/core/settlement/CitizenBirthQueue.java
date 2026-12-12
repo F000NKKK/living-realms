@@ -149,6 +149,33 @@ public final class CitizenBirthQueue {
         return new Report(inspected, completed, cancelled, size);
     }
 
+    /** Count a single settlement directly in the LRMS ring without decoding events. */
+    public int countFor(UUID settlement) {
+        requireNonNull(settlement);
+        int limit = size();
+        int slot = cursor;
+        int count = 0;
+        for (int i = 0; i < limit; i++) {
+            int base = slot * WIDTH + SETTLEMENT;
+            if (rows.get(base) == settlement.getMostSignificantBits()
+                    && rows.get(base + 1) == settlement.getLeastSignificantBits()) count++;
+            slot = next(slot);
+        }
+        return count;
+    }
+
+    /** Aggregate only settlement UUIDs, not the four UUIDs and dates of each event. */
+    public java.util.Map<UUID, Integer> countBySettlement() {
+        var counts = new java.util.HashMap<UUID, Integer>();
+        int limit = size();
+        int slot = cursor;
+        for (int i = 0; i < limit; i++) {
+            counts.merge(uuid(slot * WIDTH, SETTLEMENT), 1, Integer::sum);
+            slot = next(slot);
+        }
+        return java.util.Map.copyOf(counts);
+    }
+
     /** Cold detached snapshot in inspection order; restoration preserves fairness. */
     public List<CitizenBirthEvent> snapshot() {
         var result = new ArrayList<CitizenBirthEvent>(size());
