@@ -29,7 +29,7 @@ public final class CitizenSkillStorage {
                     new ComponentField(new NamespacedId("livingrealms", "packed_skills"), ArenaColumnType.LONG)));
 
     public sealed interface Failure permits Admission, AllocationRejected {}
-    public enum Admission implements Failure { NOT_CITIZEN, NOT_ADULT, CONFLICT }
+    public enum Admission implements Failure { NOT_CITIZEN, NOT_ADULT, CONFLICT, NOT_ADOLESCENT, INVALID_MENTOR, MENTOR_UNQUALIFIED }
     public record AllocationRejected(ScratchError cause) implements Failure {}
 
     private final EcsStorage storage;
@@ -74,6 +74,29 @@ public final class CitizenSkillStorage {
         if (amount <= 0 || day < 0) throw new IllegalArgumentException("Invalid work award or day");
         if (population.identity(reference).isNone()) return err(Admission.NOT_CITIZEN);
         if (!lives.profile(reference).isSomeAnd(life -> life.isAdultAt(day))) return err(Admission.NOT_ADULT);
+        return gain(reference, trade, amount);
+    }
+
+    /** The caller certifies mentor identity, common settlement and a completed lesson.
+     * The learner's own age and current experience are always checked here. */
+    public Result<CitizenSkills, Failure> learn(EntityRef reference, CitizenSkills.Trade trade,
+            CitizenLifeProfile mentorLife, CitizenSkills mentorSkills, long day) {
+        requireNonNull(trade);
+        requireNonNull(mentorLife);
+        requireNonNull(mentorSkills);
+        if (day < 0) throw new IllegalArgumentException("Negative lesson day");
+        if (population.identity(reference).isNone()) return err(Admission.NOT_CITIZEN);
+        if (!lives.profile(reference).isSomeAnd(life -> CitizenMentorship.learnerEligible(life, day))) {
+            return err(Admission.NOT_ADOLESCENT);
+        }
+        if (!CitizenMentorship.mentorEligible(mentorLife, day)) return err(Admission.INVALID_MENTOR);
+        if (!CitizenMentorship.qualified(mentorSkills, trade)) return err(Admission.MENTOR_UNQUALIFIED);
+        var current = profile(reference).unwrapOr(CitizenSkills.EMPTY);
+        int amount = CitizenMentorship.experience(mentorSkills, current, trade);
+        return amount == 0 ? ok(current) : gain(reference, trade, amount);
+    }
+
+    private Result<CitizenSkills, Failure> gain(EntityRef reference, CitizenSkills.Trade trade, int amount) {
         long handle = reference.handle();
         if (!storage.hasComponent(handle, component)) return initialize(reference, CitizenSkills.EMPTY.gain(trade, amount));
         var updated = read(handle).gain(trade, amount);

@@ -676,6 +676,68 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void lessonsAreBoundedByAgeTradeAndSettlementAndPersistAcrossReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("mentorship-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var mentor = new UUID(3, 31);
+                var learner = new UUID(3, 32);
+                var elder = new UUID(3, 33);
+                var child = new UUID(3, 34);
+                var trade = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.Trade.BUILDER;
+                var mining = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.Trade.MINER;
+                var empty = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.EMPTY;
+                var skilled = empty.gain(trade, 3000);
+                var sex = CitizenLifeProfile.Sex.FEMALE;
+                int adolescent = CitizenLifeProfile.ADOLESCENT_AGE_DAYS;
+                var teacher = new CitizenPosition.State(new CitizenPopulation.Identity(mentor, HOME), none(),
+                        none(), some(new CitizenLifeProfile(sex, -25L * 365)), none(), 0, some(skilled));
+                var retired = new CitizenPosition.State(new CitizenPopulation.Identity(elder, HOME), none(),
+                        none(), some(new CitizenLifeProfile(sex, -70L * 365)), none(), 0, some(skilled));
+                var student = new CitizenPosition.State(new CitizenPopulation.Identity(learner, HOME), none(),
+                        none(), some(new CitizenLifeProfile(sex, -adolescent)));
+                var younger = new CitizenPosition.State(new CitizenPopulation.Identity(child, HOME), none(),
+                        none(), some(new CitizenLifeProfile(sex, 1L - adolescent)));
+                CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(teacher, retired)),
+                                new CitizenSpatialArchive.Partition(none(), List.of(student, younger)))));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.teachSkill(HOME, mentor, mentor, trade).isErr());
+                    assertTrue(session.teachSkill(new UUID(9, 9), mentor, learner, trade).isErr());
+                    assertTrue(session.teachSkill(HOME, mentor, child, trade).isErr());
+                    assertTrue(session.teachSkill(HOME, mentor, learner, mining).isErr());
+                    assertTrue(session.teachSkill(HOME, mentor, new UUID(9, 10), trade).isErr());
+                    assertFalse(session.isDirty());
+                    assertTrue(session.awardWork(HOME, learner, trade, 1).isErr());
+                    assertEquals(empty.gain(trade, 10), session.teachSkill(HOME, elder, learner, trade)
+                            .ok().toOptional().orElseThrow());
+                    for (int i = 0; i < 20; i++) assertTrue(session.teachSkill(HOME, mentor, learner, trade).isOk());
+                    assertEquals(some(empty.gain(trade, 100)), session.skills(learner));
+                    assertEquals(some(skilled), session.skills(mentor));
+                    assertEquals(some(skilled), session.skills(elder));
+                    assertTrue(session.checkpoint());
+                    assertTrue(session.teachSkill(HOME, mentor, learner, trade).isOk());
+                    assertFalse(session.isDirty());
+                    session.advanceDemography(42, 1, 0, id -> true);
+                    assertTrue(session.teachSkill(HOME, mentor, child, trade).isOk());
+                    session.advanceDemography(42, CitizenLifeProfile.ADULT_AGE_DAYS - adolescent, 0, id -> true);
+                    assertTrue(session.teachSkill(HOME, mentor, learner, trade).isErr());
+                    assertTrue(session.awardWork(HOME, learner, trade, 20).isOk());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(empty.gain(trade, 120)), session.skills(learner));
+                    assertEquals(some(empty.gain(trade, 10)), session.skills(child));
+                    assertEquals(some(skilled), session.skills(mentor));
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void learnedSkillsFollowCitizenAcrossMigrationAndCheckpoint() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

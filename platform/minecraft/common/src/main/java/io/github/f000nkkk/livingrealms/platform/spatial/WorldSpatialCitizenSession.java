@@ -391,6 +391,40 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    /** Trusted completed lesson. Identity and profiles are resolved independently
+     * across partitions; this does not dispatch, move or employ the learner. */
+    public Result<CitizenSkills, CitizenSkillStorage.Failure> teachSkill(UUID settlement, UUID mentor,
+            UUID learner, CitizenSkills.Trade trade) {
+        checkOpen();
+        requireNonNull(settlement);
+        requireNonNull(mentor);
+        requireNonNull(learner);
+        requireNonNull(trade);
+        if (mentor.equals(learner)
+                || !active.pool().identity(mentor).isSomeAnd(value -> value.settlement().equals(settlement))) {
+            return err(CitizenSkillStorage.Admission.INVALID_MENTOR);
+        }
+        if (!active.pool().identity(learner).isSomeAnd(value -> value.settlement().equals(settlement))) {
+            return err(CitizenSkillStorage.Admission.NOT_CITIZEN);
+        }
+        var mentorRef = referenceFor(mentor).toOptional().orElseThrow();
+        var mentorStore = store(mentorRef);
+        var life = new CitizenLifeStorage(mentorStore, catalog).profile(mentorRef);
+        if (life.isNone()) return err(CitizenSkillStorage.Admission.INVALID_MENTOR);
+        var knowledge = new CitizenSkillStorage(mentorStore, catalog).profile(mentorRef).unwrapOr(CitizenSkills.EMPTY);
+        var learnerRef = referenceFor(learner).toOptional().orElseThrow();
+        var storage = new CitizenSkillStorage(store(learnerRef), catalog);
+        var before = storage.profile(learnerRef);
+        if (before.isNone()) {
+            releaseDemographicSnapshot();
+            releaseProjectionOrder();
+        }
+        return storage.learn(learnerRef, trade, life.toOptional().orElseThrow(), knowledge, day()).map(updated -> {
+            if (!before.unwrapOr(CitizenSkills.EMPTY).equals(updated)) markDirty();
+            return updated;
+        });
+    }
+
     /** Authoritative exact rest and membership for one native projection; no settlement snapshot. */
     public boolean matchesRest(UUID settlement, UUID citizen, CitizenPosition.Rest expected) {
         requireNonNull(settlement);
