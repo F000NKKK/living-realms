@@ -86,7 +86,7 @@ final class SettlementArchiveTest {
     }
 
     @Test
-    void namedCapitalRoundTripAndVersionOneMigration() throws IOException {
+    void namedCapitalRoundTripAndVersionOneRefusal() throws IOException {
         var path = directory.resolve("named.lrzn");
         var budget = budget();
         try (var registry = SettlementArchiveFile.open(path, WORLDS, 2, budget).ok().toOptional().orElseThrow()) {
@@ -106,7 +106,15 @@ final class SettlementArchiveTest {
                 data.writeInt(CENTER.z());
                 new java.io.DataOutputStream(output).writeInt((int) checksum.getValue());
             }
-            assertEquals(old, SettlementArchiveFile.load(path));
+            byte[] previous = Files.readAllBytes(path);
+            long baseline = budget.reservedBytes();
+            assertEquals("Unsupported settlement archive version",
+                    assertThrows(IOException.class, () -> SettlementArchiveFile.load(path)).getMessage());
+            assertEquals("Unsupported settlement archive version",
+                    assertThrows(IOException.class, () -> SettlementArchiveFile.open(path, WORLDS, 2, budget)).getMessage());
+            assertArrayEquals(previous, Files.readAllBytes(path));
+            assertEquals(baseline, budget.reservedBytes());
+            assertEquals(old, registry.archive());
             assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), SettlementRegistry.NameTarget.SETTLEMENT, "Новый город").isOk());
             assertTrue(registry.rename(FOUNDER, FIRST, registry.find(FIRST).map(SettlementRegistry.Settlement::revision).unwrapOr(Revision.INITIAL), SettlementRegistry.NameTarget.POLITY, "Республика").isOk());
             SettlementArchiveFile.save(path, registry.archive());

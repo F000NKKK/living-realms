@@ -35,7 +35,6 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenSpatialArchive {
     private static final int MAGIC = 0x4c525350; // LRSP
     private static final int VERSION = 2;
-    private static final int RESIDENT_ONLY_VERSION = 1;
     public static final int MAX_PARTITIONS = 4096;
     private static final int MAX_PARTITION_BYTES = 65536;
     private static final int MAX_DIMENSION_LENGTH = 256;
@@ -172,7 +171,6 @@ public final class CitizenSpatialArchive {
         int remainingPartitions;
         int remainingBirths;
         long day;
-        private final int version;
 
         Reader(Path path) throws IOException {
             input = new java.io.BufferedInputStream(Files.newInputStream(requireNonNull(path)));
@@ -180,8 +178,7 @@ public final class CitizenSpatialArchive {
             boolean opened = false;
             try {
                 if (data.readInt() != MAGIC) throw new IOException("Unknown spatial citizen archive magic");
-                version = data.readInt();
-                if (version != VERSION && version != RESIDENT_ONLY_VERSION) {
+                if (data.readInt() != VERSION) {
                     throw new IOException("Unsupported spatial citizen archive version");
                 }
                 width = data.readInt();
@@ -222,13 +219,11 @@ public final class CitizenSpatialArchive {
         }
 
         void readDemography() throws IOException {
-            if (version == VERSION) {
-                day = data.readLong();
-                remainingBirths = data.readInt();
-                if (day < 0) throw new IOException("Invalid demographic day");
-                if (remainingBirths < 0 || remainingBirths > MAX_PENDING_BIRTHS) {
-                    throw new IOException("Invalid spatial birth count");
-                }
+            day = data.readLong();
+            remainingBirths = data.readInt();
+            if (day < 0) throw new IOException("Invalid demographic day");
+            if (remainingBirths < 0 || remainingBirths > MAX_PENDING_BIRTHS) {
+                throw new IOException("Invalid spatial birth count");
             }
         }
 

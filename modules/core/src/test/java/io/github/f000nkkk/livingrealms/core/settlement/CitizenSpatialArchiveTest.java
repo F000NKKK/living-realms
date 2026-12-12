@@ -634,7 +634,7 @@ final class CitizenSpatialArchiveTest {
     }
 
     @Test
-    void readsVersionOneWithoutInventingDemographicEvents() throws IOException {
+    void rejectsVersionOneEvenWithValidChecksum() throws IOException {
         var path = directory.resolve("legacy.lrsp");
         var base = snapshot();
         CitizenSpatialArchive.save(path, base);
@@ -646,9 +646,29 @@ final class CitizenSpatialArchiveTest {
         crc.update(legacy, 0, legacy.length - Integer.BYTES);
         ByteBuffer.wrap(legacy).putInt(legacy.length - Integer.BYTES, (int) crc.getValue());
         Files.write(path, legacy);
-        assertEquals(base, CitizenSpatialArchive.load(path));
+        assertEquals("Unsupported spatial citizen archive version",
+                assertThrows(IOException.class, () -> CitizenSpatialArchive.load(path)).getMessage());
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var routing = new CitizenSpatialPool.RouteConfiguration(2, 8);
+                assertEquals("Unsupported spatial citizen archive version",
+                        assertThrows(IOException.class, () -> CitizenSpatialPool.restoreStreamingCheckpoint(path,
+                                settlements, registry, budget, backend, catalog, config, 2, routing)).getMessage());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+                assertArrayEquals(legacy, Files.readAllBytes(path));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
         CitizenSpatialArchive.save(path, base);
         assertEquals(2, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(4));
+        assertEquals(base, CitizenSpatialArchive.load(path));
     }
 
     @Test

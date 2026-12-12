@@ -30,7 +30,6 @@ import static java.util.Objects.requireNonNull;
 public final class SettlementArchiveFile {
 
     private static final int MAGIC = 0x4c525354; // LRST
-    private static final int VERSION_WITHOUT_NAMES = 1;
     private static final int VERSION = 2;
     // Modified UTF-8 uses at most three bytes per UTF-16 code unit.
     private static final int MAX_NAME_BYTES = 3 * SettlementNames.MAX_LENGTH; // below 256, high length byte remains zero
@@ -56,8 +55,7 @@ public final class SettlementArchiveFile {
             if (data.readInt() != MAGIC) {
                 throw new IOException("Unknown settlement archive magic");
             }
-            int version = data.readInt();
-            if (version != VERSION && version != VERSION_WITHOUT_NAMES) {
+            if (data.readInt() != VERSION) {
                 throw new IOException("Unsupported settlement archive version");
             }
             long revision = data.readLong();
@@ -70,8 +68,7 @@ public final class SettlementArchiveFile {
             for (int index = 0; index < count; index++) {
                 var zone = SpatialZoneRecordCodec.read(data);
                 var anchor = new BlockPoint(data.readInt(), data.readInt(), data.readInt());
-                var names = version == VERSION_WITHOUT_NAMES ? SettlementNames.EMPTY
-                        : new SettlementNames(readName(data), readName(data));
+                var names = new SettlementNames(readName(data), readName(data));
                 if (!names.validStored()) {
                     throw new IOException("Invalid settlement display names");
                 }
