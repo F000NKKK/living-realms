@@ -187,6 +187,22 @@ public final class CitizenPopulation {
 
     /** Package-local cold capture; callbacks only read the borrowed query row. */
     <T> Result<List<T>, Admission> snapshotRows(SnapshotRow<T> capture, Comparator<T> order) {
+        return snapshotRowsMatching((chunk, row) -> true, capture, order);
+    }
+
+    /** Filter settlement and component membership before allocating identity or profile payloads. */
+    <T> Result<List<T>, Admission> snapshotSettlementRows(UUID settlement, RowPredicate include,
+            SnapshotRow<T> capture, Comparator<T> order) {
+        requireNonNull(settlement);
+        requireNonNull(include);
+        return snapshotRowsMatching((chunk, row) ->
+                chunk.getLong(row, component, SETTLEMENT_HIGH) == settlement.getMostSignificantBits()
+                        && chunk.getLong(row, component, SETTLEMENT_LOW) == settlement.getLeastSignificantBits()
+                        && include.test(chunk, row), capture, order);
+    }
+
+    private <T> Result<List<T>, Admission> snapshotRowsMatching(RowPredicate include,
+            SnapshotRow<T> capture, Comparator<T> order) {
         int count = citizens.count();
         if (count > MAX_ADMISSION_ROWS) {
             return err(Admission.CAPACITY);
@@ -194,6 +210,7 @@ public final class CitizenPopulation {
         var values = new ArrayList<T>(count);
         citizens.forEachChunk(chunk -> {
             for (int row = 0; row < chunk.size(); row++) {
+                if (!include.test(chunk, row)) continue;
                 var identity = new Identity(
                         new UUID(chunk.getLong(row, component, CITIZEN_HIGH),
                                 chunk.getLong(row, component, CITIZEN_LOW)),
