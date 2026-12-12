@@ -55,7 +55,7 @@ public final class CitizenSpatialPool {
         pool = new CitizenPartitionPool(registry, budget, backend, catalog, configuration);
     }
 
-    public sealed interface RestoreFailure permits ProvisionRejected, ResidentRejected, ComponentRejected {}
+    public sealed interface RestoreFailure permits ProvisionRejected, ResidentRejected, ComponentRejected, DemographyRejected {}
     public record ProvisionRejected(CitizenPartitionPool.Failure cause) implements RestoreFailure {}
     public record ResidentRejected(CitizenPartitionPool.Failure cause) implements RestoreFailure {}
     public record ComponentRejected(CitizenArchiveFile.RestoreFailure cause) implements RestoreFailure {}
@@ -90,6 +90,38 @@ public final class CitizenSpatialPool {
         CitizenSpatialArchive.validate(snapshot);
         return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration)
                 .map(restored -> new RestoredCheckpoint(restored, snapshot.day(), snapshot.births()));
+    }
+
+    public record DemographyRejected(CitizenDemographicState.Failure cause) implements RestoreFailure {}
+    public record ActiveCheckpoint(CitizenSpatialPool pool, CitizenDemographicState demography) {
+        /** Capture both owners at the same confined lifecycle boundary. */
+        public CitizenSpatialArchive.Snapshot snapshot() throws java.io.IOException {
+            return pool.snapshot(demography.day(), demography.snapshot());
+        }
+    }
+
+    /**
+     * Stage the active LRMS queue before restoring residents. The caller owns
+     * the returned pool and demographic scope separately; neither escapes on failure.
+     */
+    public static Result<ActiveCheckpoint, RestoreFailure> restoreActiveCheckpoint(
+            CitizenSpatialArchive.Snapshot snapshot, SettlementRegistry settlements, PartitionRegistry registry,
+            MemoryBudget budget, MemoryBackend backend, ComponentTypeRegistry catalog,
+            CitizenPartitionPool.Configuration configuration, int birthCapacity) throws java.io.IOException {
+        CitizenSpatialArchive.validate(snapshot);
+        var opened = CitizenDemographicState.open(budget, backend, birthCapacity, snapshot.day(), snapshot.births());
+        if (opened.isErr()) return err(new DemographyRejected(opened.err().toOptional().orElseThrow()));
+        var demographic = opened.ok().toOptional().orElseThrow();
+        boolean committed = false;
+        try {
+            var restored = restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration);
+            if (restored.isErr()) return err(restored.err().toOptional().orElseThrow());
+            var result = new ActiveCheckpoint(restored.ok().toOptional().orElseThrow(), demographic);
+            committed = true;
+            return ok(result);
+        } finally {
+            if (!committed) demographic.close();
+        }
     }
 
     private static Result<CitizenSpatialPool, RestoreFailure> restoreResidents(CitizenSpatialArchive.Snapshot snapshot,
@@ -144,6 +176,15 @@ public final class CitizenSpatialPool {
 
     public Option<EntityRef> referenceFor(UUID citizen) {
         return pool.referenceFor(citizen);
+    }
+
+    /** Read actual membership without exposing mutable storage or detached population scans. */
+    public Option<CitizenPopulation.Identity> identity(UUID citizen) {
+        return pool.referenceFor(citizen).andThen(reference -> {
+            var partition = registry.route(reference).toOptional().orElseThrow();
+            var store = registry.storage(partition).toOptional().orElseThrow();
+            return new CitizenPopulation(store, catalog).identity(reference);
+        });
     }
 
     public Result<EntityRef, Failure> admit(SettlementRegistry settlements, UUID citizen, UUID settlement) {

@@ -1,0 +1,132 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.function.Function;
+
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
+import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static java.util.Objects.requireNonNull;
+
+/**
+ * Independent owner-confined demographic clock and LRMS birth queue.
+ * A trusted simulation owner must serialize changes to the citizen pool and
+ * respect reserved child IDs. The callback commits or cancels an event only
+ * after authoritative gameplay checks; this class does not implement birth policy.
+ */
+public final class CitizenDemographicState implements AutoCloseable {
+    public sealed interface Failure permits Admission, MemoryRejected, ScratchRejected, QueueRejected {}
+    public enum Admission implements Failure { CAPACITY, INVALID_EVENT, UNKNOWN_PARENT, CHILD_EXISTS }
+    public record MemoryRejected(MemoryError cause) implements Failure {}
+    public record ScratchRejected(ScratchError cause) implements Failure {}
+    public record QueueRejected(CitizenBirthQueue.Rejection cause) implements Failure {}
+
+    private final MemoryScope scope;
+    private final CitizenBirthQueue queue;
+    private long day;
+    private boolean processing;
+
+    private CitizenDemographicState(MemoryScope scope, CitizenBirthQueue queue, long day) {
+        this.scope = scope;
+        this.queue = queue;
+        this.day = day;
+    }
+
+    /** Restore already archive-validated events in their next inspection order. */
+    static Result<CitizenDemographicState, Failure> open(MemoryBudget budget, MemoryBackend backend,
+            int capacity, long day, List<CitizenBirthEvent> events) {
+        if (capacity <= 0 || capacity > CitizenSpatialArchive.MAX_PENDING_BIRTHS || day < 0) {
+            throw new IllegalArgumentException("Invalid demographic capacity or day");
+        }
+        var values = List.copyOf(events);
+        if (values.size() > capacity) return err(Admission.CAPACITY);
+        var scope = new MemoryScope(budget, backend);
+        boolean retained = false;
+        try {
+            var arena = scope.allocateArena(CitizenBirthQueue.memoryBytes(capacity));
+            if (arena.isErr()) return err(new MemoryRejected(arena.err().toOptional().orElseThrow()));
+            var allocated = CitizenBirthQueue.allocate(arena.ok().toOptional().orElseThrow(), capacity);
+            if (allocated.isErr()) return err(new ScratchRejected(allocated.err().toOptional().orElseThrow()));
+            var queue = allocated.ok().toOptional().orElseThrow();
+            for (var event : values) {
+                var scheduled = queue.schedule(event);
+                if (scheduled.isErr()) return err(new QueueRejected(scheduled.err().toOptional().orElseThrow()));
+            }
+            var result = new CitizenDemographicState(scope, queue, day);
+            retained = true;
+            return ok(result);
+        } finally {
+            if (!retained) scope.close();
+        }
+    }
+
+    public long day() {
+        queue.size();
+        return day;
+    }
+
+    public int pendingCount() {
+        return queue.size();
+    }
+
+    public boolean reserves(UUID child) {
+        return queue.containsId(child);
+    }
+
+    public List<CitizenBirthEvent> snapshot() {
+        return queue.snapshot();
+    }
+
+    /** New conception must use the current clock and actual parent membership. */
+    public Result<CitizenBirthEvent, Failure> schedule(CitizenSpatialPool pool, CitizenBirthEvent event) {
+        checkMutable();
+        requireNonNull(pool);
+        requireNonNull(event);
+        if (event.conceivedDay() != day || !CitizenBirthEvent.schedule(event.settlement(), event.mother(),
+                event.father(), day).equals(event)) return err(Admission.INVALID_EVENT);
+        if (!pool.identity(event.mother()).isSomeAnd(parent -> parent.settlement().equals(event.settlement()))
+                || !pool.identity(event.father()).isSomeAnd(parent -> parent.settlement().equals(event.settlement()))) {
+            return err(Admission.UNKNOWN_PARENT);
+        }
+        if (pool.referenceFor(event.id()).isSome()) return err(Admission.CHILD_EXISTS);
+        return queue.schedule(event).mapErr(QueueRejected::new);
+    }
+
+    public void advanceTo(long nextDay) {
+        checkMutable();
+        if (nextDay < day) throw new IllegalArgumentException("Demographic clock cannot go backwards");
+        day = nextDay;
+    }
+
+    /** Bounded inspection at the current clock, preserving retries and fairness. */
+    public CitizenBirthQueue.Report process(int budget, Function<CitizenBirthEvent, CitizenBirthQueue.Outcome> handler) {
+        checkMutable();
+        requireNonNull(handler);
+        processing = true;
+        try {
+            return queue.process(day, budget, handler);
+        } finally {
+            processing = false;
+        }
+    }
+
+    private void checkMutable() {
+        queue.size();
+        if (processing) throw new IllegalStateException("Reentrant demographic mutation");
+    }
+
+    /** Close only demographic memory; the spatial pool has its own lifecycle. */
+    @Override
+    public void close() {
+        scope.state();
+        if (processing) throw new IllegalStateException("Cannot close while processing births");
+        scope.close();
+    }
+}
