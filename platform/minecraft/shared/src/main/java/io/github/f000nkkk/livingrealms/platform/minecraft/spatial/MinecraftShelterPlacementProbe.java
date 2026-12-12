@@ -1,11 +1,13 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
+import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleBlockState;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
@@ -57,12 +59,15 @@ import static java.util.Objects.requireNonNull;
 final class MinecraftShelterPlacementProbe {
 
     enum Failure { DENIED, UNAVAILABLE, WORKER, TARGET, COST, SOURCE, STOCK, STALE_INTENT }
-    sealed interface ReservationFailure permits StockAdmission, CostAdmissionRejected, FoundationRejected, StockCaptureRejected, WorkRejected {}
+    sealed interface ReservationFailure permits StockAdmission, CostAdmissionRejected, FoundationRejected, StockCaptureRejected,
+            AvailabilityRejected, WorkRejected {}
     enum StockAdmission implements ReservationFailure { DENIED, UNAVAILABLE, SOURCE, WORKER, SITE }
     record CostAdmissionRejected(PlacementMaterialDemand.Failure cause) implements ReservationFailure {}
     record FoundationRejected(ShelterSiteSearch.Failure cause) implements ReservationFailure {}
     record StockCaptureRejected(MinecraftStorageSnapshots.Failure cause) implements ReservationFailure {}
+    record AvailabilityRejected(PlacementMaterialAvailability.Failure cause) implements ReservationFailure {}
     record WorkRejected(ShelterWorkReservations.Failure cause) implements ReservationFailure {}
+    private record MaterialInputs(ShelterMaterialRequirements requirements, StorageStockSnapshot stock) {}
 
     private static final int CHUNK_BLOCKS = 16;
     private static final int BARREL_SLOTS = 27;
@@ -122,8 +127,32 @@ final class MinecraftShelterPlacementProbe {
         requireNonNull(work);
         requireNonNull(order);
         requireNonNull(settlement);
+        return materialInputs(settlement, worker, plan, source, budget)
+                .andThen(input -> work.reserve(order, settlement, worker, approval, MinecraftRealmZones.dimension(level),
+                        input.requirements(), input.stock()).<ReservationFailure>mapErr(WorkRejected::new));
+    }
+
+    /**
+     * Read-only demand for all permanent blocks of an exact materialized plan.
+     * Uses the same loaded, authorized barrel and native costs as reservation,
+     * less the claims already known to the shared work domain. This is not a
+     * stock hold, route approval or guarantee that quantities remain available.
+     */
+    Result<List<PlacementMaterialAvailability.Line>, ReservationFailure> inspectMaterials(
+            ShelterWorkReservations work, UUID settlement, UUID worker, MaterializedShelter plan,
+            BlockPoint source, MemoryBudget budget) {
+        requireNonNull(work);
+        return materialInputs(settlement, worker, plan, source, budget).andThen(input ->
+                PlacementMaterialAvailability.compare(input.requirements().demand(), item ->
+                        input.stock().available(item).map(count -> count < 0 ? count
+                                : Math.max(0, count - work.reserved(item))))
+                        .<ReservationFailure>mapErr(AvailabilityRejected::new));
+    }
+
+    private Result<MaterialInputs, ReservationFailure> materialInputs(UUID settlement, UUID worker,
+            MaterializedShelter plan, BlockPoint source, MemoryBudget budget) {
+        requireNonNull(settlement);
         requireNonNull(worker);
-        requireNonNull(approval);
         requireNonNull(plan);
         requireNonNull(source);
         requireNonNull(budget);
@@ -145,9 +174,7 @@ final class MinecraftShelterPlacementProbe {
                         .andThen(ignored -> ShelterMaterialRequirements
                                 .resolve(plan, MinecraftPlacementMaterials::resolve, budget)
                                 .<ReservationFailure>mapErr(CostAdmissionRejected::new))
-                        .andThen(requirements -> work.reserve(order, settlement, worker, approval,
-                                MinecraftRealmZones.dimension(level), requirements, stock)
-                                .<ReservationFailure>mapErr(WorkRejected::new)));
+                        .map(requirements -> new MaterialInputs(requirements, stock)));
     }
 
     private ShelterSiteSearch.Observation foundationCell(BlockPoint point) {
