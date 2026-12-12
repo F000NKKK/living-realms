@@ -452,6 +452,12 @@ public final class CitizenSpatialPool {
     }
 
     /** Outer absence means no managed store; inner absence means unplaced locality. */
+    /** Region geometry of the active checkpoint; independent of the current native configuration. */
+    public int regionWidth() {
+        registry.size();
+        return width;
+    }
+
     public Option<Option<CitizenRegion>> locality(PartitionRef partition) {
         registry.size();
         var location = localities.get(requireNonNull(partition));
