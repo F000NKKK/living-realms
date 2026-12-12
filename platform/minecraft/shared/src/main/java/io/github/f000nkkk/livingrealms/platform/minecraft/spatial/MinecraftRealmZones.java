@@ -13,6 +13,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.world.level.chunk.storage.IOWorker;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
@@ -343,25 +344,31 @@ public final class MinecraftRealmZones {
             MemoryReservation memory, BuilderPhase phase, long retryAt,
             java.util.Optional<MinecraftStarterApproval.SavedSelection> selection,
             java.util.Optional<MinecraftShelterPlacementProbe.ScaffoldInstall> installation,
-            java.util.Optional<MemoryReservation> approvalMemory) {
+            java.util.Optional<MemoryReservation> approvalMemory,
+            java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> confirmed) {
         HeldShelter(ServerPlayer player, MinecraftShelterStaging job, MemoryReservation memory, BuilderPhase phase) {
             this(player, job, memory, phase, 0, java.util.Optional.empty(), java.util.Optional.empty(),
-                    java.util.Optional.empty());
+                    java.util.Optional.empty(), java.util.Optional.empty());
         }
         boolean approved() { return phase != BuilderPhase.UNAPPROVED; }
         BlockPoint destination() {
             return switch (phase) {
                 case APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, INTENT_FAILED,
-                        APPLYING_FIRST, VERIFYING_FIRST, FIRST_CONFIRMED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE ->
-                        job.firstScaffoldStance().orElseThrow();
+                        APPLYING_SCAFFOLD, VERIFYING_SCAFFOLD, MUTATION_STOPPED -> nextScaffold().stance();
+                case SAVED, SCAFFOLDS_CONFIRMED, SCAFFOLD_UNAVAILABLE -> confirmed.map(proof ->
+                        job.schedule().install().get(proof.installed() - 1).stance()).orElse(job.refuge());
                 default -> job.refuge();
             };
         }
+        ShelterBuildSite.SupportAction nextScaffold() {
+            return job.schedule().install().get(confirmed.map(MinecraftStarterApproval.ConfirmedScaffold::installed)
+                    .orElse(0));
+        }
         HeldShelter in(BuilderPhase next) {
-            return new HeldShelter(player, job, memory, next, 0, selection, installation, approvalMemory);
+            return new HeldShelter(player, job, memory, next, 0, selection, installation, approvalMemory, confirmed);
         }
         HeldShelter retry(long time) {
-            return new HeldShelter(player, job, memory, phase, time, selection, installation, approvalMemory);
+            return new HeldShelter(player, job, memory, phase, time, selection, installation, approvalMemory, confirmed);
         }
         void closeMemory() {
             try {
@@ -380,7 +387,8 @@ public final class MinecraftRealmZones {
     private SingleFlight<ApprovalResult> shelterApprovals;
     private SingleFlight<ScaffoldIntentResult> scaffoldIntents;
     private SingleFlight<ScaffoldSaveResult> scaffoldSaves;
-    private record ScaffoldSaveResult(HeldShelter held, boolean durable) {}
+    private record ScaffoldSaveResult(HeldShelter held,
+            Option<MinecraftStarterApproval.ConfirmedScaffold> proof) {}
     private static final long SCAFFOLD_SAVE_BYTES = 96L * 1024 * 1024;
     // One ordinary private construction worker can hold this runtime at a time.
     // It never adopts a job from records left on disk.
@@ -1984,7 +1992,7 @@ public final class MinecraftRealmZones {
                 }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
-                approachFirstScaffold(attempt, job.firstScaffoldStance().orElseThrow());
+                approachScaffold(attempt, attempt.nextScaffold().stance());
             } else if (held.phase() == BuilderPhase.AT_SCAFFOLD && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()
                     && !scaffoldIntents.isOccupied()) {
@@ -1994,7 +2002,7 @@ public final class MinecraftRealmZones {
                 }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
-                prepareFirstScaffoldIntent(attempt);
+                prepareScaffoldIntent(attempt);
             } else if (held.phase() == BuilderPhase.INTENT_SAVED && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
                 if (!privateScaffoldOwner(player)) {
@@ -2003,7 +2011,7 @@ public final class MinecraftRealmZones {
                 }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
-                applyFirstScaffold(attempt);
+                applyScaffoldStep(attempt);
 
             } else if (building && uiTick >= build.retryAt && privateScaffoldOwner(player)
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
@@ -2170,7 +2178,8 @@ public final class MinecraftRealmZones {
             activeCitizenRoutes.put(route.citizen(), route);
             lastCitizenPathTick = uiTick;
             var held = stagedShelters.get(route.settlement().id());
-            boolean construction = held != null && held.phase() == BuilderPhase.BUILDING_HOME
+            boolean construction = held != null
+                    && (held.phase() == BuilderPhase.BUILDING_HOME || held.phase() == BuilderPhase.APPROACHING)
                     && held.job().worker().equals(route.citizen());
             boolean hauling = (woodHaul != null && woodHaul.order.worker().equals(route.citizen()))
                     || (wood != null && wood.tool().isSome() && wood.worker().equals(route.citizen()))
@@ -3233,11 +3242,11 @@ public final class MinecraftRealmZones {
                 ? java.util.Optional.of(new SettlementDialog.BuilderStatus(held.job().token(), held.destination(),
                         switch (held.phase()) {
                             case APPROACHING -> "shelter_scaffold_approach";
-                            case AT_SCAFFOLD, SAVING_INTENT, APPLYING_FIRST -> "shelter_scaffold_stance";
+                            case AT_SCAFFOLD, SAVING_INTENT, APPLYING_SCAFFOLD -> "shelter_scaffold_stance";
                             case INTENT_FAILED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE -> "shelter_scaffold_paused";
                             case INTENT_SAVED -> "shelter_scaffold_intent_ready";
-                            case VERIFYING_FIRST -> "shelter_scaffold_verifying";
-                            case FIRST_CONFIRMED -> "shelter_scaffold_first_placed";
+                            case VERIFYING_SCAFFOLD -> "shelter_scaffold_verifying";
+                            case SCAFFOLDS_CONFIRMED -> "shelter_scaffold_supports_saved";
                             case BUILDING_HOME -> "shelter_home_building";
                             case HOME_COMPLETE -> "shelter_home_finished";
                             case HOME_STOPPED -> "shelter_home_stopped";
@@ -3753,7 +3762,7 @@ public final class MinecraftRealmZones {
                 } else if (held != null && held.job().equals(job)) {
                     var memory = result.selection().map(_ -> pending.memory());
                     var saved = new HeldShelter(held.player(), job, held.memory(), BuilderPhase.SAVED, 0,
-                            result.selection(), java.util.Optional.empty(), memory);
+                            result.selection(), java.util.Optional.empty(), memory, java.util.Optional.empty());
                     stagedShelters.put(job.settlement().id(), saved);
                     transferred = memory.isPresent();
                     settlementFeedback(held.player(), "shelter_approval_saved");
@@ -3765,13 +3774,14 @@ public final class MinecraftRealmZones {
     }
 
     /** Route the already assigned worker. Approval permits travel, never material removal. */
-    private void approachFirstScaffold(HeldShelter held, BlockPoint stance) {
+    private void approachScaffold(HeldShelter held, BlockPoint stance) {
         var job = held.job();
         var player = held.player();
+        var start = held.destination();
         var rows = citizens.positionedCitizens(job.settlement().id());
-        var atRefuge = rows.stream().filter(state -> job.worker().equals(state.identity().citizen())
-                && state.rest().isSomeAnd(rest -> rest.equals(new CitizenPosition.Rest(job.refuge(), 0)))).findFirst();
-        if (atRefuge.isEmpty() || !workerAtShelterPoint(held, job.refuge())
+        var atStart = rows.stream().filter(state -> job.worker().equals(state.identity().citizen())
+                && state.rest().isSomeAnd(rest -> rest.equals(new CitizenPosition.Rest(start, 0)))).findFirst();
+        if (atStart.isEmpty() || !workerAtShelterPoint(held, start)
                 || activeCitizenRoutes.containsKey(job.worker())
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY
                 || activeCitizenRoutes.values().stream().anyMatch(route ->
@@ -3779,17 +3789,17 @@ public final class MinecraftRealmZones {
                                 && route.task().goal().equals(stance))) {
             return;
         }
-        if (stance.equals(job.refuge())) {
-            markScaffoldArrival(held);
+        if (stance.equals(start)) {
+            markScaffoldArrival(held.in(BuilderPhase.APPROACHING));
             return;
         }
         lastCitizenPathTick = uiTick;
-        var occupied = occupiedRouteCells(rows, job.worker(), job.refuge());
-        avoidBuilderOwner(occupied, player, job.refuge());
-        var route = findCitizenRoute(player, job.settlement(), job.marker(), atRefuge.orElseThrow(), stance, occupied);
+        var occupied = occupiedRouteCells(rows, job.worker(), start, CitizenPathSearch.CONSTRUCTION_RADIUS);
+        avoidBuilderOwner(occupied, player, start);
+        var route = findCitizenRoute(player, job.settlement(), job.marker(), atStart.orElseThrow(), stance, occupied, true);
         if (!route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS)
                 || enqueueCitizenRoute(player, job.settlement(), job.marker(), job.worker(),
-                        CitizenRouteTask.start(job.refuge(), stance)) == 0) {
+                        CitizenRouteTask.start(start, stance)) == 0) {
             return;
         }
         stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.APPROACHING));
@@ -3808,13 +3818,13 @@ public final class MinecraftRealmZones {
 
     private void markScaffoldArrival(HeldShelter held) {
         var job = held.job();
-        var stance = job.firstScaffoldStance().orElseThrow();
+        var stance = held.nextScaffold().stance();
         stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.AT_SCAFFOLD));
         settlementFeedback(held.player(), "shelter_scaffold_arrived", stance.x(), stance.y(), stance.z());
     }
 
-    /** Journal the exact first scaffold placement only while the live authorized builder is at the selected stance. */
-    private void prepareFirstScaffoldIntent(HeldShelter held) {
+    /** Journal the exact next scaffold only from its selected live stance. */
+    private void prepareScaffoldIntent(HeldShelter held) {
         var job = held.job();
         var selected = held.selection().orElseThrow();
         var settlement = job.settlement();
@@ -3822,7 +3832,7 @@ public final class MinecraftRealmZones {
         var rows = citizens.positionedCitizens(settlement.id());
         if (rows.stream().noneMatch(row -> job.worker().equals(row.identity().citizen())
                 && row.rest().isSomeAnd(rest -> rest.equals(new CitizenPosition.Rest(held.destination(), 0))))) return;
-        var reserved = activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
+        var reserved = activeWorldBudget.reserve(held.confirmed().isPresent() ? SCAFFOLD_SAVE_BYTES : APPROVAL_IO_BUDGET);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         boolean accepted = false;
         try {
@@ -3832,15 +3842,31 @@ public final class MinecraftRealmZones {
             var occupied = occupiedRouteCells(rows, job.worker(), held.destination());
             var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied,
                     activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
-            if (!probe.canInstallScaffold(job.schedule().install().getFirst(), job.worker(), settlement.id(), retreat)) {
+            if (!probe.canInstallScaffold(held.nextScaffold(), job.worker(), settlement.id(), retreat)) {
                 return;
             }
             var token = UUID.randomUUID();
             var sync = shelterApprovalSync;
+            var prior = held.confirmed();
+            var dimension = settlement.dimension();
+            var target = held.nextScaffold().point();
+            var chunks = scaffoldIntentChunks(held);
+            var savedPoints = prior.map(proof -> job.schedule().install().subList(0, proof.installed())
+                    .stream().map(ShelterBuildSite.SupportAction::point).collect(java.util.stream.Collectors.toUnmodifiableSet()))
+                    .orElseGet(Set::of);
+            var scanner = player.level().getChunkSource().chunkScanner();
+            if (prior.isPresent() && !(scanner instanceof IOWorker)) return;
+            var version = SharedConstants.getCurrentVersion().dataVersion().version();
             accepted = scaffoldIntents.submit(() -> {
                 try {
-                    return new ScaffoldIntentResult(job, java.util.Optional.of(selected.publishInstall(token, sync)),
-                            java.util.Optional.empty());
+                    var planned = prior.isEmpty() ? java.util.Optional.of(selected.publishInstall(token, sync))
+                            : MinecraftStorageSaveLane.verifyChunks((IOWorker) scanner, dimension, chunks, region ->
+                                    selected.publishFollowingInstall(region, version, prior.orElseThrow(), point ->
+                                            savedPoints.contains(point) ? ShelterScaffoldOrder.Observation.OWNED
+                                                    : target.equals(point) ? ShelterScaffoldOrder.Observation.ABSENT
+                                                    : ShelterScaffoldOrder.Observation.UNKNOWN, token, sync))
+                                    .join().toOptional();
+                    return new ScaffoldIntentResult(job, planned, java.util.Optional.empty());
                 } catch (IOException | RuntimeException failure) {
                     return new ScaffoldIntentResult(job, java.util.Optional.empty(),
                             java.util.Optional.of(new IOException("Cannot verify scaffold intent", failure)));
@@ -3855,6 +3881,13 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private static List<ShelterPlacementSaveCoverage.Chunk> scaffoldIntentChunks(HeldShelter held) {
+        int next = held.confirmed().map(MinecraftStarterApproval.ConfirmedScaffold::installed).orElse(0);
+        return held.job().schedule().install().subList(0, next + 1).stream()
+                .map(action -> ShelterPlacementSaveCoverage.chunkAt(held.job().settlement().dimension(), action.point()))
+                .distinct().toList();
+    }
+
     private void tickScaffoldIntent() {
         scaffoldIntents.poll().inspect(result -> {
             intentReservation.close();
@@ -3862,7 +3895,7 @@ public final class MinecraftRealmZones {
             var job = result.stage();
             var held = stagedShelters.get(job.settlement().id());
             if (result.failure().isPresent()) {
-                LOGGER.warn("Cannot confirm first scaffold intent {}: {}", job.token(), result.failure().orElseThrow().toString());
+                LOGGER.warn("Cannot confirm scaffold intent {}: {}", job.token(), result.failure().orElseThrow().toString());
             }
             if (held == null || !held.job().equals(job) || held.phase() != BuilderPhase.SAVING_INTENT) return;
             if (result.installation().isEmpty()) {
@@ -3872,7 +3905,7 @@ public final class MinecraftRealmZones {
             }
             // Readback is an intent, not the physical effect or permission to replay.
             stagedShelters.put(job.settlement().id(), new HeldShelter(held.player(), job, held.memory(),
-                    BuilderPhase.INTENT_SAVED, 0, held.selection(), result.installation(), held.approvalMemory()));
+                    BuilderPhase.INTENT_SAVED, 0, held.selection(), result.installation(), held.approvalMemory(), held.confirmed()));
             settlementFeedback(held.player(), privateScaffoldOwner(held.player())
                     ? "shelter_scaffold_intent_saved" : "shelter_scaffold_placement_unavailable");
         });
@@ -3900,7 +3933,7 @@ public final class MinecraftRealmZones {
     }
 
     /** Consume the live in-memory ticket at most once. Never infer one from a pending file on disk. */
-    private void applyFirstScaffold(HeldShelter held) {
+    private void applyScaffoldStep(HeldShelter held) {
         var job = held.job();
         var settlement = job.settlement();
         var player = held.player();
@@ -3919,8 +3952,9 @@ public final class MinecraftRealmZones {
                 activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
         if (scaffoldSaves.isOccupied()) return;
         var level = player.level();
-        var chunks = List.of(ShelterPlacementSaveCoverage.chunkAt(settlement.dimension(), request.permit().target()));
-        var save = MinecraftStorageChunkSave.prepare(level, settlement.dimension(), chunks);
+        var chunks = scaffoldIntentChunks(held);
+        var target = ShelterPlacementSaveCoverage.chunkAt(settlement.dimension(), request.permit().target());
+        var save = MinecraftStorageChunkSave.prepare(level, settlement.dimension(), List.of(target));
         if (save == null || !(level.getChunkSource().chunkScanner() instanceof IOWorker terrain)) {
             markScaffoldUnavailable(held);
             return;
@@ -3928,8 +3962,8 @@ public final class MinecraftRealmZones {
         var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         var lease = admitted.value();
-        var applying = held.in(BuilderPhase.APPLYING_FIRST);
-        var verifying = held.in(BuilderPhase.VERIFYING_FIRST);
+        var applying = held.in(BuilderPhase.APPLYING_SCAFFOLD);
+        var verifying = held.in(BuilderPhase.VERIFYING_SCAFFOLD);
         boolean submitted = false;
         try {
             if (!stagedShelters.replace(settlement.id(), held, applying)) return;
@@ -3943,16 +3977,15 @@ public final class MinecraftRealmZones {
             submitted = scaffoldSaves.submit(() -> {
                 try (lease) {
                     var proof = MinecraftStorageSaveLane.verifyChunks(terrain, world, chunks,
-                            region -> selection.publishFirstScaffoldSave(region, version, request, sync)).join();
-                    return new ScaffoldSaveResult(verifying,
-                            proof.isSomeAnd(result -> result == MinecraftSavedShelterObservation.SelectedPublication.DURABLE));
+                            region -> selection.confirmInstall(region, version, request, verifying.confirmed(), sync)).join();
+                    return new ScaffoldSaveResult(verifying, proof);
                 } catch (RuntimeException failure) {
-                    LOGGER.warn("Cannot confirm first scaffold save, order {}", job.token(), failure);
-                    return new ScaffoldSaveResult(verifying, false);
+                    LOGGER.warn("Cannot confirm scaffold save, order {}", job.token(), failure);
+                    return new ScaffoldSaveResult(verifying, none());
                 }
             });
         } catch (RuntimeException failure) {
-            LOGGER.warn("First scaffold install must be reconciled, order {}", job.token(), failure);
+            LOGGER.warn("Scaffold install must be reconciled, order {}", job.token(), failure);
         } finally {
             if (!submitted) lease.close();
             stagedShelters.replace(settlement.id(), applying,
@@ -3970,13 +4003,22 @@ public final class MinecraftRealmZones {
             var point = permit.target();
             var position = new BlockPos(point.x(), point.y(), point.z());
             var expected = new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(), position);
-            boolean durable = result.durable() && privateScaffoldOwner(player) && currentShelterJob(held, activeServer)
-                    && RealmScaffoldClaim.observed(player.level(), position).filter(expected::equals).isPresent();
-            // The first completed receipt is inspectable. No automatic replay
-            // or successor action is issued by this completion path.
-            if (stagedShelters.replace(job.settlement().id(), held,
-                    held.in(durable ? BuilderPhase.FIRST_CONFIRMED : BuilderPhase.MUTATION_STOPPED))) {
-                settlementFeedback(player, durable ? "shelter_scaffold_installed" : "shelter_scaffold_install_stopped");
+            boolean durable = result.proof().isSome() && privateScaffoldOwner(player) && currentShelterJob(held, activeServer)
+                    && RealmScaffoldClaim.observed(player.level(), position).filter(expected::equals).isPresent()
+                    && held.installation().orElseThrow().matchesInstalled(pos -> RealmScaffoldClaim.observed(player.level(), pos));
+            if (!durable) {
+                if (stagedShelters.replace(job.settlement().id(), held, held.in(BuilderPhase.MUTATION_STOPPED))) {
+                    settlementFeedback(player, "shelter_scaffold_install_stopped");
+                }
+                return;
+            }
+            var proof = result.proof().toOptional().orElseThrow();
+            boolean last = proof.installed() == job.schedule().install().size();
+            var continued = new HeldShelter(player, job, held.memory(),
+                    last ? BuilderPhase.SCAFFOLDS_CONFIRMED : BuilderPhase.SAVED, 0, held.selection(),
+                    java.util.Optional.empty(), held.approvalMemory(), java.util.Optional.of(proof));
+            if (stagedShelters.replace(job.settlement().id(), held, continued) && last) {
+                settlementFeedback(player, "shelter_scaffold_installed", proof.installed());
             }
         });
     }

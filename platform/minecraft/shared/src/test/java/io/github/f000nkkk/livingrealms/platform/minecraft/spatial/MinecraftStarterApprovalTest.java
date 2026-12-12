@@ -191,22 +191,25 @@ final class MinecraftStarterApprovalTest {
         var selected = approved.publish(world, DirectorySync::forceNio).orElseThrow();
         var request = selected.publishInstall(new UUID(0, 144), DirectorySync::forceNio);
         var regions = Files.createDirectory(world.resolve("region"));
-        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.UNCONFIRMED,
-                selected.publishFirstScaffoldSave(regions, 5023, request, DirectorySync::forceNio)
-                        .toOptional().orElseThrow());
+        assertTrue(selected.confirmInstall(regions, 5023, request, java.util.Optional.empty(),
+                DirectorySync::forceNio).isNone());
         var receipt = selected.directory().resolve("first-scaffold-confirmed.lrsr");
         var successor = selected.directory().resolve("first-scaffold-confirmed.lrsc");
         assertFalse(Files.exists(receipt));
         assertFalse(Files.exists(successor));
         var pending = selected.directory().resolve("first-scaffold.lrsf");
         Files.writeString(pending, "different pending decision");
-        assertThrows(IOException.class, () -> selected.publishFirstScaffoldSave(regions, 5023, request,
-                DirectorySync::forceNio));
+        assertThrows(IOException.class, () -> selected.confirmInstall(regions, 5023, request,
+                java.util.Optional.empty(), DirectorySync::forceNio));
         assertFalse(Files.exists(receipt));
         assertFalse(Files.exists(successor));
     }
 
     static MinecraftStarterApproval fixture(boolean scaffold) {
+        return fixtureSections(scaffold ? 1 : 0);
+    }
+
+    static MinecraftStarterApproval fixtureSections(int count) {
         var territory = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(20, 72, 20));
         var origin = new BlockPoint(5, 64, 5);
         var plan = ShelterPlan.create(origin, 5, 5, 3, territory).ok().toOptional().orElseThrow();
@@ -225,11 +228,12 @@ final class MinecraftStarterApprovalTest {
         var realm = new Settlement(new UUID(0, 1), new UUID(0, 2), new NamespacedId("minecraft", "overworld"),
                 territory, new Revision(9));
         var refuge = new BlockPoint(3, 64, 5);
-        List<ShelterBuildSite.SupportAction> supports = scaffold
-                ? List.of(new ShelterBuildSite.SupportAction(new BlockPoint(4, 63, 5), new BlockPoint(4, 64, 5))) : List.of();
+        List<ShelterBuildSite.SupportAction> supports = java.util.stream.IntStream.range(0, count)
+                .mapToObj(index -> new ShelterBuildSite.SupportAction(
+                        new BlockPoint(4, 63, 5 + index), new BlockPoint(4, 64, 5 + index))).toList();
         var stage = new MinecraftShelterStaging(new UUID(0, 3), new UUID(0, 4), realm, new BlockPoint(1, 64, 1),
                 true, new BlockPoint(1, 64, 2), plan, territory, refuge,
-                new ShelterBuildSite.Schedule(supports, placements, supports), 25, MinecraftShelterStaging.Phase.WAITING);
+                new ShelterBuildSite.Schedule(supports, placements, supports.reversed()), 25, MinecraftShelterStaging.Phase.WAITING);
         return new MinecraftStarterApproval(stage, demand);
     }
 }

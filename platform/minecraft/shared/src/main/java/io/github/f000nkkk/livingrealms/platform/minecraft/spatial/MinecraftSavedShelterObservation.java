@@ -394,7 +394,7 @@ final class MinecraftSavedShelterObservation {
                 && RealmScaffoldClaim.Installation.fromSavedEntity(entity).filter(expected::equals).isPresent();
     }
 
-    private static boolean savedScaffoldPrefixMatches(Path regionDirectory, int dataVersion,
+    static boolean savedScaffoldPrefixMatches(Path regionDirectory, int dataVersion,
             NamespacedId dimension, List<RealmScaffoldClaim.Installation> prefix) {
         var reader = new ColdReader(regionDirectory, dataVersion, dimension);
         try {

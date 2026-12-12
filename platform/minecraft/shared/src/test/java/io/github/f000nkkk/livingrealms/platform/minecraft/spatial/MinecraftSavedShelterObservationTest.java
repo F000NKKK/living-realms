@@ -76,6 +76,100 @@ final class MinecraftSavedShelterObservationTest {
     @TempDir Path directory;
 
     @Test
+    void selectedStarterBuildContinuesOnlyFromAnExactSavedSection() throws Exception {
+        var world = Files.createDirectory(directory.resolve("world"));
+        var approval = MinecraftStarterApprovalTest.fixtureSections(2);
+        var selected = approval.publish(world, DirectorySync::forceNio).orElseThrow();
+        var firstToken = new UUID(0, 144);
+        var secondToken = new UUID(0, 145);
+        var first = selected.publishInstall(firstToken, DirectorySync::forceNio);
+        var a = first.permit().target();
+        var b = approval.stage().schedule().install().get(1).point();
+        var state = managedScaffoldState();
+        var foreign = claimRow(a, approval.stage().token(), secondToken);
+        var own = claimRow(a, approval.stage().token(), firstToken);
+        var firstJournal = selected.directory().resolve("first-scaffold.lrsf");
+        var firstBytes = Files.readAllBytes(firstJournal);
+        var original = java.util.Optional.<MinecraftStarterApproval.ConfirmedScaffold>empty();
+
+        write(0, 0, starterScaffoldChunk(state, list(foreign), a));
+        assertTrue(selected.confirmInstall(directory, VERSION, first, original, DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(selected.directory().resolve("first-scaffold-confirmed.lrsr")));
+        write(0, 0, starterScaffoldChunk(state, list(own), a));
+        var witness = selected.confirmInstall(directory, VERSION, first, original, DirectorySync::forceNio)
+                .toOptional().orElseThrow();
+        assertEquals(1, witness.installed());
+        var firstReceipt = selected.directory().resolve("first-scaffold-confirmed.lrsr");
+        var receiptBytes = Files.readAllBytes(firstReceipt);
+        var nextJournal = selected.directory().resolve("scaffold-1.lrsf");
+        ShelterScaffoldOrder.Reader observations = point -> point.equals(a) ? ShelterScaffoldOrder.Observation.OWNED
+                : point.equals(b) ? ShelterScaffoldOrder.Observation.ABSENT : ShelterScaffoldOrder.Observation.UNKNOWN;
+        write(0, 0, starterScaffoldChunk(state, list(foreign), a));
+        assertTrue(selected.publishFollowingInstall(directory, VERSION, witness, observations, secondToken,
+                DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(nextJournal));
+
+        write(0, 0, starterScaffoldChunk(state, list(own), a));
+        var second = selected.publishFollowingInstall(directory, VERSION, witness, observations, secondToken,
+                DirectorySync::forceNio).toOptional().orElseThrow();
+        assertEquals(b, second.permit().target());
+        assertEquals(1, second.installed().size());
+        assertEquals(firstToken, second.installed().getFirst().token());
+        assertTrue(Files.exists(nextJournal));
+        assertTrue(selected.publishFollowingInstall(directory, VERSION, witness, observations, secondToken,
+                DirectorySync::forceNio).isNone());
+        assertTrue(selected.confirmInstall(directory, VERSION, second, java.util.Optional.of(witness),
+                DirectorySync::forceNio).isNone());
+
+        var newClaim = claimRow(b, approval.stage().token(), secondToken);
+        write(0, 0, starterScaffoldChunk(state, list(foreign, newClaim), a, b));
+        assertTrue(selected.confirmInstall(directory, VERSION, second, java.util.Optional.of(witness),
+                DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(selected.directory().resolve("scaffold-1-confirmed.lrsr")));
+        write(0, 0, starterScaffoldChunk(state, list(own, newClaim), a, b));
+        var done = selected.confirmInstall(directory, VERSION, second, java.util.Optional.of(witness),
+                DirectorySync::forceNio).toOptional().orElseThrow();
+        assertEquals(2, done.installed());
+        assertTrue(Files.exists(selected.directory().resolve("scaffold-1-confirmed.lrsr")));
+        assertArrayEquals(receiptBytes, Files.readAllBytes(firstReceipt));
+        assertArrayEquals(firstBytes, Files.readAllBytes(firstJournal));
+    }
+
+    private static CompoundTag starterScaffoldChunk(CompoundTag state, ListTag claims, BlockPoint... points) {
+        var terrain = scaffoldChunk(state, claims, points);
+        terrain.getListOrEmpty("sections").getCompoundOrEmpty(0)
+                .putByte("Y", (byte) Math.floorDiv(points[0].y(), 16));
+        return terrain;
+    }
+
+    private static CompoundTag managedScaffoldState() {
+        var state = new CompoundTag();
+        state.putString("id", LivingRealmsCore.MOD_ID + ":" + RealmScaffolding.PATH);
+        var properties = new CompoundTag();
+        properties.putString("managed", "true");
+        properties.putString("distance", "0");
+        properties.putString("bottom", "false");
+        properties.putString("waterlogged", "false");
+        state.put("properties", properties);
+        return state;
+    }
+
+    private static CompoundTag claimRow(BlockPoint target, UUID order, UUID token) {
+        var entity = new CompoundTag();
+        entity.putInt("x", target.x());
+        entity.putInt("y", target.y());
+        entity.putInt("z", target.z());
+        entity.putString("id", LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH);
+        var claim = new CompoundTag();
+        claim.putIntArray("order", net.minecraft.core.UUIDUtil.uuidToIntArray(order));
+        claim.putIntArray("token", net.minecraft.core.UUIDUtil.uuidToIntArray(token));
+        claim.put("position", NbtOps.INSTANCE.createIntList(
+                java.util.stream.IntStream.of(target.x(), target.y(), target.z())));
+        entity.put("construction_claim", claim);
+        return entity;
+    }
+
+    @Test
     void savedStorageRequiresBothChestHalvesAndExactTargetComponents() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();

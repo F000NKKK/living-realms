@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 
 import static java.util.Objects.requireNonNull;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
 /** Cold, exclusive publication of an inert starter authorization. No game objects cross into this writer. */
@@ -105,6 +106,18 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
 
     private record ScaffoldSelection(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before) {}
 
+    /** A live handoff between two sections, never reconstructed on startup. */
+    record ConfirmedScaffold(MinecraftShelterPlacementProbe.ScaffoldInstall request, String beforeDigest,
+            String successorDigest) {
+        ConfirmedScaffold {
+            requireNonNull(request);
+            requireNonNull(beforeDigest);
+            requireNonNull(successorDigest);
+        }
+
+        int installed() { return request.permit().expectedSuccessor().progress().installed(); }
+    }
+
     /** Exact selection retained by the live approval owner, never rediscovered from a directory. */
     record SavedSelection(MinecraftStarterApproval approval, Path directory, String checkpointDigest,
             java.util.Optional<ScaffoldSelection> scaffolds) {
@@ -133,22 +146,63 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
             }
         }
 
-        Option<MinecraftSavedShelterObservation.SelectedPublication> publishFirstScaffoldSave(
-                Path regions, int dataVersion, MinecraftShelterPlacementProbe.ScaffoldInstall request, DirectorySync sync)
-                throws IOException {
+        private Path intentFile(int ordinal) {
+            return directory.resolve(ordinal == 0 ? "first-scaffold.lrsf" : "scaffold-" + ordinal + ".lrsf");
+        }
+
+        private Path evidenceFile(int ordinal, String suffix) {
+            return directory.resolve((ordinal == 0 ? "first-scaffold" : "scaffold-" + ordinal)
+                    + "-confirmed." + suffix);
+        }
+
+        Option<ConfirmedScaffold> confirmInstall(Path regions, int dataVersion,
+                MinecraftShelterPlacementProbe.ScaffoldInstall request, java.util.Optional<ConfirmedScaffold> previous,
+                DirectorySync sync) throws IOException {
+            verify();
             var stage = approval.stage();
             var plan = approval.savedPlan();
             var territory = stage.settlement().territory();
             var permit = request.permit();
+            int ordinal = request.before().progress().installed();
+            if ((ordinal == 0) != previous.isEmpty()) throw new IOException("Missing selected scaffold predecessor");
+            var checkpoint = ordinal == 0 ? checkpointFile() : evidenceFile(ordinal - 1, "lrsc");
+            var digest = previous.map(ConfirmedScaffold::successorDigest).orElse(checkpointDigest);
+            if (previous.isPresent()) {
+                var old = previous.orElseThrow();
+                if (old.installed() != ordinal || !old.request().permit().expectedSuccessor().equals(request.before())) {
+                    throw new IOException("Scaffold successor differs from live selection");
+                }
+                ShelterPlacementJournal.loadScaffoldReceipt(evidenceFile(ordinal - 1, "lrsr"), checkpoint,
+                        plan, territory, old.request().permit(), digest);
+            }
+            ShelterPlacementJournal.verifyScaffoldInstall(intentFile(ordinal), checkpoint, plan, territory, digest, permit);
+            if (!MinecraftSavedShelterObservation.savedScaffoldPrefixMatches(
+                    regions, dataVersion, stage.settlement().dimension(), request.installed())) return none();
+            var successor = evidenceFile(ordinal, "lrsc");
+            var resultDigest = new String[1]; // Synchronous save callback; never infer a digest from an existing file.
+            var result = MinecraftSavedShelterObservation.publishScaffoldSave(regions, dataVersion,
+                    stage.settlement().dimension(), evidenceFile(ordinal, "lrsr"), successor, plan, territory, permit, sync,
+                    expected -> some(resultDigest[0] = ShelterPlacementJournal.saveScaffold(successor, plan, territory,
+                            new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), expected))));
+            return result == MinecraftSavedShelterObservation.SelectedPublication.DURABLE
+                    ? some(new ConfirmedScaffold(request, digest, resultDigest[0]))
+                    : none();
+        }
+
+        Option<MinecraftShelterPlacementProbe.ScaffoldInstall> publishFollowingInstall(Path regions, int dataVersion,
+                ConfirmedScaffold current, ShelterScaffoldOrder.Reader observations, java.util.UUID token,
+                DirectorySync sync) throws IOException {
             verify();
-            ShelterPlacementJournal.verifyScaffoldInstall(directory.resolve("first-scaffold.lrsf"),
-                    checkpointFile(), plan, territory, checkpointDigest, permit);
-            var successor = directory.resolve("first-scaffold-confirmed.lrsc");
-            var receipt = directory.resolve("first-scaffold-confirmed.lrsr");
-            return some(MinecraftSavedShelterObservation.publishScaffoldSave(regions, dataVersion,
-                    stage.settlement().dimension(), receipt, successor, plan, territory, permit, sync,
-                    expected -> some(ShelterPlacementJournal.saveScaffold(successor, plan, territory,
-                            new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), expected)))));
+            var stage = approval.stage();
+            int next = current.installed();
+            int last = next - 1;
+            var files = new MinecraftSavedShelterObservation.ScaffoldContinuation(
+                    last == 0 ? checkpointFile() : evidenceFile(last - 1, "lrsc"), current.beforeDigest(),
+                    intentFile(last), evidenceFile(last, "lrsr"), evidenceFile(last, "lrsc"),
+                    current.successorDigest(), intentFile(next));
+            return MinecraftSavedShelterObservation.journalFollowingScaffold(regions, dataVersion,
+                    stage.settlement().dimension(), approval.savedPlan(), stage.settlement().territory(),
+                    current.request(), files, observations, token, sync);
         }
 
         MinecraftShelterPlacementProbe.ScaffoldInstall publishInstall(
@@ -158,7 +212,7 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
             var order = scaffold.order();
             var before = scaffold.before();
             Path checkpoint = checkpointFile();
-            Path intent = directory.resolve("first-scaffold.lrsf");
+            Path intent = intentFile(0);
             verify();
             var plan = approval.savedPlan();
             var territory = stage.settlement().territory();

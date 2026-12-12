@@ -69,8 +69,8 @@ final class MinecraftShelterStagingTest {
         var active = java.util.EnumSet.of(MinecraftShelterStaging.BuilderPhase.UNAPPROVED,
                 MinecraftShelterStaging.BuilderPhase.SAVED, MinecraftShelterStaging.BuilderPhase.APPROACHING,
                 MinecraftShelterStaging.BuilderPhase.AT_SCAFFOLD, MinecraftShelterStaging.BuilderPhase.SAVING_INTENT,
-                MinecraftShelterStaging.BuilderPhase.INTENT_SAVED, MinecraftShelterStaging.BuilderPhase.APPLYING_FIRST,
-                MinecraftShelterStaging.BuilderPhase.VERIFYING_FIRST, MinecraftShelterStaging.BuilderPhase.BUILDING_HOME);
+                MinecraftShelterStaging.BuilderPhase.INTENT_SAVED, MinecraftShelterStaging.BuilderPhase.APPLYING_SCAFFOLD,
+                MinecraftShelterStaging.BuilderPhase.VERIFYING_SCAFFOLD, MinecraftShelterStaging.BuilderPhase.BUILDING_HOME);
         for (var value : java.util.EnumSet.allOf(phase)) {
             assertEquals(active.contains(value), value.holdsWorker(), value.name());
         }
