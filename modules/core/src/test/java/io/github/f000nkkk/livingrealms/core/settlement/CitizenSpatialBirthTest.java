@@ -220,4 +220,45 @@ final class CitizenSpatialBirthTest {
             assertEquals(0, root.reservedBytes());
         }
     }
+
+    @Test
+    void sameSettlementSupplyIsReadOnceAndCancellationAllowsNextDelivery() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var root = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(root, backend); var settlements = settlements(root)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = root.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var mother = parent(MOTHER, -1, CitizenLifeProfile.Sex.FEMALE, MATERNAL, new CitizenLineage.Founder());
+                var father = parent(FATHER, 0, CitizenLifeProfile.Sex.MALE, PATERNAL, new CitizenLineage.Founder());
+                var invalid = CitizenBirthEvent.schedule(HOME, FATHER, MOTHER, 9);
+                var initial = new CitizenSpatialArchive.Snapshot(16, saved(mother, father).partitions(),
+                        9, List.of(invalid, EVENT));
+                var active = CitizenSpatialPool.restoreActiveCheckpoint(initial, settlements, registry,
+                        root, backend, catalog, config, 2).ok().toOptional().orElseThrow();
+                var pool = active.pool();
+                try (var state = active.demography()) {
+                    state.advanceTo(EVENT.dueDay());
+                    int[] reads = {0};
+                    var report = state.processBirthsWithSupply(pool, settlements, SEED, 2, id -> {
+                        assertEquals(HOME, id);
+                        reads[0]++;
+                        return new CitizenResourcePolicy.Supply(true, 63, 3, 2, 2);
+                    });
+                    assertEquals(new CitizenBirthQueue.Report(2, 1, 1, 0), report);
+                    assertEquals(1, reads[0]);
+                    assertTrue(pool.referenceFor(invalid.id()).isNone());
+                    assertTrue(pool.referenceFor(EVENT.id()).isSome());
+                    for (var id : List.of(EVENT.id(), MOTHER, FATHER)) {
+                        assertTrue(pool.remove(id, pool.referenceFor(id).toOptional().orElseThrow()));
+                    }
+                    assertEquals(3, pool.reclaimEmpty(4));
+                }
+                assertEquals(baseline, root.reservedBytes());
+            }
+            assertEquals(0, root.reservedBytes());
+        }
+    }
 }
