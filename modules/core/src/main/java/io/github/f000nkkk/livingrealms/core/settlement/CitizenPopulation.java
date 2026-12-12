@@ -148,6 +148,33 @@ public final class CitizenPopulation {
         return ok(Map.copyOf(counts));
     }
 
+    @FunctionalInterface
+    interface RowPredicate {
+        boolean test(QueryChunk chunk, int row);
+    }
+
+    /** Test primitive identity columns before evaluating a borrowed row; no detached identity objects. */
+    boolean anyOtherRow(UUID settlement, UUID excluded, RowPredicate predicate) {
+        requireNonNull(settlement);
+        requireNonNull(excluded);
+        requireNonNull(predicate);
+        var found = new AtomicBoolean();
+        citizens.forEachChunk(chunk -> {
+            if (found.get()) return;
+            for (int row = 0; row < chunk.size(); row++) {
+                if (chunk.getLong(row, component, SETTLEMENT_HIGH) != settlement.getMostSignificantBits()
+                        || chunk.getLong(row, component, SETTLEMENT_LOW) != settlement.getLeastSignificantBits()) continue;
+                if (chunk.getLong(row, component, CITIZEN_HIGH) == excluded.getMostSignificantBits()
+                        && chunk.getLong(row, component, CITIZEN_LOW) == excluded.getLeastSignificantBits()) continue;
+                if (predicate.test(chunk, row)) {
+                    found.set(true);
+                    return;
+                }
+            }
+        });
+        return found.get();
+    }
+
     /** Bounded cold metadata snapshot, in stable UUID order; never contains ECS handles. */
     public Result<List<Identity>, Admission> snapshot() {
         return snapshotRows((identity, chunk, row) -> identity, Comparator.comparing(Identity::citizen));
