@@ -856,12 +856,25 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
      * A stale successful write does not acknowledge newer world mutations.
      */
     public boolean finishCheckpoint(Checkpoint ticket) {
+        return finishCheckpoint(ticket, true);
+    }
+
+    /** The world coordinator may withhold acknowledgement after a failed directory barrier. */
+    boolean finishCheckpoint(Checkpoint ticket, boolean durable) {
         checkOpen();
         if (ticket == null || ticket != outstanding) throw new IllegalArgumentException("Foreign spatial checkpoint");
         boolean written = ticket.release();
         outstanding = null;
-        if (written && mutationVersion == ticket.version) dirty = false;
+        if (written && durable && mutationVersion == ticket.version) dirty = false;
         return written;
+    }
+
+    boolean belongsTo(WorldSettlementSession session) {
+        return settlements == session;
+    }
+
+    Path archiveDirectory() {
+        return path.toAbsolutePath().normalize().getParent();
     }
 
     /** Detached immutable LRSP data; the worker never accesses live ECS memory. */
