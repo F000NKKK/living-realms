@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 
+import java.util.ArrayList;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 
@@ -26,6 +27,9 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.entity.EntityTypeTest;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -44,7 +48,6 @@ import net.minecraft.world.level.gameevent.EntityPositionSource;
 import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.world.level.gameevent.GameEventListener;
 import net.minecraft.world.level.gameevent.PositionSource;
-import net.minecraft.world.phys.Vec3;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
@@ -72,6 +75,10 @@ public final class CitizenEntity extends PathfinderMob {
             CitizenEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<ItemStack> WORK_ITEM = SynchedEntityData.defineId(
             CitizenEntity.class, EntityDataSerializers.ITEM_STACK);
+    private static final int PICKUP_INTERVAL_TICKS = 3;
+    private static final int PICKUP_LIMIT = 16;
+    private static final EntityTypeTest<net.minecraft.world.entity.Entity, ItemEntity> LOOSE_ITEM =
+            EntityTypeTest.forClass(ItemEntity.class);
     private static final int SOUND_RADIUS = 7;
     private static final int SOUND_HOLD_TICKS = 12;
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
@@ -138,6 +145,32 @@ public final class CitizenEntity extends PathfinderMob {
         }
         familyLookup = requireNonNull(lookup);
         projectionSettlement = settlement;
+    }
+
+    @Override
+    public void aiStep() {
+        super.aiStep();
+        if (projectionSettlement == null || !isAlive() || isRemoved()
+                || !(level() instanceof ServerLevel serverLevel)
+                || (tickCount + getId()) % PICKUP_INTERVAL_TICKS != 0
+                || !serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)) return;
+        var nearby = new ArrayList<ItemEntity>(8);
+        var area = getBoundingBox().inflate(1.0, 0.5, 1.0);
+        serverLevel.getEntities(LOOSE_ITEM, area, item -> item.isAlive() && !item.hasPickUpDelay()
+                && item instanceof StarterTimberDrop eligibility && eligibility.livingRealms$isOrdinaryLooseItem(),
+                nearby, PICKUP_LIMIT);
+        if (nearby.isEmpty()) return;
+        var pockets = CitizenPocketInventory.open(serverLevel.getServer());
+        if (pockets == null) return;
+        for (var item : nearby) {
+            var stack = item.getItem();
+            var remaining = pockets.insert(getUUID(), stack);
+            int pickedUp = stack.getCount() - remaining.getCount();
+            if (pickedUp <= 0) continue;
+            take(item, pickedUp);
+            if (remaining.isEmpty()) item.discard();
+            else item.setItem(remaining);
+        }
     }
 
     public boolean belongsToProjection(UUID settlement) {

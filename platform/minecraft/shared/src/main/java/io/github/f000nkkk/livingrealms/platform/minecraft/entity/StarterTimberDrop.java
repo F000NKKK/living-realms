@@ -5,4 +5,6 @@ public interface StarterTimberDrop {
     void livingRealms$hold(boolean held);
 
     boolean livingRealms$isHeld();
+
+    boolean livingRealms$isOrdinaryLooseItem();
 }
