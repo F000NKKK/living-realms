@@ -380,6 +380,47 @@ final class ShelterScaffoldOrderTest {
     }
 
     @Test
+    void repairReceiptBindsNewSerialWithoutAdvancingInstalledCount(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var before = new Checkpoint(order.identity(), new Progress(2, false, 0), 2);
+        var repair = order.prepare(before, p -> p.equals(A.point()) ? Observation.ABSENT : Observation.OWNED)
+                .ok().toOptional().orElseThrow();
+        assertEquals(Kind.REPAIR, repair.decision().kind());
+        var previous = directory.resolve("before.lrsc");
+        String selected = ShelterPlacementJournal.saveScaffold(previous, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, before));
+        var pending = directory.resolve("repair.lrsf");
+        var token = new UUID(11, 12);
+        String identity = ShelterPlacementJournal.saveScaffoldInstall(pending, approved, SITE,
+                selected, order, before, repair, token);
+        var permit = ShelterPlacementJournal.loadScaffoldInstall(pending, previous, approved, SITE,
+                selected, identity, order, before, repair, token);
+        var after = permit.expectedSuccessor();
+        assertEquals(before.progress(), after.progress());
+        assertEquals(3L, after.serial());
+        assertEquals(A.point(), permit.target());
+        var next = directory.resolve("after.lrsc");
+        String nextId = ShelterPlacementJournal.saveScaffold(next, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, after));
+        var receiptFile = directory.resolve("repair.receipt");
+        var receipt = ShelterPlacementJournal.saveScaffoldReceipt(receiptFile, next, approved, SITE, permit, nextId);
+        assertEquals(after, receipt.successor());
+        assertEquals(receipt, ShelterPlacementJournal.loadScaffoldReceipt(receiptFile, next, approved, SITE, permit, nextId));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(pending, previous,
+                approved, SITE, selected, "invalid", order, before, repair, token));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(directory.resolve("missing"),
+                previous, approved, SITE, selected, identity, order, before, repair, token));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(pending, next,
+                approved, SITE, nextId, identity, order, before, repair, token));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(directory.resolve("invalid"),
+                approved, SITE, "invalid", order, before, repair, token));
+        assertEquals(before, ShelterPlacementJournal.loadScaffold(previous, approved, SITE, selected).checkpoint());
+    }
+
+    @Test
     void rejectsImpossibleScaffoldCheckpointsBeforePublishing(@TempDir Path directory) {
         var approved = approved();
         var schedule = schedule(approved);

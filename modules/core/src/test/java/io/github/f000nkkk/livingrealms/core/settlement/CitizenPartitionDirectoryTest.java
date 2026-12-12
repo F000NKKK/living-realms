@@ -340,6 +340,80 @@ final class CitizenPartitionDirectoryTest {
     }
 
     @Test
+    void logicalPopulationLimitRemainsIndependentOfIndexAndRegistryCapacity() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var catalog = catalog();
+            try (var scope = new MemoryScope(budget, backend);
+                    var settlements = SettlementRegistry.create(Map.of(WORLD,
+                            new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                            1, budget).ok().toOptional().orElseThrow()) {
+                settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+                var registry = PartitionRegistry.allocate(scope.allocateArena(512).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                var a = partition(registry, "a");
+                var b = partition(registry, "b");
+                var source = registry.openStorage(a, budget, backend, 65536, 512, catalog, 262144)
+                        .ok().toOptional().orElseThrow();
+                var target = registry.openStorage(b, budget, backend, 512, 1, catalog, 8192)
+                        .ok().toOptional().orElseThrow();
+                int bytes = CitizenIdentityIndex.memoryBytes(1024);
+                var arena = scope.allocateArena(2 * bytes).ok().toOptional().orElseThrow();
+                var directory = new CitizenPartitionDirectory(registry);
+                assertTrue(directory.attach(a, catalog, arena, 1024).isOk());
+                assertTrue(directory.attach(b, catalog, arena, 1024).isOk());
+                var residents = new java.util.LinkedHashMap<UUID, EntityRef>();
+                for (int i = 0; i < CitizenPopulation.MAX_ADMISSION_ROWS; i++) {
+                    var id = new UUID(100, i);
+                    residents.put(id, directory.admit(a, settlements, id, HOME).ok().toOptional().orElseThrow());
+                }
+                var other = directory.admit(b, settlements, OTHER, HOME).ok().toOptional().orElseThrow();
+                long before = budget.reservedBytes();
+                var newId = new UUID(101, 0);
+                assertEquals(new CitizenPartitionDirectory.PopulationRejected(CitizenPopulation.Admission.CAPACITY),
+                        directory.admit(a, settlements, newId, HOME).err().toOptional().orElseThrow());
+                assertEquals(new CitizenPartitionDirectory.PopulationRejected(CitizenPopulation.Admission.CAPACITY),
+                        directory.admitBalanced(settlements, newId, HOME).err().toOptional().orElseThrow());
+                assertTrue(directory.migrate(OTHER, a, 1).isErrAnd(CitizenPartitionDirectory.Admission.CAPACITY::equals));
+                assertTrue(directory.referenceFor(newId).isNone());
+                assertEquals(other, directory.referenceFor(OTHER).toOptional().orElseThrow());
+                residents.forEach((id, ref) -> assertEquals(ref, directory.referenceFor(id).toOptional().orElseThrow()));
+                assertEquals(CitizenPopulation.MAX_ADMISSION_ROWS, source.size());
+                assertEquals(1, target.size());
+                assertEquals(before, budget.reservedBytes());
+                assertTrue(directory.remove(OTHER, other));
+                residents.forEach((id, ref) -> assertTrue(directory.remove(id, ref)));
+                for (var partition : registry.snapshot()) {
+                    assertTrue(directory.detach(partition));
+                    assertTrue(registry.closeStorage(partition));
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void replacedRegistryCannotSilentlyReuseDirectoryBinding() {
+        var budget = new MemoryBudget(65536);
+        var catalog = catalog();
+        try (var scope = new MemoryScope(budget, MemoryBackend.HEAP)) {
+            var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 1)
+                    .ok().toOptional().orElseThrow();
+            var a = partition(registry, "a");
+            store(registry, a, budget, MemoryBackend.HEAP, catalog, 8192);
+            var directory = new CitizenPartitionDirectory(registry);
+            var arena = scope.allocateArena(512).ok().toOptional().orElseThrow();
+            assertTrue(directory.attach(a, catalog, arena, 8).isOk());
+            assertTrue(registry.closeStorage(a));
+            store(registry, a, budget, MemoryBackend.HEAP, catalog, 8192);
+            assertFalse(directory.detach(a));
+            assertThrows(IllegalStateException.class, () -> directory.referenceFor(CITIZEN));
+            assertTrue(registry.closeStorage(a));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void attachPreflightsExistingPopulationAndMemoryBeforePublication() {
         var budget = new MemoryBudget(32768);
         var catalog = catalog();
