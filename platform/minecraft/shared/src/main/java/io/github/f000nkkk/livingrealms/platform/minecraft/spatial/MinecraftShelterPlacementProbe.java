@@ -225,7 +225,7 @@ final class MinecraftShelterPlacementProbe {
         if (chunk == null) {
             return err(StockAdmission.UNAVAILABLE);
         }
-        var barrel = ordinaryBarrel(chunk, position(source));
+        var barrel = ordinaryBarrel(chunk, position(source), level);
         if (barrel == null) {
             return err(StockAdmission.SOURCE);
         }
@@ -615,7 +615,7 @@ final class MinecraftShelterPlacementProbe {
         if (sourceChunk == null) {
             return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
         }
-        var barrel = ordinaryBarrel(sourceChunk, position(intent.source()));
+        var barrel = ordinaryBarrel(sourceChunk, position(intent.source()), level);
         if (barrel == null) {
             return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
         }
@@ -661,7 +661,7 @@ final class MinecraftShelterPlacementProbe {
         if (targetId.isNone()) {
             return none();
         }
-        var barrel = ordinaryBarrel(sourceChunk, position(intent.source()));
+        var barrel = ordinaryBarrel(sourceChunk, position(intent.source()), level);
         if (barrel == null) {
             return none();
         }
@@ -718,7 +718,7 @@ final class MinecraftShelterPlacementProbe {
     }
 
     // Only the already-loaded, ordinary vanilla barrel; no loot unpacking.
-    private BarrelBlockEntity ordinaryBarrel(LevelChunk chunk, BlockPos pos) {
+    static BarrelBlockEntity ordinaryBarrel(LevelChunk chunk, BlockPos pos, ServerLevel level) {
         if (chunk.getBlockState(pos).getBlock() != Blocks.BARREL) {
             return null;
         }
@@ -772,7 +772,7 @@ final class MinecraftShelterPlacementProbe {
             return err(Failure.COST);
         }
         var sourcePos = position(source);
-        var barrel = ordinaryBarrel(sourceChunk, sourcePos);
+        var barrel = ordinaryBarrel(sourceChunk, sourcePos, level);
         if (barrel == null) return err(Failure.SOURCE);
         for (int slot = firstSlot; slot < endSlot; slot++) {
             var stack = barrel.getItem(slot);

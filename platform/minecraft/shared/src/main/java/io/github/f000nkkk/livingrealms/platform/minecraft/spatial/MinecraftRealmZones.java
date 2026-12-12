@@ -30,6 +30,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
 import io.github.f000nkkk.livingrealms.platform.spatial.TrailStrip;
+import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -149,8 +150,9 @@ public final class MinecraftRealmZones {
     private static final String AUTOSAVE_REQUEST = "request";
     private static final String STOCK_SOURCE = "source";
     private static final String TRAIL_SELECTION = "strip";
+    private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL }
+    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -793,6 +795,10 @@ public final class MinecraftRealmZones {
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
                                                                 StarterShelterCheck.TRAIL))))
+                                        .then(Commands.literal("wood_survey")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.WOOD_SURVEY))))
                                         .then(Commands.literal("barrel")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
                                         .then(Commands.literal("assign")
@@ -2391,7 +2397,8 @@ public final class MinecraftRealmZones {
                 constructionStocks.andThen(stock -> stock.source(view.settlement())).toOptional(),
                 constructionStocks.isSome() ? singleSelectedStock(player, view.settlement()).toOptional()
                         : java.util.Optional.empty(), builder,
-                selectionBounds(player).filter(TrailStrip::validSelection).toOptional());
+                selectionBounds(player).filter(TrailStrip::validSelection).toOptional(),
+                selectionBounds(player).filter(bounds -> !StarterWoodSearch.roots(bounds).isEmpty()).toOptional());
     }
 
     /** Owner actions for shelter readiness and staging; none grants placement authority. */
@@ -2408,6 +2415,14 @@ public final class MinecraftRealmZones {
         return withOwnedFoundingMarker(player, (settlement, anchor) -> {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
+            }
+            if (check == StarterShelterCheck.WOOD_SURVEY) {
+                var selected = selectionBounds(player).toOptional();
+                if (selected.isEmpty() || !SettlementDialog.trailArgument(selected.orElseThrow())
+                        .equals(StringArgumentType.getString(context, TRAIL_SELECTION))) {
+                    return settlementFeedback(player, "wood_selection");
+                }
+                return surveyStarterWood(player, settlement, anchor, selected.orElseThrow());
             }
             if (check == StarterShelterCheck.TRAIL) {
                 var selected = selectionBounds(player).filter(TrailStrip::validSelection).toOptional();
@@ -3056,6 +3071,62 @@ public final class MinecraftRealmZones {
                 stopStarterBuild(held);
             }
         });
+    }
+
+    /** A cold UI check of wood demand, native observations and both travel legs. */
+    private int surveyStarterWood(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, Cuboid grove) {
+        if (lastCitizenPathTick == uiTick) return settlementFeedback(player, "busy");
+        var roots = StarterWoodSearch.roots(grove);
+        if (roots.isEmpty() || !settlement.territory().contains(grove.min())
+                || !settlement.territory().contains(grove.max())) return settlementFeedback(player, "wood_selection");
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).andThen(survey::stock);
+        var residents = citizens.positionedCitizens(settlement.id());
+        lastCitizenPathTick = uiTick;
+        var checks = new int[1];
+        return StarterWoodSearch.find(roots, grove, settlement.territory(), stock, MinecraftStarterWoodSurvey.TARGET_LOGS,
+                survey::terrain, (stance, destination) -> {
+                    if (checks[0]++ >= MAX_WOOD_ROUTE_CHECKS) return StarterWoodSearch.Access.UNAVAILABLE;
+                    return surveyWoodAccess(player, settlement, marker, residents, survey, stance, destination);
+                }).match(work -> settlementFeedback(player, "wood_survey_ready", work.logCount(),
+                        work.root().x(), work.root().y(), work.root().z(), work.stock().x(), work.stock().y(), work.stock().z()),
+                        failure -> settlementFeedback(player, "wood_" + failure.name().toLowerCase(java.util.Locale.ROOT)));
+    }
+
+    private StarterWoodSearch.Access surveyWoodAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, List<CitizenPosition.State> residents, MinecraftStarterWoodSurvey survey,
+            BlockPoint stance, BlockPoint stock) {
+        var assignment = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), stance,
+                citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
+                        || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                .ok().toOptional();
+        if (assignment.isEmpty() || Math.abs((long) stock.y() - stance.y()) > 1) return StarterWoodSearch.Access.BLOCKED;
+        var selected = assignment.orElseThrow();
+        var resident = residents.stream().filter(row -> row.identity().citizen().equals(selected.citizen()))
+                .findFirst().orElseThrow();
+        var start = selected.route().expected();
+        var occupied = occupiedRouteCells(residents, selected.citizen(), start, CitizenPathSearch.CONSTRUCTION_RADIUS);
+        avoidBuilderOwner(occupied, player, start);
+        var first = findCitizenRoute(player, settlement, marker, resident, stance, occupied);
+        if (first.isErr()) return woodRouteFailure(first.err().toOptional().orElseThrow());
+        var walk = new MinecraftCitizenPathProbe(player.level(), player, occupied);
+        var budget = activeWorldBudget.child(SHELTER_PREVIEW_BUDGET);
+        boolean incomplete = false;
+        for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            var berth = new BlockPoint(stock.x() + side.getStepX(), stance.y(), stock.z() + side.getStepZ());
+            if (!survey.safeBerth(berth) || occupied.contains(berth)) continue;
+            var returnLeg = CitizenPathSearch.findConstruction(settlement.territory(), stance, berth, budget, walk,
+                    (from, to) -> CitizenPathSearch.Edge.BLOCKED);
+            if (returnLeg.isOk()) return StarterWoodSearch.Access.REACHABLE;
+            incomplete |= woodRouteFailure(returnLeg.err().toOptional().orElseThrow()) == StarterWoodSearch.Access.UNAVAILABLE;
+        }
+        return incomplete ? StarterWoodSearch.Access.UNAVAILABLE : StarterWoodSearch.Access.BLOCKED;
+    }
+
+    private static StarterWoodSearch.Access woodRouteFailure(CitizenPathSearch.Failure failure) {
+        return failure == CitizenPathSearch.Failure.INCOMPLETE || failure == CitizenPathSearch.Failure.MEMORY_REFUSED
+                ? StarterWoodSearch.Access.UNAVAILABLE : StarterWoodSearch.Access.BLOCKED;
     }
 
     /** Assign one bounded player-approved public works order, without borrowing physical inventory. */

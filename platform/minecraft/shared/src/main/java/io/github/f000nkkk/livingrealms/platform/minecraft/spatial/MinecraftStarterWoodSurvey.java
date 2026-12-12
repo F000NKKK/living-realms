@@ -1,0 +1,80 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch;
+import io.github.f000nkkk.livingrealms.core.knowledge.StarterWoodSearch.Cell;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+
+/** Loaded, permitted observations only. Never materializes a pending container. */
+final class MinecraftStarterWoodSurvey {
+    static final int TARGET_LOGS = 2 * StarterWoodSearch.MIN_TRUNK;
+    private final ServerPlayer owner;
+    private final Cuboid territory;
+
+    MinecraftStarterWoodSurvey(ServerPlayer owner, Cuboid territory) {
+        this.owner = owner;
+        this.territory = territory;
+    }
+
+    Cell terrain(BlockPoint point) {
+        var pos = pos(point);
+        var level = owner.level();
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16), Math.floorDiv(point.z(), 16));
+        if (chunk == null) return Cell.UNAVAILABLE;
+        if (!allowed(point, pos)) return Cell.BLOCKED;
+        var state = chunk.getBlockState(pos);
+        if (state.isAir()) return Cell.AIR;
+        if (!state.getFluidState().isEmpty()) return Cell.BLOCKED;
+        if (state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK)) return Cell.ROOT_SOIL;
+        if (state.is(Blocks.OAK_LOG) && state.getValue(BlockStateProperties.AXIS) == Direction.Axis.Y) return Cell.OAK_TRUNK;
+        if (state.is(Blocks.OAK_LEAVES) && !state.getValue(BlockStateProperties.PERSISTENT)) return Cell.NATURAL_OAK_LEAVES;
+        return state.isCollisionShapeFullBlock(level, pos) ? Cell.SOLID : Cell.BLOCKED;
+    }
+
+    Option<StarterWoodSearch.Stock> stock(BlockPoint point) {
+        var level = owner.level();
+        var pos = pos(point);
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16), Math.floorDiv(point.z(), 16));
+        if (chunk == null || !allowed(point, pos)) return none();
+        var barrel = MinecraftShelterPlacementProbe.ordinaryBarrel(chunk, pos, level);
+        if (barrel == null) return none();
+        int max = new ItemStack(Items.OAK_LOG).getMaxStackSize();
+        int logs = 0;
+        int space = 0;
+        for (int i = 0; i < barrel.getContainerSize(); i++) {
+            var stack = barrel.getItem(i);
+            if (stack.isEmpty()) space += max;
+            else if (stack.is(Items.OAK_LOG) && stack.getComponentsPatch().isEmpty()) {
+                logs += stack.getCount();
+                space += Math.max(0, max - stack.getCount());
+            }
+        }
+        return some(new StarterWoodSearch.Stock(point, logs, space));
+    }
+
+    boolean safeBerth(BlockPoint point) {
+        return allowed(point, pos(point))
+                && new MinecraftCitizenSpawnProbe(owner.level()).readTravel(point) == CitizenSpawnSearch.Observation.CANDIDATE;
+    }
+
+    private boolean allowed(BlockPoint point, BlockPos nativePoint) {
+        return territory.contains(point) && owner.level().getWorldBorder().isWithinBounds(nativePoint)
+                && owner.level().mayInteract(owner, nativePoint);
+    }
+
+    private static BlockPos pos(BlockPoint point) {
+        return new BlockPos(point.x(), point.y(), point.z());
+    }
+}

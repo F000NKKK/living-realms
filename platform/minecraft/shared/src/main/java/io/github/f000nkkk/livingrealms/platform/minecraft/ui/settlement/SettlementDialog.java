@@ -59,7 +59,7 @@ public final class SettlementDialog {
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
             Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder,
-            Optional<Cuboid> trail) {
+            Optional<Cuboid> trail, Optional<Cuboid> grove) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -104,6 +104,8 @@ public final class SettlementDialog {
         if (page.hasNext()) {
             actions.add(pageButton(commandRoot, view, page.index() + 1, "roster_next"));
         }
+        grove.ifPresent(plot -> actions.add(action("wood_survey", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " wood_survey " + trailArgument(plot))));
         trail.ifPresent(strip -> actions.add(action("trail_build", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " trail " + trailArgument(strip))));
         actions.add(action("shelter_preview", "/" + commandRoot + " " + PREVIEW_SHELTER + " "

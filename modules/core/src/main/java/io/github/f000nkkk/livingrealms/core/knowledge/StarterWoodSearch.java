@@ -1,0 +1,182 @@
+package io.github.f000nkkk.livingrealms.core.knowledge;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import io.github.f000nkkk.livingrealms.foundation.types.Result;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static java.util.Objects.requireNonNull;
+
+/** Read-only admission for a small straight oak in an authorized grove. No native mutation rights. */
+public final class StarterWoodSearch {
+    public static final int MAX_ROOTS = 16;
+    public static final int MIN_TRUNK = 4;
+    public static final int MAX_TRUNK = 5;
+    // Soil + trunk/potential cap + four columns alongside the trunk/stand.
+    public static final int MAX_TERRAIN_READS = MAX_ROOTS * (1 + MAX_TRUNK + 1 + 4 * (MAX_TRUNK + 2));
+    private static final int DIRECTIONS = 4;
+
+    public enum Cell { AIR, ROOT_SOIL, SOLID, OAK_TRUNK, NATURAL_OAK_LEAVES, BLOCKED, UNAVAILABLE }
+    public enum Access { REACHABLE, BLOCKED, UNAVAILABLE }
+    public enum Failure { BAD_ROOTS, STOCK_UNKNOWN, NO_DEMAND, NO_ROOM, NO_TREE, INCOMPLETE }
+    private enum Evidence { READY, BLOCKED, UNAVAILABLE }
+
+    @FunctionalInterface
+    public interface Terrain {
+        Cell read(BlockPoint point);
+    }
+
+    /** Access must verify both reaching the stance and carrying cargo to the assigned stock. */
+    @FunctionalInterface
+    public interface Route {
+        Access read(BlockPoint stance, BlockPoint stock);
+    }
+
+    public record Stock(BlockPoint position, int logsOnHand, int freeLogSpace) {
+        public Stock {
+            requireNonNull(position);
+            if (logsOnHand < 0 || freeLogSpace < 0) throw new IllegalArgumentException("Invalid wood stock");
+        }
+    }
+
+    public record Work(BlockPoint root, int logCount, BlockPoint stance, BlockPoint stock) {}
+
+    private record Inspection(Evidence evidence, int logs, BlockPoint stance) {}
+
+    private StarterWoodSearch() {}
+
+    /** A wand survey starts one block above the selected soil layer. */
+    public static List<BlockPoint> roots(Cuboid grove) {
+        var min = requireNonNull(grove).min();
+        var max = grove.max();
+        long width = (long) max.x() - min.x() + 1;
+        long depth = (long) max.z() - min.z() + 1;
+        long height = (long) max.y() - min.y();
+        if (width < 3 || depth < 3 || (width - 2) > MAX_ROOTS / (depth - 2)
+                || height < MAX_TRUNK + 1 || height > MAX_TRUNK + 2) return List.of();
+        var result = new ArrayList<BlockPoint>();
+        for (int dz = 1; dz < depth - 1; dz++) {
+            for (int dx = 1; dx < width - 1; dx++) {
+                result.add(new BlockPoint(min.x() + dx, min.y() + 1, min.z() + dz));
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Roots are supplied in stable caller priority order. Calls are bounded and
+     * only inside an expressly designated grove. Tree evidence is deliberately
+     * conservative, not proof that a player never planted or touched the tree.
+     */
+    public static Result<Work, Failure> find(List<BlockPoint> roots, Cuboid grove, Cuboid territory,
+            Option<Stock> observedStock, int targetLogs, Terrain terrain, Route route) {
+        requireNonNull(roots);
+        requireNonNull(grove);
+        requireNonNull(territory);
+        requireNonNull(observedStock);
+        requireNonNull(terrain);
+        requireNonNull(route);
+        if (targetLogs <= 0) throw new IllegalArgumentException("Nonpositive wood target");
+        if (roots.isEmpty() || roots.size() > MAX_ROOTS) return err(Failure.BAD_ROOTS);
+        var stock = observedStock.toOptional().orElse(null);
+        if (stock == null || !territory.contains(stock.position())) return err(Failure.STOCK_UNKNOWN);
+        if (stock.logsOnHand() >= targetLogs) return err(Failure.NO_DEMAND);
+        if (stock.freeLogSpace() < MIN_TRUNK) return err(Failure.NO_ROOM);
+        boolean incomplete = false;
+        for (var root : roots) {
+            requireNonNull(root);
+            if (!inside(grove, root) || !inside(territory, root)) continue;
+            var inspection = inspect(root, stock, terrain, route);
+            if (inspection.evidence() == Evidence.READY) {
+                return ok(new Work(root, inspection.logs(), inspection.stance(), stock.position()));
+            }
+            if (inspection.evidence() == Evidence.UNAVAILABLE) incomplete = true;
+        }
+        return err(incomplete ? Failure.INCOMPLETE : Failure.NO_TREE);
+    }
+
+    private static boolean inside(Cuboid bounds, BlockPoint root) {
+        return root.x() > bounds.min().x() && root.x() < bounds.max().x()
+                && root.z() > bounds.min().z() && root.z() < bounds.max().z()
+                && root.y() > bounds.min().y() && (long) root.y() + MAX_TRUNK <= bounds.max().y();
+    }
+
+    private static Inspection inspect(BlockPoint root, Stock stock, Terrain terrain, Route route) {
+        var soil = read(terrain, above(root, -1), Cell.ROOT_SOIL);
+        if (soil != Evidence.READY) return failed(soil);
+        int height = 0;
+        for (; height < MAX_TRUNK; height++) {
+            var trunk = requireNonNull(terrain.read(above(root, height)));
+            if (trunk == Cell.UNAVAILABLE) return failed(Evidence.UNAVAILABLE);
+            if (trunk != Cell.OAK_TRUNK) break;
+        }
+        if (height < MIN_TRUNK || height > stock.freeLogSpace()) return failed(Evidence.BLOCKED);
+        var crown = read(terrain, above(root, height), Cell.NATURAL_OAK_LEAVES);
+        if (crown != Evidence.READY) return failed(crown);
+
+        // A straight trunk cannot be part of a wall, branch or larger trunk.
+        // Also require canopy on two sides, not just a single leaf over a post.
+        int foliage = 0;
+        int obstructedStances = 0;
+        for (int direction = 0; direction < DIRECTIONS; direction++) {
+            var neighbor = side(root, direction);
+            for (int level = 0; level < height; level++) {
+                var cell = requireNonNull(terrain.read(above(neighbor, level)));
+                if (cell == Cell.UNAVAILABLE) return failed(Evidence.UNAVAILABLE);
+                if (cell == Cell.NATURAL_OAK_LEAVES) {
+                    if (level <= 1) obstructedStances |= 1 << direction;
+                } else if (cell != Cell.AIR) return failed(Evidence.BLOCKED);
+            }
+            var cap = requireNonNull(terrain.read(above(neighbor, height)));
+            if (cap == Cell.UNAVAILABLE) return failed(Evidence.UNAVAILABLE);
+            if (cap == Cell.NATURAL_OAK_LEAVES) foliage++;
+        }
+        if (foliage < 2) return failed(Evidence.BLOCKED);
+
+        boolean incomplete = false;
+        for (int direction = 0; direction < DIRECTIONS; direction++) {
+            if ((obstructedStances & (1 << direction)) != 0) continue;
+            var stand = side(root, direction);
+            var support = requireNonNull(terrain.read(above(stand, -1)));
+            if (support == Cell.UNAVAILABLE) {
+                incomplete = true;
+                continue;
+            }
+            if (support != Cell.SOLID && support != Cell.ROOT_SOIL) continue;
+            switch (requireNonNull(route.read(stand, stock.position()))) {
+                case REACHABLE -> { return new Inspection(Evidence.READY, height, stand); }
+                case UNAVAILABLE -> incomplete = true;
+                case BLOCKED -> { }
+            }
+        }
+        return failed(incomplete ? Evidence.UNAVAILABLE : Evidence.BLOCKED);
+    }
+
+    private static Evidence read(Terrain terrain, BlockPoint at, Cell expected) {
+        var cell = requireNonNull(terrain.read(at));
+        if (cell == Cell.UNAVAILABLE) return Evidence.UNAVAILABLE;
+        return cell == expected ? Evidence.READY : Evidence.BLOCKED;
+    }
+
+    private static Inspection failed(Evidence evidence) {
+        return new Inspection(evidence, 0, null);
+    }
+
+    private static BlockPoint above(BlockPoint at, int dy) {
+        return new BlockPoint(at.x(), at.y() + dy, at.z());
+    }
+
+    private static BlockPoint side(BlockPoint at, int direction) {
+        return switch (direction) {
+            case 0 -> new BlockPoint(at.x() + 1, at.y(), at.z());
+            case 1 -> new BlockPoint(at.x() - 1, at.y(), at.z());
+            case 2 -> new BlockPoint(at.x(), at.y(), at.z() + 1);
+            default -> new BlockPoint(at.x(), at.y(), at.z() - 1);
+        };
+    }
+}
