@@ -54,8 +54,9 @@ final class CitizenPositionTest {
             }
             var catalog = builder.build(Revision.INITIAL);
             var budget = new MemoryBudget(65536);
+            // Leave room for each intermediate archetype in the relocation sequence.
             try (var settlements = settlements();
-                 var store = EcsStorage.open(budget, backend, 65536, 4, catalog).ok().toOptional().orElseThrow()) {
+                 var store = EcsStorage.open(budget, backend, 65536, 8, catalog).ok().toOptional().orElseThrow()) {
                 assertTrue(settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).isOk());
                 var population = new CitizenPopulation(store, catalog);
                 var positions = new CitizenPosition(store, catalog);
