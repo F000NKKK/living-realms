@@ -74,6 +74,11 @@ final class MinecraftShelterBuildSnapshot {
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
             Set<BlockPoint> occupied, int possibleSupports) {
         if (!canInspect(level, player, ownedTerritory, site)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        // Prefer a complete route that the live level-walking builder can use.
+        // Fall back to the existing stepped/scaffold preview on difficult terrain.
+        var flat = inspectSchedule(level, player, ownedTerritory, site, refuge, blueprint, attempts, budget,
+                point -> true, occupied, List.of(), 0);
+        if (flat.isOk()) return flat;
         return ShelterBuildSite.planWithScaffolding(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
                 terrainReader(level, player, site, point -> true, occupied), possibleSupports)

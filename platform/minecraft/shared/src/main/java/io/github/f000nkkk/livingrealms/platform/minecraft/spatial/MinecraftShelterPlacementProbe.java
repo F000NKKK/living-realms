@@ -392,7 +392,10 @@ final class MinecraftShelterPlacementProbe {
     }
 
     /** The host supplies a known refuge outside the work area and current logical occupancy. */
-    record Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget) {
+    record Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget, boolean construction) {
+        Retreat(BlockPoint refuge, Set<BlockPoint> occupied, MemoryBudget budget) {
+            this(refuge, occupied, budget, false);
+        }
         Retreat {
             requireNonNull(refuge);
             requireNonNull(occupied);
@@ -425,7 +428,7 @@ final class MinecraftShelterPlacementProbe {
         var shaft = settlement.andThen(id -> projection.map(adapter ->
                 shaftReader(adapter, worker, id, standing, retreat.occupied(), some(placing))));
         return shaft.match(reader -> ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
-                        territory, standing, retreat.refuge(), placing, retreat.budget(), walk, reader),
+                        territory, standing, retreat.refuge(), placing, retreat.budget(), walk, reader, retreat.construction()),
                 () -> ShelterWorkStand.canRetreatAfterPlacement(
                         territory, standing, retreat.refuge(), placing, retreat.budget(), walk));
     }

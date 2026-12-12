@@ -2,6 +2,9 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
@@ -269,11 +272,11 @@ public final class MinecraftRealmZones {
 
     private enum BuilderPhase {
         UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, INTENT_FAILED,
-        APPLYING_FIRST, FIRST_PLACED, MUTATION_STOPPED
+        APPLYING_FIRST, FIRST_PLACED, MUTATION_STOPPED, BUILDING_FLOOR, FLOOR_COMPLETE, FLOOR_STOPPED
     }
     private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
             MemoryReservation memory, BuilderPhase phase, long retryAt,
-            java.util.Optional<MinecraftStarterApproval.ScaffoldSelection> selection,
+            java.util.Optional<MinecraftStarterApproval.SavedSelection> selection,
             java.util.Optional<MinecraftShelterPlacementProbe.ScaffoldInstall> installation,
             java.util.Optional<MemoryReservation> approvalMemory) {
         HeldShelter(ServerPlayer player, MinecraftShelterStaging job, MemoryReservation memory, BuilderPhase phase) {
@@ -305,12 +308,36 @@ public final class MinecraftRealmZones {
     }
     private record ApprovalWork(MinecraftStarterApproval approval, MemoryReservation memory) {}
     private record ApprovalResult(MinecraftShelterStaging stage, java.util.Optional<IOException> failure,
-            java.util.Optional<MinecraftStarterApproval.ScaffoldSelection> selection) {}
+            java.util.Optional<MinecraftStarterApproval.SavedSelection> selection) {}
     private record ScaffoldIntentResult(MinecraftShelterStaging stage,
             java.util.Optional<MinecraftShelterPlacementProbe.ScaffoldInstall> installation,
             java.util.Optional<IOException> failure) {}
     private SingleFlight<ApprovalResult> shelterApprovals;
     private SingleFlight<ScaffoldIntentResult> scaffoldIntents;
+    // One ordinary private construction worker can hold this runtime at a time.
+    // It never adopts a job from records left on disk.
+    private StarterFloor floor;
+    private SingleFlight<FloorWrite> floorWrites;
+    private MemoryReservation floorWriteReservation;
+    private static final class StarterFloor {
+        final UUID job;
+        final MinecraftStarterApproval.SavedSelection selection;
+        final int count;
+        int ordinal;
+        long retryAt;
+        BlockPoint stance;
+        FloorRequest pending;
+        boolean walking;
+
+        StarterFloor(MinecraftStarterApproval.SavedSelection selection, int count) {
+            this.selection = selection;
+            this.job = selection.approval().stage().token();
+            this.count = count;
+        }
+    }
+    private record FloorRequest(UUID job, int ordinal, BlockPoint stance,
+            ShelterWorkReservations.PendingStep step, ShelterPlacementIntent intent) {}
+    private record FloorWrite(FloorRequest request, java.util.Optional<IOException> failure) {}
     private MemoryReservation intentReservation;
     private ApprovalWork pendingShelterApproval;
     private DirectorySync shelterApprovalSync;
@@ -389,7 +416,7 @@ public final class MinecraftRealmZones {
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                 + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
-                + WorldCitizenSession.checkpointMemoryBytes() + CitizenPathSearch.SCRATCH_BYTES
+                + WorldCitizenSession.checkpointMemoryBytes() + CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES
                 + VanillaRailRouteSearch.SCRATCH_BYTES);
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
@@ -447,6 +474,7 @@ public final class MinecraftRealmZones {
             shelterApprovalSync = host.directorySync();
             shelterApprovals = new SingleFlight<>();
             scaffoldIntents = new SingleFlight<>();
+            floorWrites = new SingleFlight<>();
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
             activeServer = server;
@@ -486,6 +514,7 @@ public final class MinecraftRealmZones {
             tickShelterStaging(server);
             tickShelterApproval();
             tickScaffoldIntent();
+            tickFloorWrite();
             tickCitizenMotion(server);
             tickCitizenRoute(server);
             tickCitizenProjection(server);
@@ -604,6 +633,16 @@ public final class MinecraftRealmZones {
             }
             scaffoldIntents = null;
             intentReservation = null;
+            if (floorWrites != null) {
+                try {
+                    floorWrites.await();
+                } finally {
+                    if (floorWriteReservation != null) floorWriteReservation.close();
+                }
+            }
+            floorWrites = null;
+            floorWriteReservation = null;
+            floor = null;
             shelterApprovalRoot = null;
             shelterApprovalSync = null;
             stagedShelters.values().forEach(HeldShelter::closeMemory);
@@ -1505,13 +1544,18 @@ public final class MinecraftRealmZones {
 
     /** Include logically placed citizens even when their native projection is absent or displaced. */
     static Set<BlockPoint> occupiedRouteCells(List<CitizenPosition.State> snapshot, UUID walker, BlockPoint start) {
+        return occupiedRouteCells(snapshot, walker, start, CitizenPathSearch.HORIZONTAL_RADIUS);
+    }
+
+    private static Set<BlockPoint> occupiedRouteCells(List<CitizenPosition.State> snapshot, UUID walker,
+            BlockPoint start, int radius) {
         var occupied = new HashSet<BlockPoint>();
         for (var state : snapshot) {
             if (state.identity().citizen().equals(walker)) continue;
             var point = state.position().toOptional().orElse(null);
             if (point != null
-                    && Math.abs((long) point.x() - start.x()) <= CitizenPathSearch.HORIZONTAL_RADIUS
-                    && Math.abs((long) point.z() - start.z()) <= CitizenPathSearch.HORIZONTAL_RADIUS
+                    && Math.abs((long) point.x() - start.x()) <= radius
+                    && Math.abs((long) point.z() - start.z()) <= radius
                     && Math.abs((long) point.y() - start.y()) <= CitizenPathSearch.VERTICAL_RADIUS) {
                 occupied.add(point);
             }
@@ -1569,10 +1613,15 @@ public final class MinecraftRealmZones {
     /** Use one route owner and one reservation rule for both manual and automatic dispatch. */
     private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task) {
+        return enqueueCitizenRoute(player, settlement, anchor, citizen, task, true);
+    }
+
+    private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner) {
         for (var route : activeCitizenRoutes.values()) {
             if (route.settlement().dimension().equals(settlement.dimension())
                     && route.task().goal().equals(task.goal())) {
-                return settlementFeedback(player, "dispatch_reserved");
+                return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
             }
         }
         interruptIdleStep(citizen);
@@ -1580,7 +1629,7 @@ public final class MinecraftRealmZones {
         if (debug.messages()) {
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
                     citizen.toString(), task.goal().toString()));
-        } else {
+        } else if (notifyOwner) {
             settlementFeedback(player, "walk_started_normal");
         }
         return 1;
@@ -1612,18 +1661,24 @@ public final class MinecraftRealmZones {
                                     .isSomeAnd(source -> job.matches(value, source, uiTick)));
             boolean walking = job.phase() == MinecraftShelterStaging.Phase.WALKING
                     || held.phase() == BuilderPhase.APPROACHING;
-            boolean stillAssigned = walking ? activeCitizenRoutes.containsKey(job.worker())
-                    : workerAtShelterPoint(held, held.destination());
+            boolean building = held.phase() == BuilderPhase.BUILDING_FLOOR;
+            boolean stillAssigned = building
+                    ? floor != null && floor.job.equals(job.token())
+                    : walking ? activeCitizenRoutes.containsKey(job.worker())
+                    : held.phase() == BuilderPhase.FLOOR_COMPLETE || held.phase() == BuilderPhase.FLOOR_STOPPED
+                            || workerAtShelterPoint(held, held.destination());
             if (!live || !stillAssigned) {
                 releaseShelterStaging(held, server);
                 if (currentUiPlayer(player)) settlementFeedback(player, "shelter_stage_released");
             } else if (held.phase() == BuilderPhase.SAVED && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
-                job.firstScaffoldStance().ifPresent(stance -> {
-                    var attempt = held.retry(uiTick + 20);
-                    stagedShelters.put(job.settlement().id(), attempt);
-                    approachFirstScaffold(attempt, stance);
-                });
+                if (job.firstScaffoldStance().isEmpty()) {
+                    if (floor == null && !floorWrites.isOccupied()) beginStarterFloor(held);
+                    continue;
+                }
+                var attempt = held.retry(uiTick + 20);
+                stagedShelters.put(job.settlement().id(), attempt);
+                approachFirstScaffold(attempt, job.firstScaffoldStance().orElseThrow());
             } else if (held.phase() == BuilderPhase.AT_SCAFFOLD && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()
                     && !scaffoldIntents.isOccupied()) {
@@ -1636,6 +1691,10 @@ public final class MinecraftRealmZones {
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
                 applyFirstScaffold(attempt);
+
+            } else if (building && uiTick >= floor.retryAt && privateScaffoldOwner(player)
+                    && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
+                tickStarterFloor(held);
             }
         }
     }
@@ -1655,6 +1714,7 @@ public final class MinecraftRealmZones {
 
     private void releaseShelterStaging(HeldShelter held, MinecraftServer server) {
         if (!stagedShelters.remove(held.job().settlement().id(), held)) return;
+        if (floor != null && floor.job.equals(held.job().token())) floor = null;
         try {
             var route = activeCitizenRoutes.get(held.job().worker());
             if (route != null && route.player() == held.player()
@@ -1716,8 +1776,19 @@ public final class MinecraftRealmZones {
             if (route.task().arrived() || route.task().exhausted()) {
                 var held = stagedShelters.get(route.settlement().id());
                 if (route.task().arrived() && held != null && held.job().worker().equals(route.citizen())) {
-                    // Hold a stable saved refuge, not an intermediate animation sample.
+                    // Hold a stable saved stance, not an intermediate animation sample.
                     if (settlements.isDirty() || citizens.isDirty()) continue;
+                    if (held.phase() == BuilderPhase.BUILDING_FLOOR && floor != null
+                            && floor.job.equals(held.job().token())) {
+                        activeCitizenRoutes.remove(route.citizen(), route);
+                        if (!route.task().expected().equals(floor.stance)
+                                || !workerAtShelterPoint(held, floor.stance)) {
+                            stopStarterFloor(held);
+                        } else {
+                            floor.walking = false;
+                        }
+                        continue;
+                    }
                     if (!route.task().expected().equals(held.destination())
                             || !workerAtShelterPoint(held, held.destination())) {
                         releaseShelterStaging(held, server);
@@ -1763,13 +1834,16 @@ public final class MinecraftRealmZones {
             activeCitizenRoutes.remove(route.citizen(), route);
             activeCitizenRoutes.put(route.citizen(), route);
             lastCitizenPathTick = uiTick;
-            var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected());
             var held = stagedShelters.get(route.settlement().id());
-            if (held != null && held.phase() == BuilderPhase.APPROACHING && held.job().worker().equals(route.citizen())) {
+            boolean construction = held != null && held.phase() == BuilderPhase.BUILDING_FLOOR;
+            var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
+                    construction ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
+            if (held != null && (held.phase() == BuilderPhase.APPROACHING || held.phase() == BuilderPhase.BUILDING_FLOOR)
+                    && held.job().worker().equals(route.citizen())) {
                 avoidBuilderOwner(occupied, player, route.task().expected());
             }
             var result = findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                    route.task().goal(), occupied);
+                    route.task().goal(), occupied, construction);
             if (result.isErr()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
@@ -1786,12 +1860,20 @@ public final class MinecraftRealmZones {
             SettlementRegistry.Settlement settlement, BlockPoint anchor,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State state, BlockPoint goal,
             Set<BlockPoint> occupied) {
+        return findCitizenRoute(player, settlement, anchor, state, goal, occupied, false);
+    }
+
+    private Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> findCitizenRoute(ServerPlayer player,
+            SettlementRegistry.Settlement settlement, BlockPoint anchor, CitizenPosition.State state, BlockPoint goal,
+            Set<BlockPoint> occupied, boolean construction) {
         var rest = state.rest().toOptional().orElseThrow();
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
-        return CitizenPathSearch.findWithScaffolding(settlement.territory(), rest.point(), goal,
-                activeWorldBudget, new MinecraftCitizenPathProbe(player.level(), player, occupied),
-                (from, to) -> occupied.contains(to) ? CitizenPathSearch.Edge.BLOCKED
-                        : adapter.scaffoldEdge(state.identity().citizen(), settlement.id(), rest, from, to));
+        var walk = new MinecraftCitizenPathProbe(player.level(), player, occupied);
+        CitizenPathSearch.Reader shaft = (from, to) -> occupied.contains(to) ? CitizenPathSearch.Edge.BLOCKED
+                : adapter.scaffoldEdge(state.identity().citizen(), settlement.id(), rest, from, to);
+        return construction ? CitizenPathSearch.findConstruction(settlement.territory(), rest.point(), goal,
+                activeWorldBudget, walk, shaft) : CitizenPathSearch.findWithScaffolding(settlement.territory(),
+                rest.point(), goal, activeWorldBudget, walk, shaft);
     }
 
     /** Explicit single terrain step, using the same reservations, tick lifecycle and rollback as flat steps. */
@@ -2256,6 +2338,9 @@ public final class MinecraftRealmZones {
                                     APPLYING_FIRST, MUTATION_STOPPED -> "shelter_scaffold_stance";
                             case INTENT_SAVED -> "shelter_scaffold_intent_ready";
                             case FIRST_PLACED -> "shelter_scaffold_first_placed";
+                            case BUILDING_FLOOR -> "shelter_floor_building";
+                            case FLOOR_COMPLETE -> "shelter_floor_finished";
+                            case FLOOR_STOPPED -> "shelter_floor_stopped";
                             default -> held.job().phase() == MinecraftShelterStaging.Phase.WAITING
                                     ? "shelter_builder_waiting" : "shelter_builder_walking";
                         }, held.job().phase() == MinecraftShelterStaging.Phase.WAITING,
@@ -2712,6 +2797,188 @@ public final class MinecraftRealmZones {
                     admitted.in(applied ? BuilderPhase.FIRST_PLACED : BuilderPhase.MUTATION_STOPPED));
         }
         settlementFeedback(player, applied ? "shelter_scaffold_installed" : "shelter_scaffold_install_stopped");
+    }
+
+    /** Start the contiguous floor of the accepted order; never filter or reorder the route. */
+    private void beginStarterFloor(HeldShelter held) {
+        var job = held.job();
+        var selection = held.selection().orElseThrow();
+        var approved = selection.approval().requirements().plan();
+        if (!privateScaffoldOwner(held.player()) || !job.schedule().install().isEmpty()) return;
+        int count = 0;
+        for (var placement : job.schedule().permanent()) {
+            if (approved.cellAt(placement.cellIndex()).role() != ShelterPlan.Role.FLOOR) break;
+            if (placement.stance().y() != job.refuge().y()) {
+                stopStarterFloor(held);
+                return;
+            }
+            count++;
+        }
+        if (count != StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
+            stopStarterFloor(held);
+            return;
+        }
+        floor = new StarterFloor(selection, count);
+        stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.BUILDING_FLOOR));
+        settlementFeedback(held.player(), "shelter_floor_started");
+    }
+
+    private void stopStarterFloor(HeldShelter held) {
+        floor = null;
+        stagedShelters.replace(held.job().settlement().id(), held, held.in(BuilderPhase.FLOOR_STOPPED));
+        settlementFeedback(held.player(), "shelter_floor_paused");
+    }
+
+    private void tickStarterFloor(HeldShelter held) {
+        var run = floor;
+        if (run.pending != null || floorWrites.isOccupied()) return;
+        var job = held.job();
+        var player = held.player();
+        var settlement = job.settlement();
+        if (run.walking) {
+            if (!activeCitizenRoutes.containsKey(job.worker())) stopStarterFloor(held);
+            return;
+        }
+        boolean returning = run.ordinal == run.count;
+        run.retryAt = uiTick + 10;
+        var stance = returning ? job.refuge() : job.schedule().permanent().get(run.ordinal).stance();
+        var rows = citizens.positionedCitizens(settlement.id());
+        var worker = rows.stream().filter(row -> job.worker().equals(row.identity().citizen()))
+                .findFirst().orElse(null);
+        if (worker == null || worker.rest().isNone()) {
+            stopStarterFloor(held);
+            return;
+        }
+        var start = worker.rest().toOptional().orElseThrow().point();
+        if (!workerAtShelterPoint(held, start)) {
+            stopStarterFloor(held);
+            return;
+        }
+        lastCitizenPathTick = uiTick;
+        var occupied = occupiedRouteCells(rows, job.worker(), start, CitizenPathSearch.CONSTRUCTION_RADIUS);
+        avoidBuilderOwner(occupied, player, start);
+        if (!start.equals(stance)) {
+            var route = findCitizenRoute(player, settlement, job.marker(), worker, stance, occupied, true);
+            if (route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS)
+                    && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
+                            CitizenRouteTask.start(start, stance), false) != 0) {
+                run.stance = stance;
+                run.walking = true;
+            }
+            return;
+        }
+        if (!floorPrefixStillPlaced(held, run)) {
+            stopStarterFloor(held);
+            return;
+        }
+        if (returning) {
+            floor = null;
+            stagedShelters.put(settlement.id(), held.in(BuilderPhase.FLOOR_COMPLETE));
+            settlementFeedback(player, "shelter_floor_done", run.count);
+            return;
+        }
+        var placement = job.schedule().permanent().get(run.ordinal);
+        var approved = run.selection.approval().requirements().plan();
+        var step = new ShelterConstructionOrder.Step(job.token(), settlement.id(), job.worker(), settlement.revision(),
+                placement.cellIndex(), approved.cellAt(placement.cellIndex()));
+        if (step.cell().role() != ShelterPlan.Role.FLOOR || !step.cell().block().isSomeAnd(StarterShelterBlueprint.MATERIAL::equals)) {
+            stopStarterFloor(held);
+            return;
+        }
+        var pending = new ShelterWorkReservations.PendingStep(step,
+                some(new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1)));
+        var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
+                step::equals, job.stock()::equals, some(citizenProjectionAdapter(player, settlement, job.marker())));
+        var room = activeWorldBudget.child(SHELTER_PREVIEW_BUDGET);
+        if (!probe.canRetreat(job.worker(), settlement.id(), stance, step.cell().point(),
+                new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true))) return;
+        var intent = probe.prepare(pending, stance, job.stock()).ok().toOptional();
+        if (intent.isEmpty()) return;
+        var reserved = activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
+        if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
+        var request = new FloorRequest(job.token(), run.ordinal, stance, pending, intent.orElseThrow());
+        var selected = run.selection;
+        var sync = shelterApprovalSync;
+        boolean accepted = false;
+        try {
+            accepted = floorWrites.submit(() -> {
+                try {
+                    MinecraftStarterApproval.journalFloor(selected, request.ordinal(), request.intent(), sync);
+                    return new FloorWrite(request, java.util.Optional.empty());
+                } catch (IOException | RuntimeException failure) {
+                    return new FloorWrite(request, java.util.Optional.of(new IOException("Cannot confirm floor intent", failure)));
+                }
+            });
+            if (accepted) {
+                floorWriteReservation = admitted.value();
+                run.pending = request;
+            }
+        } finally {
+            if (!accepted) admitted.value().close();
+        }
+    }
+
+    private boolean floorPrefixStillPlaced(HeldShelter held, StarterFloor run) {
+        var job = held.job();
+        var settlement = job.settlement();
+        var approved = run.selection.approval().requirements().plan();
+        var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), settlement.territory(),
+                step -> false, source -> false);
+        for (int ordinal = 0; ordinal < run.ordinal; ordinal++) {
+            var cell = approved.cellAt(job.schedule().permanent().get(ordinal).cellIndex());
+            if (probe.inspectPrefixCell(settlement.dimension(), cell)
+                    != io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private void tickFloorWrite() {
+        floorWrites.poll().inspect(result -> {
+            floorWriteReservation.close();
+            floorWriteReservation = null;
+            var run = floor;
+            var request = result.request();
+            if (run == null || run.pending != request || !run.job.equals(request.job())) return;
+            var job = run.selection.approval().stage();
+            var settlement = job.settlement();
+            var held = stagedShelters.get(settlement.id());
+            if (held == null || held.phase() != BuilderPhase.BUILDING_FLOOR || !held.job().equals(job)) return;
+            if (result.failure().isPresent() || !privateScaffoldOwner(held.player())
+                    || !workerAtShelterPoint(held, request.stance()) || !floorPrefixStillPlaced(held, run)) {
+                result.failure().ifPresent(failure -> LOGGER.warn("Floor placement journal stopped, order {}", job.token(), failure));
+                stopStarterFloor(held);
+                return;
+            }
+
+            var player = held.player();
+            var step = request.step().step();
+            var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
+                    step::equals, job.stock()::equals, some(citizenProjectionAdapter(player, settlement, job.marker())));
+            var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), request.stance(),
+                    CitizenPathSearch.CONSTRUCTION_RADIUS);
+            avoidBuilderOwner(occupied, player, request.stance());
+            var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied,
+                    activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), true);
+            run.pending = null; // consume before any native callback; do not retry an uncertain effect
+            lastCitizenPathTick = uiTick;
+            try {
+                var outcome = probe.apply(request.intent(), request.step(), request.stance(), retreat,
+                        candidate -> candidate == request.intent() && floor == run && privateScaffoldOwner(player));
+                if (outcome != ShelterWorkReservations.NativeOutcome.APPLIED) {
+                    stopStarterFloor(held);
+                    return;
+                }
+                // The live ordinal is not a durable cursor. The exclusive
+                // journal remains on disk and no floor is replayed on startup.
+                run.ordinal++;
+                run.retryAt = uiTick + 4;
+            } catch (RuntimeException failure) {
+                LOGGER.warn("Floor placement must be reconciled, order {}", job.token(), failure);
+                stopStarterFloor(held);
+            }
+        });
     }
 
     private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {

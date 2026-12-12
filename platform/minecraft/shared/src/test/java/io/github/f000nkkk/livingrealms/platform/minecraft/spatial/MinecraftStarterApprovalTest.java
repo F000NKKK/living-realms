@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -111,6 +112,31 @@ final class MinecraftStarterApprovalTest {
         assertThrows(IOException.class, () -> approved.publish(world, directory -> DirectorySync.Outcome.UNSUPPORTED));
         assertFalse(Files.exists(world.resolve("livingrealms-starter-approvals")
                 .resolve(approved.stage().settlement().id().toString())));
+    }
+
+    @Test
+    void floorJournalAcceptsTheExactApprovedOrdinalAndNeverReplacesIt(@TempDir Path world)
+            throws IOException {
+        var approved = fixture(false);
+        var stage = approved.stage();
+        var settlement = stage.settlement();
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        var selected = approved.publish(world, sync).orElseThrow();
+        int index = stage.schedule().permanent().getFirst().cellIndex();
+        var cell = approved.requirements().plan().cellAt(index);
+        var material = StarterShelterBlueprint.MATERIAL;
+        var intent = new ShelterPlacementIntent(stage.token(), settlement.id(), stage.worker(),
+                settlement.revision(), index, settlement.dimension(), cell.point(),
+                new NamespacedId("minecraft", "air"), material, stage.stock(), 0, material, 64, 1);
+        var file = selected.directory().resolve("floor-0.lrpi");
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalFloor(selected, 1, intent, sync));
+        assertFalse(Files.exists(file));
+        assertFalse(Files.exists(selected.directory().resolve("floor-1.lrpi")));
+        assertEquals(intent, MinecraftStarterApproval.journalFloor(selected, 0, intent, sync));
+        var bytes = Files.readAllBytes(file);
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalFloor(selected, 0, intent, sync));
+        assertArrayEquals(bytes, Files.readAllBytes(file));
+        assertEquals(63, ShelterPlacementJournal.load(file).afterCount());
     }
 
     private static MinecraftStarterApproval fixture(boolean scaffold) {

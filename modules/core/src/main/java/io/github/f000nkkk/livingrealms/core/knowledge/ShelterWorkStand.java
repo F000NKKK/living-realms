@@ -133,14 +133,23 @@ public final class ShelterWorkStand {
     public static boolean canRetreatViaScaffoldingAfterPlacement(Cuboid territory, BlockPoint standing,
             BlockPoint refuge, BlockPoint placing, MemoryBudget budget, CitizenPathSearch.Reader walk,
             CitizenPathSearch.Reader shaft) {
+        return canRetreatViaScaffoldingAfterPlacement(territory, standing, refuge, placing, budget, walk, shaft, false);
+    }
+
+    public static boolean canRetreatViaScaffoldingAfterPlacement(Cuboid territory, BlockPoint standing,
+            BlockPoint refuge, BlockPoint placing, MemoryBudget budget, CitizenPathSearch.Reader walk,
+            CitizenPathSearch.Reader shaft, boolean construction) {
         requireNonNull(walk);
         requireNonNull(shaft);
         if (standing.equals(refuge) || obstructs(placing, standing) || obstructs(placing, refuge)) {
             return false;
         }
-        return CitizenPathSearch.findWithScaffolding(territory, standing, refuge, budget,
-                (from, to) -> obstructs(placing, to) ? CitizenPathSearch.Edge.BLOCKED : walk.read(from, to),
-                (from, to) -> obstructs(placing, to) ? CitizenPathSearch.Edge.BLOCKED : shaft.read(from, to)).isOk();
+        CitizenPathSearch.Reader safeWalk = (from, to) ->
+                obstructs(placing, to) ? CitizenPathSearch.Edge.BLOCKED : walk.read(from, to);
+        CitizenPathSearch.Reader safeShaft = (from, to) ->
+                obstructs(placing, to) ? CitizenPathSearch.Edge.BLOCKED : shaft.read(from, to);
+        return (construction ? CitizenPathSearch.findConstruction(territory, standing, refuge, budget, safeWalk, safeShaft)
+                : CitizenPathSearch.findWithScaffolding(territory, standing, refuge, budget, safeWalk, safeShaft)).isOk();
     }
 
     private static boolean obstructs(BlockPoint placing, BlockPoint feet) {

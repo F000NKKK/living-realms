@@ -17,12 +17,15 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenPathSearch {
 
     public static final int HORIZONTAL_RADIUS = 4;
+    public static final int CONSTRUCTION_RADIUS = 8;
     public static final int VERTICAL_RADIUS = 2;
     public static final int MAX_CELLS = (2 * HORIZONTAL_RADIUS + 1)
             * (2 * HORIZONTAL_RADIUS + 1) * (2 * VERTICAL_RADIUS + 1);
     public static final int MAX_PROBES = MAX_CELLS * 12;
     public static final int MAX_SCAFFOLD_PROBES = MAX_PROBES + MAX_CELLS * 2;
     public static final long SCRATCH_BYTES = (long) MAX_CELLS * 2 * Integer.BYTES;
+    public static final long CONSTRUCTION_SCRATCH_BYTES = (2L * CONSTRUCTION_RADIUS + 1)
+            * (2L * CONSTRUCTION_RADIUS + 1) * (2L * VERTICAL_RADIUS + 1) * 2 * Integer.BYTES;
 
     private static final int UNVISITED = -1;
     private static final int[] DX = {1, -1, 0, 0};
@@ -53,23 +56,29 @@ public final class CitizenPathSearch {
      */
     public static Result<Route, Failure> find(Cuboid territory, BlockPoint start, BlockPoint goal,
             MemoryBudget budget, Reader reader) {
-        return find(territory, start, goal, budget, reader, null);
+        return find(territory, start, goal, budget, reader, null, HORIZONTAL_RADIUS);
     }
 
     /** Also admit one-rung, same-column edges only when the separate shaft check accepts them. */
     public static Result<Route, Failure> findWithScaffolding(Cuboid territory, BlockPoint start, BlockPoint goal,
             MemoryBudget budget, Reader reader, Reader shaft) {
-        return find(territory, start, goal, budget, reader, requireNonNull(shaft));
+        return find(territory, start, goal, budget, reader, requireNonNull(shaft), HORIZONTAL_RADIUS);
+    }
+
+    /** A bounded larger window for moving among approved work and escape cells. */
+    public static Result<Route, Failure> findConstruction(Cuboid territory, BlockPoint start, BlockPoint goal,
+            MemoryBudget budget, Reader reader, Reader shaft) {
+        return find(territory, start, goal, budget, reader, requireNonNull(shaft), CONSTRUCTION_RADIUS);
     }
 
     private static Result<Route, Failure> find(Cuboid territory, BlockPoint start, BlockPoint goal,
-            MemoryBudget budget, Reader reader, Reader shaft) {
+            MemoryBudget budget, Reader reader, Reader shaft, int radius) {
         requireNonNull(territory);
         requireNonNull(start);
         requireNonNull(goal);
         requireNonNull(budget);
         requireNonNull(reader);
-        var window = Window.clipped(territory, start);
+        var window = Window.clipped(territory, start, radius);
         if (!window.contains(start) || !window.contains(goal)) {
             return err(Failure.OUTSIDE_WINDOW);
         }
@@ -84,7 +93,7 @@ public final class CitizenPathSearch {
         requireNonNull(goals);
         requireNonNull(budget);
         requireNonNull(reader);
-        var window = Window.clipped(territory, start);
+        var window = Window.clipped(territory, start, HORIZONTAL_RADIUS);
         if (!window.contains(start) || goals.stream().noneMatch(window::contains)) {
             return err(Failure.OUTSIDE_WINDOW);
         }
@@ -96,14 +105,14 @@ public final class CitizenPathSearch {
         if (goal.test(start)) {
             return ok(new GoalRoute(start, new Route(start, 0)));
         }
-        var admission = budget.reserve(SCRATCH_BYTES);
+        var admission = budget.reserve(window.scratchBytes());
         if (admission.isErr()) {
             return err(Failure.MEMORY_REFUSED);
         }
         var reservation = admission.ok().toOptional().orElseThrow();
         try {
-            int[] queue = new int[MAX_CELLS];
-            int[] first = new int[MAX_CELLS];
+            int[] queue = new int[window.cells()];
+            int[] first = new int[window.cells()];
             Arrays.fill(first, UNVISITED);
             int startIndex = window.index(start);
             queue[0] = startIndex;
@@ -157,14 +166,14 @@ public final class CitizenPathSearch {
 
     private record Window(long minX, long maxX, long minY, long maxY, long minZ, long maxZ) {
 
-        static Window clipped(Cuboid territory, BlockPoint start) {
+        static Window clipped(Cuboid territory, BlockPoint start, int radius) {
             return new Window(
-                    Math.max(territory.min().x(), (long) start.x() - HORIZONTAL_RADIUS),
-                    Math.min(territory.max().x(), (long) start.x() + HORIZONTAL_RADIUS),
+                    Math.max(territory.min().x(), (long) start.x() - radius),
+                    Math.min(territory.max().x(), (long) start.x() + radius),
                     Math.max((long) territory.min().y() + 1, (long) start.y() - VERTICAL_RADIUS),
                     Math.min((long) territory.max().y() - 1, (long) start.y() + VERTICAL_RADIUS),
-                    Math.max(territory.min().z(), (long) start.z() - HORIZONTAL_RADIUS),
-                    Math.min(territory.max().z(), (long) start.z() + HORIZONTAL_RADIUS));
+                    Math.max(territory.min().z(), (long) start.z() - radius),
+                    Math.min(territory.max().z(), (long) start.z() + radius));
         }
 
         boolean contains(BlockPoint point) {
@@ -182,6 +191,9 @@ public final class CitizenPathSearch {
         private int depth() {
             return (int) (maxZ - minZ + 1);
         }
+
+        int cells() { return width() * depth() * (int) (maxY - minY + 1); }
+        long scratchBytes() { return Math.max(SCRATCH_BYTES, (long) cells() * 2 * Integer.BYTES); }
 
         int index(BlockPoint point) {
             return ((int) (point.y() - minY) * depth() + (int) (point.z() - minZ)) * width()

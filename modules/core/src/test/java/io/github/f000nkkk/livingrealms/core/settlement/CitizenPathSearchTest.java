@@ -20,6 +20,28 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void constructionReachesTheFarSideAndDetoursWithoutExpandingOrdinaryWalks() {
+        var goal = new BlockPoint(7, 64, 0);
+        var blocked = new BlockPoint(3, 64, 0);
+        var budget = new MemoryBudget(CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES);
+        CitizenPathSearch.Reader level = (from, to) -> to.y() == START.y() && !blocked.equals(to)
+                ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        CitizenPathSearch.Reader noShaft = (from, to) -> CitizenPathSearch.Edge.BLOCKED;
+        assertTrue(CitizenPathSearch.find(TERRITORY, START, goal, budget, level)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        assertEquals(9, CitizenPathSearch.findConstruction(TERRITORY, START, goal, budget, level, noShaft)
+                .ok().toOptional().orElseThrow().distance());
+        assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, new BlockPoint(9, 64, 0), budget,
+                (from, to) -> fail("outside construction radius"), noShaft)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, goal,
+                new MemoryBudget(CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES - 1),
+                (from, to) -> fail("unreserved search"), noShaft)
+                .isErrAnd(CitizenPathSearch.Failure.MEMORY_REFUSED::equals));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void deterministicShortestDetourAndElevation() {
         var budget = memory();
         var goal = new BlockPoint(2, 64, 0);
