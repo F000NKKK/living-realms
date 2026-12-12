@@ -126,6 +126,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenMotionReservations
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkDispatch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkRate;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
@@ -1816,6 +1817,13 @@ public final class MinecraftRealmZones {
             return CitizenWardrobe.Occupation.CRAFTER;
         }
         return CitizenWardrobe.Occupation.UNASSIGNED;
+    }
+
+    /** Read one current skill profile when a work interval is scheduled.
+     * A pending interval is never shortened retroactively. */
+    private long skilledWorkTicks(UUID citizen, CitizenSkills.Trade trade, long baseTicks, long minimumTicks) {
+        var skills = citizens.skills(citizen).unwrapOr(CitizenSkills.EMPTY);
+        return CitizenWorkRate.duration(skills.rank(trade), baseTicks, minimumTicks);
     }
 
     /** Native work is already consumed/confirmed when this method runs.
@@ -3579,7 +3587,8 @@ public final class MinecraftRealmZones {
                 if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
                     settlementFeedback(player, "shelter_floor_done", run.ordinal);
                 }
-                run.retryAt = uiTick + (run.ordinal == run.count ? 8 : 4);
+                run.retryAt = uiTick + (run.ordinal == run.count ? 8
+                        : skilledWorkTicks(job.worker(), CitizenSkills.Trade.BUILDER, 4, 3));
             } catch (RuntimeException failure) {
                 LOGGER.warn("Shelter placement must be reconciled, order {}", job.token(), failure);
                 stopStarterBuild(held);
@@ -3783,7 +3792,8 @@ public final class MinecraftRealmZones {
                     sound.getVolume() * .28F, sound.getPitch());
             float speed = tool == null ? 1 : tool.axe().expected().getDestroySpeed(
                     net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState());
-            woodStrikeAt = uiTick + Math.max(5, (long) Math.ceil(WOOD_SWING_TICKS * 4 / speed));
+            long baseSwing = Math.max(5, (long) Math.ceil(WOOD_SWING_TICKS * 4 / speed));
+            woodStrikeAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.WOODWORKER, baseSwing, 5);
             return;
         }
 
@@ -4306,7 +4316,8 @@ public final class MinecraftRealmZones {
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(job.target().x() + .5, job.target().y() + .5, job.target().z() + .5));
             worker.animateWorkStroke();
-            workshopPlaceAt = uiTick + (job.materials() instanceof WorkbenchMaterial ? WORKSHOP_PLACE_TICKS : WORKSHOP_TOOL_TICKS);
+            long baseWork = job.materials() instanceof WorkbenchMaterial ? WORKSHOP_PLACE_TICKS : WORKSHOP_TOOL_TICKS;
+            workshopPlaceAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.CRAFTER, baseWork, 4);
             return;
         }
         if (uiTick < workshopPlaceAt) return;
@@ -4360,7 +4371,7 @@ public final class MinecraftRealmZones {
             var sound = net.minecraft.world.level.block.SoundType.STONE;
             world.playSound(null, pos, sound.getHitSound(), net.minecraft.sounds.SoundSource.BLOCKS,
                     sound.getVolume() * .28F, sound.getPitch());
-            workshopPlaceAt = uiTick + STONE_SWING_TICKS;
+            workshopPlaceAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.MINER, STONE_SWING_TICKS, 5);
             return;
         }
         boolean mined;
@@ -4465,7 +4476,7 @@ public final class MinecraftRealmZones {
             var point = job.stock();
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(point.x() + .5, point.y() + .75, point.z() + .5));
-            craftFinishedAt = uiTick + CRAFT_WORK_TICKS;
+            craftFinishedAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.CRAFTER, CRAFT_WORK_TICKS, 4);
             return;
         }
         if (uiTick < craftFinishedAt) return;
@@ -4584,7 +4595,7 @@ public final class MinecraftRealmZones {
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(ground.x() + .5, ground.y() + 1, ground.z() + .5));
             worker.animateWorkStroke();
-            trailStrikeAt = uiTick + SHOVEL_STRIKE_TICKS;
+            trailStrikeAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.BUILDER, SHOVEL_STRIKE_TICKS, 3);
             return;
         }
         if (uiTick < trailStrikeAt) return;
