@@ -19,7 +19,6 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 final class MinecraftVanillaHomeFirstPlacement {
     private static final int MAX_STANCE_TRIES = 8;
     static final int MAX_GROUPS = 24;
-    static final int MAX_TERRAIN_PROBES = 1536;
 
     record Rehearsal(BlockPoint stance, int approachSteps, int retreatSteps) {}
     record Prefix(int verified, int planned) {}
@@ -41,8 +40,19 @@ final class MinecraftVanillaHomeFirstPlacement {
             MemoryBudget budget, CitizenPathSearch.Reader walk, Predicate<BlockPoint> targetFree,
             StanceSight sight) {
         if (groups.isEmpty() || groups.size() > MAX_GROUPS) return new Prefix(0, groups.size());
+        var admitted = budget.reserve(VanillaHomeTerrainCache.SCRATCH_BYTES).ok().toOptional();
+        if (admitted.isEmpty()) return new Prefix(0, groups.size());
+        try (var scratch = admitted.orElseThrow()) {
+            var cachedTerrain = new VanillaHomeTerrainCache(refuge, walk);
+            return rehearse(territory, refuge, groups, budget, cachedTerrain, targetFree, sight);
+        }
+    }
+
+    private static Prefix rehearse(Cuboid territory, BlockPoint refuge, List<List<BlockPoint>> groups,
+            MemoryBudget budget, CitizenPathSearch.Reader terrain, Predicate<BlockPoint> targetFree,
+            StanceSight sight) {
         var previous = new HashSet<BlockPoint>();
-        var before = boundedReader(walk, previous, MAX_TERRAIN_PROBES);
+        var before = overlay(terrain, previous);
         int verified = 0;
         for (var group : groups) {
             var prior = Set.copyOf(previous);
@@ -55,18 +65,9 @@ final class MinecraftVanillaHomeFirstPlacement {
         return new Prefix(verified, groups.size());
     }
 
-    static CitizenPathSearch.Reader boundedReader(CitizenPathSearch.Reader walk, Set<BlockPoint> placed, int probes) {
-        return new CitizenPathSearch.Reader() {
-            private int remaining = probes;
-
-            @Override
-            public CitizenPathSearch.Edge read(BlockPoint from, BlockPoint to) {
-                if (!clearBody(from, placed) || !clearBody(to, placed)) return CitizenPathSearch.Edge.BLOCKED;
-                if (remaining == 0) return CitizenPathSearch.Edge.UNAVAILABLE;
-                remaining--;
-                return walk.read(from, to);
-            }
-        };
+    static CitizenPathSearch.Reader overlay(CitizenPathSearch.Reader walk, Set<BlockPoint> placed) {
+        return (from, to) -> clearBody(from, placed) && clearBody(to, placed)
+                ? walk.read(from, to) : CitizenPathSearch.Edge.BLOCKED;
     }
 
     static Result<Rehearsal, CitizenPathSearch.Failure> inspect(Cuboid territory, BlockPoint refuge,
