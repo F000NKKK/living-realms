@@ -295,14 +295,17 @@ public final class MinecraftRealmZones {
         private final long startedAt;
         private long routeStartedAt;
         private boolean needsSecondLeg;
+        // Kept from initial admission until the second route takes ownership.
+        private final BlockPoint pupilGoal;
 
-        StudyVisit(ActiveLesson offer, boolean mentorTravels, BlockPoint goal, long startedAt, boolean needsSecondLeg) {
+        StudyVisit(ActiveLesson offer, boolean mentorTravels, BlockPoint goal, long startedAt, BlockPoint pupilGoal) {
             this.offer = offer;
             this.mentorTravels = mentorTravels;
             this.goal = goal;
             this.startedAt = startedAt;
             this.routeStartedAt = startedAt;
-            this.needsSecondLeg = needsSecondLeg;
+            this.pupilGoal = pupilGoal;
+            this.needsSecondLeg = pupilGoal != null;
         }
 
         UUID mover() {
@@ -1832,6 +1835,9 @@ public final class MinecraftRealmZones {
 
     private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner) {
+        if (studySeatBlocked(settlement.dimension(), citizen, task.goal())) {
+            return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
+        }
         for (var route : activeCitizenRoutes.values()) {
             if (route.settlement().dimension().equals(settlement.dimension())
                     && route.task().goal().equals(task.goal())) {
@@ -2181,8 +2187,10 @@ public final class MinecraftRealmZones {
             Set<BlockPoint> occupied, boolean construction) {
         var rest = state.rest().toOptional().orElseThrow();
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
-        var walk = new MinecraftCitizenPathProbe(player.level(), player, occupied);
-        CitizenPathSearch.Reader shaft = (from, to) -> occupied.contains(to) ? CitizenPathSearch.Edge.BLOCKED
+        var blocked = new HashSet<>(occupied);
+        addStudySeats(settlement.dimension(), state.identity().citizen(), blocked);
+        var walk = new MinecraftCitizenPathProbe(player.level(), player, blocked);
+        CitizenPathSearch.Reader shaft = (from, to) -> blocked.contains(to) ? CitizenPathSearch.Edge.BLOCKED
                 : adapter.scaffoldEdge(state.identity().citizen(), settlement.id(), rest, from, to);
         return construction ? CitizenPathSearch.findConstruction(settlement.territory(), rest.point(), goal,
                 activeWorldBudget, walk, shaft) : CitizenPathSearch.findWithScaffolding(settlement.territory(),
@@ -2235,6 +2243,9 @@ public final class MinecraftRealmZones {
 
     private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion, boolean idle) {
+        if (studySeatBlocked(settlement.dimension(), citizen, motion.end())) {
+            return idle ? 0 : settlementFeedback(player, "dispatch_reserved");
+        }
         var projection = adapter.movable(citizen, settlement.id(), motion, 0);
         if (projection == null) {
             return idle ? 0 : settlementFeedback(player, "step_blocked");
@@ -2724,21 +2735,32 @@ public final class MinecraftRealmZones {
         UUID mover = mentorTravels ? offer.mentor() : offer.learner();
         var start = (mentorTravels ? offer.mentorRest() : offer.learnerRest()).point();
         var stationary = (mentorTravels ? offer.learnerRest() : offer.mentorRest()).point();
-        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), mover, start);
+        var rows = citizens.positionedCitizens(settlement.id());
+        var occupied = occupiedRouteCells(rows, mover, start);
+        addStudySeats(settlement.dimension(), mover, occupied);
         avoidBuilderOwner(occupied, owner, start);
+        var pupilOccupied = occupiedRouteCells(rows, offer.learner(), stationary);
+        addStudySeats(settlement.dimension(), offer.learner(), pupilOccupied);
+        avoidBuilderOwner(pupilOccupied, owner, stationary);
         var adapter = citizenProjectionAdapter(owner, settlement, offer.anchor());
         var goals = new HashSet<BlockPoint>();
+        var pupilGoals = new HashMap<BlockPoint, BlockPoint>();
         var candidates = bothOutside ? CitizenStudyTravel.rendezvousAnchors(bounds, start, stationary)
                 : CitizenStudyTravel.goals(bounds, start, stationary);
         for (var point : candidates) {
             if (!studyGoalReady(settlement, adapter, occupied, point)) continue;
-            if (bothOutside && CitizenStudyTravel.goals(bounds, stationary, point).stream().noneMatch(neighbour ->
-                    studyGoalReady(settlement, adapter, occupied, neighbour))) continue;
+            if (bothOutside) {
+                var neighbour = CitizenStudyTravel.goals(bounds, stationary, point).stream()
+                        .filter(cell -> studyGoalReady(settlement, adapter, pupilOccupied, cell))
+                        .findFirst().orElse(null);
+                if (neighbour == null) continue;
+                pupilGoals.put(point, neighbour);
+            }
             goals.add(point);
         }
         var goal = findStudyGoal(offer, start, goals, occupied);
         if (goal == null) return;
-        var visit = new StudyVisit(offer, mentorTravels, goal, uiTick, bothOutside);
+        var visit = new StudyVisit(offer, mentorTravels, goal, uiTick, pupilGoals.get(goal));
         if (!studyVisits.admit(new CitizenLessonSchedule.Lesson<>(settlement.id(), offer.mentor(),
                 offer.learner(), uiTick, visit))) return;
         boolean accepted = false;
@@ -2747,6 +2769,27 @@ public final class MinecraftRealmZones {
                     CitizenRouteTask.start(start, goal), false) != 0;
         } finally {
             if (!accepted) studyVisits.cancel(offer.learner(), visit);
+        }
+    }
+
+    /** Seat claims are dimension-scoped and apply to the existing owner-thread motion gate. */
+    private boolean studySeatBlocked(NamespacedId dimension, UUID citizen, BlockPoint point) {
+        if (studyVisits == null) return false;
+        for (var visit : studyVisits.snapshot()) {
+            if (!visit.offer.settlement().dimension().equals(dimension)) continue;
+            if (!visit.mover().equals(citizen) && visit.goal.equals(point)) return true;
+            if (visit.pupilGoal != null && !visit.offer.learner().equals(citizen)
+                    && visit.pupilGoal.equals(point)) return true;
+        }
+        return false;
+    }
+
+    private void addStudySeats(NamespacedId dimension, UUID citizen, Set<BlockPoint> occupied) {
+        if (studyVisits == null) return;
+        for (var visit : studyVisits.snapshot()) {
+            if (!visit.offer.settlement().dimension().equals(dimension)) continue;
+            if (!visit.mover().equals(citizen)) occupied.add(visit.goal);
+            if (visit.pupilGoal != null && !visit.offer.learner().equals(citizen)) occupied.add(visit.pupilGoal);
         }
     }
 
@@ -2776,11 +2819,13 @@ public final class MinecraftRealmZones {
         var owner = offer.owner();
         var start = offer.learnerRest().point();
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), offer.learner(), start);
+        addStudySeats(settlement.dimension(), offer.learner(), occupied);
         avoidBuilderOwner(occupied, owner, start);
         var adapter = citizenProjectionAdapter(owner, settlement, offer.anchor());
         var goals = new HashSet<BlockPoint>();
-        for (var point : CitizenStudyTravel.goals(offer.area().bounds(), start, mentorRest.point())) {
-            if (studyGoalReady(settlement, adapter, occupied, point)) goals.add(point);
+        if (visit.pupilGoal != null && CitizenStudyTravel.goals(offer.area().bounds(), start, mentorRest.point())
+                .contains(visit.pupilGoal) && studyGoalReady(settlement, adapter, occupied, visit.pupilGoal)) {
+            goals.add(visit.pupilGoal);
         }
         var goal = findStudyGoal(offer, start, goals, occupied);
         if (goal == null || enqueueCitizenRoute(owner, settlement, offer.anchor(), offer.learner(),
@@ -2918,6 +2963,7 @@ public final class MinecraftRealmZones {
                 || state.restOffset() != 0) return;
         var start = state.position().toOptional().orElseThrow();
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), citizen, start);
+        addStudySeats(settlement.dimension(), citizen, occupied);
         var path = new MinecraftCitizenPathProbe(player.level(), player, occupied);
         CitizenIdleRoam.choose(citizen, uiTick / CITIZEN_PROJECTION_INTERVAL_TICKS, anchor, start, settlement.territory(),
                 point -> !citizenMotionReservations.covers(settlement.dimension(), point)
