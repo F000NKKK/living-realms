@@ -9,6 +9,7 @@ import net.minecraft.core.NonNullList;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
@@ -17,23 +18,30 @@ import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
-/** One compound workbench recipe: split two logs into a pickaxe and its unspent planks and sticks. */
+/** Starter pickaxe orders use one vanilla recipe each, with a wooden-material preparation step. */
 final class MinecraftStarterTools {
     private static final Identifier PLANKS = Identifier.withDefaultNamespace("oak_planks");
     private static final Identifier STICKS = Identifier.withDefaultNamespace("stick");
-    private static final Identifier PICKAXE = Identifier.withDefaultNamespace("wooden_pickaxe");
+    private static final Identifier WOODEN_PICKAXE = Identifier.withDefaultNamespace("wooden_pickaxe");
+    private static final Identifier STONE_PICKAXE = Identifier.withDefaultNamespace("stone_pickaxe");
     private static final int PLANKS_FOR_STICKS = 2;
-    private static final int PLANKS_FOR_PICKAXE = 3;
+    private static final int HEAD_ITEMS = 3;
     private static final int STICKS_FOR_PICKAXE = 2;
     private static final int LOGS = 2;
 
     record Output(ItemStack pickaxe, ItemStack planks, ItemStack sticks) {}
     record Slot(int index, ItemStack before, ItemStack after) {}
-    record Plan(List<Slot> slots) {}
+    enum Tier { WOODEN, STONE }
+    record Plan(Tier tier, List<Slot> slots) {}
 
     private MinecraftStarterTools() {}
 
-    static Option<Output> vanilla(ServerLevel world) {
+    static Option<Output> vanilla(ServerLevel world, Tier tier) {
+        if (tier == Tier.STONE) {
+            var result = pickaxe(world, STONE_PICKAXE, Items.STONE_PICKAXE,
+                    new ItemStack(Items.COBBLESTONE), new ItemStack(Items.STICK));
+            return result.map(pick -> new Output(pick, ItemStack.EMPTY, ItemStack.EMPTY));
+        }
         var plankBatch = MinecraftStarterCraft.vanilla(world, PLANKS,
                 CraftingInput.of(1, 1, List.of(new ItemStack(Items.OAK_LOG))), Items.OAK_PLANKS, 4);
         if (plankBatch.isEmpty()) return none();
@@ -42,32 +50,27 @@ final class MinecraftStarterTools {
                 CraftingInput.of(1, 2, List.of(plank, plank.copy())), Items.STICK, 4);
         if (stickBatch.isEmpty()) return none();
         var stick = stickBatch.orElseThrow().copyWithCount(1);
-        var empty = ItemStack.EMPTY;
-        var pick = MinecraftStarterCraft.vanilla(world, PICKAXE,
-                CraftingInput.of(3, 3,
-                        List.of(plank, plank.copy(), plank.copy(), empty, stick, empty, empty, stick.copy(), empty)),
-                Items.WOODEN_PICKAXE, 1);
-        return pick.isEmpty() ? none() : some(new Output(pick.orElseThrow(),
-                plank.copyWithCount(LOGS * plankBatch.orElseThrow().getCount() - PLANKS_FOR_STICKS - PLANKS_FOR_PICKAXE),
+        return pickaxe(world, WOODEN_PICKAXE, Items.WOODEN_PICKAXE, plank, stick).map(pick -> new Output(pick,
+                plank.copyWithCount(LOGS * plankBatch.orElseThrow().getCount() - PLANKS_FOR_STICKS - HEAD_ITEMS),
                 stick.copyWithCount(stickBatch.orElseThrow().getCount() - STICKS_FOR_PICKAXE)));
     }
 
-    static Option<Plan> plan(Container stock, Output result) {
+    private static Option<ItemStack> pickaxe(ServerLevel world, Identifier recipe, Item result,
+            ItemStack head, ItemStack stick) {
+        var empty = ItemStack.EMPTY;
+        var pick = MinecraftStarterCraft.vanilla(world, recipe,
+                CraftingInput.of(3, 3,
+                        List.of(head, head.copy(), head.copy(), empty, stick, empty, empty, stick.copy(), empty)),
+                result, 1);
+        return pick.isEmpty() ? none() : some(pick.orElseThrow());
+    }
+
+    static Option<Plan> plan(Container stock, Output result, Tier tier) {
         var current = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < current.size(); i++) current.set(i, stock.getItem(i).copy());
-        int owed = LOGS;
-        // Prefer consuming whole small stacks so their slots can hold results.
-        for (int priority = 1; priority <= LOGS + 1 && owed > 0; priority++) {
-            for (int i = 0; i < current.size() && owed > 0; i++) {
-                var stack = current.get(i);
-                if (Math.min(stack.getCount(), LOGS + 1) != priority
-                        || !stack.is(Items.OAK_LOG) || !stack.getComponentsPatch().isEmpty()) continue;
-                int count = Math.min(owed, stack.getCount());
-                stack.shrink(count);
-                owed -= count;
-            }
-        }
-        if (owed != 0 || !store(current, result.planks()) || !store(current, result.sticks())
+        boolean ingredients = tier == Tier.WOODEN ? take(current, Items.OAK_LOG, LOGS)
+                : take(current, Items.COBBLESTONE, HEAD_ITEMS) && take(current, Items.STICK, STICKS_FOR_PICKAXE);
+        if (!ingredients || !store(current, result.planks()) || !store(current, result.sticks())
                 || !store(current, result.pickaxe())) return none();
         var changed = new ArrayList<Slot>(6);
         for (int i = 0; i < current.size(); i++) {
@@ -75,7 +78,23 @@ final class MinecraftStarterTools {
             var after = current.get(i);
             if (!ItemStack.matches(before, after)) changed.add(new Slot(i, before.copy(), after));
         }
-        return some(new Plan(List.copyOf(changed)));
+        return some(new Plan(tier, List.copyOf(changed)));
+    }
+
+    private static boolean take(NonNullList<ItemStack> slots, Item ingredient, int amount) {
+        int owed = amount;
+        // Prefer consuming whole small stacks so their slots can hold results.
+        for (int priority = 1; priority <= amount + 1 && owed > 0; priority++) {
+            for (int i = 0; i < slots.size() && owed > 0; i++) {
+                var stack = slots.get(i);
+                if (Math.min(stack.getCount(), amount + 1) != priority
+                        || !stack.is(ingredient) || !stack.getComponentsPatch().isEmpty()) continue;
+                int count = Math.min(owed, stack.getCount());
+                stack.shrink(count);
+                owed -= count;
+            }
+        }
+        return owed == 0;
     }
 
     private static boolean store(NonNullList<ItemStack> slots, ItemStack output) {
@@ -108,7 +127,7 @@ final class MinecraftStarterTools {
     static boolean apply(ServerLevel world, BarrelBlockEntity stock, Plan approved) {
         if (!(stock instanceof BarrelInventoryInvoker invoker) || !current(stock, approved)) return false;
         // Re-run the exact registered recipes and recompute the slot allocation.
-        var fresh = vanilla(world).andThen(output -> plan(stock, output));
+        var fresh = vanilla(world, approved.tier()).andThen(output -> plan(stock, output, approved.tier()));
         if (!fresh.isSomeAnd(result -> same(result, approved))) return false;
         var replacement = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < replacement.size(); i++) replacement.set(i, stock.getItem(i).copy());
@@ -119,7 +138,7 @@ final class MinecraftStarterTools {
     }
 
     private static boolean same(Plan a, Plan b) {
-        if (a.slots().size() != b.slots().size()) return false;
+        if (a.tier() != b.tier() || a.slots().size() != b.slots().size()) return false;
         for (int i = 0; i < a.slots().size(); i++) {
             var x = a.slots().get(i);
             var y = b.slots().get(i);

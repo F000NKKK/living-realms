@@ -113,6 +113,11 @@ public final class SettlementDialog {
                     actions.add(action(task, "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                             + settlement.id() + " " + settlement.revision().value() + " " + task + " " + trailArgument(support)));
                 });
+        if (markedBench && constructionStock.isPresent()) {
+            workshop.ifPresent(site -> actions.add(action("starter_stone_pickaxe", "/" + commandRoot + " "
+                    + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value()
+                    + " starter_stone_pickaxe " + trailArgument(site))));
+        }
         grove.ifPresent(plot -> actions.add(action("wood_survey", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " wood_survey " + trailArgument(plot))));
         grove.ifPresent(plot -> actions.add(action("wood_harvest", "/" + commandRoot + " " + PREVIEW_SHELTER + " "

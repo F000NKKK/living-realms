@@ -153,7 +153,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE }
+    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -355,7 +355,7 @@ public final class MinecraftRealmZones {
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
             MinecraftStarterCraft.Plan plan, long expires, MemoryReservation memory) {}
 
-    private enum WorkshopTask { INSTALL, WOODEN_PICKAXE, MINE_STONE }
+    private enum WorkshopTask { INSTALL, WOODEN_PICKAXE, STONE_PICKAXE, MINE_STONE }
     private enum WorkshopPhase { TO_STOCK, TO_SITE, RETURNING }
     private sealed interface WorkshopStock permits WorkbenchMaterial, PickaxeMaterials, StoneMaterials {}
     private record StoneMaterials(MinecraftStarterStone.PickSlot pick) implements WorkshopStock {}
@@ -910,6 +910,10 @@ public final class MinecraftRealmZones {
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
                                                                 StarterShelterCheck.STARTER_STONE))))
+                                        .then(Commands.literal("starter_stone_pickaxe")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.STARTER_STONE_PICKAXE))))
                                         .then(Commands.literal("barrel")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
                                         .then(Commands.literal("assign")
@@ -2557,10 +2561,14 @@ public final class MinecraftRealmZones {
                 return startStarterCraft(player, settlement, anchor, StringArgumentType.getString(context, STOCK_SOURCE));
             }
             if (check == StarterShelterCheck.STARTER_WORKSHOP || check == StarterShelterCheck.STARTER_PICKAXE
-                    || check == StarterShelterCheck.STARTER_STONE) {
+                    || check == StarterShelterCheck.STARTER_STONE || check == StarterShelterCheck.STARTER_STONE_PICKAXE) {
                 var selected = selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max()));
-                var task = check == StarterShelterCheck.STARTER_WORKSHOP ? WorkshopTask.INSTALL
-                        : check == StarterShelterCheck.STARTER_STONE ? WorkshopTask.MINE_STONE : WorkshopTask.WOODEN_PICKAXE;
+                var task = switch (check) {
+                    case STARTER_WORKSHOP -> WorkshopTask.INSTALL;
+                    case STARTER_STONE -> WorkshopTask.MINE_STONE;
+                    case STARTER_STONE_PICKAXE -> WorkshopTask.STONE_PICKAXE;
+                    default -> WorkshopTask.WOODEN_PICKAXE;
+                };
                 return selected.filter(bounds -> SettlementDialog.trailArgument(bounds)
                                 .equals(StringArgumentType.getString(context, TRAIL_SELECTION)))
                         .match(bounds -> startStarterWorkshop(player, settlement, anchor, bounds.min(), task),
@@ -3691,6 +3699,7 @@ public final class MinecraftRealmZones {
         return switch (task) {
             case INSTALL -> "workshop_";
             case WOODEN_PICKAXE -> "pickaxe_";
+            case STONE_PICKAXE -> "stone_pickaxe_";
             case MINE_STONE -> "stone_order_";
         } + reason;
     }
@@ -3716,7 +3725,7 @@ public final class MinecraftRealmZones {
 
         var validSite = switch (task) {
             case INSTALL -> MinecraftStarterWorkshop.siteAvailable(player, settlement.territory(), stock, target);
-            case WOODEN_PICKAXE -> MinecraftStarterWorkshop.installed(player, settlement.territory(), stock, target);
+            case WOODEN_PICKAXE, STONE_PICKAXE -> MinecraftStarterWorkshop.installed(player, settlement.territory(), stock, target);
             case MINE_STONE -> MinecraftStarterWoodSurvey.dropsEnabled(player)
                     && MinecraftStarterStone.visibleStone(player, settlement.territory(), stock, target);
         };
@@ -3727,8 +3736,12 @@ public final class MinecraftRealmZones {
 
             Option<WorkshopStock> materials = switch (task) {
                 case INSTALL -> MinecraftStarterWorkshop.reserve(barrel).map(WorkbenchMaterial::new);
-                case WOODEN_PICKAXE -> MinecraftStarterTools.vanilla(player.level())
-                        .andThen(output -> MinecraftStarterTools.plan(barrel, output)).map(PickaxeMaterials::new);
+                case WOODEN_PICKAXE, STONE_PICKAXE -> {
+                    var tier = task == WorkshopTask.STONE_PICKAXE ? MinecraftStarterTools.Tier.STONE
+                            : MinecraftStarterTools.Tier.WOODEN;
+                    yield MinecraftStarterTools.vanilla(player.level(), tier)
+                            .andThen(output -> MinecraftStarterTools.plan(barrel, output, tier)).map(PickaxeMaterials::new);
+                }
                 case MINE_STONE -> MinecraftStarterStone.reserve(barrel,
                         new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WOODEN_PICKAXE))
                         .map(StoneMaterials::new);
@@ -3850,7 +3863,8 @@ public final class MinecraftRealmZones {
             workshopPhase = WorkshopPhase.TO_SITE;
             worker.showWorkProp(switch (job.materials()) {
                 case WorkbenchMaterial ignored -> CitizenEntity.WorkProp.CRAFTING_TABLE;
-                case PickaxeMaterials ignored -> CitizenEntity.WorkProp.OAK_PLANKS;
+                case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
+                        ? CitizenEntity.WorkProp.BUILD_BLOCK : CitizenEntity.WorkProp.OAK_PLANKS;
                 case StoneMaterials ignored -> CitizenEntity.WorkProp.WOODEN_PICKAXE;
             });
             return;
@@ -3867,14 +3881,15 @@ public final class MinecraftRealmZones {
             return;
         }
         if (uiTick < workshopPlaceAt) return;
-        if (workshopPhase == WorkshopPhase.TO_SITE && job.materials() instanceof PickaxeMaterials) {
+        if (workshopPhase == WorkshopPhase.TO_SITE && job.materials() instanceof PickaxeMaterials material) {
             if (enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
                     CitizenRouteTask.start(job.stance(), job.berth()), false) == 0) {
                 finishStarterWorkshop(job, false);
                 return;
             }
             workshopPhase = WorkshopPhase.RETURNING;
-            worker.showWorkProp(CitizenEntity.WorkProp.WOODEN_PICKAXE);
+            worker.showWorkProp(material.plan().tier() == MinecraftStarterTools.Tier.STONE
+                    ? CitizenEntity.WorkProp.STONE_PICKAXE : CitizenEntity.WorkProp.WOODEN_PICKAXE);
             return;
         }
         starterWorkshop = null; // Spend the one attempt before invoking the native path.
@@ -3963,7 +3978,8 @@ public final class MinecraftRealmZones {
             if (currentUiPlayer(job.owner())) {
                 var task = switch (job.materials()) {
                     case WorkbenchMaterial ignored -> WorkshopTask.INSTALL;
-                    case PickaxeMaterials ignored -> WorkshopTask.WOODEN_PICKAXE;
+                    case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
+                            ? WorkshopTask.STONE_PICKAXE : WorkshopTask.WOODEN_PICKAXE;
                     case StoneMaterials ignored -> WorkshopTask.MINE_STONE;
                 };
                 settlementFeedback(job.owner(), workshopMessage(task, placed ? "done" : "stopped"));
