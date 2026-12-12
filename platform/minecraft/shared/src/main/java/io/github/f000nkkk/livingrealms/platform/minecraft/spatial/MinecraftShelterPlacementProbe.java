@@ -705,6 +705,23 @@ final class MinecraftShelterPlacementProbe {
 
     enum TargetClearance { CLEAR, MATCHES, REFUSED, CANDIDATE, CLEARED, UNCERTAIN }
 
+    /** Check the approved next cell without reading or taking custody of its inventory. */
+    boolean blockingStorage(ShelterConstructionOrder.Step step) {
+        var at = step.cell().point();
+        var desired = step.cell().block().toOptional().orElse(null);
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
+                || player.isSpectator() || !player.mayBuild() || desired == null || !approved.test(step)
+                || !permitted(at)) return false;
+        var chunk = loaded(at);
+        return chunk != null && isBlockingStorage(chunk.getBlockState(position(at)), desired);
+    }
+
+    static boolean isBlockingStorage(BlockState state, NamespacedId wanted) {
+        if (!MinecraftStorageDiscovery.isStorage(state.getBlock())) return false;
+        var observed = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        return !wanted.namespace().equals(observed.getNamespace()) || !wanted.path().equals(observed.getPath());
+    }
+
     /** Only the exact next permanent target, never nearby terrain or a matching block. */
     TargetClearance clearWrongTarget(ShelterConstructionOrder.Step step, BlockPoint standing, Retreat retreat) {
         var target = step.cell().point();

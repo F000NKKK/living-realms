@@ -33,6 +33,21 @@ final class MinecraftShelterClearanceTest {
     }
 
     @Test
+    void distinguishesStorageThatBlocksTheExactPlannedBlockFromOtherTerrain() {
+        for (var storage : List.of(Blocks.CHEST, Blocks.TRAPPED_CHEST, Blocks.BARREL, Blocks.FURNACE,
+                Blocks.BLAST_FURNACE, Blocks.SMOKER)) {
+            assertTrue(MinecraftShelterPlacementProbe.isBlockingStorage(storage.defaultBlockState(), COBBLE));
+            assertEquals(REFUSED, MinecraftShelterPlacementProbe.classifyClearance(storage.defaultBlockState(), COBBLE));
+        }
+        assertFalse(MinecraftShelterPlacementProbe.isBlockingStorage(Blocks.CHEST.defaultBlockState(),
+                new NamespacedId("minecraft", "chest")));
+        assertTrue(MinecraftShelterPlacementProbe.isBlockingStorage(Blocks.CHEST.defaultBlockState(),
+                new NamespacedId("another", "chest")));
+        assertFalse(MinecraftShelterPlacementProbe.isBlockingStorage(Blocks.STONE.defaultBlockState(), COBBLE));
+        assertFalse(MinecraftShelterPlacementProbe.isBlockingStorage(Blocks.AIR.defaultBlockState(), COBBLE));
+    }
+
+    @Test
     void neverRemovesTheFootingOfAnyStepInTheEscapePath() {
         var obstruction = new BlockPoint(3, 10, 4);
         var start = new BlockPoint(2, 11, 4);

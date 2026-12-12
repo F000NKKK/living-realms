@@ -4,6 +4,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.StorageDiscovery;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
 import static java.util.Objects.requireNonNull;
@@ -34,8 +35,11 @@ final class MinecraftStorageDiscovery implements StorageDiscovery.Reader {
             return StorageDiscovery.Observation.UNAVAILABLE;
         }
         var block = chunk.getBlockState(position.set(point.x(), point.y(), point.z())).getBlock();
+        return isStorage(block) ? StorageDiscovery.Observation.CANDIDATE : StorageDiscovery.Observation.OTHER;
+    }
+
+    static boolean isStorage(Block block) {
         return block == Blocks.CHEST || block == Blocks.TRAPPED_CHEST || block == Blocks.BARREL
-                || block == Blocks.FURNACE || block == Blocks.BLAST_FURNACE || block == Blocks.SMOKER
-                ? StorageDiscovery.Observation.CANDIDATE : StorageDiscovery.Observation.OTHER;
+                || block == Blocks.FURNACE || block == Blocks.BLAST_FURNACE || block == Blocks.SMOKER;
     }
 }

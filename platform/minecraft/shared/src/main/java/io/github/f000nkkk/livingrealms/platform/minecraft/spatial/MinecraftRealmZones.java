@@ -479,6 +479,7 @@ public final class MinecraftRealmZones {
         List<BlockPoint> exitWitness = List.of();
         boolean walking;
         boolean editReported;
+        boolean storageReported;
 
         void releaseRetreatScan() {
             if (retreatSnapshot != null) {
@@ -3975,6 +3976,20 @@ public final class MinecraftRealmZones {
         settlementFeedback(held.player(), reason.message(), run.ordinal, run.count);
     }
 
+    /** Retry transient placement conflicts, without opening, mining or adopting any inventory. */
+    private boolean waitForStarterStorage(HeldShelter held, StarterBuild run,
+            MinecraftShelterPlacementProbe probe, ShelterConstructionOrder.Step step) {
+        if (!probe.blockingStorage(step)) return false;
+        if (!run.storageReported) {
+            var point = step.cell().point();
+            settlementFeedback(held.player(), "shelter_home_waiting_for_storage", point.x(), point.y(), point.z());
+            run.storageReported = true;
+        }
+        run.releaseRetreatScan();
+        recordStarterObstruction(held, run, StarterBuildStall.Obstruction.STORAGE);
+        return true;
+    }
+
     private void retryWithoutRetreat(HeldShelter held, StarterBuild run) {
         run.releaseRetreatScan();
         recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
@@ -4060,6 +4075,7 @@ public final class MinecraftRealmZones {
                 some(new PlacementMaterialDemand.Cost(StarterShelterBlueprint.MATERIAL, 1)));
         var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
                 step::equals, job.stock()::equals, some(citizenProjectionAdapter(player, settlement, job.marker())));
+        if (waitForStarterStorage(held, run, probe, step)) return;
         var room = activeWorldBudget.child(SHELTER_PREVIEW_BUDGET);
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true);
         var witness = run.retreatSnapshot == null && run.retreatResult == null
@@ -4265,6 +4281,7 @@ public final class MinecraftRealmZones {
         var step = request.step().step();
         var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
                 step::equals, job.stock()::equals, some(citizenProjectionAdapter(player, settlement, job.marker())));
+        if (waitForStarterStorage(held, run, probe, step)) return;
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), request.stance(),
                 ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, request.stance());
@@ -4327,6 +4344,7 @@ public final class MinecraftRealmZones {
         run.pending = null;
         run.ordinal++;
         run.editReported = false;
+        run.storageReported = false;
         if (run.ordinal == run.count) run.exitWitness = witness;
         run.stall.progressed();
         if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
