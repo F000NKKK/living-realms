@@ -124,13 +124,19 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     private static CompoundTag scaffoldChunk(CompoundTag state, CompoundTag entity, BlockPoint section) {
-        var root = chunk(0, 0, StringTag.valueOf("air"), state, list(entity));
+        return scaffoldChunk(state, list(entity), section);
+    }
+
+    private static CompoundTag scaffoldChunk(CompoundTag state, ListTag entities, BlockPoint... sections) {
+        var root = chunk(0, 0, StringTag.valueOf("air"), state, entities);
         var sectionStates = root.getListOrEmpty("sections").getCompoundOrEmpty(0)
                 .getCompoundOrEmpty("block_states");
-        int index = Math.floorMod(section.x(), 16) + 16 * (Math.floorMod(section.z(), 16)
-                + 16 * Math.floorMod(section.y(), 16));
         var data = new long[256];
-        data[index / 16] = 1L << (4 * (index % 16));
+        for (var section : sections) {
+            int index = Math.floorMod(section.x(), 16) + 16 * (Math.floorMod(section.z(), 16)
+                    + 16 * Math.floorMod(section.y(), 16));
+            data[index / 16] |= 1L << (4 * (index % 16));
+        }
         sectionStates.putLongArray("data", data);
         return root;
     }
@@ -264,7 +270,10 @@ final class MinecraftSavedShelterObservationTest {
         var action = new ShelterBuildSite.SupportAction(target, refuge);
         var secondTarget = new BlockPoint(target.x(), target.y(), target.z() + 1);
         var second = new ShelterBuildSite.SupportAction(secondTarget, refuge);
-        var schedule = new ShelterBuildSite.Schedule(List.of(action, second), permanent, List.of(second, action));
+        var thirdTarget = new BlockPoint(target.x(), target.y(), target.z() + 2);
+        var third = new ShelterBuildSite.SupportAction(thirdTarget, refuge);
+        var schedule = new ShelterBuildSite.Schedule(List.of(action, second, third), permanent,
+                List.of(third, second, action));
         var order = ShelterScaffoldOrder.bind(approved, refuge, territory, schedule).ok().toOptional().orElseThrow();
         var checkpoint = new ShelterScaffoldOrder.Checkpoint(order.identity(),
                 new ShelterScaffoldOrder.Progress(0, false, 0), 0);
@@ -406,15 +415,51 @@ final class MinecraftSavedShelterObservationTest {
         var wrongOrder = new RealmScaffoldClaim.Installation(new UUID(100, 200), token, expectedClaim.position());
         var wrongPoint = new RealmScaffoldClaim.Installation(permit.orderId(), token,
                 expectedClaim.position().above());
-        for (var claim : List.of(wrongOrder, wrongPoint)) {
+        for (var invalidClaim : List.of(wrongOrder, wrongPoint)) {
             assertThrows(IllegalArgumentException.class, () -> new MinecraftShelterPlacementProbe.ScaffoldInstall(
-                    order, secondInstall.before(), secondInstall.prepared(), secondInstall.permit(), List.of(claim)));
+                    order, secondInstall.before(), secondInstall.prepared(), secondInstall.permit(), List.of(invalidClaim)));
         }
         assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
                 approved, territory, first, continuation, observations, follow, sync).isNone());
         assertArrayEquals(originalStock, Files.readAllBytes(stock));
         assertArrayEquals(originalBlock, Files.readAllBytes(block));
         assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+
+        var secondEntity = entity.copy();
+        secondEntity.putInt("z", secondTarget.z());
+        var secondClaim = secondEntity.getCompoundOrEmpty("construction_claim");
+        secondClaim.putIntArray("token", net.minecraft.core.UUIDUtil.uuidToIntArray(follow));
+        secondClaim.put("position", NbtOps.INSTANCE.createIntList(java.util.stream.IntStream.of(
+                secondTarget.x(), secondTarget.y(), secondTarget.z())));
+        write(0, 0, scaffoldChunk(state, list(entity, secondEntity), target, secondTarget));
+        var secondSuccessor = journals.resolve("second-successor.lrsc");
+        var secondReceipt = journals.resolve("second-receipt.lrsr");
+        String secondDigest = ShelterPlacementJournal.saveScaffold(secondSuccessor, approved, territory,
+                new ShelterPlacementJournal.SavedScaffold(refuge, schedule, secondInstall.permit().expectedSuccessor()));
+        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.DURABLE,
+                MinecraftSavedShelterObservation.publishScaffoldSave(directory, VERSION, WORLD, secondReceipt,
+                        secondSuccessor, approved, territory, secondInstall.permit(), sync, expected -> some(secondDigest)));
+        var thirdContinuation = new MinecraftSavedShelterObservation.ScaffoldContinuation(successorFile,
+                successorIdentity, continuation.nextIntent(), secondReceipt, secondSuccessor, secondDigest,
+                journals.resolve("third.lrsf"));
+        ShelterScaffoldOrder.Reader later = point -> point.equals(target) || point.equals(secondTarget)
+                ? ShelterScaffoldOrder.Observation.OWNED : point.equals(thirdTarget)
+                ? ShelterScaffoldOrder.Observation.ABSENT : ShelterScaffoldOrder.Observation.UNKNOWN;
+        var thirdToken = new UUID(8, 12);
+        // The latest receipt and second section are genuine, but the first section is gone.
+        write(0, 0, scaffoldChunk(state, list(secondEntity), secondTarget));
+        assertEquals(ShelterPlacementIntent.Recovery.APPLIED,
+                MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, secondInstall.permit()));
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD, approved,
+                territory, secondInstall, thirdContinuation, later, thirdToken, sync).isNone());
+        assertFalse(Files.exists(thirdContinuation.nextIntent()));
+        write(0, 0, scaffoldChunk(state, list(entity, secondEntity), target, secondTarget));
+        var thirdInstall = MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, secondInstall, thirdContinuation, later, thirdToken, sync)
+                .toOptional().orElseThrow();
+        assertEquals(thirdTarget, thirdInstall.permit().target());
+        assertEquals(2, thirdInstall.installed().size());
+        assertArrayEquals(originalStock, Files.readAllBytes(stock));
 
         write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
         assertEquals(ShelterPlacementIntent.Recovery.UNCHANGED,

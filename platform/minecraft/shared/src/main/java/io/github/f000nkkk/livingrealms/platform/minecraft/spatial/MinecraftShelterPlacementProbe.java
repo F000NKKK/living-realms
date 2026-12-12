@@ -517,7 +517,7 @@ final class MinecraftShelterPlacementProbe {
                 || !MinecraftCitizenProjection.atFeet(worker, new Rest(from, 0).feet())
                 || !usableWorkStand(worker, from, new MinecraftCitizenSpawnProbe(level))
                 || !scaffoldFaceAccess(from, point)
-                || !canRetreat(id.worker(), id.settlement(), from, point, retreat)) {
+                || !canRetreat(id.worker(), id.settlement(), from, point, scaffoldRetreat(retreat))) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         var chunk = loaded(point);
@@ -555,8 +555,14 @@ final class MinecraftShelterPlacementProbe {
                 && level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()
                 && BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold
                 && permitted(from) && scaffoldFaceAccess(from, point)
-                && canRetreat(worker, settlement, from, point, retreat)
+                && canRetreat(worker, settlement, from, point, scaffoldRetreat(retreat))
                 && dryScaffoldPlacement(point, scaffold) != null;
+    }
+
+    private static Retreat scaffoldRetreat(Retreat retreat) {
+        // The work schedule already spans the construction site. Use the same
+        // bounded work window here, not the smaller ordinary walk radius.
+        return retreat.construction() ? retreat : new Retreat(retreat.refuge(), retreat.occupied(), retreat.budget(), true);
     }
 
     private boolean matchesAnchoredInstallations(ScaffoldInstall request) {

@@ -228,11 +228,7 @@ final class MinecraftSavedShelterObservation {
             boolean installed;
             if (entity == null && emptyScaffoldState(state)) {
                 installed = false;
-            } else if (isManagedScaffoldState(state) && entity != null && !packed(entity)
-                    && matchesId(entity.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH))
-                    && RealmScaffoldClaim.Installation.fromSavedEntity(entity).filter(claim ->
-                            claim.position().equals(new BlockPos(point.x(), point.y(), point.z()))
-                            && claim.order().equals(permit.orderId()) && claim.token().equals(permit.token())).isPresent()) {
+            } else if (matchesSavedScaffold(state, entity, permitClaim(permit))) {
                 installed = true;
             } else {
                 return ShelterPlacementIntent.Recovery.CONFLICT;
@@ -240,6 +236,36 @@ final class MinecraftSavedShelterObservation {
             return installed ? ShelterPlacementIntent.Recovery.APPLIED : ShelterPlacementIntent.Recovery.UNCHANGED;
         } catch (IOException failure) {
             return ShelterPlacementIntent.Recovery.UNAVAILABLE;
+        }
+    }
+
+    private static RealmScaffoldClaim.Installation permitClaim(
+            ShelterPlacementJournal.ScaffoldInstallPermit permit) {
+        var point = permit.target();
+        return new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(),
+                new BlockPos(point.x(), point.y(), point.z()));
+    }
+
+    private static boolean matchesSavedScaffold(Tag state, CompoundTag entity,
+            RealmScaffoldClaim.Installation expected) {
+        return isManagedScaffoldState(state) && entity != null && !packed(entity)
+                && matchesId(entity.getStringOr("id", ""), LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH)
+                && RealmScaffoldClaim.Installation.fromSavedEntity(entity).filter(expected::equals).isPresent();
+    }
+
+    private static boolean savedScaffoldPrefixMatches(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, List<RealmScaffoldClaim.Installation> prefix) {
+        var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+        try {
+            for (var claim : prefix) {
+                var pos = claim.position();
+                var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+                var root = reader.chunk(point);
+                if (!matchesSavedScaffold(paletteEntry(root, point), blockEntity(root, point), claim)) return false;
+            }
+            return true;
+        } catch (IOException failure) {
+            return false;
         }
     }
 
@@ -374,11 +400,10 @@ final class MinecraftSavedShelterObservation {
         var order = previous.order();
         var nextFile = files.nextIntent().toAbsolutePath().normalize();
         if (previous.prepared().decision().kind() != ShelterScaffoldOrder.Kind.INSTALL
-                || permit.token().equals(token) || previous.installed().stream().anyMatch(claim -> claim.token().equals(token))
+                || !dimension.equals(permit.dimension()) || permit.token().equals(token)
+                || previous.installed().stream().anyMatch(claim -> claim.token().equals(token))
                 || !permit.matches(order, previous.before(), previous.prepared(), territory)
-                || !Files.notExists(nextFile, LinkOption.NOFOLLOW_LINKS)
-                || observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
-                        != ShelterPlacementIntent.Recovery.APPLIED) {
+                || !Files.notExists(nextFile, LinkOption.NOFOLLOW_LINKS)) {
             return none();
         }
         ShelterPlacementJournal.verifyScaffoldInstall(files.previousIntent(), files.previousCheckpoint(),
@@ -392,7 +417,11 @@ final class MinecraftSavedShelterObservation {
         }
         var proposal = prepared.orElseThrow();
         var target = proposal.decision().target().toOptional().orElseThrow().point();
-        if (!savedScaffoldCellEmpty(regionDirectory, dataVersion, dimension, target)) return none();
+        var prefix = new java.util.ArrayList<RealmScaffoldClaim.Installation>(previous.installed().size() + 1);
+        prefix.addAll(previous.installed());
+        prefix.add(permitClaim(permit));
+        if (!savedScaffoldPrefixMatches(regionDirectory, dataVersion, dimension, prefix)
+                || !savedScaffoldCellEmpty(regionDirectory, dataVersion, dimension, target)) return none();
         var identity = ShelterPlacementJournal.saveScaffoldInstall(nextFile, approved, territory,
                 files.successorIdentity(), order, next, proposal, token);
         if (directorySync.force(nextFile.getParent()) != DirectorySync.Outcome.FORCED) {
@@ -404,15 +433,10 @@ final class MinecraftSavedShelterObservation {
                 approved, territory, files.previousIdentity(), permit);
         ShelterPlacementJournal.loadScaffoldReceipt(files.receipt(), files.successor(), approved,
                 territory, permit, files.successorIdentity());
-        if (observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
-                != ShelterPlacementIntent.Recovery.APPLIED
+        if (!savedScaffoldPrefixMatches(regionDirectory, dataVersion, dimension, prefix)
                 || !savedScaffoldCellEmpty(regionDirectory, dataVersion, dimension, target)) return none();
         var following = ShelterPlacementJournal.loadScaffoldInstall(nextFile, files.successor(), approved,
                 territory, files.successorIdentity(), identity, order, next, proposal, token);
-        var prefix = new java.util.ArrayList<>(previous.installed());
-        var prior = permit.target();
-        prefix.add(new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(),
-                new BlockPos(prior.x(), prior.y(), prior.z())));
         return some(new MinecraftShelterPlacementProbe.ScaffoldInstall(order, next, proposal, following, prefix));
     }
 

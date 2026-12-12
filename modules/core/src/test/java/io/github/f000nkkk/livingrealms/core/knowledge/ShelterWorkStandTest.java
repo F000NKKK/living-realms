@@ -32,6 +32,25 @@ final class ShelterWorkStandTest {
     }
 
     @Test
+    void constructionRetreatCanCrossTheSiteButNotAnObstructedCorridor() {
+        var stance = new BlockPoint(3, 64, 3);
+        var refuge = new BlockPoint(9, 64, 3);
+        var outside = new BlockPoint(3, 64, 4);
+        var across = new BlockPoint(6, 65, 3);
+        var budget = new MemoryBudget(512_000);
+        CitizenPathSearch.Reader corridor = (from, to) ->
+                to.y() == stance.y() && to.z() == stance.z() && to.x() >= stance.x() && to.x() <= refuge.x()
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        CitizenPathSearch.Reader noShaft = (from, to) -> CitizenPathSearch.Edge.BLOCKED;
+        assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, stance, refuge, outside, budget, corridor, noShaft, false));
+        assertTrue(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, stance, refuge, outside, budget, corridor, noShaft, true));
+        assertFalse(ShelterWorkStand.canRetreatViaScaffoldingAfterPlacement(
+                TERRITORY, stance, refuge, across, budget, corridor, noShaft, true));
+    }
+
+    @Test
     void picksNearestDeterministicOutsideStandAndFallsThroughOccupiedCandidate() {
         var worker = new BlockPoint(7, 64, 8);
         var read = new ArrayList<BlockPoint>();
