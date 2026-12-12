@@ -196,6 +196,10 @@ final class ShelterBuildSiteTest {
         assertEquals(gap.x(), bridge.x());
         assertEquals(gap.y(), bridge.y());
         assertEquals(bridge, schedule.remove().getFirst().point());
+        // A floating full cube is geometrically viable, but the same single
+        // block cannot be built as scaffolding without its own network.
+        assertTrue(ShelterBuildSite.planWithScaffolding(model(), site, refuge, 512, budget,
+                COBBLE::equals, cut, 1).isErr());
         assertEquals(0, budget.reservedBytes());
     }
 
@@ -214,8 +218,8 @@ final class ShelterBuildSiteTest {
                 COBBLE::equals, flat, 3, true).isErr());
 
         var sampled = new HashSet<BlockPoint>();
-        var schedule = ShelterBuildSite.planAutomatically(model, site, refuge, 512, budget,
-                COBBLE::equals, point -> { assertTrue(sampled.add(point)); return flat.read(point); }, 4, true)
+        var schedule = ShelterBuildSite.planWithScaffolding(model, site, refuge, 512, budget,
+                COBBLE::equals, point -> { assertTrue(sampled.add(point)); return flat.read(point); }, 4)
                 .ok().toOptional().orElseThrow();
         assertEquals(9 * 9 * 9, sampled.size(), "do not re-read the live site during fallback");
         assertEquals(96, schedule.permanent().size());
@@ -229,9 +233,9 @@ final class ShelterBuildSiteTest {
             assertNotEquals(new BlockPoint(removed.x(), removed.y() + 1, removed.z()), removal.stance());
         }
 
-        var alternate = ShelterBuildSite.planAutomatically(model, site, refuge, 512, budget,
+        var alternate = ShelterBuildSite.planWithScaffolding(model, site, refuge, 512, budget,
                 COBBLE::equals, point -> point.equals(reused) ? SOLID_SUPPORT
-                        : point.equals(blocked) ? UNKNOWN : flat.read(point), 3, true)
+                        : point.equals(blocked) ? UNKNOWN : flat.read(point), 3)
                 .ok().toOptional().orElseThrow();
         var alternateSupports = alternate.install().stream().map(ShelterBuildSite.SupportAction::point).toList();
         assertEquals(3, alternateSupports.size());

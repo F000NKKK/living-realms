@@ -71,9 +71,9 @@ final class MinecraftShelterBuildSnapshot {
             BlockPoint refuge, MaterializedShelter blueprint, int attempts, MemoryBudget budget,
             Set<BlockPoint> occupied, int possibleSupports) {
         if (!canInspect(level, player, ownedTerritory, site)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
-        return ShelterBuildSite.planAutomatically(blueprint, site, refuge, attempts, budget,
+        return ShelterBuildSite.planWithScaffolding(blueprint, site, refuge, attempts, budget,
                 MinecraftShelterBuildSnapshot::ordinarySupport,
-                terrainReader(level, player, site, point -> true, occupied), possibleSupports, true);
+                terrainReader(level, player, site, point -> true, occupied), possibleSupports);
     }
 
     private static Result<ShelterBuildSite.Schedule, ShelterBuildPlan.Failure> inspectSchedule(

@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.core.knowledge;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
 import java.util.function.Predicate;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -26,6 +27,7 @@ public final class ShelterBuildSite {
         /** Verified top support only: neither an open shaft nor a replaceable block. */
         EXISTING_DECK
     }
+    private static final int SCAFFOLD_UNSUPPORTED = 7;
     public static final int MAX_TEMPORARY_SUPPORTS = 16;
     public static final int MAX_SUPPORT_PROBES_PER_ROUND = 64;
 
@@ -74,7 +76,7 @@ public final class ShelterBuildSite {
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
             List<BlockPoint> supports, int availableSupports) {
         return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
-                supports, availableSupports, false, false);
+                supports, availableSupports, false, false, false);
     }
 
     /** Diagnostic full-cube stair model. Each step changes one horizontal
@@ -85,7 +87,7 @@ public final class ShelterBuildSite {
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
             List<BlockPoint> supports, int availableSupports) {
         return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
-                supports, availableSupports, true, false);
+                supports, availableSupports, true, false, false);
     }
 
     /**
@@ -99,13 +101,27 @@ public final class ShelterBuildSite {
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
             int availableSupports, boolean stepped) {
         return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
-                List.of(), availableSupports, stepped, true);
+                List.of(), availableSupports, stepped, true, false);
+    }
+
+    /**
+     * Predict access using only scaffolds stable when installed in order.
+     * Each new chain starts on a sampled full support, or extends a planned
+     * scaffold vertically or sideways by at most six unsupported cells.
+     * Existing decks can be walked on, but are never assumed to anchor a
+     * new chain (their family and full dependency graph are not sampled).
+     */
+    public static Result<Schedule, ShelterBuildPlan.Failure> planWithScaffolding(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain, int availableSupports) {
+        return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
+                List.of(), availableSupports, true, true, true);
     }
 
     private static Result<Schedule, ShelterBuildPlan.Failure> planInternal(
             MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
             MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
-            List<BlockPoint> supports, int availableSupports, boolean stepped, boolean automatic) {
+            List<BlockPoint> supports, int availableSupports, boolean stepped, boolean automatic, boolean scaffold) {
         requireNonNull(supports);
         requireNonNull(blueprint);
         requireNonNull(site);
@@ -132,7 +148,7 @@ public final class ShelterBuildSite {
         if (reservation.isErr()) return err(ShelterBuildPlan.Failure.MEMORY_REFUSED);
         var scratch = reservation.ok().toOptional().orElseThrow();
         try {
-            var grid = new Grid(site, (int) width, (int) depth, (int) height, refuge, terrain, stepped);
+            var grid = new Grid(site, (int) width, (int) depth, (int) height, refuge, terrain, stepped, scaffold);
             if (!grid.safe(null, refuge)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
             // Keep lower walls open while the roof is still being reached. Floor
             // first means known solid cells can support later same-level stances.
@@ -150,7 +166,7 @@ public final class ShelterBuildSite {
                 for (int count = 0; count < availableSupports; count++) {
                     var action = chooseSupport(blueprint, grid, baselineMarks);
                     if (action == null) break;
-                    grid.set(action.point(), Sample.SOLID_SUPPORT);
+                    grid.acceptSupport(action.point());
                     install.add(action);
                     planned = search(blueprint, refuge, attempts, budget, grid,
                             install.stream().map(SupportAction::point).toList());
@@ -164,6 +180,7 @@ public final class ShelterBuildSite {
                 // perimeter layout rather than increasing the search limit.
                 if (planned.isErr() && stepped && availableSupports > 0) {
                     for (var action : install) grid.set(action.point(), Sample.OPEN);
+                    grid.scaffoldDistances.clear();
                     install.clear();
                     if (stageCornerAccess(blueprint, grid, availableSupports, install)
                             && !install.isEmpty()) {
@@ -244,13 +261,17 @@ public final class ShelterBuildSite {
         }
         var action = installSupport(grid, point);
         if (action == null) return null;
-        if (grid.reachedTopOf(point)) return action;
+        if (grid.reachedTopOf(point)) {
+            grid.acceptSupport(point);
+            return action;
+        }
         grid.set(point, Sample.OPEN);
         return null;
     }
 
     /** Leaves the private grid unchanged on a refused installation. */
     private static SupportAction installSupport(Grid grid, BlockPoint point) {
+        if (!grid.canStageSupport(point)) return null;
         var stances = grid.stances(point, null);
         if (stances.isEmpty()) return null;
         grid.set(point, Sample.SOLID_SUPPORT);
@@ -277,7 +298,8 @@ public final class ShelterBuildSite {
                     || (long) point.y() + 2 > grid.site.max().y() || !grid.clear(point)) continue;
             var feet = new BlockPoint(point.x(), point.y() + 1, point.z());
             var head = new BlockPoint(point.x(), point.y() + 2, point.z());
-            if (!grid.clear(feet) || !grid.clear(head) || !grid.hasReachableAccess(point, baselineMarks)) continue;
+            if (!grid.clear(feet) || !grid.clear(head) || !grid.canStageSupport(point)
+                    || !grid.hasReachableAccess(point, baselineMarks)) continue;
             probes++;
             var action = installSupport(grid, point);
             if (action == null) continue;
@@ -320,16 +342,21 @@ public final class ShelterBuildSite {
         private final int depth;
         private final BlockPoint refuge;
         private final boolean stepped;
+        private final boolean scaffold;
+        // Only accepted supports enter this bounded map; trial and existing
+        // decks never confer stability to a new scaffold.
+        private final HashMap<BlockPoint, Integer> scaffoldDistances = new HashMap<>();
         private final byte[] blocks;
         private final int[] queue;
         private final boolean[] seen;
 
-        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain, boolean stepped) {
+        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain, boolean stepped, boolean scaffold) {
             this.site = site;
             this.width = width;
             this.depth = depth;
             this.refuge = refuge;
             this.stepped = stepped;
+            this.scaffold = scaffold;
             blocks = new byte[width * depth * height];
             int routeCells = width * depth * (stepped ? height : 1);
             queue = new int[routeCells];
@@ -338,6 +365,35 @@ public final class ShelterBuildSite {
                 var point = point(i % (width * depth), site.min().y() + i / (width * depth));
                 blocks[i] = (byte) requireNonNull(terrain.read(point)).ordinal();
             }
+        }
+
+        private boolean canStageSupport(BlockPoint point) {
+            return !scaffold || scaffoldDistance(point) < SCAFFOLD_UNSUPPORTED;
+        }
+
+        private void acceptSupport(BlockPoint point) {
+            if (scaffold) scaffoldDistances.put(point, scaffoldDistance(point));
+            set(point, Sample.SOLID_SUPPORT);
+        }
+
+        private int scaffoldDistance(BlockPoint point) {
+            int best = SCAFFOLD_UNSUPPORTED;
+            long x = point.x(), z = point.z();
+            int y = point.y();
+            if (y > site.min().y()) {
+                var below = new BlockPoint(point.x(), y - 1, point.z());
+                Integer vertical = scaffoldDistances.get(below);
+                if (vertical != null) best = vertical;
+                else if (is(below, Sample.SOLID_SUPPORT)) return 0;
+            }
+            for (int direction = 0; direction < DX.length && best > 1; direction++) {
+                long nx = x + DX[direction], nz = z + DZ[direction];
+                if (nx < site.min().x() || nx > site.max().x()
+                        || nz < site.min().z() || nz > site.max().z()) continue;
+                Integer side = scaffoldDistances.get(new BlockPoint((int) nx, y, (int) nz));
+                if (side != null) best = Math.min(best, side + 1);
+            }
+            return best;
         }
 
         @Override public boolean clear(BlockPoint point) { return is(point, Sample.OPEN); }
