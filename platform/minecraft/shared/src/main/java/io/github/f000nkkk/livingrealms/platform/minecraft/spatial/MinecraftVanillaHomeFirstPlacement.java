@@ -30,12 +30,9 @@ final class MinecraftVanillaHomeFirstPlacement {
 
     private MinecraftVanillaHomeFirstPlacement() {}
 
-    static List<List<BlockPoint>> groups(MinecraftVanillaHome.Plan plan, BlockPoint origin) {
+    static List<List<BlockPoint>> groups(MinecraftVanillaHomeWorkPlan plan) {
         return plan.placements().stream().limit(MAX_GROUPS).map(placement -> placement.cells().stream()
-                .map(cell -> {
-                    var point = cell.point();
-                    return new BlockPoint(origin.x() + point.getX(), origin.y() + point.getY(), origin.z() + point.getZ());
-                }).toList()).toList();
+                .map(MinecraftVanillaHomeWorkPlan.Cell::point).toList()).toList();
     }
 
     /** Retain previous groups as solid obstructions; a failed step cannot publish a later one. */

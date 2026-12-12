@@ -244,11 +244,19 @@ final class MinecraftVanillaHomeTest {
 
     @Test
     void mixedDemandAddsFoundationAndCountsPairedFurnitureOnce() {
-        var quote = MinecraftVanillaHome.read().ok().toOptional().orElseThrow();
+        var house = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
         var origin = new BlockPoint(3, 10, 4);
         var site = new MinecraftVanillaHomeSite.Site(origin, new BlockPoint(2, 10, 7),
                 java.util.List.of(new BlockPoint(3, 8, 7), new BlockPoint(3, 9, 7)), java.util.List.of(), 2);
-        var demand = MinecraftVanillaHome.demand(quote, site);
+        var work = MinecraftVanillaHomeWorkPlan.at(house, site, testTerritory()).ok().toOptional().orElseThrow();
+        assertEquals(153, work.placements().size());
+        var bottom = work.placements().getFirst();
+        assertEquals(new BlockPoint(3, 7, 7), bottom.supports().getFirst());
+        assertEquals(new BlockPoint(3, 8, 7), bottom.cells().getFirst().point());
+        assertEquals(bottom.cells().getFirst().point(), work.placements().get(1).supports().getFirst());
+        assertEquals(155, work.placements().stream().mapToInt(step -> step.cells().size()).sum());
+        assertEquals(2, work.placements().stream().filter(step -> step.cells().size() == 2).count());
+        var demand = work.demand();
         var rows = io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability.compare(demand,
                 id -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(switch (id.path()) {
                     case "cobblestone" -> 44;
@@ -261,6 +269,42 @@ final class MinecraftVanillaHomeTest {
         assertEquals(45, rows.stream().filter(row -> row.item().path().equals("cobblestone")).findFirst().orElseThrow().required());
         assertEquals(1, rows.stream().filter(row -> row.item().path().equals("oak_door")).findFirst().orElseThrow().required());
         assertEquals(1, rows.stream().filter(row -> row.item().path().equals("white_bed")).findFirst().orElseThrow().required());
+    }
+
+    @Test
+    void preparedWorkRefusesFloatingFillReversedCutsAndCoordinateOverflow() {
+        var house = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var origin = new BlockPoint(3, 10, 4);
+        var landing = new BlockPoint(2, 10, 7);
+        var lower = new BlockPoint(3, 8, 7);
+        var upper = new BlockPoint(3, 9, 7);
+        var cut = new BlockPoint(3, 10, 7);
+        var cutAbove = new BlockPoint(3, 11, 7);
+        var none = java.util.List.<BlockPoint>of();
+        for (var site : java.util.List.of(
+                new MinecraftVanillaHomeSite.Site(origin, landing, java.util.List.of(lower), none, 2),
+                new MinecraftVanillaHomeSite.Site(origin, landing, java.util.List.of(upper, lower), none, 2),
+                new MinecraftVanillaHomeSite.Site(origin, landing, none, java.util.List.of(cut, cutAbove), 0))) {
+            assertTrue(MinecraftVanillaHomeWorkPlan.at(house, site, testTerritory())
+                    .isErrAnd(MinecraftVanillaHomeWorkPlan.Failure.INVALID_PLAN::equals));
+        }
+        var highX = new BlockPoint(Integer.MAX_VALUE - 3, 10, 4);
+        var extreme = new Cuboid(testTerritory().min(), new BlockPoint(Integer.MAX_VALUE, 30, 18));
+        assertTrue(MinecraftVanillaHomeWorkPlan.at(house,
+                new MinecraftVanillaHomeSite.Site(highX, highX, none, none, 0), extreme)
+                .isErrAnd(MinecraftVanillaHomeWorkPlan.Failure.OUTSIDE::equals));
+
+        var accepted = new MinecraftVanillaHomeSite.Site(origin, landing,
+                java.util.List.of(lower, upper), java.util.List.of(cutAbove, cut), 2);
+        var work = MinecraftVanillaHomeWorkPlan.at(house, accepted, testTerritory()).ok().toOptional().orElseThrow();
+        assertEquals(accepted.excavation(), work.excavation());
+        assertTrue(work.placements().stream().anyMatch(group -> group.cells().getFirst().point().equals(cut)
+                && group.supports().contains(upper)));
+        assertThrows(UnsupportedOperationException.class, () -> work.placements().clear());
+    }
+
+    private static Cuboid testTerritory() {
+        return new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
     }
 
     private static CompoundTag template() throws IOException {

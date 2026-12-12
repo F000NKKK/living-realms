@@ -2647,10 +2647,13 @@ public final class MinecraftRealmZones {
             selectionBounds(player).match(selection -> MinecraftVanillaHomeSite.find(plan, selection,
                     settlement.territory(), cell -> shelterSiteCell(player, cell, true)).match(
                             site -> {
-                                reportVanillaHomeStock(player, settlement, site, quote);
+                                var proposal = MinecraftVanillaHomeWorkPlan.at(plan, site, settlement.territory());
+                                if (proposal.isErr()) return settlementFeedback(player, "shelter_vanilla_site_blocked");
+                                var work = proposal.ok().toOptional().orElseThrow();
+                                reportVanillaHomeStock(player, settlement, site, quote, work);
                                 if (site.terrainEdits() == 0) {
                                     settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
-                                    return reportVanillaHomeAccess(player, settlement, site, plan);
+                                    return reportVanillaHomeAccess(player, settlement, site, quote, work);
                                 }
                                 if (!site.foundation().isEmpty()) {
                                     settlementFeedback(player, "shelter_vanilla_site_foundation", site.origin().y(),
@@ -2683,7 +2686,7 @@ public final class MinecraftRealmZones {
 
     /** Read the designated stock once; this checklist neither reserves nor consumes it. */
     private int reportVanillaHomeStock(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote) {
+            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote, MinecraftVanillaHomeWorkPlan work) {
         var source = constructionStocks.andThen(stock -> stock.source(settlement)).toOptional().orElse(null);
         if (source == null) return settlementFeedback(player, "shelter_readiness_needs_stock");
         var origin = site.origin();
@@ -2693,7 +2696,7 @@ public final class MinecraftRealmZones {
         }
         var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
                 step -> false, source::equals);
-        return probe.inspectBarrel(MinecraftVanillaHome.demand(quote, site), source,
+        return probe.inspectBarrel(work.demand(), source,
                 activeWorldBudget.child(SHELTER_PREVIEW_BUDGET)).match(lines -> {
                     var missing = Component.empty();
                     for (var line : lines) {
@@ -2712,8 +2715,7 @@ public final class MinecraftRealmZones {
 
     /** A loaded adult can approach the west landing and retreat without entering the footprint. */
     private int reportVanillaHomeAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Plan plan) {
-        var quote = plan.quote();
+            MinecraftVanillaHomeSite.Site site, MinecraftVanillaHome.Quote quote, MinecraftVanillaHomeWorkPlan work) {
         var residents = citizens.positionedCitizens(settlement.id());
         var candidate = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), site.landing(),
                 citizens.day(), residents, id -> busyForWork(id) || activeCitizenSteps.containsKey(id)
@@ -2745,7 +2747,7 @@ public final class MinecraftRealmZones {
                         result -> {
                             settlementFeedback(player, "shelter_vanilla_access_ready",
                                     result.approachSteps(), result.retreatSteps());
-                            var groups = MinecraftVanillaHomeFirstPlacement.groups(plan, site.origin());
+                            var groups = MinecraftVanillaHomeFirstPlacement.groups(work);
                             var proof = MinecraftVanillaHomeFirstPlacement.inspectPrefix(settlement.territory(),
                                     site.landing(), groups, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), unoccupied,
                                     point -> !bodies.intersects(new BlockPos(point.x(), point.y(), point.z())),
