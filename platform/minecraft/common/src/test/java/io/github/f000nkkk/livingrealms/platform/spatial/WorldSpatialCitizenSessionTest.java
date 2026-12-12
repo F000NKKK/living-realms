@@ -1503,6 +1503,50 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void householdIndexAppendMatchesRebuildForConflictingPendingEvidence() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("household-append-" + backend + ".lrsp");
+            try (var settlements = settlements(budget);
+                 var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                assertTrue(session.ensureInitialCrew(HOME).isOk());
+                var first = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var second = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var other = CitizenWorldContracts.initialIdentity(HOME, 3);
+                var ids = List.of(first, second, father, other);
+                assertTrue(session.householdAllows(first, father));
+                long cache = session.demographicSnapshotReservedBytes();
+                assertTrue(cache > 0);
+                var event = CitizenBirthEvent.schedule(HOME, first, father, 0);
+                assertTrue(session.schedule(event).isOk());
+                assertTrue(session.householdAllows(first, father));
+                assertFalse(session.householdAllows(first, other));
+                assertTrue(session.schedule(event).isErr());
+                assertTrue(session.householdAllows(first, father));
+                assertTrue(session.schedule(CitizenBirthEvent.schedule(HOME, second, father, 0)).isOk());
+                var incremental = new java.util.ArrayList<Boolean>();
+                for (var a : ids) for (var b : ids) incremental.add(session.householdAllows(a, b));
+                assertFalse(session.householdAllows(first, father));
+                assertFalse(session.householdAllows(second, other));
+                assertEquals(cache, session.demographicSnapshotReservedBytes());
+                session.releaseDemographicSnapshot();
+                var rebuilt = new java.util.ArrayList<Boolean>();
+                for (var a : ids) for (var b : ids) rebuilt.add(session.householdAllows(a, b));
+                assertEquals(incremental, rebuilt);
+                assertEquals(2, session.pendingBirths());
+                // Future-event inspection rotates the ring without changing
+                // evidence. Rebuilding in that order must agree as well.
+                assertEquals(0, session.advanceDemography(42, 0, 1, id -> fail("Not due")).completed());
+                var rotated = new java.util.ArrayList<Boolean>();
+                for (var a : ids) for (var b : ids) rotated.add(session.householdAllows(a, b));
+                assertEquals(incremental, rotated);
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void householdFactsRefreshOnScheduleCancellationAndDelivery() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

@@ -650,7 +650,17 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(event);
         if (availableAdmissionSlots() == 0) return err(CitizenDemographicState.Admission.CAPACITY);
         return active.demography().schedule(active.pool(), event).map(scheduled -> {
-            cachedFamilyFacts = null;
+            var facts = cachedFamilyFacts;
+            int pending = pendingBirths();
+            if (facts != null && facts.pendingCount() == pending - 1) {
+                // Insertion adds evidence only. Repeated links are idempotent;
+                // a conflict excludes the vertex and all of its partners,
+                // independent of which partner was encountered first.
+                facts.recordReservation(scheduled.mother(), scheduled.father());
+                cachedFamilyFacts = new FamilyFacts(facts.households(), facts.busy(), facts.lastBirth(), pending);
+            } else {
+                cachedFamilyFacts = null;
+            }
             markDirty();
             return scheduled;
         });
@@ -934,7 +944,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     private record FamilyFacts(Households households, HashSet<UUID> busy,
-            Map<UUID, Long> lastBirth, int pendingCount) {}
+            Map<UUID, Long> lastBirth, int pendingCount) {
+        void recordReservation(UUID mother, UUID father) {
+            busy.add(mother);
+            households.link(mother, father);
+        }
+    }
 
     /** Retain only facts tied to the currently retained demographic snapshot.
      * Pending-first link order is preserved when rebuilding the index. */
@@ -1058,10 +1073,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             if (!index.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
                     || !resourcesAvailable.test(mother.settlement())) continue;
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
-                // Successful scheduling has detached the cached reference.
-                // Keep this pass's working facts current without mutating a retained index.
-                busy.add(maternal);
-                index.link(maternal, paternal);
+                // The scheduling path updates retained facts. A transient
+                // planning view (memory refusal) still needs its own update.
+                // Re-applying the same link is harmless for a shared view.
+                facts.recordReservation(maternal, paternal);
                 reserved.accept(mother.settlement());
                 scheduled++;
             }
