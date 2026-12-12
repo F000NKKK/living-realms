@@ -160,12 +160,32 @@ public final class CitizenPartitionDirectory {
         return last;
     }
 
+    static boolean resourceRefusal(Failure failure) {
+        return failure == Admission.CAPACITY || retryableAdmission(failure);
+    }
+
     private static boolean retryableAdmission(Failure failure) {
         if (failure instanceof PopulationRejected(var cause)) {
             return cause == CitizenPopulation.Admission.CAPACITY
                     || cause instanceof CitizenPopulation.AllocationRejected;
         }
         return false;
+    }
+
+    /** Exact-reference storage removal; no implicit gameplay death or lineage policy. */
+    public boolean remove(UUID citizen, EntityRef expected) {
+        requireNonNull(expected);
+        var reference = referenceFor(citizen);
+        if (!reference.isSomeAnd(expected::equals)) return false;
+        var partition = registry.route(expected).toOptional().orElseThrow();
+        var binding = bindings.get(partition);
+        if (!binding.store().destroyLocal(expected.handle())) {
+            throw new IllegalStateException("Indexed citizen disappeared before removal");
+        }
+        if (!binding.index().remove(citizen, expected.handle())) {
+            throw new IllegalStateException("Citizen index removal invariant violated");
+        }
+        return true;
     }
 
     /** Owner-confined preflight, ECS transfer, then nonallocating index commit. */
@@ -185,7 +205,9 @@ public final class CitizenPartitionDirectory {
         return registry.migrate(old, destination, chunkCapacity).<Failure>mapErr(MigrationRejected::new)
                 .map(moved -> {
                     target.index().publish(citizen, moved.handle());
-                    source.index().remove(citizen, old.handle());
+                    if (!source.index().remove(citizen, old.handle())) {
+                        throw new IllegalStateException("Citizen migration index invariant violated");
+                    }
                     return moved;
                 });
     }

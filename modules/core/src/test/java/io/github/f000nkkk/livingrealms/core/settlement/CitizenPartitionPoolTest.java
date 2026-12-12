@@ -1,0 +1,125 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.Map;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.ecs.ComponentTypeRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistrationError;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenPartitionPoolTest {
+    private static final UUID HOME = new UUID(1, 2);
+    private static final UUID FIRST = new UUID(3, 4);
+    private static final UUID SECOND = new UUID(5, 6);
+    private static final UUID THIRD = new UUID(7, 8);
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+
+    private static ComponentTypeRegistry catalog() {
+        var builder = new ComponentTypeRegistry.Builder();
+        builder.register(CitizenPopulation.SCHEMA);
+        return builder.build(Revision.INITIAL);
+    }
+
+    private static SettlementRegistry settlements(MemoryBudget budget) {
+        var registry = SettlementRegistry.create(Map.of(WORLD,
+                new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))), 1, budget)
+                .ok().toOptional().orElseThrow();
+        registry.found(HOME, FIRST, WORLD, new BlockPoint(0, 64, 0)).ok().toOptional().orElseThrow();
+        return registry;
+    }
+
+    @Test
+    void createsOnDemandAndReclaimsOnlyEmptyPartitions() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var configuration = new CitizenPartitionPool.Configuration(1, 2, 256, 4096);
+                var pool = new CitizenPartitionPool(registry, budget, backend, catalog(), configuration);
+                assertEquals(0, pool.partitionCount());
+                assertTrue(pool.admit(settlements, FIRST, THIRD).isErr());
+                assertEquals(0, registry.size());
+                var a = pool.admit(settlements, FIRST, HOME).ok().toOptional().orElseThrow();
+                var partitionA = registry.route(a).toOptional().orElseThrow();
+                assertEquals(1, pool.partitionCount());
+                assertTrue(pool.admit(settlements, FIRST, HOME).isErr());
+                assertEquals(1, registry.size());
+                var b = pool.admit(settlements, SECOND, HOME).ok().toOptional().orElseThrow();
+                var partitionB = registry.route(b).toOptional().orElseThrow();
+                assertNotEquals(partitionA, partitionB);
+                assertEquals(2, pool.partitionCount());
+                assertEquals(new CitizenPartitionPool.RegistrationRejected(PartitionRegistrationError.CAPACITY_EXHAUSTED),
+                        pool.admit(settlements, THIRD, HOME).err().toOptional().orElseThrow());
+                assertEquals(0, pool.reclaimEmpty(2));
+                assertFalse(pool.remove(FIRST, b));
+                assertTrue(pool.remove(FIRST, a));
+                assertFalse(pool.remove(FIRST, a));
+                assertEquals(0, pool.reclaimEmpty(0));
+                var moved = pool.migrate(SECOND, partitionA, 1).ok().toOptional().orElseThrow();
+                assertEquals(moved, pool.referenceFor(SECOND).toOptional().orElseThrow());
+                assertFalse(pool.remove(SECOND, b));
+                long before = budget.reservedBytes();
+                assertEquals(1, pool.reclaimEmpty(1));
+                assertTrue(budget.reservedBytes() < before);
+                assertFalse(registry.isLive(partitionB));
+                var c = pool.admit(settlements, THIRD, HOME).ok().toOptional().orElseThrow();
+                assertEquals(2, pool.partitionCount());
+                assertTrue(pool.remove(SECOND, moved));
+                assertTrue(pool.remove(THIRD, c));
+                assertEquals(1, pool.reclaimEmpty(1));
+                assertEquals(1, pool.reclaimEmpty(5));
+                assertEquals(0, pool.partitionCount());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+                assertThrows(IllegalArgumentException.class, () -> pool.reclaimEmpty(-1));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void failedProvisioningReleasesRegistrationStoreAndIndex() {
+        for (var backend : MemoryBackend.values()) {
+            var root = new MemoryBudget(65536);
+            try (var scope = new MemoryScope(root, backend); var settlements = settlements(root)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 1)
+                        .ok().toOptional().orElseThrow();
+                long baseline = root.reservedBytes();
+                for (long bytes : new long[]{0, 256, 304, 4096}) {
+                    var budget = root.child(bytes);
+                    long partitionBytes = bytes == 4096 ? 256 : 4096;
+                    var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
+                            new CitizenPartitionPool.Configuration(1, 2, 256, partitionBytes));
+                    assertTrue(pool.admit(settlements, FIRST, HOME).isErr());
+                    assertEquals(0, pool.partitionCount());
+                    assertEquals(0, registry.size());
+                    assertEquals(0, budget.reservedBytes());
+                    assertEquals(baseline, root.reservedBytes());
+                    assertTrue(pool.referenceFor(FIRST).isNone());
+                }
+            }
+            assertEquals(0, root.reservedBytes());
+        }
+    }
+
+    @Test
+    void validatesConfiguration() {
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(0, 2, 256, 4096));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(257, 1024, 256, 4096));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(2, 2, 256, 4096));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(1, 2, 0, 4096));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionPool.Configuration(1, 2, 256, 255));
+    }
+}
