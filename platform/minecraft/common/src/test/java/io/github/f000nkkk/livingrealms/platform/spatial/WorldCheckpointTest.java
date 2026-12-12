@@ -984,6 +984,30 @@ final class WorldCheckpointTest {
     }
 
     @Test
+    void shutdownSettlementWriteFailureRetainsDirtyStateAndReleasesStaging() throws IOException {
+        var zonePath = directory.resolve("zones.lrzn");
+        var knowledgePath = directory.resolve("knowledge.lrkr");
+        var settlementPath = directory.resolve("missing").resolve("settlements.lrzn");
+        var memory = new MemoryBudget(1 << 20);
+        var staging = new MemoryBudget(65536);
+        try (var zones = zones(zonePath); var knowledge = knowledge(knowledgePath, zones, new MemoryBudget(0));
+             var settlements = settlements(settlementPath, memory)) {
+            assertTrue(settlements.found(ID, OWNER, WORLD, SETTLEMENT_CENTER).isOk());
+            var checkpoint = new WorldCheckpoint(zones, knowledge, knowledgePath, staging, some(settlements));
+            assertThrows(IOException.class, checkpoint::finish);
+            assertTrue(settlements.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertFalse(Files.exists(settlementPath));
+            Files.createDirectory(settlementPath.getParent());
+            checkpoint.finish();
+            assertFalse(settlements.isDirty());
+            assertEquals(0, staging.reservedBytes());
+            assertTrue(Files.exists(settlementPath));
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void exceptionalWorkerCompletionReleasesSpatialTicketAndKeepsRevisionDirty() throws IOException {
         var zonePath = directory.resolve("zones.lrzn");
         var knowledgePath = directory.resolve("knowledge.lrkr");

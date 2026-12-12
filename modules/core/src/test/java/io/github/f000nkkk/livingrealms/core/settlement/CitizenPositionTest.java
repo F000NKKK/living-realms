@@ -232,6 +232,16 @@ final class CitizenPositionTest {
                 assertTrue(locations.get(1).position().isNone());
                 assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
                 assertThrows(UnsupportedOperationException.class, locations::clear);
+                var localLocations = positions.locations(SETTLEMENT).ok().toOptional().orElseThrow();
+                assertEquals(List.of(CITIZEN, SECOND), localLocations.stream()
+                        .map(location -> location.identity().citizen()).toList());
+                assertTrue(localLocations.getFirst().position().isNone());
+                assertEquals(CENTER, localLocations.getLast().position().toOptional().orElseThrow());
+                assertEquals(List.of(FOUNDER), positions.locations(otherSettlement).ok().toOptional().orElseThrow()
+                        .stream().map(location -> location.identity().citizen()).toList());
+                assertTrue(positions.locations(new UUID(99, 99)).ok().toOptional().orElseThrow().isEmpty());
+                assertThrows(UnsupportedOperationException.class, localLocations::clear);
+                assertThrows(NullPointerException.class, () -> positions.locations(null));
                 var local = positions.positionedSnapshot(SETTLEMENT).ok().toOptional().orElseThrow();
                 assertEquals(List.of(SECOND), local.stream().map(state -> state.identity().citizen()).toList());
                 assertEquals(CENTER, local.getFirst().position().toOptional().orElseThrow());
@@ -252,6 +262,9 @@ final class CitizenPositionTest {
                 assertFalse(positions.occupiedByOther(SETTLEMENT, CENTER, CITIZEN));
                 assertTrue(positions.occupiedByOther(SETTLEMENT, east, CITIZEN));
                 assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
+                assertEquals(CENTER, localLocations.getLast().position().toOptional().orElseThrow());
+                assertEquals(east, positions.locations(SETTLEMENT).ok().toOptional().orElseThrow()
+                        .getLast().position().toOptional().orElseThrow());
                 assertThrows(NullPointerException.class, () -> positions.occupiedByOther(SETTLEMENT, null, CITIZEN));
                 assertThrows(NullPointerException.class, () -> positions.occupiedByOther(null, CENTER, CITIZEN));
                 assertThrows(NullPointerException.class, () -> positions.occupiedByOther(SETTLEMENT, CENTER, null));

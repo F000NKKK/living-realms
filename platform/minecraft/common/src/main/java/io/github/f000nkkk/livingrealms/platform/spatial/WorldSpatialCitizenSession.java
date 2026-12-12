@@ -467,8 +467,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         boolean indexed = ensureOccupancy();
         var fallbackCells = new HashSet<BlockPoint>();
         var missing = new ArrayList<UUID>();
-        for (var row : residentLocations()) {
-            if (!settlement.equals(row.identity().settlement())) continue;
+        for (var row : settlementLocations(settlement)) {
             if (row.position().isNone()) missing.add(row.identity().citizen());
             else if (!indexed) fallbackCells.add(row.position().toOptional().orElseThrow());
         }
@@ -672,6 +671,17 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         for (var partition : registry.snapshot()) {
             rows.addAll(new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
                     .locations().ok().toOptional().orElseThrow());
+        }
+        rows.sort(Comparator.comparing(row -> row.identity().citizen()));
+        return rows;
+    }
+
+    /** Capture only the requested settlement before allocating detached location rows. */
+    private List<CitizenPosition.Location> settlementLocations(UUID settlement) {
+        var rows = new ArrayList<CitizenPosition.Location>();
+        for (var partition : registry.snapshot()) {
+            rows.addAll(new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
+                    .locations(settlement).ok().toOptional().orElseThrow());
         }
         rows.sort(Comparator.comparing(row -> row.identity().citizen()));
         return rows;

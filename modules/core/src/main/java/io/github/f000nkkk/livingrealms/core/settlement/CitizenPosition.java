@@ -205,11 +205,22 @@ public final class CitizenPosition {
 
     /** Cold bounded location view; no genome, age, or lineage data is read. */
     public Result<List<Location>, CitizenPopulation.Admission> locations() {
-        return population.snapshotRows((identity, chunk, row) -> new Location(identity,
-                chunk.signature().contains(component)
-                        ? some(new BlockPoint(chunk.getInt(row, component, X),
-                                chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
-                        : none()), Comparator.comparing(location -> location.identity().citizen()));
+        return population.snapshotRows(this::captureLocation,
+                Comparator.comparing(location -> location.identity().citizen()));
+    }
+
+    /** Settlement-local placement view, including waiting residents; foreign rows are not detached. */
+    public Result<List<Location>, CitizenPopulation.Admission> locations(UUID settlement) {
+        return population.snapshotSettlementRows(settlement, (chunk, row) -> true,
+                this::captureLocation, Comparator.comparing(location -> location.identity().citizen()));
+    }
+
+    private Location captureLocation(CitizenPopulation.Identity identity,
+            io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
+        return new Location(identity, chunk.signature().contains(component)
+                ? some(new BlockPoint(chunk.getInt(row, component, X),
+                        chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
+                : none());
     }
 
     /** Detached logical placement totals, not the physical entity load state. */
