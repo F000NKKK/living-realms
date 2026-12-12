@@ -38,7 +38,14 @@ final class MinecraftCitizenWorkDeckTest {
         var collapsing = deck.setValue(ScaffoldingBlock.DISTANCE, ScaffoldingBlock.STABILITY_MAX_DISTANCE);
         assertEquals(CANDIDATE, MinecraftCitizenSpawnProbe.terrain(deck, air, air, WORK_DECK));
         assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(deck, air, air, SPAWN));
+        assertFalse(MinecraftCitizenSpawnProbe.isUsableScaffolding(wet));
         assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(wet, air, air, WORK_DECK));
+        assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(wet, air, air, TRAVEL));
+        assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(stone, wet, air, TRAVEL));
+        assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(stone, air, wet, TRAVEL));
+        assertTrue(MinecraftCitizenSpawnProbe.isUsableScaffolding(deck));
+        assertFalse(MinecraftCitizenSpawnProbe.isUsableScaffolding(collapsing));
+        assertFalse(MinecraftCitizenSpawnProbe.isUsableScaffolding(stone));
         assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(collapsing, air, air, WORK_DECK));
         assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(deck, deck, air, WORK_DECK));
         assertEquals(BLOCKED, MinecraftCitizenSpawnProbe.terrain(deck, air, deck, WORK_DECK));

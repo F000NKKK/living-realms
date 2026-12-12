@@ -19,6 +19,12 @@ dependencies {
 }
 tasks.withType(Test).configureEach {
     useJUnitPlatform()
+    testLogging {
+        events 'failed', 'skipped'
+        exceptionFormat 'full'
+        showCauses = true
+        showStackTraces = true
+    }
     def smokeWorld = providers.gradleProperty('serverSmokeShelterWorld')
     if (smokeWorld.isPresent()) {
         systemProperty 'livingrealms.smoke.shelterWorld', smokeWorld.get()

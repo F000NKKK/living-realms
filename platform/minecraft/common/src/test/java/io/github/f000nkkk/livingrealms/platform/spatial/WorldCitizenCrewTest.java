@@ -672,6 +672,60 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void scaffoldClimbCommitsOnlyOneVerticalDryRungAndPersistsAcrossReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var memory = memory();
+            var staging = new MemoryBudget(WorldCitizenSession.checkpointMemoryBytes());
+            var path = directory.resolve("scaffold-climb-" + backend + ".lrct");
+            var id = new UUID(0, 1);
+            var blocker = new UUID(0, 2);
+            var bottom = new CitizenPosition.Rest(new BlockPoint(0, 64, 0), 0);
+            var top = new CitizenPosition.Rest(new BlockPoint(0, 65, 0), 0);
+            try (var settlements = settlements(memory)) {
+                try (var citizens = WorldCitizenSession.open(path, settlements, memory, backend)) {
+                    var ref = citizens.admit(id, FIRST).ok().toOptional().orElseThrow();
+                    var other = citizens.admit(blocker, FIRST).ok().toOptional().orElseThrow();
+                    assertTrue(citizens.placeRest(ref, WORLD, bottom).isOk());
+                    assertTrue(citizens.placeRest(other, WORLD, top).isOk());
+                    try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                        citizens.acknowledgeCheckpoint(checkpoint.write());
+                    }
+                    assertTrue(citizens.climbScaffold(id, WORLD, bottom, top)
+                            .isErrAnd(WorldCitizenSession.StepFailure.OCCUPIED::equals));
+                    assertTrue(citizens.climbScaffold(id, WORLD, bottom,
+                            new CitizenPosition.Rest(new BlockPoint(1, 65, 0), 0))
+                            .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
+                    assertTrue(citizens.climbScaffold(id, WORLD, bottom,
+                            new CitizenPosition.Rest(new BlockPoint(0, 66, 0), 0))
+                            .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
+                    assertTrue(citizens.climbScaffold(id, WORLD, bottom,
+                            new CitizenPosition.Rest(top.point(), 1))
+                            .isErrAnd(WorldCitizenSession.StepFailure.INVALID_STEP::equals));
+                    assertTrue(citizens.climbScaffold(id, WORLD, top, bottom)
+                            .isErrAnd(WorldCitizenSession.StepFailure.STALE_POSITION::equals));
+                    assertFalse(citizens.isDirty());
+                    assertEquals(bottom, citizens.positionedCitizens(FIRST).stream()
+                            .filter(row -> row.identity().citizen().equals(id)).findFirst().orElseThrow().rest().toOptional().orElseThrow());
+                    assertTrue(citizens.unplace(other).isOk());
+                    assertEquals(top, citizens.climbScaffold(id, WORLD, bottom, top).ok().toOptional().orElseThrow());
+                    assertTrue(citizens.isDirty());
+                    try (var checkpoint = citizens.prepareCheckpoint(staging).ok().toOptional().orElseThrow().toOptional().orElseThrow()) {
+                        citizens.acknowledgeCheckpoint(checkpoint.write());
+                    }
+                }
+                try (var restored = WorldCitizenSession.open(path, settlements, memory, backend)) {
+                    assertEquals(top, restored.positionedCitizens(FIRST).getFirst().rest().toOptional().orElseThrow());
+                    assertFalse(restored.isDirty());
+                    assertEquals(bottom, restored.climbScaffold(id, WORLD, top, bottom).ok().toOptional().orElseThrow());
+                    assertTrue(restored.isDirty());
+                }
+            }
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(0, staging.reservedBytes());
+        }
+    }
+
+    @Test
     void recoveryChangesHeightInPlaceOrMovesNearbyWithoutOverwritingOccupiedRest() throws IOException {
         var memory = memory();
         try (var settlements = settlements(memory);

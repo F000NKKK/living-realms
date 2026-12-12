@@ -188,6 +188,15 @@ jobs:
       - name: Verify architecture for selected loader
         run: ./gradlew -Pplatforms=${{ matrix.loader }} verifyPlatformBoundaries --no-daemon
       - run: ./gradlew -Pplatforms=${{ matrix.loader }} :platform:${{ matrix.loader }}:build --no-daemon
+      - name: Upload loader test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loader-${{ matrix.loader }}-test-reports
+          path: |
+            platform/launchers/${{ matrix.loader }}/build/test-results/
+            platform/launchers/${{ matrix.loader }}/build/reports/tests/
+          if-no-files-found: warn
       - name: Verify scalar loader artifact isolation
         run: python3 tools/verify_foundation_artifacts.py platform/launchers/${{ matrix.loader }}/build/libs --runtime-host
       - name: Verify packaged Minecraft resources

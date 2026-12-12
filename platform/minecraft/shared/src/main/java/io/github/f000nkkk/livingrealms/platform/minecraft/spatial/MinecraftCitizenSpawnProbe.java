@@ -89,6 +89,9 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
 
     static boolean isUsableScaffolding(BlockState state) {
         return (state.is(Blocks.SCAFFOLDING) || state.getBlock() instanceof RealmScaffolding)
+                // Read the explicit property as well: loader-specific fluid hooks may
+                // not yet be initialized in bootstrap or may disagree with the state.
+                && !state.getValue(ScaffoldingBlock.WATERLOGGED)
                 && state.getFluidState().isEmpty()
                 && state.getValue(ScaffoldingBlock.DISTANCE) < ScaffoldingBlock.STABILITY_MAX_DISTANCE;
     }
