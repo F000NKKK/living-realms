@@ -220,6 +220,104 @@ public final class CitizenSpatialPool {
         }
     }
 
+    /**
+     * Restore directly from a single open LRSP stream. Only one decoded LRCT
+     * partition and one birth event are detached at a time. Global identity
+     * validation uses staged ECS and LRMS indexes, not a population-sized map.
+     * The caller must exclusively own the empty registry until this returns.
+     */
+    public static Result<ActiveCheckpoint, RestoreFailure> restoreStreamingCheckpoint(
+            java.nio.file.Path path, SettlementRegistry settlements, PartitionRegistry registry,
+            MemoryBudget budget, MemoryBackend backend, ComponentTypeRegistry catalog,
+            CitizenPartitionPool.Configuration configuration, int birthCapacity,
+            RouteConfiguration routing) throws java.io.IOException {
+        requireNonNull(routing);
+        requireNonNull(settlements);
+        if (registry.size() != 0) throw new IllegalArgumentException("Citizen pool requires an empty registry");
+        if (birthCapacity <= 0 || birthCapacity > CitizenSpatialArchive.MAX_PENDING_BIRTHS) {
+            throw new IllegalArgumentException("Invalid birth capacity");
+        }
+        try (var reader = new CitizenSpatialArchive.Reader(path)) {
+            var scope = new MemoryScope(budget, backend);
+            CitizenSpatialPool restored = null;
+            CitizenDemographicState demographic = null;
+            boolean committed = false;
+            try {
+                int slots = routing.initialSlots();
+                var arena = scope.allocateArena(CitizenIdentityIndex.memoryBytes(slots));
+                if (arena.isErr()) return err(new ProvisionRejected(new CitizenPartitionPool.MemoryRejected(
+                        arena.err().toOptional().orElseThrow())));
+                var index = CitizenIdentityIndex.allocate(arena.ok().toOptional().orElseThrow(), slots);
+                if (index.isErr()) return err(new ProvisionRejected(new CitizenPartitionPool.DirectoryRejected(
+                        new CitizenPartitionDirectory.AllocationRejected(index.err().toOptional().orElseThrow()))));
+                restored = new CitizenSpatialPool(registry, budget, backend, catalog, configuration, reader.width,
+                        index.ok().toOptional().orElseThrow());
+                restored.managedRoutes = new ManagedRoutes(budget, backend, scope, slots, routing.maxSlots());
+                int residents = 0;
+                while (reader.remainingPartitions > 0) {
+                    var saved = reader.readPartition();
+                    for (var state : saved.citizens()) {
+                        if (restored.referenceFor(state.identity().citizen()).isSome()) {
+                            throw new java.io.IOException("Duplicate global citizen identity");
+                        }
+                    }
+                    var result = restored.restorePartition(saved, settlements, true);
+                    if (result.isErr()) return err(result.err().toOptional().orElseThrow());
+                    residents += saved.citizens().size();
+                }
+                reader.readDemography();
+                if (reader.remainingBirths > CitizenSpatialArchive.MAX_PARTITIONS
+                        * CitizenPopulation.MAX_ADMISSION_ROWS - residents) {
+                    throw new java.io.IOException("Spatial archive capacity overcommitted by pending births");
+                }
+                if (reader.remainingBirths > birthCapacity) {
+                    return err(new DemographyRejected(CitizenDemographicState.Admission.CAPACITY));
+                }
+                var opened = CitizenDemographicState.open(budget, backend, birthCapacity, reader.day, java.util.List.of());
+                if (opened.isErr()) return err(new DemographyRejected(opened.err().toOptional().orElseThrow()));
+                demographic = opened.ok().toOptional().orElseThrow();
+                while (reader.remainingBirths > 0) {
+                    var result = demographic.restoreEvent(restored, reader.readBirth());
+                    if (result.isErr()) throw new java.io.IOException("Inconsistent pending spatial birth: "
+                            + result.err().toOptional().orElseThrow());
+                }
+                reader.finish();
+                // Closing the file is part of the transaction, before publication.
+                reader.close();
+                var result = new ActiveCheckpoint(restored, demographic);
+                committed = true;
+                return ok(result);
+            } finally {
+                if (!committed) {
+                    try {
+                        if (demographic != null) demographic.close();
+                    } finally {
+                        if (restored == null) {
+                            scope.close();
+                        } else {
+                            restored.rollbackStagedResidents();
+                            restored.closeManagedRoutes();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Roll back one bounded store at a time, even if the source file is corrupt. */
+    private void rollbackStagedResidents() {
+        for (var partition : registry.snapshot()) {
+            var store = registry.storage(partition).toOptional().orElseThrow();
+            var references = new CitizenPopulation(store, catalog).referenceIndex().ok().toOptional().orElseThrow();
+            for (var entry : references.entrySet()) {
+                if (!pool.remove(entry.getKey(), entry.getValue())) {
+                    throw new IllegalStateException("Spatial restore rollback invariant violated");
+                }
+            }
+        }
+        reclaimEmpty(registry.size());
+    }
+
     private static CitizenPartitionPool.Failure routeLimit() {
         return new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY);
     }
@@ -283,26 +381,37 @@ public final class CitizenSpatialPool {
         boolean committed = false;
         try {
             for (var saved : snapshot.partitions()) {
-                var provisioned = restored.pool.provision();
-                if (provisioned.isErr()) return err(new ProvisionRejected(provisioned.err().toOptional().orElseThrow()));
-                var partition = provisioned.ok().toOptional().orElseThrow();
-                restored.localities.put(partition, saved.locality());
-                var store = registry.storage(partition).toOptional().orElseThrow();
-                var positions = new CitizenPosition(store, catalog);
-                for (var state : saved.citizens()) {
-                    var identity = state.identity();
-                    var admission = restored.pool.admitTo(partition, settlements, identity.citizen(), identity.settlement());
-                    if (admission.isErr()) return err(new ResidentRejected(admission.err().toOptional().orElseThrow()));
-                    var components = CitizenArchiveFile.restoreComponents(store, catalog, positions, settlements,
-                            admission.ok().toOptional().orElseThrow(), state);
-                    if (components.isErr()) return err(new ComponentRejected(components.err().toOptional().orElseThrow()));
-                }
+                var result = restored.restorePartition(saved, settlements, false);
+                if (result.isErr()) return err(result.err().toOptional().orElseThrow());
             }
             committed = true;
             return ok(restored);
         } finally {
             if (!committed) restored.rollbackRestore(snapshot);
         }
+    }
+
+    private Result<Boolean, RestoreFailure> restorePartition(CitizenSpatialArchive.Partition saved,
+            SettlementRegistry settlements, boolean streaming) {
+        var provisioned = pool.provision();
+        if (provisioned.isErr()) return err(new ProvisionRejected(provisioned.err().toOptional().orElseThrow()));
+        var partition = provisioned.ok().toOptional().orElseThrow();
+        localities.put(partition, saved.locality());
+        var store = registry.storage(partition).toOptional().orElseThrow();
+        var positions = new CitizenPosition(store, catalog);
+        for (var state : saved.citizens()) {
+            var identity = state.identity();
+            if (streaming) {
+                var capacity = ensureRouteCapacity();
+                if (capacity.isErr()) return err(new ResidentRejected(capacity.err().toOptional().orElseThrow()));
+            }
+            var admission = pool.admitTo(partition, settlements, identity.citizen(), identity.settlement());
+            if (admission.isErr()) return err(new ResidentRejected(admission.err().toOptional().orElseThrow()));
+            var components = CitizenArchiveFile.restoreComponents(store, catalog, positions, settlements,
+                    admission.ok().toOptional().orElseThrow(), state);
+            if (components.isErr()) return err(new ComponentRejected(components.err().toOptional().orElseThrow()));
+        }
+        return ok(true);
     }
 
     private void rollbackRestore(CitizenSpatialArchive.Snapshot snapshot) {

@@ -89,8 +89,17 @@ public final class CitizenDemographicState implements AutoCloseable {
         checkMutable();
         requireNonNull(pool);
         requireNonNull(event);
-        if (event.conceivedDay() != day || !CitizenBirthEvent.schedule(event.settlement(), event.mother(),
-                event.father(), day).equals(event)) return err(Admission.INVALID_EVENT);
+        if (event.conceivedDay() != day) return err(Admission.INVALID_EVENT);
+        return restoreEvent(pool, event);
+    }
+
+    /** Validate and append a saved event without requiring conception on the current day. */
+    Result<CitizenBirthEvent, Failure> restoreEvent(CitizenSpatialPool pool, CitizenBirthEvent event) {
+        checkMutable();
+        requireNonNull(pool);
+        requireNonNull(event);
+        if (event.conceivedDay() > day || !CitizenBirthEvent.schedule(event.settlement(), event.mother(),
+                event.father(), event.conceivedDay()).equals(event)) return err(Admission.INVALID_EVENT);
         if (!pool.identity(event.mother()).isSomeAnd(parent -> parent.settlement().equals(event.settlement()))
                 || !pool.identity(event.father()).isSomeAnd(parent -> parent.settlement().equals(event.settlement()))) {
             return err(Admission.UNKNOWN_PARENT);

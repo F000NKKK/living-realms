@@ -165,7 +165,7 @@ final class CitizenDemographicScaleTest {
                 assertEquals(checkpoint, CitizenSpatialArchive.load(saved));
                 retire(active, registry);
                 assertEquals(baseline, budget.reservedBytes());
-                var reloaded = CitizenSpatialPool.restoreManagedCheckpoint(CitizenSpatialArchive.load(saved),
+                var reloaded = CitizenSpatialPool.restoreStreamingCheckpoint(saved,
                         settlements, registry, budget, backend, catalog, config, pairs, routing)
                         .ok().toOptional().orElseThrow();
                 assertEquals(all, residents(reloaded.snapshot()));

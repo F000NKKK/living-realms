@@ -146,65 +146,117 @@ public final class CitizenSpatialArchive {
 
     /** Reject missing, corrupt, duplicate or unsupported records rather than silently dropping residents. */
     public static Snapshot load(Path path) throws IOException {
-        try (var input = Files.newInputStream(requireNonNull(path))) {
-            var checksum = new CRC32C();
-            var data = new DataInputStream(new CheckedInputStream(input, checksum));
-            if (data.readInt() != MAGIC) throw new IOException("Unknown spatial citizen archive magic");
-            int version = data.readInt();
-            if (version != VERSION && version != RESIDENT_ONLY_VERSION) {
-                throw new IOException("Unsupported spatial citizen archive version");
-            }
-            int width = data.readInt();
-            if (width <= 0) throw new IOException("Invalid spatial region width");
-            int count = data.readInt();
-            if (count < 0 || count > MAX_PARTITIONS) throw new IOException("Invalid spatial partition count");
-            var partitions = new ArrayList<Partition>(count);
-            for (int i = 0; i < count; i++) {
-                Option<CitizenRegion> locality = switch (data.readUnsignedByte()) {
-                    case 0 -> none();
-                    case 1 -> {
-                        String dimension = data.readUTF();
-                        if (dimension.length() > MAX_DIMENSION_LENGTH) throw new IOException("Dimension identifier too long");
-                        var id = NamespacedId.parse(dimension).ok().toOptional()
-                                .orElseThrow(() -> new IOException("Invalid dimension identifier"));
-                        yield some(new CitizenRegion(id, width, data.readInt(), data.readInt()));
-                    }
-                    default -> throw new IOException("Invalid spatial locality flag");
-                };
-                int length = data.readInt();
-                if (length <= 0 || length > MAX_PARTITION_BYTES) throw new IOException("Invalid partition payload size");
-                byte[] payload = data.readNBytes(length);
-                if (payload.length != length) throw new IOException("Truncated citizen partition");
-                var record = CitizenArchiveFile.readSnapshot(new ByteArrayInputStream(payload));
-                if (record.day() != 0 || !record.births().isEmpty()) {
-                    throw new IOException("Demographic state is not supported in a spatial resident checkpoint");
-                }
-                partitions.add(new Partition(locality, record.citizens()));
-            }
-            long day = 0;
-            var births = new ArrayList<CitizenBirthEvent>();
-            if (version == VERSION) {
-                day = data.readLong();
-                int pending = data.readInt();
-                if (pending < 0 || pending > MAX_PENDING_BIRTHS) throw new IOException("Invalid spatial birth count");
-                for (int i = 0; i < pending; i++) {
-                    try {
-                        births.add(new CitizenBirthEvent(readUuid(data), readUuid(data), readUuid(data),
-                                readUuid(data), data.readLong(), data.readLong()));
-                    } catch (IllegalArgumentException | ArithmeticException invalid) {
-                        throw new IOException("Invalid spatial birth event", invalid);
-                    }
-                }
-            }
-            if (new DataInputStream(input).readInt() != (int) checksum.getValue()) {
-                throw new IOException("Spatial citizen archive checksum mismatch");
-            }
-            if (input.read() != -1) throw new IOException("Trailing spatial citizen archive data");
-            var snapshot = new Snapshot(width, partitions, day, births);
+        try (var reader = new Reader(path)) {
+            var partitions = new ArrayList<Partition>(reader.partitionCount);
+            while (reader.remainingPartitions > 0) partitions.add(reader.readPartition());
+            reader.readDemography();
+            var births = new ArrayList<CitizenBirthEvent>(reader.remainingBirths);
+            while (reader.remainingBirths > 0) births.add(reader.readBirth());
+            reader.finish();
+            var snapshot = new Snapshot(reader.width, partitions, reader.day, births);
             validate(snapshot);
             return snapshot;
         }
     }
+
+    /**
+     * Single-pass, bounded record decoder shared by detached and transactional
+     * readers. The caller must not publish staged state until finish succeeds.
+     */
+    static final class Reader implements AutoCloseable {
+        private final java.io.InputStream input;
+        private final CRC32C checksum = new CRC32C();
+        private final DataInputStream data;
+        final int width;
+        final int partitionCount;
+        int remainingPartitions;
+        int remainingBirths;
+        long day;
+        private final int version;
+
+        Reader(Path path) throws IOException {
+            input = new java.io.BufferedInputStream(Files.newInputStream(requireNonNull(path)));
+            data = new DataInputStream(new CheckedInputStream(input, checksum));
+            boolean opened = false;
+            try {
+                if (data.readInt() != MAGIC) throw new IOException("Unknown spatial citizen archive magic");
+                version = data.readInt();
+                if (version != VERSION && version != RESIDENT_ONLY_VERSION) {
+                    throw new IOException("Unsupported spatial citizen archive version");
+                }
+                width = data.readInt();
+                if (width <= 0) throw new IOException("Invalid spatial region width");
+                partitionCount = data.readInt();
+                if (partitionCount < 0 || partitionCount > MAX_PARTITIONS) {
+                    throw new IOException("Invalid spatial partition count");
+                }
+                remainingPartitions = partitionCount;
+                opened = true;
+            } finally {
+                if (!opened) input.close();
+            }
+        }
+
+        Partition readPartition() throws IOException {
+            Option<CitizenRegion> locality = switch (data.readUnsignedByte()) {
+                case 0 -> none();
+                case 1 -> {
+                    String dimension = data.readUTF();
+                    if (dimension.length() > MAX_DIMENSION_LENGTH) throw new IOException("Dimension identifier too long");
+                    var id = NamespacedId.parse(dimension).ok().toOptional()
+                            .orElseThrow(() -> new IOException("Invalid dimension identifier"));
+                    yield some(new CitizenRegion(id, width, data.readInt(), data.readInt()));
+                }
+                default -> throw new IOException("Invalid spatial locality flag");
+            };
+            int length = data.readInt();
+            if (length <= 0 || length > MAX_PARTITION_BYTES) throw new IOException("Invalid partition payload size");
+            byte[] payload = data.readNBytes(length);
+            if (payload.length != length) throw new IOException("Truncated citizen partition");
+            var record = CitizenArchiveFile.readSnapshot(new ByteArrayInputStream(payload));
+            if (record.day() != 0 || !record.births().isEmpty()) {
+                throw new IOException("Demographic state is not supported in a spatial resident checkpoint");
+            }
+            remainingPartitions--;
+            return new Partition(locality, record.citizens());
+        }
+
+        void readDemography() throws IOException {
+            if (version == VERSION) {
+                day = data.readLong();
+                remainingBirths = data.readInt();
+                if (day < 0) throw new IOException("Invalid demographic day");
+                if (remainingBirths < 0 || remainingBirths > MAX_PENDING_BIRTHS) {
+                    throw new IOException("Invalid spatial birth count");
+                }
+            }
+        }
+
+        CitizenBirthEvent readBirth() throws IOException {
+            try {
+                var event = new CitizenBirthEvent(readUuid(data), readUuid(data), readUuid(data),
+                        readUuid(data), data.readLong(), data.readLong());
+                remainingBirths--;
+                return event;
+            } catch (IllegalArgumentException | ArithmeticException invalid) {
+                throw new IOException("Invalid spatial birth event", invalid);
+            }
+        }
+
+        void finish() throws IOException {
+            long expected = checksum.getValue();
+            if (new DataInputStream(input).readInt() != (int) expected) {
+                throw new IOException("Spatial citizen archive checksum mismatch");
+            }
+            if (input.read() != -1) throw new IOException("Trailing spatial citizen archive data");
+        }
+
+        @Override
+        public void close() throws IOException {
+            input.close();
+        }
+    }
+
     private static UUID readUuid(DataInputStream data) throws IOException {
         return new UUID(data.readLong(), data.readLong());
     }

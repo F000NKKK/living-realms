@@ -451,6 +451,67 @@ final class CitizenSpatialArchiveTest {
     }
 
     @Test
+    void streamingRestoreRollsBackLateCorruptionAndCanRetry() throws IOException {
+        var base = snapshot();
+        var event = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 9);
+        var saved = new CitizenSpatialArchive.Snapshot(16, base.partitions(), 10, List.of(event));
+        var file = directory.resolve("stream.lrsp");
+        CitizenSpatialArchive.save(file, saved);
+        byte[] valid = Files.readAllBytes(file);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var routing = new CitizenSpatialPool.RouteConfiguration(2, 8);
+                byte[] checksum = valid.clone();
+                checksum[checksum.length - 1] ^= 1;
+                byte[] trailing = java.util.Arrays.copyOf(valid, valid.length + 1);
+                byte[] truncated = java.util.Arrays.copyOf(valid, valid.length - 5);
+                for (byte[] corrupt : List.of(checksum, trailing, truncated)) {
+                    Files.write(file, corrupt);
+                    assertThrows(IOException.class, () -> CitizenSpatialPool.restoreStreamingCheckpoint(file,
+                            settlements, registry, budget, backend, catalog, config, 2, routing));
+                    assertEquals(0, registry.size());
+                    assertEquals(baseline, budget.reservedBytes());
+                }
+                Files.write(file, valid);
+                var limited = new CitizenSpatialPool.RouteConfiguration(2, 2);
+                assertInstanceOf(CitizenSpatialPool.ResidentRejected.class,
+                        CitizenSpatialPool.restoreStreamingCheckpoint(file, settlements, registry, budget, backend,
+                                catalog, config, 2, limited).err().toOptional().orElseThrow());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+                var denied = budget.child(0);
+                assertInstanceOf(CitizenSpatialPool.ProvisionRejected.class,
+                        CitizenSpatialPool.restoreStreamingCheckpoint(file, settlements, registry, denied, backend,
+                                catalog, config, 2, routing).err().toOptional().orElseThrow());
+                assertEquals(0, denied.reservedBytes());
+                assertEquals(0, registry.size());
+                var active = CitizenSpatialPool.restoreStreamingCheckpoint(file, settlements, registry, budget, backend,
+                        catalog, config, 2, routing).ok().toOptional().orElseThrow();
+                var pool = active.pool();
+                try (var demographic = active.demography()) {
+                    assertEquals(saved, active.snapshot());
+                    assertTrue(demographic.reserves(event.id()));
+                    var first = pool.referenceFor(FIRST).toOptional().orElseThrow();
+                    var moved = pool.synchronize(settlements, FIRST, 32).ok().toOptional().orElseThrow();
+                    assertTrue(registry.route(first).isNone());
+                    assertTrue(pool.remove(FIRST, moved));
+                    assertTrue(pool.remove(SECOND, pool.referenceFor(SECOND).toOptional().orElseThrow()));
+                    assertEquals(4, pool.reclaimEmpty(4));
+                }
+                pool.closeManagedRoutes();
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void rejectsGlobalBirthConflictsWithoutReplacingCheckpoint() throws IOException {
         var path = directory.resolve("births.lrsp");
         var base = snapshot();
