@@ -94,6 +94,9 @@ final class CitizenPopulationTest {
                 assertTrue(population.identity(first).isNone());
                 assertTrue(population.referenceFor(CITIZEN).isNone());
                 assertEquals(Map.of(SETTLEMENT, 2), population.countBySettlement().ok().toOptional().orElseThrow());
+                assertEquals(2, population.countFor(SETTLEMENT));
+                assertEquals(0, population.countFor(new UUID(99, 99)));
+                assertThrows(NullPointerException.class, () -> population.countFor(null));
                 var restored = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
                 assertNotEquals(first, restored);
                 assertEquals(first, index.get(CITIZEN));
