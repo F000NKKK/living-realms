@@ -196,4 +196,51 @@ final class CitizenPositionTest {
         }
         assertEquals(0, budget.reservedBytes());
     }
+
+    @Test
+    void collisionQueriesReadOnlyActualCellsAndRespectIdentityAndSettlement() {
+        for (var backend : MemoryBackend.values()) {
+            var catalog = catalog(CitizenPosition.SCHEMA);
+            var budget = new MemoryBudget(ARENA_BYTES);
+            UUID otherSettlement = new UUID(7, 12);
+            var east = new BlockPoint(1, 64, 0);
+            try (var settlements = settlements();
+                 var store = EcsStorage.open(budget, backend, ARENA_BYTES, 4, catalog).ok().toOptional().orElseThrow()) {
+                assertTrue(settlements.found(SETTLEMENT, FOUNDER, WORLD, CENTER).isOk());
+                assertTrue(settlements.found(otherSettlement, SECOND, OTHER, CENTER).isOk());
+                var population = new CitizenPopulation(store, catalog);
+                var positions = new CitizenPosition(store, catalog);
+                var first = population.admit(settlements, CITIZEN, SETTLEMENT).ok().toOptional().orElseThrow();
+                var second = population.admit(settlements, SECOND, SETTLEMENT).ok().toOptional().orElseThrow();
+                var other = population.admit(settlements, FOUNDER, otherSettlement).ok().toOptional().orElseThrow();
+                assertFalse(positions.occupiedByOther(SETTLEMENT, CENTER, CITIZEN));
+                assertTrue(positions.placeRest(settlements, first, WORLD, new CitizenPosition.Rest(CENTER, 512)).isOk());
+                assertTrue(positions.place(settlements, other, OTHER, CENTER).isOk());
+                assertFalse(positions.occupiedByOther(SETTLEMENT, CENTER, CITIZEN));
+                assertTrue(positions.occupiedByOther(SETTLEMENT, CENTER, SECOND));
+                assertFalse(positions.occupiedByOther(SETTLEMENT, east, SECOND));
+                assertFalse(positions.occupiedByOther(SETTLEMENT, new BlockPoint(0, 65, 0), SECOND));
+                assertFalse(positions.occupiedByOther(SETTLEMENT, new BlockPoint(0, 64, 1), SECOND));
+                assertTrue(positions.place(settlements, second, WORLD, CENTER).isOk());
+                assertTrue(positions.occupiedByOther(SETTLEMENT, CENTER, CITIZEN));
+                assertTrue(positions.unplace(first).isOk());
+                assertFalse(positions.occupiedByOther(SETTLEMENT, CENTER, SECOND));
+                assertTrue(positions.occupiedByOther(otherSettlement, CENTER, SECOND));
+                var locations = positions.locations().ok().toOptional().orElseThrow();
+                assertEquals(List.of(FOUNDER, CITIZEN, SECOND), locations.stream()
+                        .map(location -> location.identity().citizen()).toList());
+                assertTrue(locations.get(1).position().isNone());
+                assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
+                assertThrows(UnsupportedOperationException.class, locations::clear);
+                assertTrue(positions.place(settlements, second, WORLD, east).isOk());
+                assertFalse(positions.occupiedByOther(SETTLEMENT, CENTER, CITIZEN));
+                assertTrue(positions.occupiedByOther(SETTLEMENT, east, CITIZEN));
+                assertEquals(CENTER, locations.get(2).position().toOptional().orElseThrow());
+                assertThrows(NullPointerException.class, () -> positions.occupiedByOther(SETTLEMENT, null, CITIZEN));
+                assertThrows(NullPointerException.class, () -> positions.occupiedByOther(null, CENTER, CITIZEN));
+                assertThrows(NullPointerException.class, () -> positions.occupiedByOther(SETTLEMENT, CENTER, null));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
