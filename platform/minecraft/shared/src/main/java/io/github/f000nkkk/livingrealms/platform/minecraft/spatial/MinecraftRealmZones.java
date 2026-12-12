@@ -125,6 +125,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMotionReservations;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkDispatch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -1816,6 +1817,18 @@ public final class MinecraftRealmZones {
         return CitizenWardrobe.Occupation.UNASSIGNED;
     }
 
+    /** Native work is already consumed/confirmed when this method runs.
+     * Failure to store experience must never replay a terrain or inventory mutation. */
+    private void awardCompletedWork(UUID settlement, UUID citizen, CitizenWorkExperience work, int units) {
+        int experience = work.experience(units);
+        if (experience == 0) return;
+        if (citizens.awardWork(settlement, citizen, work.trade(), experience) instanceof Err(var failure)) {
+            LOGGER.warn("Cannot record {} experience for resident {}: {}", work, citizen, failure);
+        } else if (citizens.isDirty()) {
+            requestSave();
+        }
+    }
+
     private boolean publicWorksCitizen(UUID citizen) {
         return (trail != null && trail.worker().equals(citizen))
                 || (wood != null && wood.worker().equals(citizen))
@@ -3302,11 +3315,12 @@ public final class MinecraftRealmZones {
     }
 
     /** Keep the terminal result inspectable, without keeping the builder occupied. */
-    private void finishStarterBuild(HeldShelter held, BuilderPhase outcome) {
+    private boolean finishStarterBuild(HeldShelter held, BuilderPhase outcome) {
+        if (stagedShelters.get(held.job().settlement().id()) != held) return false;
         setBuilderProp(held, false);
         if (build != null) build.releaseRetreatScan();
         build = null;
-        stagedShelters.replace(held.job().settlement().id(), held, held.in(outcome));
+        return stagedShelters.replace(held.job().settlement().id(), held, held.in(outcome));
     }
 
     private void recordStarterObstruction(HeldShelter held, StarterBuild run, StarterBuildStall.Obstruction reason) {
@@ -3372,8 +3386,12 @@ public final class MinecraftRealmZones {
                 stopStarterBuild(held);
                 return;
             }
-            finishStarterBuild(held, BuilderPhase.HOME_COMPLETE);
-            settlementFeedback(player, "shelter_home_done", run.count);
+            // Consume the held completion before recording experience. Only a
+            // verified full permanent build and safe return earns the award.
+            if (finishStarterBuild(held, BuilderPhase.HOME_COMPLETE)) {
+                awardCompletedWork(settlement.id(), job.worker(), CitizenWorkExperience.SHELTER, run.count);
+                settlementFeedback(player, "shelter_home_done", run.count);
+            }
             return;
         }
         var placement = job.schedule().permanent().get(run.ordinal);
@@ -3804,6 +3822,9 @@ public final class MinecraftRealmZones {
         } finally {
             if (woodHaul == null) finishWoodWork(job, felled);
         }
+        // The harvest attempt was consumed before the native call. Credit
+        // only the confirmed receipt, not swings, expected logs or later hauling.
+        if (felled > 0) awardCompletedWork(settlement.id(), job.worker(), CitizenWorkExperience.TIMBER, felled);
     }
 
     private boolean liveWoodOrder(WoodOrder job) {
@@ -4315,6 +4336,11 @@ public final class MinecraftRealmZones {
         } finally {
             finishStarterWorkshop(job, placed);
         }
+        if (placed) {
+            var work = job.materials() instanceof StoneMaterials
+                    ? CitizenWorkExperience.STONE : CitizenWorkExperience.CRAFT;
+            awardCompletedWork(settlement.id(), job.worker(), work, 1);
+        }
     }
 
     private void tickWorkshopStone(StarterWorkshopOrder job, StoneMaterials stone, CitizenEntity worker,
@@ -4452,6 +4478,7 @@ public final class MinecraftRealmZones {
         } finally {
             finishStarterCraft(job, crafted);
         }
+        if (crafted) awardCompletedWork(settlement.id(), job.worker(), CitizenWorkExperience.CRAFT, 1);
     }
 
     private void finishStarterCraft(StarterCraftOrder job, boolean crafted) {
@@ -4577,6 +4604,7 @@ public final class MinecraftRealmZones {
     }
 
     private void finishTrail(TrailOrder job, boolean completed) {
+        if (trail != job) return;
         trail = null;
         try {
             trailWorker(job).ifPresent(worker -> worker.showWorkProp(CitizenEntity.WorkProp.NONE));
@@ -4591,6 +4619,8 @@ public final class MinecraftRealmZones {
         } finally {
             job.memory().close();
         }
+        if (completed) awardCompletedWork(job.settlement().id(), job.worker(),
+                CitizenWorkExperience.TRAIL, job.tiles().size());
     }
 
     private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {
