@@ -249,6 +249,12 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
         return phase == Phase.SAVED && selected.equals(current) ? some(evidence) : none();
     }
 
+    Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence> savedAt(
+            ShelterStorageTransferJournal.Selection current, Path expectedJournal) {
+        checkOwner();
+        return journal.equals(expectedJournal) ? saved(current) : none();
+    }
+
     /** Blocking drain belongs to server shutdown, not the tick/cancel path. Never touches pending files. */
     @Override public void close() {
         checkOwner();

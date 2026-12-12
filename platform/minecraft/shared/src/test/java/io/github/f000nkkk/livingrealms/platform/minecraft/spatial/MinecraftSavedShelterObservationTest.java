@@ -146,6 +146,133 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
+    void storageOrderWillNotAdvanceOnLiveSlotsAndReturnsToOriginalSlotNumbers() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var pickaxe = Items.DIAMOND_PICKAXE.builtInRegistryHolder();
+        pickaxe.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 1)
+                .set(DataComponents.MAX_DAMAGE, 1561).set(DataComponents.DAMAGE, 0).build());
+        var first = new ItemStack(pickaxe, 1);
+        first.setDamageValue(7);
+        var second = new ItemStack(pickaxe, 1);
+        second.setDamageValue(11);
+        second.set(DataComponents.CUSTOM_NAME, Component.literal("Keep the tool"));
+        var source = new SimpleContainer(27);
+        source.setItem(3, first);
+        source.setItem(19, second);
+        var temporary = new SimpleContainer(27);
+        var restored = new SimpleContainer(27);
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var originalSite = orderBarrel(-16);
+        var bufferSite = orderBarrel(512);
+        var restoredSite = orderBarrel(1024);
+        var record = orderContents(originalSite, source, registries);
+        var territory = Cuboid.between(new BlockPoint(-16, 63, 0), new BlockPoint(1024, 65, 0));
+        var memory = new MemoryBudget(128L * 1024 * 1024);
+        var plan = ShelterStorageRelocation.plan(record, originalSite.footprint(), territory,
+                restoredSite, List.of(bufferSite), memory).ok().toOptional().orElseThrow();
+        var scope = new MinecraftShelterStorageOrder.Scope(new UUID(0, 25), new Revision(1), WORLD);
+        var stale = new MinecraftShelterStorageOrder.Scope(scope.order(), new Revision(2), WORLD);
+        var order = new MinecraftShelterStorageOrder(scope, plan, directory);
+
+        assertFalse(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries),
+                List.of(orderContents(bufferSite, temporary, registries))));
+        for (int ordinal = 0; ordinal < 4; ordinal++) {
+            boolean returning = ordinal >= 2;
+            var activeSite = returning ? restoredSite : originalSite;
+            var active = returning ? restored : source;
+            var buffer = List.of(orderContents(bufferSite, temporary, registries));
+            assertTrue(order.select(stale, orderContents(activeSite, active, registries), buffer).isNone());
+            var step = order.select(scope, orderContents(activeSite, active, registries), buffer)
+                    .toOptional().orElseThrow();
+            var selection = step.selection();
+            assertEquals(ordinal, selection.ordinal());
+            assertEquals(directory.resolve(scope.order() + "-" + ordinal + ".lrst").toAbsolutePath(),
+                    step.journal());
+            int expected = ordinal % 2 == 0 ? 3 : 19;
+            assertEquals(expected, returning ? selection.move().targetSlot() : selection.move().sourceSlot());
+            verifyOrderStep(order, scope, stale, step, returning ? temporary : source,
+                    returning ? restored : temporary, registries, memory);
+            assertTrue(Files.isRegularFile(step.journal()));
+            if (ordinal == 1) {
+                buffer = List.of(orderContents(bufferSite, temporary, registries));
+                var empty = orderContents(originalSite, source, registries);
+                assertFalse(order.readyToMoveEmptyOriginal(stale, empty, buffer));
+                assertTrue(order.readyToMoveEmptyOriginal(scope, empty, buffer));
+                assertTrue(order.select(scope, orderContents(restoredSite, restored, registries), buffer).isNone());
+                assertFalse(order.observeRestoredStorage(scope, orderContents(originalSite, source, registries), buffer));
+                assertTrue(order.observeRestoredStorage(scope, orderContents(restoredSite, restored, registries), buffer));
+            }
+        }
+        assertEquals(MinecraftShelterStorageOrder.Phase.VERIFY_CLEANUP, order.phase());
+        assertEquals(record.slots(), orderContents(restoredSite, restored, registries).slots());
+        assertTrue(ItemStack.matches(first, restored.getItem(3)));
+        assertTrue(ItemStack.matches(second, restored.getItem(19)));
+        var emptyBuffer = List.of(orderContents(bufferSite, temporary, registries));
+        assertTrue(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
+        temporary.setItem(26, second.copy());
+        assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries),
+                List.of(orderContents(bufferSite, temporary, registries))));
+        order.hold();
+        assertFalse(order.readyToRemoveEmptyBuffers(scope, orderContents(restoredSite, restored, registries), emptyBuffer));
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    private void verifyOrderStep(MinecraftShelterStorageOrder order, MinecraftShelterStorageOrder.Scope scope,
+            MinecraftShelterStorageOrder.Scope stale, MinecraftShelterStorageOrder.Step step,
+            SimpleContainer from, SimpleContainer to, RegistryAccess registries, MemoryBudget memory) throws Exception {
+        var selection = step.selection();
+        var move = selection.move();
+        var worker = new java.util.ArrayDeque<Runnable>();
+        var prepared = MinecraftShelterStorageProbe.prepareSlots(selection, from, to, registries)
+                .toOptional().orElseThrow();
+        var save = new MinecraftShelterStorageCycle.QuiescentSave(directory, VERSION, WORLD, registries,
+                DirectorySync::forceNio);
+        try (var cycle = new MinecraftShelterStorageCycle(selection, step.journal(), memory, worker::add)) {
+            assertTrue(cycle.begin(prepared, DirectorySync::forceNio));
+            worker.remove().run();
+            assertEquals(MinecraftShelterStorageCycle.Phase.READY, cycle.poll());
+            assertTrue(cycle.apply(selection, receipt -> MinecraftShelterStorageProbe.transferSlots(
+                    selection, receipt, from, to, registries)));
+            assertFalse(order.confirm(scope, step, cycle), "Memory effects do not advance the order");
+            writeOrderBarrel(move.source(), from, registries);
+            writeOrderBarrel(move.target(), to, registries);
+            assertTrue(cycle.verifySave(save));
+            assertFalse(order.confirm(scope, step, cycle));
+            worker.remove().run();
+            assertEquals(MinecraftShelterStorageCycle.Phase.SAVED, cycle.poll());
+            assertTrue(cycle.savedAt(selection, step.journal().resolveSibling("other.lrst")).isNone());
+            assertFalse(order.confirm(stale, step, cycle));
+            assertTrue(order.confirm(scope, step, cycle));
+            assertFalse(order.confirm(scope, step, cycle));
+        }
+    }
+
+    private static ShelterStorageRelocation.Site orderBarrel(int x) {
+        var point = new BlockPoint(x, 64, 0);
+        return new ShelterStorageRelocation.Site(new NamespacedId("minecraft", "barrel"),
+                Cuboid.between(point, point), 27);
+    }
+
+    private static ShelterStorageRelocation.Observation orderContents(ShelterStorageRelocation.Site site,
+            SimpleContainer inventory, RegistryAccess registries) {
+        return MinecraftShelterStorageProbe.contents(site, inventory, registries).toOptional().orElseThrow();
+    }
+
+    private void writeOrderBarrel(ShelterStorageRelocation.Site site, SimpleContainer inventory,
+            RegistryAccess registries) throws IOException {
+        var point = site.footprint().min();
+        int x = Math.floorDiv(point.x(), 16);
+        var ops = RegistryOps.create(NbtOps.INSTANCE, registries);
+        var items = new ArrayList<Tag>();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            if (!inventory.getItem(i).isEmpty()) items.add(ItemStackWithSlot.CODEC.encodeStart(ops,
+                    new ItemStackWithSlot(i, inventory.getItem(i))).getOrThrow());
+        }
+        write(x, 0, chunk(x, 0, barrelState(), null, list(barrel(point, list(items.toArray(Tag[]::new))))));
+    }
+
+    @Test
     void cycleMovesNativeStackOnceAndRequiresPersistedEffects() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
