@@ -109,6 +109,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
 import io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
+import io.github.f000nkkk.livingrealms.platform.spatial.WorldSpatialCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
@@ -158,7 +159,6 @@ public final class MinecraftRealmZones {
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
     private static final String SETTLEMENT_ARCHIVE = "livingrealms-settlements.lrzn";
-    private static final String CITIZEN_ARCHIVE = "livingrealms-citizens.lrct";
     private static final int WORLD_LIMIT = WandCoordinateLimits.WORLD_LIMIT;
     private static final int MAX_ZONES = 10_000;
     private static final long MAX_ZONE_VOLUME = WandCoordinateLimits.MAX_ZONE_VOLUME;
@@ -234,7 +234,7 @@ public final class MinecraftRealmZones {
     private RealmLayerVisibility layers;
     private WorldZoneSession session;
     private WorldSettlementSession settlements;
-    private WorldCitizenSession citizens;
+    private WorldSpatialCitizenSession citizens;
     private MinecraftServer activeServer;
     private MemoryBudget activeWorldBudget;
     private RealmSelection selection;
@@ -504,8 +504,8 @@ public final class MinecraftRealmZones {
         }
         var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
-                + SETTLEMENT_CHECKPOINT_BYTES + WorldCitizenSession.ARENA_BYTES
-                + WorldCitizenSession.checkpointMemoryBytes() + CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES
+                + SETTLEMENT_CHECKPOINT_BYTES + WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES
+                + WorldSpatialCitizenSession.runtimeCheckpointMemoryBytes() + CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES
                 + VanillaRailRouteSearch.SCRATCH_BYTES);
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
@@ -520,8 +520,8 @@ public final class MinecraftRealmZones {
             settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
             constructionStocks = MinecraftConstructionStocks.open(server);
-            citizens = WorldCitizenSession.open(server.getWorldPath(LevelResource.ROOT).resolve(CITIZEN_ARCHIVE),
-                    settlements, worldBudget.child(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP);
+            citizens = WorldSpatialCitizenSession.openRuntime(server.getWorldPath(LevelResource.ROOT),
+                    settlements, worldBudget.child(WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES), MemoryBackend.HEAP);
             var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
             var knowledge = SampleCaptureService.open(knowledgePath, session,
                     worldBudget.child(SAMPLE_MEMORY_BYTES), SAMPLE_BLOCKS_PER_TICK);
@@ -555,10 +555,10 @@ public final class MinecraftRealmZones {
                         host.name(), capabilities.architecture(), capabilities.availableProcessors(),
                         capabilities.maxHeapBytes(), capabilities.vectorModuleResolved());
             }
-            checkpoint = new WorldCheckpoint(session, sampleCapture, knowledgePath,
+            checkpoint = WorldCheckpoint.forSpatial(session, sampleCapture, knowledgePath,
                     worldBudget.child(CHECKPOINT_MEMORY_BYTES + SETTLEMENT_CHECKPOINT_BYTES
-                            + WorldCitizenSession.checkpointMemoryBytes()),
-                    fromNullable(settlements), fromNullable(citizens), some(host.directorySync()));
+                            + WorldSpatialCitizenSession.runtimeCheckpointMemoryBytes()),
+                    settlements, citizens, some(host.directorySync()));
             shelterApprovalRoot = server.getWorldPath(LevelResource.ROOT);
             shelterApprovalSync = host.directorySync();
             shelterApprovals = new SingleFlight<>();
@@ -2115,9 +2115,11 @@ public final class MinecraftRealmZones {
                 // leaves the saved starting cell intact.
                 var result = active.motion().scaffold()
                         ? citizens.climbScaffold(active.citizen(), active.settlement().dimension(),
-                                active.motion().startRest(), active.motion().endRest())
+                                active.motion().startRest(), active.motion().endRest(),
+                                WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY)
                         : citizens.stepRest(active.citizen(), active.settlement().dimension(),
-                                active.motion().startRest(), active.motion().endRest());
+                                active.motion().startRest(), active.motion().endRest(),
+                                WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY);
                 if (result.isErr()) {
                     if (!active.idle()) settlementFeedback(player, "step_rejected", result.err().toOptional().orElseThrow().toString());
                     return;
@@ -2288,7 +2290,7 @@ public final class MinecraftRealmZones {
     private int supplyStatus(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             var observation = demographicResources(value.id());
-            long pending = citizens.pendingBirths().stream().filter(event -> value.id().equals(event.settlement())).count();
+            long pending = citizens.pendingBirthsFor(value.id());
             player.sendSystemMessage(Component.literal("Day " + citizens.day() + "; residents "
                     + citizens.countFor(value.id()) + "; pending births " + pending + "; verified "
                     + observation.verified() + "; beds " + observation.beds() + "; food items " + observation.foodUnits()));
@@ -2322,9 +2324,10 @@ public final class MinecraftRealmZones {
                 || settlements.isDirty() || citizens.isDirty()) {
             return;
         }
-        var turn = citizens.projectionTurn(citizenProjectionCursor);
+        var turn = citizens.projectionBatch(citizenProjectionCursor, 1);
         citizenProjectionCursor = turn.nextIndex();
-        turn.candidate().inspect(candidate -> {
+        turn.candidates().forEach(candidate -> {
+            if (!citizens.projectionLocationCurrent(candidate)) return;
             var value = candidate.settlement();
             if (activeCitizenSteps.containsKey(candidate.state().identity().citizen())) {
                 return; // A transient intermediate sample is not a stale projection.
@@ -2402,7 +2405,7 @@ public final class MinecraftRealmZones {
                         startCitizenMotion(player, settlement, anchor, citizen, adapter, motion, true)));
     }
 
-    private void recoverCitizenRest(WorldCitizenSession.ProjectionCandidate candidate,
+    private void recoverCitizenRest(WorldSpatialCitizenSession.ProjectionCandidate candidate,
             MinecraftCitizenProjection adapter, CitizenEntity existing) {
         var settlement = candidate.settlement();
         var citizen = candidate.state().identity().citizen();
@@ -2415,7 +2418,8 @@ public final class MinecraftRealmZones {
         adapter.recoveryRest(citizen, settlement.id(), expected, existing,
                 cell -> occupied.contains(cell) || citizenMotionReservations.covers(settlement.dimension(), cell))
                 .inspect(rest -> {
-                    var recovered = citizens.recoverRest(citizen, settlement.dimension(), expected, rest);
+                    var recovered = citizens.recoverRest(citizen, settlement.dimension(), expected, rest,
+                            WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY);
                     if (recovered.isErr()) return;
                     requestSave();
                     if (existing != null) MinecraftCitizenProjection.settleInPlace(existing, rest);
@@ -2430,7 +2434,8 @@ public final class MinecraftRealmZones {
     }
 
     private WorldCitizenSession.PlacementReport placeWaitingCitizens(ServerPlayer player, UUID settlement, BlockPoint anchor) {
-        var report = citizens.placeUnassigned(settlement, anchor, citizenSpawnReader(player, anchor));
+        var report = citizens.placeUnassigned(settlement, anchor, citizenSpawnReader(player, anchor),
+                WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY);
         if (report.placed() > 0) {
             requestSave();
         }
