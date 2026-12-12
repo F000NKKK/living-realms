@@ -63,8 +63,8 @@ public final class CitizenEntity extends PathfinderMob {
             EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Long> ATTENTION = SynchedEntityData.defineId(CitizenEntity.class,
             EntityDataSerializers.LONG);
-    private static final EntityDataAccessor<Boolean> CARRYING_BUILD_BLOCK = SynchedEntityData.defineId(
-            CitizenEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Integer> WORK_PROP = SynchedEntityData.defineId(
+            CitizenEntity.class, EntityDataSerializers.INT);
     private static final int SOUND_RADIUS = 7;
     private static final int SOUND_HOLD_TICKS = 12;
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
@@ -143,20 +143,24 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(REHEARSAL, 0L);
         builder.define(REHEARSAL_ORIGIN, 0L);
         builder.define(ATTENTION, 0L);
-        builder.define(CARRYING_BUILD_BLOCK, false);
+        builder.define(WORK_PROP, WorkProp.NONE.ordinal());
     }
 
-    /** A renderer cue, not equipment: it never adds an item to an inventory or drop table. */
-    public void carryBuildBlock(boolean carrying) {
-        if (level() instanceof ServerLevel) entityData.set(CARRYING_BUILD_BLOCK, carrying);
+    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL }
+    private static final WorkProp[] WORK_PROPS = WorkProp.values();
+
+    /** Renderer cue only: no inventory, persistence or loot. */
+    public void showWorkProp(WorkProp prop) {
+        if (level() instanceof ServerLevel) entityData.set(WORK_PROP, prop.ordinal());
     }
 
-    public boolean carryingBuildBlock() {
-        return entityData.get(CARRYING_BUILD_BLOCK);
+    public WorkProp workProp() {
+        int value = entityData.get(WORK_PROP);
+        return value >= 0 && value < WORK_PROPS.length ? WORK_PROPS[value] : WorkProp.NONE;
     }
 
-    public void animateBuildPlacement() {
-        if (level() instanceof ServerLevel && carryingBuildBlock()) {
+    public void animateWorkStroke() {
+        if (level() instanceof ServerLevel && workProp() != WorkProp.NONE) {
             swing(InteractionHand.MAIN_HAND, net.minecraft.world.item.component.SwingAnimation.DEFAULT, true);
         }
     }

@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerView;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession.PopulationStatus;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
@@ -57,7 +58,8 @@ public final class SettlementDialog {
 
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
-            Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder) {
+            Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder,
+            Optional<Cuboid> trail) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -102,6 +104,8 @@ public final class SettlementDialog {
         if (page.hasNext()) {
             actions.add(pageButton(commandRoot, view, page.index() + 1, "roster_next"));
         }
+        trail.ifPresent(strip -> actions.add(action("trail_build", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " trail " + trailArgument(strip))));
         actions.add(action("shelter_preview", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value()));
         actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
@@ -146,6 +150,10 @@ public final class SettlementDialog {
                 action("pickup_cancel", "/" + root + " " + PICKUP_CANCEL + " " + token),
                 action("pickup_confirm", "/" + root + " " + PICKUP_CONFIRM + " " + token)),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    public static String trailArgument(Cuboid strip) {
+        return stockArgument(strip.min()) + "_" + stockArgument(strip.max());
     }
 
     public static String stockArgument(BlockPoint point) {

@@ -75,6 +75,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
 
     /* Initialize only while rendering a live world, after item components are bound. */
     private ItemStack buildProp;
+    private ItemStack shovelProp;
     private final ItemModelResolver workItems;
     private final CitizenEyeLight pupilLight = new CitizenEyeLight();
     private final Map<CitizenEntity, GaitState> gait = new WeakHashMap<>();
@@ -145,17 +146,27 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     @Override
     public void extractRenderState(CitizenEntity entity, State state, float partialTicks) {
         super.extractRenderState(entity, state, partialTicks);
-        if (entity.carryingBuildBlock()) {
-            if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
+        var prop = switch (entity.workProp()) {
+            case NONE -> ItemStack.EMPTY;
+            case BUILD_BLOCK -> {
+                if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
+                yield buildProp;
+            }
+            case SHOVEL -> {
+                if (shovelProp == null) shovelProp = new ItemStack(Items.WOODEN_SHOVEL);
+                yield shovelProp;
+            }
+        };
+        if (!prop.isEmpty()) {
             if (state.mainArm == HumanoidArm.RIGHT) {
                 state.rightArmPose = HumanoidModel.ArmPose.ITEM;
-                state.rightHandItemStack = buildProp;
-                workItems.updateForLiving(state.rightHandItemState, buildProp,
+                state.rightHandItemStack = prop;
+                workItems.updateForLiving(state.rightHandItemState, prop,
                         ItemDisplayContext.THIRD_PERSON_RIGHT_HAND, entity);
             } else {
                 state.leftArmPose = HumanoidModel.ArmPose.ITEM;
-                state.leftHandItemStack = buildProp;
-                workItems.updateForLiving(state.leftHandItemState, buildProp,
+                state.leftHandItemStack = prop;
+                workItems.updateForLiving(state.leftHandItemState, prop,
                         ItemDisplayContext.THIRD_PERSON_LEFT_HAND, entity);
             }
         }

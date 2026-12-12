@@ -29,12 +29,14 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
+import io.github.f000nkkk.livingrealms.platform.spatial.TrailStrip;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import java.util.Map;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.knowledge.StorageDiscovery;
@@ -146,8 +148,9 @@ public final class MinecraftRealmZones {
     private static final String TARGET_REVISION = "revision";
     private static final String AUTOSAVE_REQUEST = "request";
     private static final String STOCK_SOURCE = "source";
+    private static final String TRAIL_SELECTION = "strip";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK }
+    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -317,6 +320,16 @@ public final class MinecraftRealmZones {
     private SingleFlight<ScaffoldIntentResult> scaffoldIntents;
     // One ordinary private construction worker can hold this runtime at a time.
     // It never adopts a job from records left on disk.
+    private static final long TRAIL_TIMEOUT_TICKS = 1000;
+    private static final long SHOVEL_STRIKE_TICKS = 4;
+    private static final long TRAIL_RETAINED_BYTES = 2048;
+    private record TrailTile(TrailStrip.Work work, BlockState before) {}
+    private record TrailOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
+            UUID worker, List<TrailTile> tiles, long expires, MemoryReservation memory) {}
+    private TrailOrder trail;
+    private int trailOrdinal;
+    private long trailStrikeAt;
+
     private StarterBuild build;
     private SingleFlight<BuildWrite> buildWrites;
     private MemoryReservation buildWriteReservation;
@@ -520,6 +533,7 @@ public final class MinecraftRealmZones {
             tickBuildWrite();
             tickCitizenMotion(server);
             tickCitizenRoute(server);
+            tickTrailWork();
             tickCitizenProjection(server);
             tickDemography(server);
             tickStorageSurvey();
@@ -646,6 +660,10 @@ public final class MinecraftRealmZones {
             buildWrites = null;
             buildWriteReservation = null;
             build = null;
+            if (trail != null) {
+                trail.memory().close();
+                trail = null;
+            }
             shelterApprovalRoot = null;
             shelterApprovalSync = null;
             stagedShelters.values().forEach(HeldShelter::closeMemory);
@@ -771,6 +789,10 @@ public final class MinecraftRealmZones {
                                                 .then(Commands.argument("stage_token", StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
                                                                 StarterShelterCheck.APPROVE_STAGING))))
+                                        .then(Commands.literal("trail")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.TRAIL))))
                                         .then(Commands.literal("barrel")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
                                         .then(Commands.literal("assign")
@@ -1641,6 +1663,7 @@ public final class MinecraftRealmZones {
     private boolean busyForWork(UUID citizen) {
         var step = activeCitizenSteps.get(citizen);
         return (step != null && !step.idle()) || activeCitizenRoutes.containsKey(citizen)
+                || (trail != null && trail.worker().equals(citizen))
                 || stagedShelters.values().stream().anyMatch(held -> held.job().worker().equals(citizen));
     }
 
@@ -1818,7 +1841,7 @@ public final class MinecraftRealmZones {
                         settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
                                 waiting.refuge().y(), waiting.refuge().z());
                     }
-                } else {
+                } else if (trail == null || !trail.worker().equals(route.citizen())) {
                     player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
                             + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
                 }
@@ -1852,8 +1875,9 @@ public final class MinecraftRealmZones {
             boolean construction = held != null && held.phase() == BuilderPhase.BUILDING_HOME;
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
                     construction ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
-            if (held != null && (held.phase() == BuilderPhase.APPROACHING || held.phase() == BuilderPhase.BUILDING_HOME)
-                    && held.job().worker().equals(route.citizen())) {
+            if ((trail != null && trail.worker().equals(route.citizen()))
+                    || (held != null && (held.phase() == BuilderPhase.APPROACHING || held.phase() == BuilderPhase.BUILDING_HOME)
+                    && held.job().worker().equals(route.citizen()))) {
                 avoidBuilderOwner(occupied, player, route.task().expected());
             }
             var result = findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
@@ -2366,7 +2390,8 @@ public final class MinecraftRealmZones {
                 settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page,
                 constructionStocks.andThen(stock -> stock.source(view.settlement())).toOptional(),
                 constructionStocks.isSome() ? singleSelectedStock(player, view.settlement()).toOptional()
-                        : java.util.Optional.empty(), builder);
+                        : java.util.Optional.empty(), builder,
+                selectionBounds(player).filter(TrailStrip::validSelection).toOptional());
     }
 
     /** Owner actions for shelter readiness and staging; none grants placement authority. */
@@ -2383,6 +2408,14 @@ public final class MinecraftRealmZones {
         return withOwnedFoundingMarker(player, (settlement, anchor) -> {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
+            }
+            if (check == StarterShelterCheck.TRAIL) {
+                var selected = selectionBounds(player).filter(TrailStrip::validSelection).toOptional();
+                if (selected.isEmpty() || !SettlementDialog.trailArgument(selected.orElseThrow())
+                        .equals(StringArgumentType.getString(context, TRAIL_SELECTION))) {
+                    return settlementFeedback(player, "trail_selection_changed");
+                }
+                return assignTrail(player, settlement, anchor, selected.orElseThrow());
             }
             var held = stagedShelters.get(settlement.id());
             if (check == StarterShelterCheck.CANCEL_STAGING || check == StarterShelterCheck.APPROVE_STAGING) {
@@ -2834,7 +2867,7 @@ public final class MinecraftRealmZones {
     private void setBuilderProp(HeldShelter held, boolean carrying) {
         if (held.player().level().getEntityInAnyDimension(held.job().worker()) instanceof CitizenEntity worker
                 && worker.belongsToProjection(held.job().settlement().id())) {
-            worker.carryBuildBlock(carrying);
+            worker.showWorkProp(carrying ? CitizenEntity.WorkProp.BUILD_BLOCK : CitizenEntity.WorkProp.NONE);
         }
     }
 
@@ -3011,7 +3044,7 @@ public final class MinecraftRealmZones {
                 // The live ordinal is not a durable cursor. The exclusive
                 // journal remains on disk and no build is replayed on startup.
                 if (player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
-                    worker.animateBuildPlacement();
+                    worker.animateWorkStroke();
                 }
                 run.ordinal++;
                 if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
@@ -3023,6 +3056,132 @@ public final class MinecraftRealmZones {
                 stopStarterBuild(held);
             }
         });
+    }
+
+    /** Assign one bounded player-approved public works order, without borrowing physical inventory. */
+    private int assignTrail(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker, Cuboid strip) {
+        if (!privateScaffoldOwner(player)) return settlementFeedback(player, "trail_private");
+        if (trail != null || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
+            return settlementFeedback(player, "busy");
+        }
+        var memory = activeWorldBudget.reserve(TRAIL_RETAINED_BYTES);
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        try {
+            var surface = new MinecraftTrailSurface(player, settlement.territory());
+            var residents = citizens.positionedCitizens(settlement.id());
+            for (var lane : TrailStrip.lanes(strip, settlement.territory())) {
+                var tiles = new ArrayList<TrailTile>(TrailStrip.MAX_TILES);
+                for (var work : lane) {
+                    var before = surface.workable(work);
+                    if (before == null) break;
+                    tiles.add(new TrailTile(work, before));
+                }
+                if (tiles.size() != lane.size()) continue;
+                // Start from whichever end has a reachable free resident.
+                for (var ordered : List.of(tiles, tiles.reversed())) {
+                    var goal = ordered.getFirst().work().stance();
+                    var assignment = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), goal,
+                            citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
+                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                            .ok().toOptional();
+                    if (assignment.isEmpty()) continue;
+                    var selected = assignment.orElseThrow();
+                    var state = residents.stream().filter(row -> row.identity().citizen().equals(selected.citizen()))
+                            .findFirst().orElseThrow();
+                    var occupied = occupiedRouteCells(residents, selected.citizen(), selected.route().expected());
+                    avoidBuilderOwner(occupied, player, selected.route().expected());
+                    lastCitizenPathTick = uiTick;
+                    if (findCitizenRoute(player, settlement, marker, state, goal, occupied).isErr()) continue;
+                    if (enqueueCitizenRoute(player, settlement, marker, selected.citizen(), selected.route(), false) == 0) continue;
+                    trail = new TrailOrder(player, settlement, marker, selected.citizen(), List.copyOf(ordered),
+                            uiTick + TRAIL_TIMEOUT_TICKS, admitted.value());
+                    trailOrdinal = 0;
+                    trailStrikeAt = 0;
+                    trailWorker(trail).ifPresent(worker -> worker.showWorkProp(CitizenEntity.WorkProp.SHOVEL));
+                    return settlementFeedback(player, "trail_started", tiles.size());
+                }
+            }
+            return settlementFeedback(player, "trail_no_work");
+        } finally {
+            if (trail == null) admitted.value().close();
+        }
+    }
+
+    private java.util.Optional<CitizenEntity> trailWorker(TrailOrder job) {
+        var world = job.owner().level();
+        return world.getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker && worker.level() == world
+                && worker.isAlive() && worker.belongsToProjection(job.settlement().id())
+                ? java.util.Optional.of(worker) : java.util.Optional.empty();
+    }
+
+    /** Motion remains owned by the shared citizen route. Only this tick owns the stroke and tile change. */
+    private void tickTrailWork() {
+        var job = trail;
+        if (job == null) return;
+        var player = job.owner();
+        var settlement = job.settlement();
+        var ownerCell = player.blockPosition();
+        var entity = trailWorker(job);
+        if (uiTick >= job.expires() || !privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
+                || !dimension(player.level()).equals(settlement.dimension())
+                || !settlement.territory().contains(new BlockPoint(ownerCell.getX(), ownerCell.getY(), ownerCell.getZ()))
+                || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
+                || !(foundingMarkerAvailable(player, job.marker(), true) || foundingMarkerAvailable(player, job.marker(), false))
+                || entity.isEmpty()) {
+            finishTrail(job, false);
+            return;
+        }
+        if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
+                || citizens.isDirty() || settlements.isDirty()) return;
+        var tile = job.tiles().get(trailOrdinal);
+        var worker = entity.orElseThrow();
+        var expectedFeet = new CitizenPosition.Rest(tile.work().stance(), 0);
+        var surface = new MinecraftTrailSurface(player, settlement.territory());
+        if (!MinecraftCitizenProjection.atFeet(worker, expectedFeet.feet()) || surface.workable(tile.work()) != tile.before()) {
+            finishTrail(job, false);
+            return;
+        }
+        if (trailStrikeAt == 0) {
+            var ground = tile.work().soil();
+            worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
+                    new net.minecraft.world.phys.Vec3(ground.x() + .5, ground.y() + 1, ground.z() + .5));
+            worker.animateWorkStroke();
+            trailStrikeAt = uiTick + SHOVEL_STRIKE_TICKS;
+            return;
+        }
+        if (uiTick < trailStrikeAt) return;
+        if (!surface.flatten(tile.work(), tile.before(), worker)) {
+            finishTrail(job, false);
+            return;
+        }
+        trailOrdinal++;
+        trailStrikeAt = 0;
+        if (trailOrdinal == job.tiles().size()) {
+            finishTrail(job, true);
+            return;
+        }
+        var next = job.tiles().get(trailOrdinal).work().stance();
+        if (activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY
+                || enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
+                        CitizenRouteTask.start(tile.work().stance(), next), false) == 0) finishTrail(job, false);
+    }
+
+    private void finishTrail(TrailOrder job, boolean completed) {
+        trail = null;
+        try {
+            trailWorker(job).ifPresent(worker -> worker.showWorkProp(CitizenEntity.WorkProp.NONE));
+            var route = activeCitizenRoutes.get(job.worker());
+            if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
+                cancelCitizenRouteStep(activeServer, job.worker());
+            }
+            if (currentUiPlayer(job.owner())) {
+                settlementFeedback(job.owner(), completed ? "trail_done" : "trail_stopped",
+                        trailOrdinal, job.tiles().size());
+            }
+        } finally {
+            job.memory().close();
+        }
     }
 
     private Option<ShelterMaterialRequirements> starterShelterRequirements(ShelterPlan plan) {
