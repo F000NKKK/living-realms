@@ -78,6 +78,41 @@ final class MinecraftStudyAreasTest {
     }
 
     @Test
+    void teacherAssignmentPersistsAndCannotBeSharedBetweenSchools() {
+        var registry = new MinecraftStudyAreas();
+        var teacher = java.util.Optional.of(new UUID(0, 50));
+        var second = new Settlement(new UUID(0, 99), OWNER, WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assignTeacher(HOME, ANCHOR, teacher));
+        registry.assign(HOME, ANCHOR, AREA);
+        registry.assign(second, ANCHOR, AREA);
+        var original = registry.entry(ID).toOptional().orElseThrow();
+        assertTrue(original.allowsTeacher(new UUID(0, 51)));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.assignTeacher(HOME, ANCHOR, teacher));
+        var assigned = registry.entry(ID).toOptional().orElseThrow();
+        assertNotSame(original, assigned);
+        assertTrue(assigned.allowsTeacher(teacher.orElseThrow()));
+        assertFalse(assigned.allowsTeacher(new UUID(0, 51)));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.assignTeacher(HOME, ANCHOR, teacher));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assignTeacher(second, ANCHOR, teacher));
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED,
+                registry.assignTeacher(wrongOwner, ANCHOR, java.util.Optional.empty()));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.assign(HOME, ANCHOR, AREA));
+        assertSame(assigned, registry.entry(ID).toOptional().orElseThrow());
+        registry.configure(HOME, ANCHOR, new CitizenSchoolPolicy("miner", 100, 200));
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow().getAsJsonObject();
+        var restored = MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(teacher, restored.entry(ID).toOptional().orElseThrow().teacher());
+        var rows = encoded.getAsJsonArray("areas");
+        rows.get(1).getAsJsonObject().add("teacher", rows.get(0).getAsJsonObject().get("teacher").deepCopy());
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED,
+                restored.assignTeacher(HOME, ANCHOR, java.util.Optional.empty()));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, restored.assignTeacher(second, ANCHOR, teacher));
+        assertTrue(restored.entry(ID).toOptional().orElseThrow().teacher().isEmpty());
+    }
+
+    @Test
     void enforcesCapacityAndRejectsDuplicateOrMalformedRecords() {
         var registry = new MinecraftStudyAreas();
         assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(HOME, ANCHOR, TERRITORY));
