@@ -26,8 +26,11 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
     private final ServerLevel level;
     private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
 
+    private final MinecraftScaffoldSupport scaffoldSupport;
+
     MinecraftCitizenSpawnProbe(ServerLevel level) {
         this.level = requireNonNull(level);
+        this.scaffoldSupport = new MinecraftScaffoldSupport(this::loadedState);
     }
 
     @Override
@@ -60,7 +63,19 @@ final class MinecraftCitizenSpawnProbe implements CitizenSpawnSearch.Reader {
         var floor = chunk.getBlockState(position.set(feet.x(), feet.y() - 1, feet.z()));
         var body = chunk.getBlockState(position.set(feet.x(), feet.y(), feet.z()));
         var head = chunk.getBlockState(position.set(feet.x(), feet.y() + 1, feet.z()));
-        return terrain(floor, body, head, usage);
+        var candidate = terrain(floor, body, head, usage);
+        if (usage == Usage.WORK_DECK && candidate == CitizenSpawnSearch.Observation.CANDIDATE
+                && isUsableScaffolding(floor) && !scaffoldSupport.confirmed(feet.x(), feet.y() - 1, feet.z(), floor)) {
+            return CitizenSpawnSearch.Observation.BLOCKED;
+        }
+        return candidate;
+    }
+
+    private BlockState loadedState(BlockPos at) {
+        if (at.getY() < level.getMinY() || (long) at.getY() >= (long) level.getMinY() + level.getHeight()) return null;
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(at.getX(), CHUNK_BLOCKS),
+                Math.floorDiv(at.getZ(), CHUNK_BLOCKS));
+        return chunk == null ? null : chunk.getBlockState(at);
     }
 
     static CitizenSpawnSearch.Observation terrain(BlockState floor, BlockState body, BlockState head, Usage usage) {
