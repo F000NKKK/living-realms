@@ -175,9 +175,21 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                     + restored.err().toOptional().orElseThrow());
             var active = restored.ok().toOptional().orElseThrow();
             int limit = Math.min(config.partitions() * config.storage().entities(), config.routing().maxSlots() / 2);
-            var session = new WorldSpatialCitizenSession(path, settlements, scope, registry, catalog, active, missing, limit, budget);
-            committed = true;
-            return session;
+            boolean published = false;
+            try {
+                var session = new WorldSpatialCitizenSession(path, settlements, scope, registry, catalog, active, missing, limit, budget);
+                if (active.pool().regionWidth() != config.blocksPerRegion()) {
+                    throw new IOException("Spatial archive region width differs from configured geometry");
+                }
+                if ((long) session.count() + session.pendingBirths() > limit) {
+                    throw new IOException("Spatial archive residents and pending births exceed configured admission capacity");
+                }
+                published = true;
+                committed = true;
+                return session;
+            } finally {
+                if (!published) active.retire();
+            }
         } finally {
             if (!committed) scope.close();
         }
