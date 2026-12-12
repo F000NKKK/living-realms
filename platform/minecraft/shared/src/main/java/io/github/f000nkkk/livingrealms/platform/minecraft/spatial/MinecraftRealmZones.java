@@ -166,6 +166,8 @@ public final class MinecraftRealmZones {
     private static final int MAX_SETTLEMENTS = 256;
     private static final int MAX_FOUNDING_PLACEMENTS = 16;
     private static final int CITIZEN_PROJECTION_INTERVAL_TICKS = 20;
+    private static final int CITIZEN_PROJECTION_BUDGET = 8;
+    private static final int CITIZEN_RECLAIM_BUDGET = 4;
     private static final long DEMOGRAPHY_DAY_TICKS = 24000L;
     private static final int DEMOGRAPHY_EVENT_BUDGET = 8;
     private static final int DEMOGRAPHY_PAIR_BUDGET = 32;
@@ -2324,10 +2326,16 @@ public final class MinecraftRealmZones {
                 || settlements.isDirty() || citizens.isDirty()) {
             return;
         }
-        var turn = citizens.projectionBatch(citizenProjectionCursor, 1);
+        var turn = citizens.projectionBatch(citizenProjectionCursor, CITIZEN_PROJECTION_BUDGET);
         citizenProjectionCursor = turn.nextIndex();
+        var maintenance = citizens.maintainSpatial(turn, WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY,
+                CITIZEN_RECLAIM_BUDGET);
+        if (maintenance.changed()) {
+            requestSave();
+            return; // Publish the new partition layout before reconciling native entities.
+        }
         turn.candidates().forEach(candidate -> {
-            if (!citizens.projectionLocationCurrent(candidate)) return;
+            if (citizens.isDirty() || settlements.isDirty() || !citizens.projectionLocationCurrent(candidate)) return;
             var value = candidate.settlement();
             if (activeCitizenSteps.containsKey(candidate.state().identity().citizen())) {
                 return; // A transient intermediate sample is not a stale projection.
