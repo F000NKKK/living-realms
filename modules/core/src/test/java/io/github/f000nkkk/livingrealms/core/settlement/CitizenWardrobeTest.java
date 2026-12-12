@@ -32,8 +32,8 @@ final class CitizenWardrobeTest {
                                 || stage == CitizenLifeProfile.Stage.ELDER) ? LIGHT : NONE;
                         int apron = stage != CitizenLifeProfile.Stage.ADULT ? NONE : switch (occupation) {
                             case UNASSIGNED -> NONE;
-                            case FARMER -> LIGHT;
-                            case BUILDER, CRAFTER -> HEAVY;
+                            case FARMER, WOODWORKER -> LIGHT;
+                            case BUILDER, CRAFTER, MINER -> HEAVY;
                         };
                         assertEquals(new Outfit(coat, apron), actual);
                     }

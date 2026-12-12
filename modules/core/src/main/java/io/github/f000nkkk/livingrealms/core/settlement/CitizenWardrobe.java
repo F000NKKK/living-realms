@@ -14,7 +14,7 @@ public final class CitizenWardrobe {
     private CitizenWardrobe() {}
 
     public enum Climate { UNKNOWN, COLD, TEMPERATE, HOT }
-    public enum Occupation { UNASSIGNED, BUILDER, FARMER, CRAFTER }
+    public enum Occupation { UNASSIGNED, BUILDER, FARMER, CRAFTER, WOODWORKER, MINER }
     public enum Means { UNKNOWN, BASIC, COMFORTABLE }
 
     public record Context(Climate climate, Occupation occupation, Means means) {
@@ -51,8 +51,8 @@ public final class CitizenWardrobe {
         if (stage == CitizenLifeProfile.Stage.ADULT) {
             apron = switch (context.occupation()) {
                 case UNASSIGNED -> NONE;
-                case FARMER -> LIGHT;
-                case BUILDER, CRAFTER -> HEAVY;
+                case FARMER, WOODWORKER -> LIGHT;
+                case BUILDER, CRAFTER, MINER -> HEAVY;
             };
         }
         return new Outfit(coat, apron);

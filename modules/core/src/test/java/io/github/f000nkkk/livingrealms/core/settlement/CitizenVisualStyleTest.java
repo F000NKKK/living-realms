@@ -116,6 +116,26 @@ final class CitizenVisualStyleTest {
     }
 
     @Test
+    void changingWorkOnlyChangesApronAndRetirementRestoresOrdinaryClothes() {
+        for (var stage : CitizenLifeProfile.Stage.values()) {
+            var idle = new CitizenWardrobe.Context(CitizenWardrobe.Climate.TEMPERATE,
+                    CitizenWardrobe.Occupation.UNASSIGNED, CitizenWardrobe.Means.UNKNOWN);
+            int base = CitizenVisualStyle.derive(EMPTY, ID, FEMALE, stage, idle);
+            for (var occupation : CitizenWardrobe.Occupation.values()) {
+                var job = new CitizenWardrobe.Context(idle.climate(), occupation, idle.means());
+                int working = CitizenVisualStyle.derive(EMPTY, ID, FEMALE, stage, job);
+                for (var layer : CitizenVisualStyle.Layer.values()) {
+                    int expected = layer == CitizenVisualStyle.Layer.APRON
+                            ? CitizenWardrobe.select(job, stage).apron() : variant(base, layer);
+                    assertEquals(expected, variant(working, layer));
+                }
+                assertEquals(CitizenVisualStyle.hairStyle(base), CitizenVisualStyle.hairStyle(working));
+                assertEquals(base, CitizenVisualStyle.derive(EMPTY, ID, FEMALE, stage, idle));
+            }
+        }
+    }
+
+    @Test
     void invalidKeysFallbackAndNullContractsReject() {
         for (var layer : CitizenVisualStyle.Layer.values()) assertEquals(0, variant(CitizenVisualStyle.NO_STYLE, layer));
         assertThrows(NullPointerException.class, () -> CitizenVisualStyle.derive(null, ID, FEMALE, ADULT));

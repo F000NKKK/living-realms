@@ -52,17 +52,20 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private final BiPredicate<UUID, Rest> authorized;
     private final Cuboid territory;
     private final Function<UUID, Option<CitizenAppearance>> appearances;
+    private final Function<UUID, CitizenWardrobe.Occupation> occupations;
     private final CitizenArrivalFacing arrivals;
     private final CitizenEntity.FamilyLookup familyLookup;
 
     MinecraftCitizenProjection(ServerLevel level, ServerPlayer player, Cuboid territory,
             BiPredicate<UUID, Rest> authorized, Function<UUID, Option<CitizenAppearance>> appearances,
+            Function<UUID, CitizenWardrobe.Occupation> occupations,
             CitizenArrivalFacing arrivals, CitizenEntity.FamilyLookup familyLookup) {
         this.level = requireNonNull(level);
         this.player = requireNonNull(player);
         this.authorized = requireNonNull(authorized);
         this.territory = requireNonNull(territory);
         this.appearances = requireNonNull(appearances);
+        this.occupations = requireNonNull(occupations);
         this.arrivals = requireNonNull(arrivals);
         this.familyLookup = requireNonNull(familyLookup);
         probe = new MinecraftCitizenSpawnProbe(level);
@@ -502,16 +505,15 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
                 if (!level.noCollision(entity, expanded)
                         || !level.getEntities(entity, expanded, candidate -> true).isEmpty()) return;
             }
-            entity.applyAppearance(appearance, wardrobe(point));
+            entity.applyAppearance(appearance, wardrobe(citizen, point));
         });
     }
 
-    /** Called only after loaded-site and owner-thread validation. Occupation and
-     * personal means remain unknown until their authoritative simulation exists. */
-    private CitizenWardrobe.Context wardrobe(BlockPoint point) {
+    /** Called on the owner thread. Work context is live; personal means remain unknown. */
+    private CitizenWardrobe.Context wardrobe(UUID citizen, BlockPoint point) {
         float temperature = level.getBiome(block(point)).value().getBaseTemperature();
         return new CitizenWardrobe.Context(CitizenWardrobe.climate(temperature),
-                CitizenWardrobe.Occupation.UNASSIGNED, CitizenWardrobe.Means.UNKNOWN);
+                requireNonNull(occupations.apply(citizen)), CitizenWardrobe.Means.UNKNOWN);
     }
 
     /** Propose a loaded replacement only after the recorded pose is confirmed to be blocked. */
@@ -572,7 +574,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
         var entity = new CitizenEntity(CitizenEntities.type(), level);
         entity.setUUID(citizen);
         entity.bindProjection(settlement, familyLookup);
-        appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(point)));
+        appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(citizen, point)));
         entity.setNoGravity(true);
         return entity;
     }

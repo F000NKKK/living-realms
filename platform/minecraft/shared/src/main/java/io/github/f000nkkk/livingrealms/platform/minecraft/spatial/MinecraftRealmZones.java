@@ -124,6 +124,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenStepMotion;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMotionReservations;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRouteTask;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkDispatch;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
@@ -1761,6 +1762,32 @@ public final class MinecraftRealmZones {
                         && held.job().worker().equals(citizen));
     }
 
+    /** Visual role follows an actual held work order, not a held item or a permanent profession. */
+    private CitizenWardrobe.Occupation workOccupation(UUID settlement, UUID citizen) {
+        var held = stagedShelters.get(settlement);
+        if (held != null && held.phase().holdsWorker() && held.job().worker().equals(citizen)) {
+            return CitizenWardrobe.Occupation.BUILDER;
+        }
+        if (trail != null && trail.settlement().id().equals(settlement) && trail.worker().equals(citizen)) {
+            return CitizenWardrobe.Occupation.BUILDER;
+        }
+        if ((wood != null && wood.settlement().id().equals(settlement) && wood.worker().equals(citizen))
+                || (woodHaul != null && woodHaul.order.settlement().id().equals(settlement)
+                        && woodHaul.order.worker().equals(citizen))) {
+            return CitizenWardrobe.Occupation.WOODWORKER;
+        }
+        if (starterWorkshop != null && starterWorkshop.settlement().id().equals(settlement)
+                && starterWorkshop.worker().equals(citizen)) {
+            return starterWorkshop.materials() instanceof StoneMaterials
+                    ? CitizenWardrobe.Occupation.MINER : CitizenWardrobe.Occupation.CRAFTER;
+        }
+        if (starterCraft != null && starterCraft.settlement().id().equals(settlement)
+                && starterCraft.worker().equals(citizen)) {
+            return CitizenWardrobe.Occupation.CRAFTER;
+        }
+        return CitizenWardrobe.Occupation.UNASSIGNED;
+    }
+
     private boolean publicWorksCitizen(UUID citizen) {
         return (trail != null && trail.worker().equals(citizen))
                 || (wood != null && wood.worker().equals(citizen))
@@ -2237,7 +2264,8 @@ public final class MinecraftRealmZones {
                 return false;
             }
             return citizens.matchesRest(value.id(), citizen, rest);
-        }, citizens::appearance, citizenArrivalFacing, residentFamilyLookup);
+        }, citizens::appearance, citizen -> workOccupation(value.id(), citizen),
+                citizenArrivalFacing, residentFamilyLookup);
     }
 
     private Option<CitizenFamilySnapshot> residentFamily(ServerPlayer viewer, UUID settlement, UUID citizen) {
