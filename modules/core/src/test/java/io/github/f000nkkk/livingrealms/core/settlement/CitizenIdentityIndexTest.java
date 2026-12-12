@@ -139,6 +139,55 @@ final class CitizenIdentityIndexTest {
     }
 
     @Test
+    void randomizedOperationsMatchReferenceMapOnBothMemoryBackends() {
+        for (var backend : MemoryBackend.values()) {
+            int bytes = CitizenIdentityIndex.memoryBytes(128);
+            var budget = new MemoryBudget(bytes);
+            try (var scope = new MemoryScope(budget, backend)) {
+                var index = CitizenIdentityIndex.allocate(scope.allocateArena(bytes).ok().toOptional().orElseThrow(), 128)
+                        .ok().toOptional().orElseThrow();
+                var expected = new java.util.HashMap<UUID, Long>();
+                var random = new java.util.Random(0x5EEDL);
+                var keys = new UUID[96];
+                for (int i = 0; i < keys.length; i++) {
+                    keys[i] = i % 2 == 0 ? new UUID(Long.rotateLeft(i, 17), i)
+                            : new UUID(random.nextLong(), random.nextLong());
+                }
+                for (int step = 0; step < 4000; step++) {
+                    var id = keys[random.nextInt(keys.length)];
+                    var prior = expected.get(id);
+                    long handle = ((long) step << 32) | random.nextInt(256);
+                    long observed = prior != null && random.nextBoolean() ? prior : -1;
+                    switch (random.nextInt(4)) {
+                        case 0 -> {
+                            boolean allowed = prior == null && expected.size() < 64;
+                            assertEquals(allowed, index.tryPublish(id, handle));
+                            if (allowed) expected.put(id, handle);
+                        }
+                        case 1 -> {
+                            boolean allowed = prior != null && prior == observed;
+                            assertEquals(allowed, index.remove(id, observed));
+                            if (allowed) expected.remove(id);
+                        }
+                        case 2 -> {
+                            boolean allowed = prior != null && prior == observed;
+                            assertEquals(allowed, index.replace(id, observed, handle));
+                            if (allowed) expected.put(id, handle);
+                        }
+                        default -> assertEquals(expected.getOrDefault(id, -1L).longValue(), index.handle(id));
+                    }
+                    assertEquals(expected.size(), index.size());
+                    for (var key : keys) {
+                        assertEquals(expected.getOrDefault(key, -1L).longValue(), index.handle(key),
+                                "step " + step + ", UUID " + key);
+                    }
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void failedAllocationDoesNotConsumeArena() {
         var budget = new MemoryBudget(64);
         try (var scope = new MemoryScope(budget, MemoryBackend.HEAP)) {

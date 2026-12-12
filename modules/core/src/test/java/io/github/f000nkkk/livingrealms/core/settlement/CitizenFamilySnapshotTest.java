@@ -50,6 +50,24 @@ final class CitizenFamilySnapshotTest {
     }
 
     @Test
+    void unrelatedParentPairsDoNotBecomeChildrenAndExactPreviewLimitIsAccepted() {
+        var subject = row(HOME, 1, some(new CitizenLineage.Founder()));
+        var unrelated = row(HOME, 2, some(new CitizenLineage.Parents(id(3), id(4))));
+        var residents = new ArrayList<CitizenPosition.State>();
+        residents.add(subject);
+        residents.add(unrelated);
+        for (int i = 5; i < 11; i++) {
+            residents.add(row(HOME, i, some(new CitizenLineage.Parents(id(1), id(4)))));
+        }
+        var result = CitizenFamilySnapshot.inspect(HOME, id(1), residents).toOptional().orElseThrow();
+        assertEquals(6, result.knownChildren());
+        assertEquals(List.of(id(5), id(6), id(7), id(8), id(9), id(10)), result.children());
+        assertEquals(CitizenFamilySnapshot.Parentage.UNRECORDED, result.parentage());
+        assertTrue(result.mother().isNone());
+        assertTrue(result.father().isNone());
+    }
+
+    @Test
     void keepsUnknownFounderAndMissingDistinctAndRefusesOversize() {
         var unknown = row(HOME, 1, none());
         var founder = row(HOME, 2, some(new CitizenLineage.Founder()));
