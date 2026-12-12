@@ -314,6 +314,72 @@ final class ShelterScaffoldOrderTest {
     }
 
     @Test
+    void receiptBindsExactInstallAndDurableSuccessorWithoutOverwritingEither(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var before = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+        var prepared = order.prepare(before, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var previous = directory.resolve("before.lrsc");
+        String selected = ShelterPlacementJournal.saveScaffold(previous, approved, SITE,
+                new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, before));
+        var pending = directory.resolve("install.lrsf");
+        var token = new UUID(9, 7);
+        String install = ShelterPlacementJournal.saveScaffoldInstall(pending, approved, SITE,
+                selected, order, before, prepared, token);
+        var permit = ShelterPlacementJournal.loadScaffoldInstall(pending, previous, approved, SITE,
+                selected, install, order, before, prepared, token);
+        assertEquals(approved.dimension(), permit.dimension());
+        assertEquals(approved.order(), permit.orderId());
+        assertEquals(A.point(), permit.target());
+        var after = order.confirm(before, prepared, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
+        assertEquals(after, permit.expectedSuccessor());
+        var successor = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, after);
+        var successorFile = directory.resolve("after.lrsc");
+        String successorId = ShelterPlacementJournal.saveScaffold(successorFile, approved, SITE, successor);
+        var receiptFile = directory.resolve("receipt.lr");
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldReceipt(receiptFile,
+                successorFile, approved, SITE, permit, successorId));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldReceipt(receiptFile,
+                previous, approved, SITE, permit, selected));
+        assertFalse(Files.exists(receiptFile));
+        var changedTerritory = new Cuboid(SITE.min(), new BlockPoint(15, 69, 14));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.verifiedScaffoldSuccessor(successorFile,
+                approved, changedTerritory, permit, successorId));
+        assertEquals(successor, ShelterPlacementJournal.verifiedScaffoldSuccessor(successorFile,
+                approved, SITE, permit, successorId));
+        var receipt = ShelterPlacementJournal.saveScaffoldReceipt(receiptFile, successorFile,
+                approved, SITE, permit, successorId);
+        assertEquals(install, receipt.installIdentity());
+        assertEquals(successorId, receipt.successorIdentity());
+        assertEquals(after, receipt.successor());
+        assertEquals(receipt, ShelterPlacementJournal.loadScaffoldReceipt(receiptFile, successorFile,
+                approved, SITE, permit, successorId));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldReceipt(receiptFile,
+                successorFile, approved, SITE, permit, successorId));
+
+        var anotherPending = directory.resolve("another.lrsf");
+        var anotherToken = new UUID(9, 8);
+        String anotherInstall = ShelterPlacementJournal.saveScaffoldInstall(anotherPending, approved, SITE,
+                selected, order, before, prepared, anotherToken);
+        var anotherPermit = ShelterPlacementJournal.loadScaffoldInstall(anotherPending, previous, approved, SITE,
+                selected, anotherInstall, order, before, prepared, anotherToken);
+        assertNotEquals(install, anotherInstall);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldReceipt(receiptFile,
+                successorFile, approved, SITE, anotherPermit, successorId));
+        assertEquals(receipt, ShelterPlacementJournal.loadScaffoldReceipt(receiptFile, successorFile,
+                approved, SITE, permit, successorId));
+        assertEquals(before, ShelterPlacementJournal.loadScaffold(previous, approved, SITE, selected).checkpoint());
+        assertEquals(successor, ShelterPlacementJournal.loadScaffold(successorFile, approved, SITE, successorId));
+        byte[] damaged = Files.readAllBytes(receiptFile);
+        damaged[damaged.length / 2] ^= 1;
+        Files.write(receiptFile, damaged);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldReceipt(receiptFile,
+                successorFile, approved, SITE, permit, successorId));
+    }
+
+    @Test
     void rejectsImpossibleScaffoldCheckpointsBeforePublishing(@TempDir Path directory) {
         var approved = approved();
         var schedule = schedule(approved);
@@ -503,6 +569,9 @@ final class ShelterScaffoldOrderTest {
                     ShelterSiteClaims.recover(List.of(id), List.of(first), catalog).err().toOptional().orElseThrow());
         }
         assertTrue(ShelterSiteClaims.recover(List.of(id), List.of(first), List.of(distant, parallel)).isOk());
+        var nonoverlapping = new ShelterWorkReservations.CompletedFootprint(new UUID(40, 5), WORLD,
+                new Cuboid(new BlockPoint(60, 64, 60), new BlockPoint(64, 68, 64)));
+        assertTrue(ShelterSiteClaims.recover(List.of(id), List.of(first), List.of(distant, nonoverlapping)).isOk());
         assertEquals(ShelterSiteClaims.Failure.CAPACITY,
                 ShelterSiteClaims.recover(List.of(), List.of(),
                         java.util.Collections.nCopies(ShelterSiteClaims.CAPACITY + 1, distant))
