@@ -115,6 +115,14 @@ final class LongVoxelHair {
             int nape = x == -4 || x == 3 ? edgeNape : centerNape;
             for (int y = -9; y <= nape; y++) cells.add(new Cell(x, y, 4));
         }
+        // The narrow rear return closes the side-to-back seam at an oblique angle.
+        // Leave the temples, crown height, front and centre nape unchanged.
+        for (int side : new int[]{-5, 4}) {
+            for (int y = -9; y <= edgeNape; y++) {
+                cells.add(new Cell(side, y, 3));
+                cells.add(new Cell(side, y, 4));
+            }
+        }
     }
 
     static boolean insideHead(Cell c) {

@@ -70,7 +70,15 @@ for(const layer of layers) for(let variant=0;variant<3;variant++){
  };
  switch(layer){
  case "skin": {
- const skin=palette.skin[variant], cloth=[115,105,90];box(head,skin);earProfile(skin);workCloth(cloth);
+ const skin=palette.skin[variant], cloth=[115,105,90];box(head,skin);earProfile(skin);
+ for(let y=8;y<16;y++) for(const [back,edge,inner] of [[31,0,1],[24,23,22]]) {
+   const seam=(y*size+back)*4, joint=(y*size+edge)*4, transition=(y*size+inner)*4;
+   for(let c=0;c<4;c++){
+     pixels[joint+c]=pixels[seam+c];
+     pixels[transition+c]=Math.round((2*pixels[seam+c]+pixels[transition+c])/3);
+   }
+ }
+ workCloth(cloth);
  for(const a of arms){box(a,skin);sleeve(a,cloth,[156,141,117],7);}
  for(const l of legs)box(l,[81,75,68]);break;}
  case "eyes": {pixels.set(openEyes(variant));break;}
@@ -139,9 +147,9 @@ for (const frame of ["half", "closed"]) {
 }
 // Only material values live in this atlas. Silhouettes are modeled in 3D.
 const voxels=new Uint8Array(64*64*4), tones=[218,249,193,204];
-for(let y=16;y<64;y++)for(let x=0;x<64;x++){
+for(let y=0;y<64;y++)for(let x=0;x<64;x++){
   const tone=(x>=32?1:0)+(y>=40?2:0);
-  const c=tones[tone]+((x*13+y*7)%7)-3;
+  const c=tones[tone]+((x*13+Math.max(16,y)*7)%7)-3;
   voxels.set([c,c,c,255],(y*64+x)*4);
 }
 result.push({name:"hair/voxels.png",pixels:voxels,size:64});
@@ -161,7 +169,9 @@ return new Uint8Array([137,80,78,71,13,10,26,10,...chunk("IHDR",[...bytes(size),
 }
 // CLI
 for (const asset of generate()) {
-    const path = "modules/core/src/main/resources/assets/livingrealms/textures/entity/citizen/layers/" + asset.name;
+    const only = process.argv.slice(2);
+    if (only.length && !only.some(prefix => asset.name.startsWith(prefix))) continue;
+    const path = "platform/minecraft/shared/src/main/resources/assets/livingrealms/textures/entity/citizen/layers/" + asset.name;
     mkdirSync(dirname(path), {recursive: true});
     const openEye = /^eyes\/(?:dim-)?(?:[0-2]|(?:left|right)-[0-2])\.png$/.test(asset.name);
     writeFileSync(path, png(asset.pixels, openEye));

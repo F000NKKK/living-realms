@@ -16,7 +16,7 @@ def layer_png(opaque=True, pixel=(0, 0), color=(96, 96, 96, 255), size=64, eyes=
     row_bytes = size * 4 + 1
     rows = bytearray(size * row_bytes)
     if hair_palette:
-        for y in range(16, 64):
+        for y in range(64):
             start = y * row_bytes + 1
             rows[start:start + 64 * 4] = bytes(color) * 64
     elif eyes or lid:
@@ -96,8 +96,23 @@ def fixture():
 
 
 class ResourceTest(unittest.TestCase):
+    def test_existing_skins_do_not_leave_two_mismatched_rear_texture_seams(self):
+        root = (Path(__file__).resolve().parents[1] / "platform/minecraft/shared/src/main/resources"
+                / ASSETS / "textures/entity/citizen")
+        variants = [*(root.glob("*.png")), *((root / "layers/skin").glob("*.png"))]
+        self.assertEqual(len(variants), 6)
+        for atlas in variants:
+            size, pixels = decode_layer_png(atlas.read_bytes(), "layers/skin/0")
+            def rgba(x, y):
+                index = 4 * (y * size + x)
+                return pixels[index:index+4]
+            for y in range(8, 16):
+                with self.subTest(atlas=atlas.name, row=y):
+                    self.assertEqual(rgba(0, y), rgba(31, y))
+                    self.assertEqual(rgba(23, y), rgba(24, y))
+
     def test_authored_cuffs_and_ears_keep_the_original_atlas_regions(self):
-        root = Path(__file__).resolve().parents[1] / "modules/core/src/main/resources" / ASSETS
+        root = Path(__file__).resolve().parents[1] / "platform/minecraft/shared/src/main/resources" / ASSETS
         atlas = root / "textures/entity/citizen/layers"
 
         def rectangle(x, y, w, h):
@@ -332,7 +347,7 @@ class ResourceTest(unittest.TestCase):
             contact_sheet(assets, palette, 0)
 
     def test_founding_preview_refusals_have_standalone_translations(self):
-        languages = (Path(__file__).resolve().parents[1] / "modules/core/src/main/resources"
+        languages = (Path(__file__).resolve().parents[1] / "platform/minecraft/shared/src/main/resources"
                      / ASSETS / "lang")
         reasons = ("overlap", "existing_capital", "needs_capital", "bounds", "dimension",
                    "protected", "population_capacity", "settlement_capacity")

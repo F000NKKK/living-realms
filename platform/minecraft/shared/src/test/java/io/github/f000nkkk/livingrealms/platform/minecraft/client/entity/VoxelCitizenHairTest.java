@@ -94,6 +94,30 @@ final class VoxelCitizenHairTest {
     }
 
     @Test
+    void closesBothObliqueRearSeamsWithoutWideningTemplesOrMovingTheNape() {
+        for (var style : CitizenHairSilhouette.values()) {
+            var cells = VoxelCitizenHair.shape(style);
+            int edgeNape = switch (style) {
+                case LONG -> -1;
+                case BOB -> -3;
+                case WOLFCUT -> -2;
+                default -> -5;
+            };
+            for (int side : new int[]{-5, 4}) {
+                int rearEdge = side < 0 ? -4 : 3;
+                for (int y = -9; y <= edgeNape; y++) {
+                    var corner = new Cell(side, y, 4);
+                    assertTrue(cells.contains(corner), style + " rear corner " + corner);
+                    assertTrue(cells.contains(new Cell(side, y, 3)), style + " side return " + corner);
+                    assertTrue(cells.contains(new Cell(rearEdge, y, 4)), style + " inner join " + corner);
+                    assertEquals(0, LongVoxelHair.section(corner));
+                }
+                assertFalse(cells.contains(new Cell(side < 0 ? -6 : 5, -8, 3)));
+            }
+        }
+    }
+
+    @Test
     void layeredModelRetainsOnlyTheCurrentStyle() {
         var head = JointedCitizenLimbs.bake(0, false, false, true, false).getChild("head");
         for (var active : CitizenHairSilhouette.values()) {

@@ -179,7 +179,7 @@ def verify_layer_png(data, variant):
                 if opacity and not red == green == blue:
                     raise ValueError("tinted citizen layer must use neutral grayscale")
     if variant == "layers/hair/voxels":
-        if alpha != bytes(64 * 16) + bytes([255]) * (64 * 48):
+        if alpha != bytes([255]) * (64 * 64):
             raise ValueError("voxel hair atlas requires an opaque material palette")
         return
     scale = size // 64
