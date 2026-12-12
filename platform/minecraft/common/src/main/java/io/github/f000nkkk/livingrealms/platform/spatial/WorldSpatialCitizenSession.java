@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.function.BiPredicate;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -499,6 +500,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     /** One cold demographic snapshot per planning pass; no Cartesian pair list is allocated. */
     public PairingReport planFamilies(long seed, int budget, BiPredicate<UUID, UUID> householdEligible,
             Predicate<UUID> resourcesAvailable) {
+        return planFamilies(seed, budget, householdEligible, resourcesAvailable, ignored -> {});
+    }
+
+    /** The internal observer runs only after a successful reservation. */
+    private PairingReport planFamilies(long seed, int budget, BiPredicate<UUID, UUID> householdEligible,
+            Predicate<UUID> resourcesAvailable, Consumer<UUID> reserved) {
         checkOpen();
         requireNonNull(householdEligible);
         requireNonNull(resourcesAvailable);
@@ -544,6 +551,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
                 busy.add(maternal);
                 index.link(maternal, paternal);
+                reserved.accept(mother.settlement());
                 scheduled++;
             }
         }
@@ -553,7 +561,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public record DemographyReport(CitizenBirthQueue.Report births, PairingReport pairs) {}
 
     /** Trusted inventory observation is read once per settlement per cycle.
-     * Live counts and reservations are refreshed between successful deliveries/conceptions. */
+     * Delivery reads live demand; conception uses a phase-local count and updates it
+     * only after successful reservations. Callbacks are trusted read-only observers. */
     public DemographyReport simulateDay(long seed, long targetDay, int eventBudget, int pairBudget,
             Function<UUID, WorldCitizenSession.ResourceObservation> observations,
             BiPredicate<UUID, UUID> householdEligible) {
@@ -575,8 +584,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         };
         var deliveries = advanceDemography(seed, targetDay, eventBudget, settlement ->
                 CitizenResourcePolicy.delivery(supply.apply(settlement)) == CitizenResourcePolicy.Decision.AVAILABLE);
-        var pairs = planFamilies(seed, pairBudget, householdEligible, settlement ->
-                CitizenResourcePolicy.conception(supply.apply(settlement)) == CitizenResourcePolicy.Decision.AVAILABLE);
+        if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
+        // Deliveries can complete or cancel reservations. Capture counts after that phase.
+        var residents = populationBySettlement();
+        var reservations = new HashMap<UUID, Integer>();
+        for (var event : active.demography().snapshot()) {
+            reservations.merge(event.settlement(), 1, Integer::sum);
+        }
+        var pairs = planFamilies(seed, pairBudget, householdEligible, settlement -> {
+            var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
+            var demand = new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
+                    observation.beds(), residents.getOrDefault(settlement, 0), reservations.getOrDefault(settlement, 0));
+            return CitizenResourcePolicy.conception(demand) == CitizenResourcePolicy.Decision.AVAILABLE;
+        }, settlement -> reservations.merge(settlement, 1, Integer::sum));
         return new DemographyReport(deliveries, pairs);
     }
 
