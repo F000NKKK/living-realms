@@ -31,25 +31,49 @@ import static java.util.Objects.requireNonNull;
  * Every citizen admission and cross-store move must pass through this directory.
  * The caller owns index arenas and keeps them alive through detachment. Direct
  * mutation of citizen identity or membership through borrowed stores is forbidden.
- * No global per-citizen Java map: lookup checks bounded per-partition LRMS indices.
+ * No global per-citizen Java map. The optional caller-owned LRMS route index
+ * resolves UUIDs to generation-qualified partition handles without scanning stores.
  * Migration changes storage placement only, not settlement membership or position.
  */
 public final class CitizenPartitionDirectory {
     public sealed interface Failure permits Admission, PopulationRejected, AllocationRejected, MigrationRejected {}
     public enum Admission implements Failure {
-        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, UNKNOWN_CITIZEN, DRAINING, NOT_DRAINING
+        PARTITION_NOT_ATTACHED, ALREADY_ATTACHED, DUPLICATE, CAPACITY, GLOBAL_CAPACITY, UNKNOWN_CITIZEN, DRAINING, NOT_DRAINING
     }
     public record PopulationRejected(CitizenPopulation.Failure cause) implements Failure {}
     public record AllocationRejected(ScratchError cause) implements Failure {}
     public record MigrationRejected(PartitionMigrationError cause) implements Failure {}
 
-    private record Binding(EcsStorage store, CitizenPopulation population, CitizenIdentityIndex index) {}
+    private record Binding(PartitionRef partition, EcsStorage store, CitizenPopulation population, CitizenIdentityIndex index) {}
 
     private final PartitionRegistry registry;
     private final Map<PartitionRef, Binding> bindings = new HashMap<>();
+    private final Map<Long, PartitionRef> partitionsByHandle = new HashMap<>();
+    private final Option<CitizenIdentityIndex> routes;
 
     public CitizenPartitionDirectory(PartitionRegistry registry) {
+        this(registry, none());
+    }
+
+    /** The supplied index is empty, exclusively owned by this directory and caller-budgeted. */
+    public CitizenPartitionDirectory(PartitionRegistry registry, CitizenIdentityIndex routes) {
+        this(registry, some(requireNonNull(routes)));
+    }
+
+    CitizenPartitionDirectory(PartitionRegistry registry, Option<CitizenIdentityIndex> routes) {
         this.registry = requireNonNull(registry);
+        this.routes = requireNonNull(routes);
+        if (routes.isSomeAnd(index -> index.size() != 0)) {
+            throw new IllegalArgumentException("Global citizen route index must be empty");
+        }
+    }
+
+    boolean routeCapacity(int count) {
+        return !routes.isSomeAnd(index -> count > index.capacity() - index.size());
+    }
+
+    private void publishRoute(UUID citizen, PartitionRef partition) {
+        if (routes.isSome()) routes.toOptional().orElseThrow().publish(citizen, partition.handle());
     }
 
     /** Capture existing citizens before allocating or publishing an index. */
@@ -66,10 +90,15 @@ public final class CitizenPartitionDirectory {
             for (var id : rows.keySet()) {
                 if (referenceFor(id).isSome()) return err(Admission.DUPLICATE);
             }
+            if (!routeCapacity(rows.size())) return err(Admission.GLOBAL_CAPACITY);
             return CitizenIdentityIndex.allocate(arena, slots).<Failure>mapErr(AllocationRejected::new)
                     .map(index -> {
-                        rows.forEach((id, ref) -> index.publish(id, ref.handle()));
-                        bindings.put(partition, new Binding(store.toOptional().orElseThrow(), population, index));
+                        rows.forEach((id, ref) -> {
+                            index.publish(id, ref.handle());
+                            publishRoute(id, partition);
+                        });
+                        bindings.put(partition, new Binding(partition, store.toOptional().orElseThrow(), population, index));
+                        partitionsByHandle.put(partition.handle(), partition);
                         return rows.size();
                     });
         });
@@ -87,22 +116,38 @@ public final class CitizenPartitionDirectory {
         var binding = binding(partition);
         if (binding == null || binding.index().size() != 0) return false;
         bindings.remove(partition);
+        partitionsByHandle.remove(partition.handle());
         return true;
     }
 
     public Option<EntityRef> referenceFor(UUID citizen) {
         requireNonNull(citizen);
         registry.size();
+        if (routes.isSome()) {
+            long partitionHandle = routes.toOptional().orElseThrow().handle(citizen);
+            if (partitionHandle == GenerationalSlots.NO_HANDLE) return none();
+            var partition = partitionsByHandle.get(partitionHandle);
+            if (partition == null) throw new IllegalStateException("Stale global citizen partition route");
+            var binding = binding(partition);
+            if (binding == null) throw new IllegalStateException("Citizen partition detached outside directory");
+            long handle = binding.index().handle(citizen);
+            if (handle == GenerationalSlots.NO_HANDLE) throw new IllegalStateException("Missing local citizen route");
+            return some(liveReference(binding, handle));
+        }
         for (var entry : bindings.entrySet()) {
             var binding = binding(entry.getKey());
             if (binding == null) throw new IllegalStateException("Citizen partition detached outside directory");
             long handle = binding.index().handle(citizen);
             if (handle != GenerationalSlots.NO_HANDLE) {
-                return some(binding.store().referenceLocal(handle)
-                        .unwrapOrElse(() -> { throw new IllegalStateException("Stale citizen index binding"); }));
+                return some(liveReference(binding, handle));
             }
         }
         return none();
+    }
+
+    private static EntityRef liveReference(Binding binding, long handle) {
+        return binding.store().referenceLocal(handle)
+                .unwrapOrElse(() -> { throw new IllegalStateException("Stale citizen index binding"); });
     }
 
     public Result<EntityRef, Failure> admit(PartitionRef partition, SettlementRegistry settlements,
@@ -115,6 +160,7 @@ public final class CitizenPartitionDirectory {
         if (registry.state(partition).isSomeAnd(PartitionState.DRAINING::equals)) return err(Admission.DRAINING);
         if (binding.index().size() == binding.index().capacity()) return err(Admission.CAPACITY);
         if (referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        if (!routeCapacity(1)) return err(Admission.GLOBAL_CAPACITY);
         return admitLocal(binding, settlements, citizen, settlement);
     }
 
@@ -123,6 +169,7 @@ public final class CitizenPartitionDirectory {
         return binding.population().admit(settlements, citizen, settlement)
                 .<Failure>mapErr(PopulationRejected::new).map(ref -> {
                     binding.index().publish(citizen, ref.handle());
+                    publishRoute(citizen, binding.partition());
                     return ref;
                 });
     }
@@ -142,6 +189,7 @@ public final class CitizenPartitionDirectory {
             return err(new PopulationRejected(CitizenPopulation.Admission.UNKNOWN_SETTLEMENT));
         }
         if (referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        if (!routeCapacity(1)) return err(Admission.GLOBAL_CAPACITY);
         var candidates = new ArrayList<PartitionRef>();
         for (var partition : registry.snapshot()) {
             var binding = binding(partition);
@@ -185,6 +233,9 @@ public final class CitizenPartitionDirectory {
         }
         if (!binding.index().remove(citizen, expected.handle())) {
             throw new IllegalStateException("Citizen index removal invariant violated");
+        }
+        if (routes.isSomeAnd(index -> !index.remove(citizen, partition.handle()))) {
+            throw new IllegalStateException("Global citizen route removal invariant violated");
         }
         return true;
     }
@@ -319,6 +370,9 @@ public final class CitizenPartitionDirectory {
                     target.index().publish(citizen, moved.handle());
                     if (!source.index().remove(citizen, old.handle())) {
                         throw new IllegalStateException("Citizen migration index invariant violated");
+                    }
+                    if (routes.isSomeAnd(index -> !index.replace(citizen, sourcePartition.handle(), destination.handle()))) {
+                        throw new IllegalStateException("Global citizen route migration invariant violated");
                     }
                     return moved;
                 });

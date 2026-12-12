@@ -43,6 +43,20 @@ public final class CitizenSpatialPool {
 
     public CitizenSpatialPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
             ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration, int blocksPerRegion) {
+        this(registry, budget, backend, catalog, configuration, blocksPerRegion, none());
+    }
+
+    /** Supply a caller-owned empty LRMS index for direct global UUID routing. */
+    public CitizenSpatialPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration, int blocksPerRegion,
+            CitizenIdentityIndex routes) {
+        this(registry, budget, backend, catalog, configuration, blocksPerRegion,
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(requireNonNull(routes)));
+    }
+
+    private CitizenSpatialPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration, int blocksPerRegion,
+            Option<CitizenIdentityIndex> routes) {
         if (blocksPerRegion <= 0) throw new IllegalArgumentException("Invalid region width");
         this.registry = requireNonNull(registry);
         this.catalog = requireNonNull(catalog);
@@ -52,7 +66,7 @@ public final class CitizenSpatialPool {
             throw new IllegalArgumentException("Incompatible citizen position schema");
         }
         width = blocksPerRegion;
-        pool = new CitizenPartitionPool(registry, budget, backend, catalog, configuration);
+        pool = new CitizenPartitionPool(registry, budget, backend, catalog, configuration, routes);
     }
 
     public sealed interface RestoreFailure permits ProvisionRejected, ResidentRejected, ComponentRejected, DemographyRejected {}
@@ -241,6 +255,8 @@ public final class CitizenSpatialPool {
      */
     private Result<EntityRef, BirthFailure> commitNewborn(SettlementRegistry settlements,
             CitizenBirthPlanner.Newborn child) {
+        if (!pool.hasRouteCapacity()) return err(new BirthStorage(new CitizenPartitionPool.DirectoryRejected(
+                CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY)));
         for (var partition : registry.snapshot()) {
             var locality = localities.get(partition);
             if (locality == null || locality.isSome()
@@ -302,6 +318,8 @@ public final class CitizenSpatialPool {
             return err(new RegionRejected(CitizenRegion.Rejection.UNKNOWN_SETTLEMENT));
         }
         if (pool.referenceFor(citizen).isSome()) return err(Admission.DUPLICATE);
+        if (!pool.hasRouteCapacity()) return err(new PoolRejected(new CitizenPartitionPool.DirectoryRejected(
+                CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY)));
         return inLocality(none(), partition -> pool.admitTo(partition, settlements, citizen, settlement),
                 cause -> cause instanceof CitizenPartitionPool.DirectoryRejected(var refusal)
                         && CitizenPartitionDirectory.resourceRefusal(refusal));

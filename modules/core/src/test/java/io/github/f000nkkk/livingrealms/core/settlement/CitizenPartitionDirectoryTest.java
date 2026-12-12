@@ -414,6 +414,70 @@ final class CitizenPartitionDirectoryTest {
     }
 
     @Test
+    void globalRoutesPreflightExistingRowsAndTrackMigrationAtCapacity() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            var catalog = catalog();
+            try (var scope = new MemoryScope(budget, backend);
+                    var settlements = SettlementRegistry.create(Map.of(WORLD,
+                            new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                            1, budget).ok().toOptional().orElseThrow()) {
+                settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+                var registry = PartitionRegistry.allocate(scope.allocateArena(512).ok().toOptional().orElseThrow(), 3)
+                        .ok().toOptional().orElseThrow();
+                var a = partition(registry, "a");
+                var b = partition(registry, "b");
+                var c = partition(registry, "c");
+                var source = store(registry, a, budget, backend, catalog, 8192);
+                store(registry, b, budget, backend, catalog, 8192);
+                var otherStore = store(registry, c, budget, backend, catalog, 8192);
+                var first = new CitizenPopulation(source, catalog).admit(settlements, CITIZEN, HOME)
+                        .ok().toOptional().orElseThrow();
+                var other = new CitizenPopulation(otherStore, catalog).admit(settlements, OTHER, HOME)
+                        .ok().toOptional().orElseThrow();
+                var routes = CitizenIdentityIndex.allocate(scope.allocateArena(CitizenIdentityIndex.memoryBytes(2))
+                        .ok().toOptional().orElseThrow(), 2).ok().toOptional().orElseThrow();
+                var directory = new CitizenPartitionDirectory(registry, routes);
+                var arena = scope.allocateArena(1024).ok().toOptional().orElseThrow();
+                assertEquals(1, directory.attach(a, catalog, arena, 8).ok().toOptional().orElseThrow());
+                assertEquals(0, directory.attach(b, catalog, arena, 8).ok().toOptional().orElseThrow());
+                assertThrows(IllegalArgumentException.class, () -> new CitizenPartitionDirectory(registry, routes));
+                assertEquals(a.handle(), routes.handle(CITIZEN));
+                int before = arena.usedBytes();
+                assertEquals(CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY,
+                        directory.attach(c, catalog, arena, 8).err().toOptional().orElseThrow());
+                assertEquals(before, arena.usedBytes());
+                assertEquals(CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY,
+                        directory.admit(b, settlements, OTHER, HOME).err().toOptional().orElseThrow());
+                assertEquals(CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY,
+                        directory.admitBalanced(settlements, OTHER, HOME).err().toOptional().orElseThrow());
+                assertEquals(first, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertTrue(directory.referenceFor(OTHER).isNone());
+                var moved = directory.migrate(CITIZEN, b, 1).ok().toOptional().orElseThrow();
+                assertEquals(b.handle(), routes.handle(CITIZEN));
+                assertEquals(moved, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+                assertTrue(registry.route(first).isNone());
+                assertFalse(directory.remove(CITIZEN, first));
+                assertTrue(directory.detach(a));
+                assertTrue(registry.closeStorage(a));
+                assertTrue(registry.unregister(a));
+                assertTrue(directory.remove(CITIZEN, moved));
+                assertEquals(0, routes.size());
+                assertEquals(1, directory.attach(c, catalog, arena, 8).ok().toOptional().orElseThrow());
+                assertEquals(other, directory.referenceFor(OTHER).toOptional().orElseThrow());
+                assertEquals(c.handle(), routes.handle(OTHER));
+                assertTrue(directory.remove(OTHER, other));
+                assertEquals(0, routes.size());
+                for (var partition : registry.snapshot()) {
+                    assertTrue(directory.detach(partition));
+                    assertTrue(registry.closeStorage(partition));
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void attachPreflightsExistingPopulationAndMemoryBeforePublication() {
         var budget = new MemoryBudget(32768);
         var catalog = catalog();

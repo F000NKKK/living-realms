@@ -55,18 +55,34 @@ public final class CitizenPartitionPool {
 
     public CitizenPartitionPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
             ComponentTypeRegistry catalog, Configuration configuration) {
+        this(registry, budget, backend, catalog, configuration, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none());
+    }
+
+    /** Optional global route index is allocated and owned by the caller. */
+    public CitizenPartitionPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, Configuration configuration, CitizenIdentityIndex routes) {
+        this(registry, budget, backend, catalog, configuration,
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(requireNonNull(routes)));
+    }
+
+    CitizenPartitionPool(PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, Configuration configuration, Option<CitizenIdentityIndex> routes) {
         this.registry = requireNonNull(registry);
         this.budget = requireNonNull(budget);
         this.backend = requireNonNull(backend);
         this.catalog = requireNonNull(catalog);
         this.configuration = requireNonNull(configuration);
         if (registry.size() != 0) throw new IllegalArgumentException("Citizen pool requires an empty registry");
-        directory = new CitizenPartitionDirectory(registry);
+        directory = new CitizenPartitionDirectory(registry, routes);
     }
 
     public int partitionCount() {
         registry.size();
         return indexScopes.size();
+    }
+
+    boolean hasRouteCapacity() {
+        return directory.routeCapacity(1);
     }
 
     public Option<EntityRef> referenceFor(UUID citizen) {

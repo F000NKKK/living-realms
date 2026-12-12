@@ -241,14 +241,22 @@ final class CitizenPartitionPoolTest {
 
     @Test
     void seededLifecycleMatchesIndependentIdentityModelOnBothBackends() {
+        exerciseSeededLifecycle(false);
+        exerciseSeededLifecycle(true);
+    }
+
+    private static void exerciseSeededLifecycle(boolean indexed) {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
             try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
                 var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 6)
                         .ok().toOptional().orElseThrow();
+                var routes = indexed ? CitizenIdentityIndex.allocate(scope.allocateArena(CitizenIdentityIndex.memoryBytes(128))
+                        .ok().toOptional().orElseThrow(), 128).ok().toOptional().orElseThrow() : null;
                 long baseline = budget.reservedBytes();
-                var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
-                        new CitizenPartitionPool.Configuration(8, 16, 1024, 8192));
+                var configuration = new CitizenPartitionPool.Configuration(8, 16, 1024, 8192);
+                var pool = indexed ? new CitizenPartitionPool(registry, budget, backend, catalog(), configuration, routes)
+                        : new CitizenPartitionPool(registry, budget, backend, catalog(), configuration);
                 var expected = new java.util.HashMap<UUID, io.github.f000nkkk.livingrealms.core.ecs.EntityRef>();
                 var random = new java.util.Random(0x51A7EL);
                 var keys = new UUID[64];
@@ -314,11 +322,17 @@ final class CitizenPartitionPoolTest {
                     int live = registry.snapshot().stream()
                             .mapToInt(partition -> registry.storage(partition).toOptional().orElseThrow().size()).sum();
                     assertEquals(expected.size(), live, "live rows at step " + step);
+                    if (indexed) assertEquals(expected.size(), routes.size());
                     assertEquals(registry.size(), pool.partitionCount());
                     for (var key : keys) {
                         var actual = pool.referenceFor(key).toOptional().orElse(null);
                         assertEquals(expected.get(key), actual, "UUID " + key + " at step " + step);
-                        if (actual != null) assertTrue(registry.route(actual).isSome());
+                        if (actual != null) {
+                            assertTrue(registry.route(actual).isSome());
+                            if (indexed) assertEquals(registry.route(actual).toOptional().orElseThrow().handle(), routes.handle(key));
+                        } else if (indexed) {
+                            assertEquals(io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots.NO_HANDLE, routes.handle(key));
+                        }
                     }
                     assertTrue(budget.reservedBytes() >= baseline);
                 }
