@@ -58,6 +58,7 @@ final class CitizenSpatialPoolTest {
                 assertThrows(IllegalArgumentException.class, () ->
                         new CitizenSpatialPool(registry, budget, backend, catalog, configuration, 0));
                 var pool = new CitizenSpatialPool(registry, budget, backend, catalog, configuration, 16);
+                assertEquals(16, pool.regionWidth());
                 assertTrue(pool.admit(settlements, FIRST, THIRD).isErr());
                 assertTrue(pool.synchronize(settlements, FIRST, 1).isErrAnd(CitizenSpatialPool.Admission.UNKNOWN_CITIZEN::equals));
                 assertThrows(IllegalArgumentException.class, () -> pool.synchronize(settlements, FIRST, 0));
