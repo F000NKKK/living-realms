@@ -31,6 +31,7 @@ final class MinecraftStarterStone {
     static Item dropFor(BlockState state) {
         if (state.is(Blocks.STONE)) return Items.COBBLESTONE;
         if (state.is(Blocks.COAL_ORE) || state.is(Blocks.DEEPSLATE_COAL_ORE)) return Items.COAL;
+        if (state.is(Blocks.IRON_ORE) || state.is(Blocks.DEEPSLATE_IRON_ORE)) return Items.RAW_IRON;
         return null;
     }
 

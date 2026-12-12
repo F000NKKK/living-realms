@@ -81,6 +81,8 @@ final class MinecraftStarterStoneTest {
         assertSame(Items.COBBLESTONE, MinecraftStarterStone.dropFor(Blocks.STONE.defaultBlockState()));
         assertSame(Items.COAL, MinecraftStarterStone.dropFor(Blocks.COAL_ORE.defaultBlockState()));
         assertSame(Items.COAL, MinecraftStarterStone.dropFor(Blocks.DEEPSLATE_COAL_ORE.defaultBlockState()));
+        assertSame(Items.RAW_IRON, MinecraftStarterStone.dropFor(Blocks.IRON_ORE.defaultBlockState()));
+        assertSame(Items.RAW_IRON, MinecraftStarterStone.dropFor(Blocks.DEEPSLATE_IRON_ORE.defaultBlockState()));
         assertNull(MinecraftStarterStone.dropFor(Blocks.BEDROCK.defaultBlockState()));
         var tool = stack(Items.STONE_PICKAXE);
         var stock = new SimpleContainer(tool, stack(Items.COBBLESTONE));
