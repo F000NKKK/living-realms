@@ -8,8 +8,8 @@ import static java.util.Objects.requireNonNull;
 /** Read-only, bounded observation of an explicitly designated supply region. */
 public final class DemographicSupplySurvey {
     public static final int MAX_CELLS = 128;
-    public static final WorldCitizenSession.ResourceObservation UNKNOWN =
-            new WorldCitizenSession.ResourceObservation(false, 0, 0);
+    public static final CitizenWorldContracts.ResourceObservation UNKNOWN =
+            new CitizenWorldContracts.ResourceObservation(false, 0, 0);
 
     public record Cell(boolean verified, long foodUnits, int beds) {
         public static final Cell EMPTY = new Cell(true, 0, 0);
@@ -35,7 +35,7 @@ public final class DemographicSupplySurvey {
     }
 
     /** No partial scan authorizes a birth, and no arithmetic overflow authorizes one. */
-    public static WorldCitizenSession.ResourceObservation observe(Cuboid region, Cuboid territory, Reader reader) {
+    public static CitizenWorldContracts.ResourceObservation observe(Cuboid region, Cuboid territory, Reader reader) {
         requireNonNull(reader);
         if (!eligible(region, territory)) return UNKNOWN;
         long food = 0;
@@ -51,6 +51,6 @@ public final class DemographicSupplySurvey {
                 }
             }
         }
-        return new WorldCitizenSession.ResourceObservation(true, food, beds);
+        return new CitizenWorldContracts.ResourceObservation(true, food, beds);
     }
 }
