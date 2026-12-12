@@ -329,8 +329,10 @@ public final class MinecraftRealmZones {
     private record TrailTile(TrailStrip.Work work, BlockState before) {}
     private record TrailOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
             UUID worker, List<TrailTile> tiles, long expires, MemoryReservation memory) {}
+    private record WoodTool(BlockPoint berth, MinecraftWorkTools.Slot axe) {}
     private record WoodOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
-            UUID worker, Cuboid grove, StarterWoodSearch.Work work, long expires, MemoryReservation memory) {}
+            UUID worker, Cuboid grove, StarterWoodSearch.Work work, Option<WoodTool> tool,
+            long expires, MemoryReservation memory) {}
     private record WoodRoute(UUID citizen, CitizenRouteTask approach) {}
     private static final class WoodHaul {
         private final WoodOrder order;
@@ -396,6 +398,7 @@ public final class MinecraftRealmZones {
     private static final long WOOD_RETAINED_BYTES = 2048;
     private WoodOrder wood;
     private long woodStrikeAt;
+    private boolean woodFetchingTool;
     private TrailOrder trail;
     private int trailOrdinal;
     private long trailStrikeAt;
@@ -2003,6 +2006,7 @@ public final class MinecraftRealmZones {
             var held = stagedShelters.get(route.settlement().id());
             boolean construction = held != null && held.phase() == BuilderPhase.BUILDING_HOME;
             boolean hauling = (woodHaul != null && woodHaul.order.worker().equals(route.citizen()))
+                    || (wood != null && wood.tool().isSome() && wood.worker().equals(route.citizen()))
                     || (starterCraft != null && starterCraft.worker().equals(route.citizen()))
                     || (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen()));
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
@@ -3318,14 +3322,37 @@ public final class MinecraftRealmZones {
     private int startWoodWork(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
             Cuboid grove, StarterWoodSearch.Work work, WoodRoute approach) {
         if (approach == null) return settlementFeedback(player, "wood_incomplete");
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var axe = MinecraftWorkTools.axe(survey.barrel(work.stock()), work.logCount());
+        var start = approach.approach().expected();
+        Option<WoodTool> tool = none();
+        var route = approach.approach();
+        if (axe.isSome()) {
+            var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), approach.citizen(),
+                    start, CitizenPathSearch.CONSTRUCTION_RADIUS);
+            avoidBuilderOwner(occupied, player, start);
+            for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                var berth = new BlockPoint(work.stock().x() + side.getStepX(), work.stance().y(),
+                        work.stock().z() + side.getStepZ());
+                if (occupied.contains(berth) || !StarterWoodSearch.stockAdjacent(berth, work.stock())
+                        || !survey.safeBerth(berth) || findWoodTravel(player, settlement, start, berth, occupied).isErr()
+                        || findWoodTravel(player, settlement, berth, work.stance(), occupied).isErr()) continue;
+                tool = axe.map(selected -> new WoodTool(berth, selected));
+                route = CitizenRouteTask.start(start, berth);
+                break;
+            }
+            if (tool.isNone()) return settlementFeedback(player, "wood_no_route");
+        }
         var memory = activeWorldBudget.reserve(WOOD_RETAINED_BYTES);
         if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
         try {
-            if (enqueueCitizenRoute(player, settlement, marker, approach.citizen(), approach.approach(), false) == 0) {
+            if (!route.expected().equals(route.goal())
+                    && enqueueCitizenRoute(player, settlement, marker, approach.citizen(), route, false) == 0) {
                 return settlementFeedback(player, "busy");
             }
-            wood = new WoodOrder(player, settlement, marker, approach.citizen(), grove, work,
+            wood = new WoodOrder(player, settlement, marker, approach.citizen(), grove, work, tool,
                     uiTick + TRAIL_TIMEOUT_TICKS, admitted.value());
+            woodFetchingTool = tool.isSome();
             woodStrikeAt = 0;
             woodStrikes = 0;
             return settlementFeedback(player, "wood_started");
@@ -3355,6 +3382,27 @@ public final class MinecraftRealmZones {
         if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
                 || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick) return;
         var worker = physical.orElseThrow();
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var tool = job.tool().toOptional().orElse(null);
+        var barrel = tool == null ? null : survey.barrel(work.stock());
+        if (tool != null && (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(work.stock()::equals)
+                || !tool.axe().matches(barrel))) {
+            finishWoodWork(job, 0);
+            return;
+        }
+        if (woodFetchingTool && tool != null) {
+            var berth = tool.berth();
+            if (!survey.safeBerth(berth)
+                    || !MinecraftCitizenProjection.atFeet(worker, new CitizenPosition.Rest(berth, 0).feet())
+                    || (!berth.equals(work.stance()) && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
+                            CitizenRouteTask.start(berth, work.stance()), false) == 0)) {
+                finishWoodWork(job, 0);
+                return;
+            }
+            woodFetchingTool = false;
+            worker.showWorkItem(tool.axe().expected());
+            return;
+        }
         var feet = new CitizenPosition.Rest(work.stance(), 0).feet();
         if (!MinecraftCitizenProjection.atFeet(worker, feet)
                 || citizens.positionedCitizens(settlement.id()).stream().noneMatch(row ->
@@ -3363,7 +3411,6 @@ public final class MinecraftRealmZones {
             return;
         }
         if (uiTick < woodStrikeAt) return;
-        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         if (woodStrikes < work.logCount()) {
             if (survey.terrain(work.root()) != StarterWoodSearch.Cell.OAK_TRUNK) {
                 finishWoodWork(job, 0);
@@ -3372,7 +3419,7 @@ public final class MinecraftRealmZones {
             var root = work.root();
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(root.x() + .5, root.y() + 1, root.z() + .5));
-            worker.showWorkProp(CitizenEntity.WorkProp.AXE);
+            if (tool == null) worker.showWorkProp(CitizenEntity.WorkProp.BARE_HAND);
             worker.animateWorkStroke();
             woodStrikeWorld = player.level();
             woodStrikeEntity = worker.getId();
@@ -3382,7 +3429,9 @@ public final class MinecraftRealmZones {
             var sound = net.minecraft.world.level.block.SoundType.WOOD;
             woodStrikeWorld.playSound(null, pos, sound.getHitSound(), net.minecraft.sounds.SoundSource.BLOCKS,
                     sound.getVolume() * .28F, sound.getPitch());
-            woodStrikeAt = uiTick + WOOD_SWING_TICKS;
+            float speed = tool == null ? 1 : tool.axe().expected().getDestroySpeed(
+                    net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState());
+            woodStrikeAt = uiTick + Math.max(5, (long) Math.ceil(WOOD_SWING_TICKS * 4 / speed));
             return;
         }
 
@@ -3408,6 +3457,10 @@ public final class MinecraftRealmZones {
         try {
             var receipt = survey.fell(work);
             felled = receipt.logs();
+            if (felled > 0 && tool != null && tool.axe().matches(barrel)) {
+                barrel.getItem(tool.axe().index()).hurtAndBreak(felled, player.level(), null, ignored -> { });
+                barrel.setChanged();
+            }
             if (holdWoodDrops(player, receipt.looseLogs())) {
                 woodHaul = new WoodHaul(job, receipt.looseLogs(), uiTick + WOOD_SETTLE_TICKS);
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
@@ -3628,6 +3681,7 @@ public final class MinecraftRealmZones {
     }
 
     private void finishWoodWork(WoodOrder job, int felled) {
+        woodFetchingTool = false;
         clearWoodCracks(job);
         wood = null;
         try {

@@ -76,7 +76,6 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     /* Initialize only while rendering a live world, after item components are bound. */
     private ItemStack buildProp;
     private ItemStack shovelProp;
-    private ItemStack axeProp;
     private ItemStack craftingTableProp;
     private ItemStack oakPlanksProp;
     private ItemStack woodenPickaxeProp;
@@ -153,7 +152,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         super.extractRenderState(entity, state, partialTicks);
         var workProp = entity.workProp();
         var prop = switch (workProp) {
-            case NONE, CARRY -> ItemStack.EMPTY;
+            case NONE, CARRY, BARE_HAND -> ItemStack.EMPTY;
             case STOCK_ITEM -> entity.workItem();
             case BUILD_BLOCK -> {
                 if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
@@ -178,10 +177,6 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             case SHOVEL -> {
                 if (shovelProp == null) shovelProp = new ItemStack(Items.WOODEN_SHOVEL);
                 yield shovelProp;
-            }
-            case AXE -> {
-                if (axeProp == null) axeProp = new ItemStack(Items.WOODEN_AXE);
-                yield axeProp;
             }
         };
         if (workProp == CitizenEntity.WorkProp.CARRY) {

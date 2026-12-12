@@ -433,6 +433,7 @@
   "message.livingrealms.realm.settlement_wood_interrupted": "Felling was interrupted. Check the tree and its drops before issuing another order.",
   "message.livingrealms.realm.settlement_wood_no_demand": "There are already enough plain oak logs for the starter target.",
   "message.livingrealms.realm.settlement_wood_no_room": "The construction barrel has no room for a starter trunk.",
+  "message.livingrealms.realm.settlement_wood_no_route": "No safe route from the resident to the stock and the marked tree. No tool was used.",
   "message.livingrealms.realm.settlement_wood_no_tree": "No short straight oak has a workable approach and a route to stock.",
   "message.livingrealms.realm.settlement_wood_private": "Oak felling requires the private world owner with building and block drops enabled.",
   "message.livingrealms.realm.settlement_wood_selection": "Select a small grove from the soil layer to the canopy and reopen Build.",

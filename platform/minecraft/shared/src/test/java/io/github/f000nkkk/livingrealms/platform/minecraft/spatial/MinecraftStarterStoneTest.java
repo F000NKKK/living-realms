@@ -67,12 +67,12 @@ final class MinecraftStarterStoneTest {
         var plain = stack(Items.IRON_PICKAXE);
         var worn = plain.copy();
         worn.setDamageValue(10);
-        assertTrue(MinecraftStarterStone.plainDurableTool(worn, plain));
+        assertTrue(MinecraftWorkTools.plainDurableTool(worn, plain));
         worn.set(DataComponents.CUSTOM_NAME, Component.literal("Personal pickaxe"));
-        assertFalse(MinecraftStarterStone.plainDurableTool(worn, plain));
+        assertFalse(MinecraftWorkTools.plainDurableTool(worn, plain));
         var exhausted = plain.copy();
         exhausted.setDamageValue(100);
-        assertFalse(MinecraftStarterStone.plainDurableTool(exhausted, plain));
+        assertFalse(MinecraftWorkTools.plainDurableTool(exhausted, plain));
         assertEquals(0, plain.getDamageValue());
     }
 

@@ -48,7 +48,7 @@ final class MinecraftStarterStone {
         if (drop == null || !room(barrel, drop)) return none();
         return MinecraftWorkTools.best(barrel, tool -> {
             if (!tool.is(holder -> holder.is(ItemTags.PICKAXES)) || !tool.isCorrectToolForDrops(target)
-                    || !plainDurableTool(tool, new ItemStack(tool.getItem()))) return null;
+                    || !MinecraftWorkTools.plainDurableTool(tool, new ItemStack(tool.getItem()))) return null;
             int remaining = tool.getMaxDamage() - tool.getDamageValue();
             // Derive harvest grade from the tool's real data, rather than its registry name.
             int capability = tool.isCorrectToolForDrops(Blocks.OBSIDIAN.defaultBlockState()) ? 3
@@ -56,14 +56,6 @@ final class MinecraftStarterStone {
                     : tool.isCorrectToolForDrops(Blocks.IRON_ORE.defaultBlockState()) ? 1 : 0;
             return new MinecraftWorkTools.Fit(capability, tool.getDestroySpeed(target), remaining);
         }).map(pick -> new Order(target, drop, pick));
-    }
-
-    static boolean plainDurableTool(ItemStack tool, ItemStack plain) {
-        if (tool.getCount() != 1 || !tool.isDamageableItem()
-                || tool.getDamageValue() >= tool.getMaxDamage()) return false;
-        var expected = plain.copy();
-        expected.setDamageValue(tool.getDamageValue());
-        return ItemStack.matches(expected, tool);
     }
 
     private static boolean room(Container stock, Item drop) {

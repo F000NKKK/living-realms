@@ -433,6 +433,7 @@
   "message.livingrealms.realm.settlement_wood_interrupted": "Рубка прервалась. Перед повторным заказом проверьте дерево и выпавшие брёвна.",
   "message.livingrealms.realm.settlement_wood_no_demand": "Обычных дубовых брёвен уже достаточно для начального запаса.",
   "message.livingrealms.realm.settlement_wood_no_room": "В строительной бочке не хватает места для брёвен целого ствола.",
+  "message.livingrealms.realm.settlement_wood_no_route": "Нет безопасного пути от поселенца к бочке и отмеченному дереву. Инструмент не использован.",
   "message.livingrealms.realm.settlement_wood_no_tree": "Не найден невысокий прямой дуб с проходом к дереву и складу.",
   "message.livingrealms.realm.settlement_wood_private": "Рубку может заказать владелец закрытого одиночного мира, если разрешены строительство и выпадение блоков.",
   "message.livingrealms.realm.settlement_wood_selection": "Выделите небольшой участок от слоя почвы до кроны и откройте «Стройку» заново.",
