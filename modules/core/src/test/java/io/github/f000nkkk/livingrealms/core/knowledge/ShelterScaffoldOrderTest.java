@@ -280,6 +280,54 @@ final class ShelterScaffoldOrderTest {
     }
 
     @Test
+    void selectedInstallCanBeReadBackButCannotAuthorizeAnotherTicketOrCursor(@TempDir Path directory)
+            throws IOException {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var before = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+        var prepared = order.prepare(before, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var saved = new ShelterPlacementJournal.SavedScaffold(REFUGE, schedule, before);
+        var checkpointPath = directory.resolve("checkpoint.lrsc");
+        String selected = ShelterPlacementJournal.saveScaffold(checkpointPath, approved, SITE, saved);
+        var permitPath = directory.resolve("pending.lrsi");
+        var token = new UUID(9, 7);
+        String permitId = ShelterPlacementJournal.saveScaffoldInstall(permitPath, approved, SITE,
+                selected, order, before, prepared, token);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(permitPath, approved, SITE,
+                selected, order, before, prepared, token));
+        var cold = ShelterPlacementJournal.loadScaffold(checkpointPath, approved, SITE, selected);
+        var freshOrder = bind(approved, cold.refuge(), SITE, cold.schedule()).ok().toOptional().orElseThrow();
+        var fresh = freshOrder.prepare(cold.checkpoint(), 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        var permit = ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath, approved, SITE,
+                selected, permitId, freshOrder, cold.checkpoint(), fresh, token);
+        assertEquals(token, permit.token());
+        assertTrue(permit.matches(freshOrder, cold.checkpoint(), fresh, SITE));
+        assertFalse(permit.matches(order, before, prepared, SITE));
+        assertFalse(permit.matches(freshOrder, before, prepared, SITE));
+        var changedTerritory = new Cuboid(SITE.min(), new BlockPoint(15, 69, 14));
+        assertFalse(permit.matches(freshOrder, before, fresh, changedTerritory));
+
+        var after = order.confirm(before, prepared, Confirmation.SUPPORT_PRESENT).ok().toOptional().orElseThrow();
+        var next = order.prepare(after, 1, p -> p.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
+                .ok().toOptional().orElseThrow();
+        assertFalse(permit.matches(freshOrder, after, fresh, SITE));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.saveScaffoldInstall(
+                directory.resolve("wrong-cursor"), approved, SITE, selected, order, after, next, token));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath, checkpointPath,
+                approved, SITE, selected, permitId, freshOrder, cold.checkpoint(), fresh, new UUID(9, 8)));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(permitPath,
+                directory.resolve("missing"), approved, SITE, selected, permitId, freshOrder,
+                cold.checkpoint(), fresh, token));
+
+        var alternate = directory.resolve("alternate.lrsi");
+        ShelterPlacementJournal.saveScaffoldInstall(alternate, approved, SITE, selected,
+                order, before, prepared, new UUID(9, 8));
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.loadScaffoldInstall(alternate, checkpointPath,
+                approved, SITE, selected, permitId, order, before, prepared, token));
+    }
+
+    @Test
     void rejectsImpossibleScaffoldCheckpointsBeforePublishing(@TempDir Path directory) {
         var approved = approved();
         var schedule = schedule(approved);

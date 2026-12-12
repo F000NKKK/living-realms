@@ -424,7 +424,14 @@ final class MinecraftShelterPlacementProbe {
     }
 
     record ScaffoldInstall(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
-            ShelterScaffoldOrder.Prepared prepared, RealmScaffoldClaim.Installation claim) {}
+            ShelterScaffoldOrder.Prepared prepared, ShelterPlacementJournal.ScaffoldInstallPermit permit) {
+        ScaffoldInstall {
+            requireNonNull(order);
+            requireNonNull(before);
+            requireNonNull(prepared);
+            requireNonNull(permit);
+        }
+    }
 
     /**
      * Native block-write half of a selected scaffold install. The host must
@@ -441,7 +448,9 @@ final class MinecraftShelterPlacementProbe {
         var id = order.identity();
         if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
                 || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
-                || !order.refuge().equals(retreat.refuge()) || !heldInstall.test(request)) {
+                || !order.refuge().equals(retreat.refuge())
+                || !request.permit().matches(order, request.before(), request.prepared(), territory)
+                || !heldInstall.test(request)) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         var pending = order.pendingInstallation(request.before(), request.prepared());
@@ -450,11 +459,10 @@ final class MinecraftShelterPlacementProbe {
         var from = action.stance();
         var point = action.point();
         var target = position(point);
-        var claim = request.claim();
+        var claim = new RealmScaffoldClaim.Installation(id.order(), request.permit().token(), target);
         long distance = Math.abs((long) from.x() - point.x()) + Math.abs((long) from.y() - point.y())
                 + Math.abs((long) from.z() - point.z());
-        if (!claim.order().equals(id.order()) || !claim.position().equals(target)
-                || distance == 0 || distance > ShelterConstructionOrder.MAX_REACH
+        if (distance == 0 || distance > ShelterConstructionOrder.MAX_REACH
                 || !permitted(from) || !permitted(point) || !permitted(retreat.refuge())
                 || !(level.getEntityInAnyDimension(id.worker()) instanceof CitizenEntity worker)
                 || worker.level() != level || !worker.isAlive() || !worker.belongsToProjection(id.settlement())

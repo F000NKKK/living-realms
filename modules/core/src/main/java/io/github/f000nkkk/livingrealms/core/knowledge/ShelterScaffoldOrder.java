@@ -92,6 +92,7 @@ public final class ShelterScaffoldOrder {
 
     public Identity identity() { return identity; }
     public BlockPoint refuge() { return refuge; }
+    ShelterBuildSite.Schedule schedule() { return schedule; }
     public int supportCount() { return schedule.install().size(); }
 
     /**

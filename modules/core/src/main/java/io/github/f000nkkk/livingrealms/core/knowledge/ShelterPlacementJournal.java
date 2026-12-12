@@ -47,6 +47,8 @@ public final class ShelterPlacementJournal {
     private static final int SELECTION_MAGIC = 0x4c524253; // LRBS
     private static final int SELECTED_CHECKPOINT_MAGIC = 0x4c525350; // LRSP
     private static final int SCAFFOLD_MAGIC = 0x4c525343; // LRSC
+    private static final int SCAFFOLD_INSTALL_MAGIC = 0x4c525349; // LRSI
+    private static final int SCAFFOLD_INSTALL_BYTES = 128;
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -343,6 +345,102 @@ public final class ShelterPlacementJournal {
             }
             return saved;
         });
+    }
+
+    /**
+     * Off-thread readback of an exact selected install. Not a stock receipt,
+     * game permission or proof of a world mutation. The host must still hold
+     * the outstanding ticket and reconcile before replay or settlement.
+     */
+    public static final class ScaffoldInstallPermit {
+        private final ShelterScaffoldOrder order;
+        private final ShelterScaffoldOrder.Checkpoint before;
+        private final ShelterScaffoldOrder.Prepared prepared;
+        private final Cuboid territory;
+        private final UUID token;
+
+        private ScaffoldInstallPermit(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
+                ShelterScaffoldOrder.Prepared prepared, Cuboid territory, UUID token) {
+            this.order = order;
+            this.before = before;
+            this.prepared = prepared;
+            this.territory = territory;
+            this.token = token;
+        }
+
+        public boolean matches(ShelterScaffoldOrder current, ShelterScaffoldOrder.Checkpoint checkpoint,
+                ShelterScaffoldOrder.Prepared request, Cuboid currentTerritory) {
+            return order == current && before.equals(checkpoint) && prepared == request
+                    && territory.equals(currentTerritory);
+        }
+
+        public UUID token() { return token; }
+    }
+
+    /** Publish the intent at a new path; no game state is mutated. */
+    public static String saveScaffoldInstall(Path path, SavedPlan approved, Cuboid territory,
+            String selectedScaffold, ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
+            ShelterScaffoldOrder.Prepared prepared, UUID token) throws IOException {
+        byte[] payload = scaffoldInstallPayload(approved, territory, selectedScaffold, order, before, prepared, token);
+        writeRecord(path, SCAFFOLD_INSTALL_MAGIC, out -> out.write(payload));
+        return HexFormat.of().formatHex(sha256(payload));
+    }
+
+    /**
+     * Load only the exact permit selected independently by the owner from a
+     * verified checkpoint and durable pending slot. Never scan for a permit.
+     * Disk I/O must run off the game tick; only the immutable result crosses.
+     */
+    public static ScaffoldInstallPermit loadScaffoldInstall(Path path, Path checkpointPath,
+            SavedPlan approved, Cuboid territory,
+            String selectedScaffold, String selectedInstall, ShelterScaffoldOrder order,
+            ShelterScaffoldOrder.Checkpoint before, ShelterScaffoldOrder.Prepared prepared, UUID token)
+            throws IOException {
+        requireNonNull(selectedInstall);
+        if (!selectedInstall.matches("[0-9a-f]{64}") || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Invalid selected scaffold install");
+        }
+        var selected = loadScaffold(checkpointPath, approved, territory, selectedScaffold);
+        if (!selected.checkpoint().equals(before) || !selected.refuge().equals(order.refuge())
+                || !selected.schedule().equals(order.schedule())) {
+            throw new IOException("Scaffold installation is not for the on-disk checkpoint");
+        }
+        byte[] expected = scaffoldInstallPayload(approved, territory, selectedScaffold, order, before, prepared, token);
+        if (!MessageDigest.isEqual(HexFormat.of().parseHex(selectedInstall), sha256(expected))) {
+            throw new IOException("Scaffold install differs from selected identity");
+        }
+        return readRecord(path, SCAFFOLD_INSTALL_MAGIC, SCAFFOLD_INSTALL_BYTES, in -> {
+            if (!MessageDigest.isEqual(expected, in.readNBytes(expected.length))) {
+                throw new IOException("Scaffold install differs from selected request");
+            }
+            return new ScaffoldInstallPermit(order, before, prepared, territory, token);
+        });
+    }
+
+    private static byte[] scaffoldInstallPayload(SavedPlan approved, Cuboid territory, String selectedScaffold,
+            ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
+            ShelterScaffoldOrder.Prepared prepared, UUID token) throws IOException {
+        requireNonNull(selectedScaffold);
+        requireNonNull(token);
+        if (!selectedScaffold.matches("[0-9a-f]{64}")) throw new IOException("Invalid selected scaffold");
+        var action = order.pendingInstallation(before, prepared).toOptional()
+                .orElseThrow(() -> new IOException("Scaffold install does not match pending work"));
+        var saved = new SavedScaffold(order.refuge(), order.schedule(), before);
+        validateScaffold(approved, territory, saved);
+        byte[] fingerprint = sha256(scaffoldPayload(approved, territory, saved));
+        if (!MessageDigest.isEqual(HexFormat.of().parseHex(selectedScaffold), fingerprint)) {
+            throw new IOException("Scaffold install is not for the selected checkpoint");
+        }
+        var buffer = new ByteArrayOutputStream();
+        try (var data = new DataOutputStream(buffer)) {
+            data.write(fingerprint);
+            writeUuid(data, token);
+            data.writeLong(before.serial());
+            data.writeBoolean(prepared.decision().kind() == ShelterScaffoldOrder.Kind.REPAIR);
+            writePoint(data, action.point());
+            writePoint(data, action.stance());
+        }
+        return buffer.toByteArray();
     }
 
     private static byte[] fingerprintPlan(SavedPlan plan) throws IOException {

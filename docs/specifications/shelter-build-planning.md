@@ -230,3 +230,18 @@ Native material regression (isolated Fabric 26.3): a 96-block plan against a 95-
 For a player-selected clear starter footprint, the existing **Check site** action also prices the same all-cobblestone example used by the route preview. It compares the requirement against the player's ordinary main inventory stacks and reports the shortfall without adding another button. Equipment, named or otherwise modified stacks, and settlement storage are not counted. The checklist is informational: it does not reserve anything, move materials, approve a route, or start work.
 
 Native checklist acceptance (isolated Fabric 26.3): the authenticated site-check command returned need 96, personal stock 95, missing 1; after adding one ordinary block it returned stock 96, missing 0. Sixteen modified blocks were excluded in both checks. The action left all three inventory slots and the selected floor cells unchanged.
+
+### Selected native scaffold installation
+
+Before the loaded-world write, an off-thread worker can publish and read back
+one immutable LRSI record. It binds the independently selected LRSC checkpoint
+(including the approved plan, territory and cursor) to the exact install or
+repair action, stance, target and outstanding installation UUID. Readback also
+opens the selected LRSC file and checks the independently selected LRSI digest.
+An original path cannot be overwritten by this protocol; unpublished files are
+not discovered by scanning. The live bridge accepts only the resulting permit
+for the exact prepared object and territory, plus the host's current exclusive
+admission and normal native site checks. The native block tag uses the bound
+UUID. The permit is neither a stock debit nor a completion receipt; filesystem
+readback is not proof of committed gameplay state. Ordinary dispatch, stock
+settlement, and reconciliation after ambiguous writes are still separate.
