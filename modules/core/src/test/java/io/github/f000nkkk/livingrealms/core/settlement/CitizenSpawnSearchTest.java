@@ -47,6 +47,50 @@ final class CitizenSpawnSearchTest {
     }
 
     @Test
+    void foundingKeepsNearbyCandidatesFirstAndFindsTheRestOnAHigherTerrace() {
+        var near = new BlockPoint(-1, 64, 0);
+        var terrace = List.of(new BlockPoint(3, 66, 0), new BlockPoint(3, 66, 1),
+                new BlockPoint(3, 66, 2));
+        var visits = new java.util.HashSet<BlockPoint>();
+        var survey = CitizenSpawnSearch.surveyFounding(TERRITORY, ANCHOR, 4, feet -> {
+            assertTrue(visits.add(feet));
+            return feet.equals(near) || terrace.contains(feet) ? CANDIDATE : BLOCKED;
+        }).ok().toOptional().orElseThrow();
+        assertEquals(List.of(near, terrace.get(0), terrace.get(1), terrace.get(2)), survey.candidates());
+        assertFalse(survey.incomplete());
+        assertTrue(visits.size() <= CitizenSpawnSearch.MAX_FOUNDING_PROBES);
+        assertFalse(CitizenSpawnSearch.withinRecovery(ANCHOR, terrace.getFirst()));
+    }
+
+    @Test
+    void foundingScansOnlyLoadedAuthorizedBoundsAndReportsUnknownSeparately() {
+        var near = new BlockPoint(1, 64, 0);
+        var unknown = new BlockPoint(3, 66, 0);
+        var visits = new java.util.HashSet<BlockPoint>();
+        var survey = CitizenSpawnSearch.surveyFounding(TERRITORY, ANCHOR, 4, feet -> {
+            assertTrue(visits.add(feet));
+            return feet.equals(near) ? CANDIDATE : feet.equals(unknown) ? UNAVAILABLE : BLOCKED;
+        }).ok().toOptional().orElseThrow();
+        assertEquals(CitizenSpawnSearch.MAX_FOUNDING_PROBES, visits.size());
+        assertEquals(List.of(near), survey.candidates());
+        assertTrue(survey.incomplete());
+        var clipped = new Cuboid(new BlockPoint(0, 63, 0), new BlockPoint(2, 65, 2));
+        var clippedSurvey = CitizenSpawnSearch.surveyFounding(clipped, ANCHOR, 4, feet -> {
+            assertTrue(clipped.contains(feet));
+            assertEquals(64, feet.y());
+            return BLOCKED;
+        }).ok().toOptional().orElseThrow();
+        assertTrue(clippedSurvey.candidates().isEmpty());
+        assertFalse(clippedSurvey.incomplete());
+        assertTrue(CitizenSpawnSearch.surveyFounding(clipped, new BlockPoint(3, 64, 0), 4,
+                point -> fail("outside plot")).isErrAnd(CitizenSpawnSearch.Failure.ANCHOR_OUTSIDE::equals));
+        assertThrows(IllegalArgumentException.class,
+                () -> CitizenSpawnSearch.surveyFounding(clipped, ANCHOR, 0, point -> BLOCKED));
+        assertThrows(IllegalArgumentException.class, () -> CitizenSpawnSearch.surveyFounding(clipped, ANCHOR,
+                CitizenSpawnSearch.MAX_PROBES + 1, point -> BLOCKED));
+    }
+
+    @Test
     void deterministicFullSearchAndEarlySuccess() {
         var seen = new ArrayList<BlockPoint>();
         assertTrue(CitizenSpawnSearch.find(TERRITORY, ANCHOR, point -> {

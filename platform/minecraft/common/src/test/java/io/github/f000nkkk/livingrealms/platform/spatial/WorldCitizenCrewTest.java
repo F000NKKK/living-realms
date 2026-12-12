@@ -434,6 +434,31 @@ final class WorldCitizenCrewTest {
     }
 
     @Test
+    void foundingPlacementUsesTheSameUpperTerraceAsPreviewWithoutScanningTwice() throws IOException {
+        var memory = memory();
+        var anchor = new BlockPoint(0, 64, 0);
+        var terrace = java.util.Set.of(new BlockPoint(3, 66, -1), new BlockPoint(3, 66, 0),
+                new BlockPoint(3, 66, 1), new BlockPoint(3, 66, 2));
+        try (var settlements = settlements(memory);
+                var citizens = WorldCitizenSession.open(directory.resolve("terrace.lrct"),
+                        settlements, memory, MemoryBackend.HEAP)) {
+            assertTrue(citizens.ensureInitialCrew(FIRST).isOk());
+            var visits = new java.util.HashSet<BlockPoint>();
+            assertEquals(new WorldCitizenSession.PlacementReport(4, 0),
+                    citizens.placeUnassigned(FIRST, anchor, point -> {
+                        assertTrue(visits.add(point));
+                        return terrace.contains(point) ? CitizenSpawnSearch.Observation.CANDIDATE
+                                : CitizenSpawnSearch.Observation.BLOCKED;
+                    }));
+            assertEquals(terrace, citizens.positionedCitizens(FIRST).stream()
+                    .map(state -> state.position().toOptional().orElseThrow())
+                    .collect(java.util.stream.Collectors.toSet()));
+            assertTrue(visits.size() <= CitizenSpawnSearch.MAX_FOUNDING_PROBES);
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void placementIsBoundedDistinctRetryableAndPersistent() throws IOException {
         var memory = memory();
         var path = directory.resolve("placed.lrct");

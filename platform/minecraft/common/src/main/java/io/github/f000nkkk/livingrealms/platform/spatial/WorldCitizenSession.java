@@ -594,19 +594,16 @@ public final class WorldCitizenSession implements AutoCloseable {
                 state.position().match(point -> occupied.add(point), () -> missing.add(state.identity().citizen()));
             }
         }
+        if (missing.isEmpty()) return new PlacementReport(0, 0);
+        var surveyed = CitizenSpawnSearch.surveyFounding(territory.territory(), anchor,
+                Math.min(missing.size(), INITIAL_CREW),
+                feet -> occupied.contains(feet) ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(feet));
+        if (surveyed.isErr()) return new PlacementReport(0, missing.size());
+        var candidates = surveyed.ok().toOptional().orElseThrow().candidates();
         int placed = 0;
-        for (var citizen : missing.stream().limit(INITIAL_CREW).toList()) {
-            var candidate = CitizenSpawnSearch.find(territory.territory(), anchor, feet ->
-                    occupied.contains(feet) ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(feet));
-            if (candidate.isErr()) {
-                break;
-            }
-            var point = candidate.ok().toOptional().orElseThrow();
-            var reference = referenceFor(citizen).toOptional().orElseThrow();
-            if (place(reference, territory.dimension(), point).isErr()) {
-                break;
-            }
-            occupied.add(point);
+        for (var point : candidates) {
+            var reference = referenceFor(missing.get(placed)).toOptional().orElseThrow();
+            if (place(reference, territory.dimension(), point).isErr()) break;
             placed++;
         }
         return new PlacementReport(placed, missing.size() - placed);

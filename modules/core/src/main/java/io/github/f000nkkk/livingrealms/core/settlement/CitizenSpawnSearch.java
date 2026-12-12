@@ -22,6 +22,12 @@ public final class CitizenSpawnSearch {
     public static final int MAX_PROBES = (2 * HORIZONTAL_RADIUS + 1)
             * (2 * HORIZONTAL_RADIUS + 1) * (2 * VERTICAL_RADIUS + 1);
 
+    /** Founder placement widens only if the ordinary neighborhood cannot fit the crew. */
+    public static final int FOUNDING_HORIZONTAL_RADIUS = HORIZONTAL_RADIUS + 1;
+    public static final int FOUNDING_VERTICAL_RADIUS = VERTICAL_RADIUS + 1;
+    public static final int MAX_FOUNDING_PROBES = (2 * FOUNDING_HORIZONTAL_RADIUS + 1)
+            * (2 * FOUNDING_HORIZONTAL_RADIUS + 1) * (2 * FOUNDING_VERTICAL_RADIUS + 1);
+
     public enum Observation { CANDIDATE, BLOCKED, UNAVAILABLE }
 
     public enum Failure { ANCHOR_OUTSIDE, NO_CANDIDATE, INCOMPLETE }
@@ -94,31 +100,69 @@ public final class CitizenSpawnSearch {
         if (!territory.contains(anchor)) {
             return err(Failure.ANCHOR_OUTSIDE);
         }
-        // Long arithmetic keeps the clipped ranges and loop increments safe
-        // even at the full signed block-coordinate limits.
-        long minX = Math.max(territory.min().x(), (long) anchor.x() - HORIZONTAL_RADIUS);
-        long maxX = Math.min(territory.max().x(), (long) anchor.x() + HORIZONTAL_RADIUS);
-        long minY = Math.max((long) territory.min().y() + 1, (long) anchor.y() - VERTICAL_RADIUS);
-        long maxY = Math.min((long) territory.max().y() - 1, (long) anchor.y() + VERTICAL_RADIUS);
-        long minZ = Math.max(territory.min().z(), (long) anchor.z() - HORIZONTAL_RADIUS);
-        long maxZ = Math.min(territory.max().z(), (long) anchor.z() + HORIZONTAL_RADIUS);
-        var candidates = new ArrayList<BlockPoint>(count);
-        boolean incomplete = false;
-        for (long y = minY; y <= maxY; y++) {
-            for (long z = minZ; z <= maxZ; z++) {
-                for (long x = minX; x <= maxX; x++) {
-                    var point = new BlockPoint((int) x, (int) y, (int) z);
-                    var observation = requireNonNull(reader.read(point));
-                    if (observation == Observation.CANDIDATE) {
-                        candidates.add(point);
-                        if (candidates.size() == count) return ok(List.copyOf(candidates));
-                    }
-                    if (observation == Observation.UNAVAILABLE) {
-                        incomplete = true;
+        var scan = new Scan(count);
+        scan.visit(territory, anchor, HORIZONTAL_RADIUS, VERTICAL_RADIUS, false, reader);
+        if (scan.complete()) return ok(List.copyOf(scan.candidates));
+        return err(scan.incomplete ? Failure.INCOMPLETE : Failure.NO_CANDIDATE);
+    }
+
+    /** Partial positive observations can be used after founding, never for a full-crew preview. */
+    public record FoundingSurvey(List<BlockPoint> candidates, boolean incomplete) {}
+
+    public static Result<FoundingSurvey, Failure> surveyFounding(
+            Cuboid territory, BlockPoint anchor, int count, Reader reader) {
+        requireNonNull(territory);
+        requireNonNull(anchor);
+        requireNonNull(reader);
+        if (count < 1 || count > MAX_PROBES) throw new IllegalArgumentException("Invalid placement count");
+        if (!territory.contains(anchor)) return err(Failure.ANCHOR_OUTSIDE);
+        var scan = new Scan(count);
+        scan.visit(territory, anchor, HORIZONTAL_RADIUS, VERTICAL_RADIUS, false, reader);
+        if (!scan.complete()) {
+            scan.visit(territory, anchor, FOUNDING_HORIZONTAL_RADIUS, FOUNDING_VERTICAL_RADIUS, true, reader);
+        }
+        return ok(new FoundingSurvey(List.copyOf(scan.candidates), !scan.complete() && scan.incomplete));
+    }
+
+    private static final class Scan {
+        private final int limit;
+        private final ArrayList<BlockPoint> candidates;
+        private boolean incomplete;
+
+        private Scan(int limit) {
+            this.limit = limit;
+            candidates = new ArrayList<>(limit);
+        }
+
+        private boolean complete() {
+            return candidates.size() == limit;
+        }
+
+        private void visit(Cuboid territory, BlockPoint anchor, int horizontal, int vertical, boolean outer,
+                Reader reader) {
+            // Long clipping preserves valid signed coordinates at the world limits.
+            long minX = Math.max(territory.min().x(), (long) anchor.x() - horizontal);
+            long maxX = Math.min(territory.max().x(), (long) anchor.x() + horizontal);
+            long minY = Math.max((long) territory.min().y() + 1, (long) anchor.y() - vertical);
+            long maxY = Math.min((long) territory.max().y() - 1, (long) anchor.y() + vertical);
+            long minZ = Math.max(territory.min().z(), (long) anchor.z() - horizontal);
+            long maxZ = Math.min(territory.max().z(), (long) anchor.z() + horizontal);
+            for (long y = minY; y <= maxY; y++) {
+                for (long z = minZ; z <= maxZ; z++) {
+                    for (long x = minX; x <= maxX; x++) {
+                        var point = new BlockPoint((int) x, (int) y, (int) z);
+                        if (outer && withinRecovery(anchor, point)) continue;
+                        switch (requireNonNull(reader.read(point))) {
+                            case CANDIDATE -> {
+                                candidates.add(point);
+                                if (complete()) return;
+                            }
+                            case UNAVAILABLE -> incomplete = true;
+                            case BLOCKED -> { }
+                        }
                     }
                 }
             }
         }
-        return err(incomplete ? Failure.INCOMPLETE : Failure.NO_CANDIDATE);
     }
 }

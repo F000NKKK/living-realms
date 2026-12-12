@@ -1281,12 +1281,10 @@ public final class MinecraftRealmZones {
             return rejectFoundingPreview(player, "preview_bounds");
         }
         if (!overlaps) {
-            var reader = citizenSpawnReader(player);
-            var positions = CitizenSpawnSearch.findDistinct(bounds, anchor, WorldCitizenSession.INITIAL_CREW, feet ->
-                    feet.x() == anchor.x() && feet.z() == anchor.z()
-                            ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(feet));
-            if (positions.isErr()) {
-                return rejectFoundingPreview(player, positions.isErrAnd(CitizenSpawnSearch.Failure.INCOMPLETE::equals)
+            var positions = CitizenSpawnSearch.surveyFounding(bounds, anchor, WorldCitizenSession.INITIAL_CREW,
+                    citizenSpawnReader(player, anchor)).ok().toOptional().orElse(null);
+            if (positions == null || positions.candidates().size() != WorldCitizenSession.INITIAL_CREW) {
+                return rejectFoundingPreview(player, positions != null && positions.incomplete()
                         ? "preview_crew_unavailable" : "preview_crew_terrain");
             }
         }
@@ -2464,17 +2462,21 @@ public final class MinecraftRealmZones {
     }
 
     private WorldCitizenSession.PlacementReport placeWaitingCitizens(ServerPlayer player, UUID settlement, BlockPoint anchor) {
-        var report = citizens.placeUnassigned(settlement, anchor, citizenSpawnReader(player));
+        var report = citizens.placeUnassigned(settlement, anchor, citizenSpawnReader(player, anchor));
         if (report.placed() > 0) {
             requestSave();
         }
         return report;
     }
 
-    private static CitizenSpawnSearch.Reader citizenSpawnReader(ServerPlayer player) {
+    private static CitizenSpawnSearch.Reader citizenSpawnReader(ServerPlayer player, BlockPoint anchor) {
         var level = player.level();
         var probe = new MinecraftCitizenSpawnProbe(level);
         return feet -> {
+            // The marker column is excluded identically before and after placement.
+            if (feet.x() == anchor.x() && feet.z() == anchor.z()) {
+                return CitizenSpawnSearch.Observation.BLOCKED;
+            }
             var position = new BlockPos(feet.x(), feet.y(), feet.z());
             if (!level.getWorldBorder().isWithinBounds(position) || !level.mayInteract(player, position)
                     || !level.mayInteract(player, position.above()) || !level.mayInteract(player, position.below())) {
