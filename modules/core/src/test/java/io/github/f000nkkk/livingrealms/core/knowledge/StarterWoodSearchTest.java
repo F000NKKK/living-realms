@@ -88,6 +88,29 @@ final class StarterWoodSearchTest {
     }
 
     @Test
+    void queuedWorkNeverRetargetsAndRequiresLiveNeedAndDepartureRoute() {
+        var world = oak(ROOT, 4);
+        var expected = new StarterWoodSearch.Work(ROOT, 4, p(6, 65, 5), STOCK);
+        assertTrue(StarterWoodSearch.matches(expected, GROVE, TERRITORY, stock(0, 4), 8,
+                terrain(world), (stance, barrel) -> {
+                    assertEquals(expected.stance(), stance);
+                    assertEquals(STOCK, barrel);
+                    return REACHABLE;
+                }));
+        assertFalse(StarterWoodSearch.matches(expected, GROVE, TERRITORY, stock(8, 4), 8,
+                terrain(world), (a, b) -> fail()));
+        assertFalse(StarterWoodSearch.matches(expected, GROVE, TERRITORY,
+                some(new StarterWoodSearch.Stock(p(11, 65, 5), 0, 64)), 8, terrain(world), (a, b) -> fail()));
+        assertFalse(StarterWoodSearch.matches(expected, GROVE, TERRITORY, stock(0, 4), 8,
+                terrain(world), (a, b) -> StarterWoodSearch.Access.BLOCKED));
+        assertFalse(StarterWoodSearch.matches(expected, GROVE, TERRITORY, stock(0, 5), 8,
+                terrain(oak(ROOT, 5)), (a, b) -> REACHABLE));
+        world.put(expected.stance(), NATURAL_OAK_LEAVES);
+        assertFalse(StarterWoodSearch.matches(expected, GROVE, TERRITORY, stock(0, 4), 8,
+                terrain(world), (a, b) -> fail("the other stances aren't authorized")));
+    }
+
+    @Test
     void refusesPostsWallsConnectedBranchesAndCrownsWithInsufficientEvidence() {
         var world = oak(ROOT, 5);
         assertEquals(NO_TREE, structuralFailure(world, 4)); // four vacant slots do not accommodate five logs

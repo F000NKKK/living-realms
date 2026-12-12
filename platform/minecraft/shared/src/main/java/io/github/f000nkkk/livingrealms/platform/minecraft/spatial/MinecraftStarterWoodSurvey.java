@@ -64,6 +64,21 @@ final class MinecraftStarterWoodSurvey {
         return some(new StarterWoodSearch.Stock(point, logs, space));
     }
 
+    static boolean dropsEnabled(ServerPlayer player) {
+        return player.level().getGameRules().get(net.minecraft.world.level.gamerules.GameRules.BLOCK_DROPS);
+    }
+
+    /** After exact live admission, remove from the crown down; only vanilla block drops are produced. */
+    int fell(StarterWoodSearch.Work work) {
+        int count = 0;
+        for (int height = work.logCount() - 1; height >= 0; height--) {
+            var log = new BlockPoint(work.root().x(), work.root().y() + height, work.root().z());
+            if (!dropsEnabled(owner) || terrain(log) != Cell.OAK_TRUNK || !owner.level().destroyBlock(pos(log), true)) break;
+            count++;
+        }
+        return count;
+    }
+
     boolean safeBerth(BlockPoint point) {
         return allowed(point, pos(point))
                 && new MinecraftCitizenSpawnProbe(owner.level()).readTravel(point) == CitizenSpawnSearch.Observation.CANDIDATE;

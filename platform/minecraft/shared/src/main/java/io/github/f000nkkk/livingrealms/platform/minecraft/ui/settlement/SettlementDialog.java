@@ -106,6 +106,8 @@ public final class SettlementDialog {
         }
         grove.ifPresent(plot -> actions.add(action("wood_survey", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " wood_survey " + trailArgument(plot))));
+        grove.ifPresent(plot -> actions.add(action("wood_harvest", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " wood_harvest " + trailArgument(plot))));
         trail.ifPresent(strip -> actions.add(action("trail_build", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " trail " + trailArgument(strip))));
         actions.add(action("shelter_preview", "/" + commandRoot + " " + PREVIEW_SHELTER + " "

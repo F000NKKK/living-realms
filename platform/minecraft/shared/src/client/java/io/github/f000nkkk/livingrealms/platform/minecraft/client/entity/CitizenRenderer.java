@@ -76,6 +76,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     /* Initialize only while rendering a live world, after item components are bound. */
     private ItemStack buildProp;
     private ItemStack shovelProp;
+    private ItemStack axeProp;
     private final ItemModelResolver workItems;
     private final CitizenEyeLight pupilLight = new CitizenEyeLight();
     private final Map<CitizenEntity, GaitState> gait = new WeakHashMap<>();
@@ -155,6 +156,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             case SHOVEL -> {
                 if (shovelProp == null) shovelProp = new ItemStack(Items.WOODEN_SHOVEL);
                 yield shovelProp;
+            }
+            case AXE -> {
+                if (axeProp == null) axeProp = new ItemStack(Items.WOODEN_AXE);
+                yield axeProp;
             }
         };
         if (!prop.isEmpty()) {

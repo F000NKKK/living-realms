@@ -100,6 +100,16 @@ public final class StarterWoodSearch {
         return err(incomplete ? Failure.INCOMPLETE : Failure.NO_TREE);
     }
 
+    /** Recheck a previously approved job without retargeting its tree, stance or stock. */
+    public static boolean matches(Work expected, Cuboid grove, Cuboid territory, Option<Stock> observedStock,
+            int targetLogs, Terrain terrain, Route route) {
+        requireNonNull(expected);
+        requireNonNull(route);
+        return find(List.of(expected.root()), grove, territory, observedStock, targetLogs, terrain,
+                (stance, stock) -> stance.equals(expected.stance()) && stock.equals(expected.stock())
+                        ? route.read(stance, stock) : Access.BLOCKED).ok().isSomeAnd(expected::equals);
+    }
+
     private static boolean inside(Cuboid bounds, BlockPoint root) {
         return root.x() > bounds.min().x() && root.x() < bounds.max().x()
                 && root.z() > bounds.min().z() && root.z() < bounds.max().z()
