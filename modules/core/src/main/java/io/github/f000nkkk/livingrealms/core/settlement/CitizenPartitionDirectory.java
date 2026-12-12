@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -186,6 +187,58 @@ public final class CitizenPartitionDirectory {
             throw new IllegalStateException("Citizen index removal invariant violated");
         }
         return true;
+    }
+
+    /** Both qualified references are reported so callers can invalidate transient projections. */
+    public record Move(UUID citizen, EntityRef previous, EntityRef current) {}
+    public record BalanceReport(List<Move> moves, Option<Failure> refusal) {
+        public BalanceReport {
+            moves = List.copyOf(moves);
+            requireNonNull(refusal);
+        }
+    }
+
+    /**
+     * Cold owner-local balancing of active stores by citizen count. A successful
+     * move reduces the largest selected imbalance; never move when it is below
+     * two. Stable partition names and UUID order break ties. Stop at the first
+     * refusal so an exhausted destination cannot consume an unbounded retry loop.
+     * Draining stores require a separate evacuation policy.
+     */
+    public BalanceReport rebalance(int limit, int chunkCapacity) {
+        if (limit < 0 || chunkCapacity <= 0) throw new IllegalArgumentException("Invalid balance budget");
+        registry.size();
+        var moves = new ArrayList<Move>();
+        while (moves.size() < limit) {
+            PartitionRef source = null;
+            PartitionRef target = null;
+            int most = 0;
+            int least = Integer.MAX_VALUE;
+            for (var partition : registry.snapshot()) {
+                var binding = binding(partition);
+                if (binding == null || !registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+                int count = binding.index().size();
+                if (count > most) {
+                    source = partition;
+                    most = count;
+                }
+                if (count < least && count < binding.index().capacity()
+                        && count < CitizenPopulation.MAX_ADMISSION_ROWS) {
+                    target = partition;
+                    least = count;
+                }
+            }
+            if (source == null || target == null || most - least < 2) break;
+            var rows = bindings.get(source).population().snapshot();
+            if (rows.isErr()) return new BalanceReport(moves, some(new PopulationRejected(
+                    rows.err().toOptional().orElseThrow())));
+            var citizen = rows.ok().toOptional().orElseThrow().getFirst().citizen();
+            var old = referenceFor(citizen).toOptional().orElseThrow();
+            var result = migrate(citizen, target, chunkCapacity);
+            if (result.isErr()) return new BalanceReport(moves, result.err());
+            moves.add(new Move(citizen, old, result.ok().toOptional().orElseThrow()));
+        }
+        return new BalanceReport(moves, none());
     }
 
     /** Owner-confined preflight, ECS transfer, then nonallocating index commit. */

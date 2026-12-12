@@ -181,6 +181,47 @@ final class CitizenPartitionDirectoryTest {
     }
 
     @Test
+    void balanceRefusalLeavesSourceAndIndexIntact() {
+        var budget = new MemoryBudget(65536);
+        var catalog = catalog();
+        try (var scope = new MemoryScope(budget, MemoryBackend.HEAP);
+                var settlements = SettlementRegistry.create(Map.of(WORLD,
+                        new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))),
+                        1, budget).ok().toOptional().orElseThrow()) {
+            settlements.found(HOME, OTHER, WORLD, CENTER).ok().toOptional().orElseThrow();
+            var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                    .ok().toOptional().orElseThrow();
+            var a = partition(registry, "a");
+            var b = partition(registry, "b");
+            var source = store(registry, a, budget, MemoryBackend.HEAP, catalog, 8192);
+            var target = store(registry, b, budget, MemoryBackend.HEAP, catalog, 512);
+            var directory = new CitizenPartitionDirectory(registry);
+            var arena = scope.allocateArena(512).ok().toOptional().orElseThrow();
+            assertTrue(directory.attach(a, catalog, arena, 8).isOk());
+            assertTrue(directory.attach(b, catalog, arena, 8).isOk());
+            var first = directory.admit(a, settlements, CITIZEN, HOME).ok().toOptional().orElseThrow();
+            var second = directory.admit(a, settlements, OTHER, HOME).ok().toOptional().orElseThrow();
+            long before = budget.reservedBytes();
+            var report = directory.rebalance(10, 2);
+            assertTrue(report.moves().isEmpty());
+            assertEquals(new CitizenPartitionDirectory.MigrationRejected(PartitionMigrationError.DESTINATION_ALLOCATION_REJECTED),
+                    report.refusal().toOptional().orElseThrow());
+            assertEquals(first, directory.referenceFor(CITIZEN).toOptional().orElseThrow());
+            assertEquals(second, directory.referenceFor(OTHER).toOptional().orElseThrow());
+            assertEquals(2, source.size());
+            assertEquals(0, target.size());
+            assertEquals(before, budget.reservedBytes());
+            assertTrue(directory.remove(CITIZEN, first));
+            assertTrue(directory.remove(OTHER, second));
+            assertTrue(directory.detach(a));
+            assertTrue(directory.detach(b));
+            assertTrue(registry.closeStorage(a));
+            assertTrue(registry.closeStorage(b));
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void attachPreflightsExistingPopulationAndMemoryBeforePublication() {
         var budget = new MemoryBudget(32768);
         var catalog = catalog();

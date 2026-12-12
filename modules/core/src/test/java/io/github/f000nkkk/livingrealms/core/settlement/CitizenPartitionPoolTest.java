@@ -90,6 +90,55 @@ final class CitizenPartitionPoolTest {
     }
 
     @Test
+    void boundedBalanceMovesStableIdentityAndStopsAtEquilibrium() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(65536);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(256).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
+                        new CitizenPartitionPool.Configuration(4, 8, 512, 4096));
+                assertThrows(IllegalArgumentException.class, () -> pool.rebalance(-1, 1));
+                assertThrows(IllegalArgumentException.class, () -> pool.rebalance(1, 0));
+                assertTrue(pool.rebalance(1, 1).moves().isEmpty());
+                var ids = new UUID[]{FIRST, SECOND, THIRD, new UUID(9, 10), new UUID(11, 12)};
+                for (var id : ids) assertTrue(pool.admit(settlements, id, HOME).isOk());
+                var a = registry.route(pool.referenceFor(FIRST).toOptional().orElseThrow()).toOptional().orElseThrow();
+                var b = registry.route(pool.referenceFor(ids[4]).toOptional().orElseThrow()).toOptional().orElseThrow();
+                assertTrue(pool.remove(ids[4], pool.referenceFor(ids[4]).toOptional().orElseThrow()));
+                assertTrue(pool.rebalance(0, 1).moves().isEmpty());
+                var first = pool.rebalance(1, 1);
+                assertTrue(first.refusal().isNone());
+                assertEquals(1, first.moves().size());
+                var move = first.moves().getFirst();
+                assertEquals(FIRST, move.citizen());
+                assertTrue(registry.route(move.previous()).isNone());
+                assertEquals(b, registry.route(move.current()).toOptional().orElseThrow());
+                assertEquals(move.current(), pool.referenceFor(FIRST).toOptional().orElseThrow());
+                assertEquals(3, registry.storage(a).toOptional().orElseThrow().size());
+                assertEquals(1, registry.storage(b).toOptional().orElseThrow().size());
+                var second = pool.rebalance(5, 1);
+                assertEquals(1, second.moves().size());
+                assertEquals(SECOND, second.moves().getFirst().citizen());
+                assertTrue(second.refusal().isNone());
+                assertTrue(pool.rebalance(5, 1).moves().isEmpty());
+                assertEquals(2, registry.storage(a).toOptional().orElseThrow().size());
+                assertEquals(2, registry.storage(b).toOptional().orElseThrow().size());
+                assertTrue(registry.beginDrain(b));
+                assertTrue(pool.remove(FIRST, pool.referenceFor(FIRST).toOptional().orElseThrow()));
+                assertTrue(pool.remove(SECOND, pool.referenceFor(SECOND).toOptional().orElseThrow()));
+                assertTrue(pool.rebalance(5, 1).moves().isEmpty());
+                assertTrue(pool.remove(THIRD, pool.referenceFor(THIRD).toOptional().orElseThrow()));
+                assertTrue(pool.remove(ids[3], pool.referenceFor(ids[3]).toOptional().orElseThrow()));
+                assertEquals(2, pool.reclaimEmpty(2));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void failedProvisioningReleasesRegistrationStoreAndIndex() {
         for (var backend : MemoryBackend.values()) {
             var root = new MemoryBudget(65536);

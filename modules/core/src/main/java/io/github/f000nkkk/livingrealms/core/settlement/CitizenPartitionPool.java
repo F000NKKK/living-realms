@@ -121,6 +121,11 @@ public final class CitizenPartitionPool {
         return directory.migrate(citizen, destination, chunkCapacity);
     }
 
+    /** Explicit bounded maintenance; no movement or allocation on an implicit timer. */
+    public CitizenPartitionDirectory.BalanceReport rebalance(int limit, int chunkCapacity) {
+        return directory.rebalance(limit, chunkCapacity);
+    }
+
     /** Storage-only removal after the caller has resolved persistence and dependent state. */
     public boolean remove(UUID citizen, EntityRef expected) {
         return directory.remove(citizen, expected);
