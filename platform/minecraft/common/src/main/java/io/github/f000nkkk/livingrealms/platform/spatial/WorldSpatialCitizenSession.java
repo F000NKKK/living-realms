@@ -672,7 +672,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Invalid birth inspection budget");
         advanceClock(targetDay, budget);
-        if (budget > 0 && pendingBirths() > 0) releaseDemographicSnapshot();
+        if (demographicRows != null && active.demography().hasDueWithin(budget)) releaseDemographicSnapshot();
         var report = active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
         if (report.completed() != 0) {
             releaseProjectionOrder();
@@ -1102,7 +1102,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         advanceClock(targetDay, eventBudget);
         var deliveryResidents = populationBySettlement();
         var deliveryReservations = pendingBySettlement();
-        if (eventBudget > 0 && pendingBirths() > 0) releaseDemographicSnapshot();
+        if (demographicRows != null && active.demography().hasDueWithin(eventBudget)) releaseDemographicSnapshot();
         var deliveries = active.demography().processBirthsWithSupply(active.pool(), settlements.registry(),
                 seed, eventBudget, settlement -> {
                     var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));

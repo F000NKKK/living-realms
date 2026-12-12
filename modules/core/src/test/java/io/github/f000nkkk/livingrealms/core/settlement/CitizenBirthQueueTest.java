@@ -34,8 +34,15 @@ final class CitizenBirthQueueTest {
                 assertTrue(queue.schedule(b).isOk());
                 assertTrue(queue.schedule(c).isOk());
                 assertTrue(queue.schedule(event(4, 0)).isErrAnd(CitizenBirthQueue.Rejection.CAPACITY::equals));
+                assertFalse(queue.hasDueWithin(500, 0));
+                assertFalse(queue.hasDueWithin(a.dueDay() - 1, 100));
+                assertTrue(queue.hasDueWithin(a.dueDay(), 1));
+                assertEquals(List.of(a,b,c), queue.snapshot());
                 assertEquals(new CitizenBirthQueue.Report(0, 0, 0, 3), queue.process(0, 0, e -> {throw new AssertionError();}));
                 assertEquals(new CitizenBirthQueue.Report(1, 0, 0, 3), queue.process(0, 1, e -> {throw new AssertionError();}));
+                assertEquals(List.of(b,c,a), queue.snapshot());
+                assertFalse(queue.hasDueWithin(a.dueDay(), 2));
+                assertTrue(queue.hasDueWithin(a.dueDay(), 3));
                 assertEquals(List.of(b,c,a), queue.snapshot());
                 assertEquals(new CitizenBirthQueue.Report(1, 0, 0, 3), queue.process(500, 1, e -> CitizenBirthQueue.Outcome.RETRY));
                 assertEquals(List.of(c,a,b), queue.snapshot());
@@ -44,6 +51,7 @@ final class CitizenBirthQueueTest {
                 assertEquals(new CitizenBirthQueue.Report(2, 1, 1, 0), queue.process(500, 100,
                         e -> e.equals(a) ? CitizenBirthQueue.Outcome.CANCELLED : CitizenBirthQueue.Outcome.COMPLETED));
                 assertTrue(queue.snapshot().isEmpty());
+                assertFalse(queue.hasDueWithin(500, 100));
                 assertTrue(queue.schedule(a).isOk());
                 assertThrows(UnsupportedOperationException.class, () -> queue.snapshot().clear());
             }
@@ -67,6 +75,8 @@ final class CitizenBirthQueueTest {
             assertTrue(queue.schedule(a).isOk());
             assertThrows(NullPointerException.class, () -> queue.schedule(null));
             assertThrows(NullPointerException.class, () -> queue.process(0, 1, null));
+            assertThrows(IllegalArgumentException.class, () -> queue.hasDueWithin(-1, 1));
+            assertThrows(IllegalArgumentException.class, () -> queue.hasDueWithin(0, -1));
             assertThrows(IllegalArgumentException.class, () -> queue.process(-1, 1, e -> CitizenBirthQueue.Outcome.RETRY));
             assertThrows(IllegalArgumentException.class, () -> queue.process(0, -1, e -> CitizenBirthQueue.Outcome.RETRY));
             assertThrows(IllegalStateException.class, () -> queue.process(500, 1, e -> {
@@ -119,6 +129,11 @@ final class CitizenBirthQueueTest {
                         day += random.nextInt(3);
                         int limit = random.nextInt(8);
                         int inspections = Math.min(limit, model.size());
+                        boolean due = false;
+                        for (int i = 0; i < inspections; i++) {
+                            due |= model.get((cursor + i) % model.size()).isDue(day);
+                        }
+                        assertEquals(due, queue.hasDueWithin(day, limit));
                         int done = 0, dropped = 0;
                         var expectedCallbacks = new java.util.ArrayList<CitizenBirthEvent>();
                         for (int i = 0; i < inspections; i++) {

@@ -115,6 +115,18 @@ public final class CitizenBirthQueue {
         return ok(event);
     }
 
+    /** Read only the next bounded inspection range; no event decoding or cursor mutation. */
+    public boolean hasDueWithin(long day, int budget) {
+        if (day < 0 || budget < 0) throw new IllegalArgumentException("Invalid simulation budget or day");
+        int limit = Math.min(size(), budget);
+        int slot = cursor;
+        for (int i = 0; i < limit; i++) {
+            if (rows.get(slot * WIDTH + DUE) <= day) return true;
+            slot = next(slot);
+        }
+        return false;
+    }
+
     /** At most budget inspections, including future events. Retry advances the cursor. */
     public Report process(long day, int budget, Function<CitizenBirthEvent, Outcome> handler) {
         requireNonNull(handler);
@@ -134,9 +146,14 @@ public final class CitizenBirthQueue {
         int cancelled = 0;
         int limit = Math.min(size(), budget);
         while (inspected < limit) {
-            var event = read(cursor);
             inspected++;
-            var outcome = event.isDue(day) ? requireNonNull(handler.apply(event)) : Outcome.RETRY;
+            if (rows.get(cursor * WIDTH + DUE) > day) {
+                previousCursor = cursor;
+                cursor = next(cursor);
+                continue;
+            }
+            var event = read(cursor);
+            var outcome = requireNonNull(handler.apply(event));
             if (outcome == Outcome.RETRY) {
                 previousCursor = cursor;
                 cursor = next(cursor);

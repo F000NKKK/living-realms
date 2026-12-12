@@ -72,9 +72,11 @@ final class CitizenDemographicStateTest {
                             state.schedule(pool, absent).err().toOptional().orElseThrow());
                     assertEquals(new CitizenDemographicState.QueueRejected(CitizenBirthQueue.Rejection.DUPLICATE_EVENT),
                             state.schedule(pool, SECOND).err().toOptional().orElseThrow());
+                    assertFalse(state.hasDueWithin(2));
                     assertEquals(1, state.process(1, event -> fail("not due")).inspected());
                     assertEquals(List.of(SECOND, FIRST), state.snapshot());
                     state.advanceTo(290);
+                    assertTrue(state.hasDueWithin(1));
                     assertEquals(1, state.process(1, event -> {
                         assertEquals(SECOND, event);
                         assertThrows(IllegalStateException.class, state::close);

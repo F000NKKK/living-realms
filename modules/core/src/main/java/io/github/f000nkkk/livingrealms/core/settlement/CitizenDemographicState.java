@@ -141,6 +141,11 @@ public final class CitizenDemographicState implements AutoCloseable {
         day = nextDay;
     }
 
+    /** Whether the next bounded inspection can call a birth handler at the current day. */
+    public boolean hasDueWithin(int budget) {
+        return queue.hasDueWithin(day, budget);
+    }
+
     /** Bounded inspection at the current clock, preserving retries and fairness. */
     public CitizenBirthQueue.Report process(int budget, Function<CitizenBirthEvent, CitizenBirthQueue.Outcome> handler) {
         checkMutable();

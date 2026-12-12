@@ -1503,6 +1503,44 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void futureOnlyBirthInspectionsRetainDemographicCacheUntilDueRange() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("future-birth-cache-" + backend + ".lrsp");
+            try (var settlements = settlements(budget);
+                 var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                assertTrue(session.ensureInitialCrew(HOME).isOk());
+                var mother = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var father = CitizenWorldContracts.initialIdentity(HOME, 2);
+                var second = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var other = CitizenWorldContracts.initialIdentity(HOME, 3);
+                var first = session.scheduleBirth(42, mother, father, true).ok().toOptional().orElseThrow();
+                assertEquals(1, session.advanceDemography(42, 1, 1, id -> fail("Future event")).inspected());
+                assertTrue(session.scheduleBirth(42, second, other, true).isOk());
+                assertTrue(session.householdAllows(mother, father));
+                long cache = session.demographicSnapshotReservedBytes();
+                assertTrue(cache > 0);
+                assertEquals(1, session.advanceDemography(42, first.dueDay() - 1, 1,
+                        id -> fail("Future event")).inspected());
+                assertEquals(cache, session.demographicSnapshotReservedBytes());
+                // Cursor now points to the second event, due one day later.
+                var report = session.simulateDay(42, first.dueDay(), 1, 0,
+                        id -> fail("Future event"), (a, b) -> fail("Pairing disabled"));
+                assertEquals(1, report.births().inspected());
+                assertEquals(0, report.births().completed());
+                assertEquals(cache, session.demographicSnapshotReservedBytes());
+                assertEquals(1, session.advanceDemography(42, first.dueDay(), 1, id -> true).completed());
+                assertEquals(0, session.demographicSnapshotReservedBytes());
+                assertEquals(5, session.count());
+                assertEquals(1, session.pendingBirths());
+                assertTrue(session.householdAllows(mother, father));
+                assertTrue(session.demographicSnapshotReservedBytes() > 0);
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void householdIndexAppendMatchesRebuildForConflictingPendingEvidence() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
