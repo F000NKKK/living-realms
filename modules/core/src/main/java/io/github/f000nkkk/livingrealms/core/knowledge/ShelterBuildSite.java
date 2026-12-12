@@ -64,6 +64,34 @@ public final class ShelterBuildSite {
     }
 
     /**
+     * Search one cubic work section and its local access halo, using only
+     * an already detached terrain view. An existing deck may support a
+     * stance, but no scaffold, footing or cross-section dependency is invented.
+     */
+    public static Result<ShelterBuildPlan.Section, ShelterBuildPlan.Failure> planSection(
+            MaterializedShelter blueprint, Cuboid cube, Cuboid halo, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain) {
+        long width = (long) halo.max().x() - halo.min().x() + 1;
+        long depth = (long) halo.max().z() - halo.min().z() + 1;
+        long height = (long) halo.max().y() - halo.min().y() + 1;
+        if (width > MAX_XZ || depth > MAX_XZ || height > MAX_Y
+                || !halo.contains(cube.min()) || !halo.contains(cube.max()) || !halo.contains(refuge)
+                || refuge.y() <= halo.min().y() || refuge.y() >= halo.max().y()
+                || !ShelterBuildPlan.sectionFits(blueprint, cube, refuge, attempts)
+                || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))) {
+            return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        }
+        // Same stepped grid and LRMS accounting as the whole-site planner.
+        var admitted = budget.reserve(width * depth * height * 6).ok().toOptional();
+        if (admitted.isEmpty()) return err(ShelterBuildPlan.Failure.MEMORY_REFUSED);
+        try (var scratch = admitted.orElseThrow()) {
+            var grid = new Grid(halo, (int) width, (int) depth, (int) height, refuge, terrain, true, false);
+            if (!grid.safe(null, refuge)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+            return ShelterBuildPlan.searchSection(blueprint, cube, refuge, attempts, budget, grid);
+        }
+    }
+
+    /**
      * Try the no-support schedule first. Only after a bounded search refusal
      * evaluate a host-ordered list of temporary full-cube walkway supports.
      * Each must be an authorized initially open cell outside the blueprint,

@@ -56,6 +56,107 @@ final class ShelterBuildPlanTest {
     }
 
     @Test
+    void calculatesOnlyTheSelectedCubeAndKeepsCanonicalCellIndices() {
+        var model = blueprint();
+        var cube = new Cuboid(new BlockPoint(11, 67, 11), new BlockPoint(12, 68, 12));
+        var verified = new HashSet<BlockPoint>();
+        var memory = new MemoryBudget(2000); // Fits eight cells, not the complete house.
+        var checks = new Checks() {
+            @Override public boolean clear(BlockPoint cell) {
+                assertTrue(cube.contains(cell), () -> "Unexpected other-section read: " + cell);
+                assertTrue(verified.add(cell));
+                return true;
+            }
+            @Override
+            public List<BlockPoint> reachableStands(BlockPoint refuge, MaterializedShelter.Cell cell,
+                    ShelterBuildPlan.Overlay before) {
+                assertEquals(8, verified.size()); // Clearance is checked before any placements.
+                assertTrue(cube.contains(cell.point()));
+                return List.of(new BlockPoint(cell.point().x(), cell.point().y() + 1, cell.point().z()));
+            }
+        };
+        var section = ShelterBuildPlan.searchSection(model, cube, REFUGE, 512, memory, checks)
+                .ok().toOptional().orElseThrow();
+        assertEquals(cube, section.cube());
+        assertEquals(REFUGE, section.refuge());
+        assertEquals(List.of(93, 94, 98, 99, 118, 119, 123, 124).stream()
+                .map(index -> model.cellAt(index).point()).collect(java.util.stream.Collectors.toSet()), verified);
+        assertEquals(List.of(94, 98, 99, 118, 119, 123, 124),
+                section.order().stream().map(ShelterBuildPlan.Placement::cellIndex).toList());
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void geometricBoundaryAndBudgetRefusalsNeverPublishACubePrefix() {
+        var model = blueprint();
+        var badShape = new Cuboid(ORIGIN, new BlockPoint(9, 64, 9));
+        var edgeCube = new Cuboid(new BlockPoint(12, 68, 12), new BlockPoint(13, 69, 13));
+        var neverRead = new Checks() {
+            @Override public boolean clear(BlockPoint cell) { return fail("expected refusal before reading terrain"); }
+        };
+        assertTrue(ShelterBuildPlan.searchSection(model, badShape, REFUGE, 512, new MemoryBudget(2000), neverRead)
+                .isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        assertTrue(ShelterBuildPlan.searchSection(model, edgeCube, ORIGIN, 512, new MemoryBudget(2000), neverRead)
+                .isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        assertTrue(ShelterBuildPlan.searchSection(model, edgeCube, REFUGE, 512, new MemoryBudget(0), neverRead)
+                .isErrAnd(ShelterBuildPlan.Failure.MEMORY_REFUSED::equals));
+        var memory = new MemoryBudget(2000);
+        var checks = new Checks() {
+            @Override public boolean clear(BlockPoint cell) {
+                assertEquals(new BlockPoint(12, 68, 12), cell);
+                clearances++;
+                return true;
+            }
+        };
+        assertTrue(ShelterBuildPlan.searchSection(model, edgeCube, REFUGE, 1, memory, checks)
+                .isErrAnd(ShelterBuildPlan.Failure.SEARCH_LIMIT::equals));
+        assertEquals(1, checks.clearances);
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void calculatingAnIndependentCubeDoesNotWaitForGameplayOnTheOwner() throws Exception {
+        var model = blueprint();
+        var edge = new BlockPoint(12, 68, 12);
+        var target = new Cuboid(edge, new BlockPoint(13, 69, 13));
+        var budget = new MemoryBudget(2000);
+        var owner = Thread.currentThread();
+        var ready = new java.util.concurrent.CountDownLatch(1);
+        var continueSearch = new java.util.concurrent.CountDownLatch(1);
+        var flight = new io.github.f000nkkk.livingrealms.foundation.async.SingleFlight<
+                io.github.f000nkkk.livingrealms.foundation.types.Result<ShelterBuildPlan.Section, ShelterBuildPlan.Failure>>();
+        var checks = new Checks() {
+            @Override public boolean clear(BlockPoint point) {
+                assertNotSame(owner, Thread.currentThread());
+                assertEquals(edge, point);
+                ready.countDown();
+                try {
+                    assertTrue(continueSearch.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+                return true;
+            }
+        };
+        assertTrue(flight.submit(() -> ShelterBuildPlan.searchSection(model, target, REFUGE, 512, budget, checks)));
+        try {
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertTrue(flight.poll().isNone());
+            assertFalse(flight.submit(() -> fail("bounded to one detached job")));
+            // The owner can continue operating on another section while this job is in progress.
+            assertEquals(ORIGIN, model.cellAt(0).point());
+            assertNotEquals(ORIGIN, target.min());
+        } finally {
+            continueSearch.countDown();
+        }
+        var result = flight.await().toOptional().orElseThrow().ok().toOptional().orElseThrow();
+        assertEquals(List.of(new ShelterBuildPlan.Placement(124, stand(edge))), result.order());
+        assertTrue(flight.poll().isNone());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void backtracksInsteadOfSealingTheOnlyRouteNeededByTheNextAction() {
         var model = blueprint();
         var budget = new MemoryBudget(ShelterBuildPlan.SCRATCH_BYTES);

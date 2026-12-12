@@ -58,6 +58,32 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void plansACompleteCubeUsingOnlyTheLocalHaloAndStopsIfAnExitLosesItsSupport() {
+        var model = model();
+        var cube = new Cuboid(new BlockPoint(8, 64, 8), new BlockPoint(9, 65, 9));
+        var halo = new Cuboid(new BlockPoint(6, 63, 6), new BlockPoint(10, 68, 10));
+        var refuge = new BlockPoint(7, 64, 8);
+        var floor = new BlockPoint(7, 63, 8);
+        var reads = new HashSet<BlockPoint>();
+        var memory = new MemoryBudget(5000);
+        var result = ShelterBuildSite.planSection(model, cube, halo, refuge, 1024, memory,
+                COBBLE::equals, point -> {
+                    assertTrue(halo.contains(point));
+                    assertTrue(reads.add(point));
+                    return point.y() == 63 ? SOLID_SUPPORT : OPEN;
+                });
+        assertTrue(result.isOk(), result.toString());
+        assertEquals(150, reads.size());
+        var order = result.ok().toOptional().orElseThrow().order();
+        assertEquals(7, order.size()); // Four floor, three walls, one verified open interior.
+        assertTrue(order.stream().allMatch(step -> cube.contains(model.cellAt(step.cellIndex()).point())));
+        assertTrue(ShelterBuildSite.planSection(model, cube, halo, refuge, 1024, memory,
+                COBBLE::equals, point -> point.equals(floor) ? UNKNOWN : point.y() == 63 ? SOLID_SUPPORT : OPEN)
+                .isErrAnd(ShelterBuildPlan.Failure.INVALID_INPUT::equals));
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void plansAndIndependentlyReplaysAllNinetySixBlocksOverASiteWithAnInitiallyMissingFloor() {
         var model = model();
         var budget = new MemoryBudget(512_000);
