@@ -159,6 +159,18 @@ public final class ShelterBuildSite {
                     if (failure != ShelterBuildPlan.Failure.NO_SCHEDULE
                             && failure != ShelterBuildPlan.Failure.SEARCH_LIMIT) return err(failure);
                 }
+                // Merely growing reachable volume can spend all temporary
+                // blocks on the wrong side of a level plot. Try one bounded
+                // perimeter layout rather than increasing the search limit.
+                if (planned.isErr() && stepped && availableSupports > 0) {
+                    for (var action : install) grid.set(action.point(), Sample.OPEN);
+                    install.clear();
+                    if (stageCornerAccess(blueprint, grid, availableSupports, install)
+                            && !install.isEmpty()) {
+                        planned = search(blueprint, refuge, attempts, budget, grid,
+                                install.stream().map(SupportAction::point).toList());
+                    }
+                }
             } else {
                 if (supports.isEmpty() || supports.size() > availableSupports) return err(refusal);
                 for (var point : supports) {
@@ -199,6 +211,42 @@ public final class ShelterBuildSite {
         } finally {
             scratch.close();
         }
+    }
+
+    /** A one-step working stand outside each corner gives reach to
+     * upper wall cells that cannot be reached from natural ground. */
+    private static boolean stageCornerAccess(MaterializedShelter blueprint, Grid grid, int allowance,
+            List<SupportAction> install) {
+        var min = blueprint.bounds().min();
+        var max = blueprint.bounds().max();
+        for (int dx : new int[]{-1, 1}) {
+            int x = dx < 0 ? min.x() : max.x();
+            for (int dz : new int[]{-1, 1}) {
+                int z = dz < 0 ? min.z() : max.z();
+                var side = grid.candidate((long) x + dx, min.y(), z);
+                var end = grid.candidate(x, min.y(), (long) z + dz);
+                grid.component(null);
+                if (grid.reachedTopOf(side) || grid.reachedTopOf(end)) continue;
+                if (install.size() == allowance) return false;
+                var action = stageCorner(grid, side);
+                if (action == null) action = stageCorner(grid, end);
+                if (action == null) return false;
+                install.add(action);
+            }
+        }
+        return true;
+    }
+
+    private static SupportAction stageCorner(Grid grid, BlockPoint point) {
+        if (point == null || !grid.clear(point) || point.y() <= grid.site.min().y()
+                || !grid.is(new BlockPoint(point.x(), point.y() - 1, point.z()), Sample.SOLID_SUPPORT)) {
+            return null;
+        }
+        var action = installSupport(grid, point);
+        if (action == null) return null;
+        if (grid.reachedTopOf(point)) return action;
+        grid.set(point, Sample.OPEN);
+        return null;
     }
 
     /** Leaves the private grid unchanged on a refused installation. */
@@ -386,6 +434,20 @@ public final class ShelterBuildSite {
 
         private BlockPoint routePoint(int index) {
             return point(index % (width * depth), stepped ? site.min().y() + index / (width * depth) : refuge.y());
+        }
+
+        private BlockPoint candidate(long x, int y, long z) {
+            if (x < site.min().x() || x > site.max().x()
+                    || z < site.min().z() || z > site.max().z()
+                    || y < site.min().y() || (long) y + 2 > site.max().y()) return null;
+            return new BlockPoint((int) x, y, (int) z);
+        }
+
+        /** Call only with fresh component marks for this exact grid state. */
+        private boolean reachedTopOf(BlockPoint support) {
+            if (support == null || !stepped) return false;
+            var feet = new BlockPoint(support.x(), support.y() + 1, support.z());
+            return seen[routeIndex(feet)];
         }
 
         private boolean safe(ShelterBuildPlan.Overlay overlay, BlockPoint feet) {

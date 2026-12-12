@@ -200,6 +200,49 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void findsCompleteFlatStarterRouteUsingOnlySafeExteriorCornerStands() {
+        var site = new Cuboid(new BlockPoint(6, 62, 6), new BlockPoint(14, 70, 14));
+        var refuge = new BlockPoint(6, 64, 10);
+        var budget = new MemoryBudget(512_000);
+        ShelterBuildSite.Reader flat = point -> point.y() <= 63 ? SOLID_SUPPORT : OPEN;
+        var corners = Set.of(new BlockPoint(7, 64, 8), new BlockPoint(7, 64, 12),
+                new BlockPoint(13, 64, 8), new BlockPoint(13, 64, 12));
+        var reused = new BlockPoint(7, 64, 8);
+        var blocked = new BlockPoint(13, 64, 12);
+        var model = model();
+        assertTrue(ShelterBuildSite.planAutomatically(model, site, refuge, 512, budget,
+                COBBLE::equals, flat, 3, true).isErr());
+
+        var sampled = new HashSet<BlockPoint>();
+        var schedule = ShelterBuildSite.planAutomatically(model, site, refuge, 512, budget,
+                COBBLE::equals, point -> { assertTrue(sampled.add(point)); return flat.read(point); }, 4, true)
+                .ok().toOptional().orElseThrow();
+        assertEquals(9 * 9 * 9, sampled.size(), "do not re-read the live site during fallback");
+        assertEquals(96, schedule.permanent().size());
+        var points = schedule.install().stream().map(ShelterBuildSite.SupportAction::point).toList();
+        assertEquals(corners, new HashSet<>(points));
+        assertEquals(4, points.size());
+        assertEquals(points.reversed(), schedule.remove().stream().map(ShelterBuildSite.SupportAction::point).toList());
+        assertEquals(96, schedule.permanent().stream().map(ShelterBuildPlan.Placement::cellIndex).distinct().count());
+        for (var removal : schedule.remove()) {
+            var removed = removal.point();
+            assertNotEquals(new BlockPoint(removed.x(), removed.y() + 1, removed.z()), removal.stance());
+        }
+
+        var alternate = ShelterBuildSite.planAutomatically(model, site, refuge, 512, budget,
+                COBBLE::equals, point -> point.equals(reused) ? SOLID_SUPPORT
+                        : point.equals(blocked) ? UNKNOWN : flat.read(point), 3, true)
+                .ok().toOptional().orElseThrow();
+        var alternateSupports = alternate.install().stream().map(ShelterBuildSite.SupportAction::point).toList();
+        assertEquals(3, alternateSupports.size());
+        assertFalse(alternateSupports.contains(reused), "never schedule existing supports for removal");
+        assertFalse(alternateSupports.contains(blocked), "never install over unknown terrain");
+        assertTrue(alternateSupports.contains(new BlockPoint(12, 64, 13)), "try the other side of a corner");
+        assertEquals(alternateSupports.reversed(), alternate.remove().stream().map(ShelterBuildSite.SupportAction::point).toList());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsInvalidTemporaryAllowanceAndUnapprovedExplicitSupports() {
         var model = model();
         var budget = new MemoryBudget(512_000);

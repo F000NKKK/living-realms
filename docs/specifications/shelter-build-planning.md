@@ -101,7 +101,13 @@ An explicit diagnostic stepped-site mode expands the same connected-component sc
 
 The delayed-wall priority uses each individual support's own elevation in stepped mode, rather than only the original refuge walking level.
 
-Automatic support selection is an explicit cold diagnostic mode using the same single sampled site. It first tries ordinary construction. If that bounded search refuses, it streams candidate cells in stable X-fastest order, and considers only known open outside-blueprint cubes with two clear cells above. At most 64 candidates with face access from a reachable stance get a trial per round; unreachable air does not consume that allowance. A candidate must have a safe installation stance and strictly increase the refuge-connected component. The largest observed gain wins (first coordinate on a tie); after each selected addition the complete permanent schedule is searched again. At most the authorized allowance of 16 supports is selected; reverse cleanup remains mandatory before returning a schedule. Unknown/protected cells are never candidates. The heuristic is neither globally minimal nor exhaustive, and the total permanent search work is bounded by up to 17 invocations of the supplied attempt limit. This remains off the tick path and does not create, reserve or persist native temporary blocks.
+Automatic support selection is an explicit cold diagnostic mode using the same single sampled site. It first tries ordinary construction. If that bounded search refuses, it streams candidate cells in stable X-fastest order, and considers only known open outside-blueprint cubes with two clear cells above. At most 64 candidates with face access from a reachable stance get a trial per round; unreachable air does not consume that allowance. A candidate must have a safe installation stance and strictly increase the refuge-connected component. The largest observed gain wins (first coordinate on a tie); after each selected addition the complete permanent schedule is searched again. At most the authorized allowance of 16 supports is selected; reverse cleanup remains mandatory before returning a schedule. Unknown/protected cells are never candidates. The heuristic is neither globally minimal nor exhaustive, and the total permanent search work is bounded by up to 18 invocations of the supplied attempt limit. If stepped search
+still refuses after the greedy phase, it discards those tentative supports
+and tries one alternate layout of exterior corner stands. At each corner it
+reuses a verified reachable stand where possible, or proposes at most one
+supported temporary cube on either adjacent side. This puts worker reach
+near the upper corners rather than just increasing walkable area. The
+complete placement and reverse-cleanup checks are unchanged. This remains off the tick path and does not create, reserve or persist native temporary blocks.
 
 ## Temporary block registration
 
