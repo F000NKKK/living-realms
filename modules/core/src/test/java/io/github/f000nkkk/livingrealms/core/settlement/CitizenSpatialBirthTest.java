@@ -78,6 +78,9 @@ final class CitizenSpatialBirthTest {
                     assertThrows(IllegalArgumentException.class, () -> state.processBirthsWithSupply(pool, settlements,
                             SEED, 1, id -> new CitizenResourcePolicy.Supply(true, 1000, 3, 2, 0)));
                     assertEquals(List.of(EVENT), state.snapshot());
+                    assertEquals(1, state.pendingCountFor(HOME));
+                    assertEquals(0, state.pendingCountFor(new UUID(99, 99)));
+                    assertEquals(java.util.Map.of(HOME, 1), state.pendingBySettlement());
                     assertEquals(0, state.processBirthsWithSupply(pool, settlements, SEED, 1,
                             id -> new CitizenResourcePolicy.Supply(false, 1000, 3, 2, 1)).completed());
                     assertEquals(List.of(EVENT), state.snapshot());
@@ -109,6 +112,8 @@ final class CitizenSpatialBirthTest {
                     assertEquals(1, state.processBirthsWithSupply(pool, settlements, SEED, 1,
                             id -> new CitizenResourcePolicy.Supply(true, 1000, 3, 2, 1)).completed());
                     assertEquals(0, state.pendingCount());
+                    assertEquals(0, state.pendingCountFor(HOME));
+                    assertEquals(java.util.Map.of(), state.pendingBySettlement());
                     assertFalse(state.reserves(EVENT.id()));
                     var childRef = pool.referenceFor(EVENT.id()).toOptional().orElseThrow();
                     var childPartition = registry.route(childRef).toOptional().orElseThrow();
