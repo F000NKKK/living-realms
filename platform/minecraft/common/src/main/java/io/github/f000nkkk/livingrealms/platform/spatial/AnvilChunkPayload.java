@@ -36,7 +36,7 @@ public final class AnvilChunkPayload {
                 + CHUNKS_PER_REGION * Math.floorMod(chunkZ, CHUNKS_PER_REGION);
         try (var file = new RandomAccessFile(path.toFile(), "r")) {
             long size = file.length();
-            if (size < HEADER_BYTES || size % SECTOR_BYTES != 0) {
+            if (size < HEADER_BYTES) {
                 throw new IOException("Invalid Anvil region length");
             }
             file.seek((long) entry * Integer.BYTES);
@@ -45,12 +45,16 @@ public final class AnvilChunkPayload {
             int count = location & 0xff;
             long offset = (long) sector * SECTOR_BYTES;
             int capacity = count * SECTOR_BYTES;
-            if (sector < 2 || count == 0 || offset + capacity > size) {
+            // Vanilla may leave the final sector unpadded after a flushed live
+            // save. Check the allocation separately from the actual byte span.
+            long availableSectors = (size - 1) / SECTOR_BYTES + 1;
+            if (sector < 2 || count == 0 || (long) sector + count > availableSectors
+                    || size - offset < Integer.BYTES + 1) {
                 throw new IOException("Missing or invalid Anvil chunk location");
             }
             file.seek(offset);
             int length = file.readInt();
-            if (length <= 1 || length > capacity - Integer.BYTES) {
+            if (length <= 1 || length > capacity - Integer.BYTES || length > size - offset - Integer.BYTES) {
                 throw new IOException("Invalid Anvil chunk length");
             }
             int compression = file.readUnsignedByte();

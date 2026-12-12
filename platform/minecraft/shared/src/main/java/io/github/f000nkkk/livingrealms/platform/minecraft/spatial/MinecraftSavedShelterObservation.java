@@ -226,8 +226,7 @@ final class MinecraftSavedShelterObservation {
             var state = paletteEntry(root, point);
             var entity = blockEntity(root, point);
             boolean installed;
-            if (state instanceof StringTag id && entity == null
-                    && (matchesId(id.value(), "minecraft:air") || matchesId(id.value(), "minecraft:cave_air"))) {
+            if (entity == null && emptyScaffoldState(state)) {
                 installed = false;
             } else if (isManagedScaffoldState(state) && entity != null && !packed(entity)
                     && matchesId(entity.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffoldClaim.PATH))
@@ -337,6 +336,78 @@ final class MinecraftSavedShelterObservation {
         } catch (IOException | UnsupportedOperationException failure) {
             return SelectedPublication.UNCERTAIN;
         }
+    }
+
+    private static boolean savedScaffoldCellEmpty(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, BlockPoint target) {
+        try {
+            var root = new ColdReader(regionDirectory, dataVersion, dimension).chunk(target);
+            return emptyScaffoldState(paletteEntry(root, target)) && blockEntity(root, target) == null;
+        } catch (IOException failure) {
+            return false;
+        }
+    }
+
+    private static boolean emptyScaffoldState(Tag tag) {
+        return tag instanceof StringTag id
+                && (matchesId(id.value(), "minecraft:air") || matchesId(id.value(), "minecraft:cave_air"));
+    }
+
+    /** Exact disk evidence supplied by the exclusive owner, not inferred from directory contents. */
+    record ScaffoldContinuation(Path previousCheckpoint, String previousIdentity, Path previousIntent,
+            Path receipt, Path successor, String successorIdentity, Path nextIntent) {}
+
+    /**
+     * Prepare the next existing scheduled section only on a quiescent archive.
+     * The owner supplies the same selected order and a detached observation of
+     * the complete approved support set. Broken or foreign sections cannot be
+     * silently adopted, repaired, or skipped by this continuation. No world or
+     * inventory mutation and no promotion of the next checkpoint occurs here.
+     */
+    static Option<MinecraftShelterPlacementProbe.ScaffoldInstall> journalFollowingScaffold(
+            Path regionDirectory, int dataVersion, NamespacedId dimension,
+            ShelterPlacementJournal.SavedPlan approved, Cuboid territory,
+            MinecraftShelterPlacementProbe.ScaffoldInstall previous, ScaffoldContinuation files,
+            ShelterScaffoldOrder.Reader observed, java.util.UUID token, DirectorySync directorySync)
+            throws IOException {
+        var permit = previous.permit();
+        var order = previous.order();
+        var nextFile = files.nextIntent().toAbsolutePath().normalize();
+        if (permit.token().equals(token) || !permit.matches(order, previous.before(), previous.prepared(), territory)
+                || !Files.notExists(nextFile, LinkOption.NOFOLLOW_LINKS)
+                || observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
+                        != ShelterPlacementIntent.Recovery.APPLIED) {
+            return none();
+        }
+        ShelterPlacementJournal.verifyScaffoldInstall(files.previousIntent(), files.previousCheckpoint(),
+                approved, territory, files.previousIdentity(), permit);
+        var receipt = ShelterPlacementJournal.loadScaffoldReceipt(files.receipt(), files.successor(), approved,
+                territory, permit, files.successorIdentity());
+        var next = receipt.successor();
+        var prepared = order.prepare(next, observed).ok().toOptional();
+        if (prepared.isEmpty() || prepared.orElseThrow().decision().kind() != ShelterScaffoldOrder.Kind.INSTALL) {
+            return none();
+        }
+        var proposal = prepared.orElseThrow();
+        var target = proposal.decision().target().toOptional().orElseThrow().point();
+        if (!savedScaffoldCellEmpty(regionDirectory, dataVersion, dimension, target)) return none();
+        var identity = ShelterPlacementJournal.saveScaffoldInstall(nextFile, approved, territory,
+                files.successorIdentity(), order, next, proposal, token);
+        if (directorySync.force(nextFile.getParent()) != DirectorySync.Outcome.FORCED) {
+            throw new IOException("Cannot confirm durability of next scaffold intent");
+        }
+        // Uncertain publication is never permission to replay. Retain the
+        // new pending file for inspection instead of replacing it on failure.
+        ShelterPlacementJournal.verifyScaffoldInstall(files.previousIntent(), files.previousCheckpoint(),
+                approved, territory, files.previousIdentity(), permit);
+        ShelterPlacementJournal.loadScaffoldReceipt(files.receipt(), files.successor(), approved,
+                territory, permit, files.successorIdentity());
+        if (observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
+                != ShelterPlacementIntent.Recovery.APPLIED
+                || !savedScaffoldCellEmpty(regionDirectory, dataVersion, dimension, target)) return none();
+        var following = ShelterPlacementJournal.loadScaffoldInstall(nextFile, files.successor(), approved,
+                territory, files.successorIdentity(), identity, order, next, proposal, token);
+        return some(new MinecraftShelterPlacementProbe.ScaffoldInstall(order, next, proposal, following));
     }
 
     @FunctionalInterface

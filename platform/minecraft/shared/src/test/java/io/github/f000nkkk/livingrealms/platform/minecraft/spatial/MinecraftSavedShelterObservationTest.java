@@ -122,6 +122,18 @@ final class MinecraftSavedShelterObservationTest {
         return root;
     }
 
+    private static CompoundTag scaffoldChunk(CompoundTag state, CompoundTag entity, BlockPoint section) {
+        var root = chunk(0, 0, StringTag.valueOf("air"), state, list(entity));
+        var sectionStates = root.getListOrEmpty("sections").getCompoundOrEmpty(0)
+                .getCompoundOrEmpty("block_states");
+        int index = Math.floorMod(section.x(), 16) + 16 * (Math.floorMod(section.z(), 16)
+                + 16 * Math.floorMod(section.y(), 16));
+        var data = new long[256];
+        data[index / 16] = 1L << (4 * (index % 16));
+        sectionStates.putLongArray("data", data);
+        return root;
+    }
+
     /** Serialize with the actual loader's NBT implementation, not a hand-built NBT encoder. */
     private Path write(int x, int z, CompoundTag root) throws IOException {
         var buffer = new ByteArrayOutputStream();
@@ -249,7 +261,9 @@ final class MinecraftSavedShelterObservationTest {
                         ? ShelterBuildSite.Sample.SOLID_SUPPORT : ShelterBuildSite.Sample.OPEN)
                 .ok().toOptional().orElseThrow();
         var action = new ShelterBuildSite.SupportAction(target, refuge);
-        var schedule = new ShelterBuildSite.Schedule(java.util.List.of(action), permanent, java.util.List.of(action));
+        var secondTarget = new BlockPoint(target.x(), target.y(), target.z() + 1);
+        var second = new ShelterBuildSite.SupportAction(secondTarget, refuge);
+        var schedule = new ShelterBuildSite.Schedule(List.of(action, second), permanent, List.of(second, action));
         var order = ShelterScaffoldOrder.bind(approved, refuge, territory, schedule).ok().toOptional().orElseThrow();
         var checkpoint = new ShelterScaffoldOrder.Checkpoint(order.identity(),
                 new ShelterScaffoldOrder.Progress(0, false, 0), 0);
@@ -288,7 +302,7 @@ final class MinecraftSavedShelterObservationTest {
         Path block = write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
         assertEquals(ShelterPlacementIntent.Recovery.UNCHANGED,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
-        write(0, 0, chunk(0, 0, state, null, list(entity)));
+        write(0, 0, scaffoldChunk(state, entity, target));
         assertEquals(ShelterPlacementIntent.Recovery.APPLIED,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
         var originalStock = Files.readAllBytes(stock);
@@ -339,11 +353,56 @@ final class MinecraftSavedShelterObservationTest {
                         successorFile, approved, territory, permit, path -> fail("existing receipt must not force"),
                         expected -> fail("existing receipt must not repeat logical mutation")));
 
+        var continuation = new MinecraftSavedShelterObservation.ScaffoldContinuation(checkpointFile, chosen,
+                pending, receiptFile, successorFile, successorIdentity, journals.resolve("next.lrsf"));
+        var first = new MinecraftShelterPlacementProbe.ScaffoldInstall(order, checkpoint, prepared, permit);
+        var follow = new UUID(8, 11);
+        ShelterScaffoldOrder.Reader observations = point -> point.equals(target)
+                ? ShelterScaffoldOrder.Observation.OWNED : point.equals(secondTarget)
+                ? ShelterScaffoldOrder.Observation.ABSENT : ShelterScaffoldOrder.Observation.UNKNOWN;
+        var sync = (DirectorySync) path -> DirectorySync.Outcome.FORCED;
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, continuation, observations, token, sync).isNone());
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, continuation, point -> ShelterScaffoldOrder.Observation.ABSENT,
+                follow, sync).isNone()); // cannot turn a missing first section into a second install
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, continuation, point -> ShelterScaffoldOrder.Observation.OWNED,
+                follow, sync).isNone()); // cannot adopt the unacknowledged second section
+        write(0, 0, chunk(0, 0, state, null, list(entity)));
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, continuation, observations, follow, sync).isNone());
+        assertFalse(Files.exists(continuation.nextIntent())); // archive disagrees with reported empty target
+        write(0, 0, scaffoldChunk(state, entity, target));
+        var unsupported = new MinecraftSavedShelterObservation.ScaffoldContinuation(checkpointFile, chosen,
+                pending, receiptFile, successorFile, successorIdentity, journals.resolve("next-uncertain.lrsf"));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.journalFollowingScaffold(
+                directory, VERSION, WORLD, approved, territory, first, unsupported, observations, follow,
+                path -> DirectorySync.Outcome.UNSUPPORTED));
+        assertTrue(Files.exists(unsupported.nextIntent()));
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, unsupported, observations, follow, sync).isNone());
+        Files.delete(pending);
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.journalFollowingScaffold(
+                directory, VERSION, WORLD, approved, territory, first, continuation, observations, follow, sync));
+        assertFalse(Files.exists(continuation.nextIntent()));
+        Files.write(pending, pendingBytes);
+        var secondInstall = MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, continuation, observations, follow, sync).toOptional().orElseThrow();
+        assertEquals(secondTarget, secondInstall.permit().target());
+        assertEquals(next, secondInstall.before());
+        assertEquals(2, secondInstall.permit().expectedSuccessor().progress().installed());
+        assertTrue(MinecraftSavedShelterObservation.journalFollowingScaffold(directory, VERSION, WORLD,
+                approved, territory, first, continuation, observations, follow, sync).isNone());
+        assertArrayEquals(originalStock, Files.readAllBytes(stock));
+        assertArrayEquals(originalBlock, Files.readAllBytes(block));
+        assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+
         write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
         assertEquals(ShelterPlacementIntent.Recovery.UNCHANGED,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
         claim.putIntArray("token", net.minecraft.core.UUIDUtil.uuidToIntArray(new UUID(8, 10)));
-        write(0, 0, chunk(0, 0, state, null, list(entity)));
+        write(0, 0, scaffoldChunk(state, entity, target));
         assertEquals(ShelterPlacementIntent.Recovery.CONFLICT,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));
     }

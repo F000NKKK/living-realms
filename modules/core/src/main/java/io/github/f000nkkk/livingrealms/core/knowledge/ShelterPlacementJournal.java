@@ -479,6 +479,14 @@ public final class ShelterPlacementJournal {
         });
     }
 
+    /** Re-read the exact, still-selected pending file before trusting a retained permit. */
+    public static void verifyScaffoldInstall(Path pending, Path checkpoint, SavedPlan approved, Cuboid territory,
+            String checkpointIdentity, ScaffoldInstallPermit permit) throws IOException {
+        requireNonNull(permit);
+        loadScaffoldInstall(pending, checkpoint, approved, territory, checkpointIdentity, permit.installIdentity,
+                permit.order, permit.before, permit.prepared, permit.token);
+    }
+
     private static byte[] scaffoldInstallPayload(SavedPlan approved, Cuboid territory, String selectedScaffold,
             ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
             ShelterScaffoldOrder.Prepared prepared, UUID token) throws IOException {

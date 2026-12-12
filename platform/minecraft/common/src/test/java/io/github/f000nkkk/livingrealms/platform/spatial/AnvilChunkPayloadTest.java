@@ -52,6 +52,25 @@ final class AnvilChunkPayloadTest {
     }
 
     @Test
+    void acceptsCompleteFinalPayloadWithoutPaddingButRejectsTruncation() throws IOException {
+        var payload = new byte[SECTOR + 37];
+        payload[0] = 10;
+        payload[payload.length - 1] = 42;
+        var path = region(0, 0, 3, payload);
+        var original = Files.readAllBytes(path);
+        var liveSave = java.util.Arrays.copyOf(original, 2 * SECTOR + 5 + payload.length);
+        Files.write(path, liveSave);
+        assertArrayEquals(payload, AnvilChunkPayload.read(directory, 0, 0));
+        assertArrayEquals(liveSave, Files.readAllBytes(path));
+        Files.write(path, java.util.Arrays.copyOf(liveSave, liveSave.length - 1));
+        assertThrows(IOException.class, () -> AnvilChunkPayload.read(directory, 0, 0));
+        var falseAllocation = ByteBuffer.wrap(liveSave);
+        falseAllocation.putInt(0, (2 << 8) | 3);
+        Files.write(path, falseAllocation.array());
+        assertThrows(IOException.class, () -> AnvilChunkPayload.read(directory, 0, 0));
+    }
+
+    @Test
     void rejectsMissingTruncatedAndInvalidRegionLocations() throws IOException {
         assertThrows(NullPointerException.class, () -> AnvilChunkPayload.read(null, 0, 0));
         assertThrows(IOException.class, () -> AnvilChunkPayload.read(directory, 0, 0));
