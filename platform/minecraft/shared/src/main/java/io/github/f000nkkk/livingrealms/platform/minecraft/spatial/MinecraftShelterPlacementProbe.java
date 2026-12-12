@@ -16,6 +16,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkStand;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
@@ -32,6 +33,8 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -418,6 +421,86 @@ final class MinecraftShelterPlacementProbe {
         var origin = new Rest(standing, 0);
         return (from, to) -> occupied.contains(to) ? CitizenPathSearch.Edge.BLOCKED
                 : adapter.scaffoldEdge(worker, settlement, origin, from, to, proposedSolid);
+    }
+
+    record ScaffoldInstall(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
+            ShelterScaffoldOrder.Prepared prepared, RealmScaffoldClaim.Installation claim) {}
+
+    /**
+     * Native block-write half of a selected scaffold install. The host must
+     * retain an independently durable pending intent, exclusive work/stock
+     * admission and third-party protection. APPLIED reports the physical block
+     * and its tag only; it is not a stock debit or a durable completion receipt.
+     */
+    ShelterWorkReservations.NativeOutcome applyScaffoldInstall(ScaffoldInstall request, Retreat retreat,
+            Predicate<ScaffoldInstall> heldInstall) {
+        requireNonNull(request);
+        requireNonNull(retreat);
+        requireNonNull(heldInstall);
+        var order = request.order();
+        var id = order.identity();
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
+                || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
+                || !order.refuge().equals(retreat.refuge()) || !heldInstall.test(request)) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        var pending = order.pendingInstallation(request.before(), request.prepared());
+        if (pending.isNone()) return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        var action = pending.toOptional().orElseThrow();
+        var from = action.stance();
+        var point = action.point();
+        var target = position(point);
+        var claim = request.claim();
+        long distance = Math.abs((long) from.x() - point.x()) + Math.abs((long) from.y() - point.y())
+                + Math.abs((long) from.z() - point.z());
+        if (!claim.order().equals(id.order()) || !claim.position().equals(target)
+                || distance == 0 || distance > ShelterConstructionOrder.MAX_REACH
+                || !permitted(from) || !permitted(point) || !permitted(retreat.refuge())
+                || !(level.getEntityInAnyDimension(id.worker()) instanceof CitizenEntity worker)
+                || worker.level() != level || !worker.isAlive() || !worker.belongsToProjection(id.settlement())
+                || !MinecraftCitizenProjection.atFeet(worker, new Rest(from, 0).feet())
+                || !usableWorkStand(worker, from, new MinecraftCitizenSpawnProbe(level))
+                || !scaffoldFaceAccess(from, point)
+                || !canRetreat(id.worker(), id.settlement(), from, point, retreat)) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        var chunk = loaded(point);
+        if (chunk == null || !level.getEntities((Entity) null, new AABB(target), entity -> !entity.isRemoved()).isEmpty()
+                || !(BuiltInRegistries.BLOCK.getValue(RealmScaffolding.BLOCK_KEY.identifier()) instanceof RealmScaffolding scaffold)) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        var support = new MinecraftScaffoldSupport(pos -> {
+            var next = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+            var available = permitted(next) ? loaded(next) : null;
+            return available == null ? null : available.getBlockState(pos);
+        });
+        var proposed = support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
+        if (proposed == null) return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        var state = proposed.setValue(RealmScaffolding.MANAGED, true);
+        // No arbitrary callbacks after physical validation. From the first
+        // write on, ambiguity is never treated as a retryable refusal.
+        if (!level.setBlockAndUpdate(target, state) || chunk.getBlockState(target) != state
+                || !(chunk.getBlockEntities().get(target) instanceof RealmScaffoldClaim placed)
+                || !placed.bindNew(claim)) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        return RealmScaffoldClaim.observed(level, target).filter(claim::equals).isPresent()
+                ? ShelterWorkReservations.NativeOutcome.APPLIED : ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+    }
+
+    /** Face access within the bounded Manhattan reach, without loading terrain. */
+    private boolean scaffoldFaceAccess(BlockPoint from, BlockPoint target) {
+        var chunk = permitted(from) ? loaded(from) : null;
+        if (chunk == null || !MinecraftCitizenSpawnProbe.isClear(chunk.getBlockState(position(from)).getBlock())) {
+            return false;
+        }
+        if (from.equals(target)) return true;
+        int x = Integer.compare(target.x(), from.x());
+        int y = Integer.compare(target.y(), from.y());
+        int z = Integer.compare(target.z(), from.z());
+        return (x != 0 && scaffoldFaceAccess(new BlockPoint(from.x() + x, from.y(), from.z()), target))
+                || (y != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y() + y, from.z()), target))
+                || (z != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y(), from.z() + z), target));
     }
 
     /**

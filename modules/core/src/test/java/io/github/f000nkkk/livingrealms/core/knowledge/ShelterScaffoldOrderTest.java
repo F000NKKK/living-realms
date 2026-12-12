@@ -151,6 +151,31 @@ final class ShelterScaffoldOrderTest {
     }
 
     @Test
+    void exposesOnlyTheExactPredecessorsInstallOrRepairToTheNativeHost() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var another = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        assertEquals(REFUGE, order.refuge());
+        var id = order.identity();
+        var before = new Checkpoint(id, new Progress(0, false, 0), 0);
+        var first = order.prepare(before, 2, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        assertEquals(some(A), order.pendingInstallation(before, first));
+        assertTrue(another.pendingInstallation(before, first).isNone());
+        assertTrue(order.pendingInstallation(new Checkpoint(id, before.progress(), 1), first).isNone());
+
+        var after = new Checkpoint(id, new Progress(2, false, 0), 2);
+        var repair = order.prepare(after, 1, p -> Observation.ABSENT).ok().toOptional().orElseThrow();
+        assertEquals(some(A), order.pendingInstallation(after, repair));
+        var build = order.prepare(after, 1, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        assertTrue(order.pendingInstallation(after, build).isNone());
+
+        var clean = new Checkpoint(id, new Progress(2, true, 0), 3);
+        var remove = order.prepare(clean, 1, p -> Observation.OWNED).ok().toOptional().orElseThrow();
+        assertTrue(order.pendingInstallation(clean, remove).isNone());
+    }
+
+    @Test
     void confirmsOnlyExactPreparedEffectsAndVersionsIncludingRepair() {
         var approved = approved();
         var order = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();

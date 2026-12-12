@@ -39,10 +39,12 @@ public final class ShelterScaffoldOrder {
 
     private final Identity identity;
     private final ShelterBuildSite.Schedule schedule;
+    private final BlockPoint refuge;
 
-    private ShelterScaffoldOrder(Identity identity, ShelterBuildSite.Schedule schedule) {
+    private ShelterScaffoldOrder(Identity identity, ShelterBuildSite.Schedule schedule, BlockPoint refuge) {
         this.identity = identity;
         this.schedule = schedule;
+        this.refuge = refuge;
     }
 
     /** At most sixteen immutable support entries; no population store or tick scratch. */
@@ -75,7 +77,7 @@ public final class ShelterScaffoldOrder {
                     || !validStance(territory, remove)) return err(Failure.INVALID_SCHEDULE);
         }
         return ok(new ShelterScaffoldOrder(new Identity(approved.order(), approved.settlement(),
-                approved.worker(), approved.approval(), approved.dimension()), schedule));
+                approved.worker(), approved.approval(), approved.dimension()), schedule, refuge));
     }
 
     private static boolean validStance(Cuboid territory, ShelterBuildSite.SupportAction action) {
@@ -89,6 +91,7 @@ public final class ShelterScaffoldOrder {
     }
 
     public Identity identity() { return identity; }
+    public BlockPoint refuge() { return refuge; }
     public int supportCount() { return schedule.install().size(); }
 
     /**
@@ -156,6 +159,18 @@ public final class ShelterScaffoldOrder {
         }
 
         public Decision decision() { return decision; }
+    }
+
+    /** Exact install/repair route bound to this live descriptor and cursor.
+     * This is not a durable intent, stock admission or permission to write. */
+    public Option<ShelterBuildSite.SupportAction> pendingInstallation(Checkpoint current, Prepared prepared) {
+        requireNonNull(current);
+        requireNonNull(prepared);
+        if (prepared.owner != this || !prepared.before.equals(current)) return none();
+        return switch (prepared.decision.kind()) {
+            case INSTALL, REPAIR -> prepared.decision.target();
+            default -> none();
+        };
     }
 
     /** Prepare without changing state. The host must serialize all native work. */
