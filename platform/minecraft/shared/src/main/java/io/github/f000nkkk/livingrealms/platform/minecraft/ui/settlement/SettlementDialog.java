@@ -104,6 +104,9 @@ public final class SettlementDialog {
         if (page.hasNext()) {
             actions.add(pageButton(commandRoot, view, page.index() + 1, "roster_next"));
         }
+        constructionStock.ifPresent(stock -> actions.add(action("starter_craft", "/" + commandRoot + " "
+                + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value() + " starter_craft "
+                + stockArgument(stock))));
         grove.ifPresent(plot -> actions.add(action("wood_survey", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " wood_survey " + trailArgument(plot))));
         grove.ifPresent(plot -> actions.add(action("wood_harvest", "/" + commandRoot + " " + PREVIEW_SHELTER + " "

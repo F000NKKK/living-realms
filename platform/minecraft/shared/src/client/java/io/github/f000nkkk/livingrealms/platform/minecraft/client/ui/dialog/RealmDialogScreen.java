@@ -274,7 +274,8 @@ public final class RealmDialogScreen extends Screen {
         if (key.equals(SETTLEMENT_KEY + "roster_previous") || key.equals(SETTLEMENT_KEY + "roster_next")) {
             return Tab.SETTLEMENTS;
         }
-        if (key.equals(SETTLEMENT_KEY + "wood_survey") || key.equals(SETTLEMENT_KEY + "wood_harvest")
+        if (key.equals(SETTLEMENT_KEY + "starter_craft") || key.equals(SETTLEMENT_KEY + "wood_survey")
+                || key.equals(SETTLEMENT_KEY + "wood_harvest")
                 || key.equals(SETTLEMENT_KEY + "trail_build")
                 || key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")
                 || key.equals(SETTLEMENT_KEY + "shelter_stage") || key.equals(SETTLEMENT_KEY + "shelter_stage_cancel")

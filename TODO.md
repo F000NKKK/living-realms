@@ -900,4 +900,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Add an owner-issued felling order for one eligible oak with a live resident route, visible axe gesture, exact strike-time validation and normal Minecraft drops in the grove.
 - [x] Transport one genuine item from the just-felled oak to the ground beside the assigned barrel, using the same worker and exact drop identity. No item copies, inventory credit or replay.
 - [x] Deliver the bounded batch to the designated, loaded ordinary barrel through vanilla's actual item-entity insertion. Keep each drop distinct during the live order; stop on stock, route or ownership changes. Normal Minecraft save/reopen, no mod replay; hard process loss retains vanilla save guarantees.
-- [ ] Connect starter crafting and autonomous dispatch to the real stored logs. Evaluate any stronger atomic persistence contract separately from normal vanilla saves.
+- [x] Add an owner-issued first-workbench order near the assigned barrel, using vanilla oak planks and crafting-table recipes. One log becomes one workbench inside the same verified barrel, or nothing changes.
+- [ ] Place the crafted workbench, craft sticks and starter tools, then connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.

@@ -72,7 +72,7 @@ final class MinecraftStarterWoodSurvey {
         return some(new StarterWoodSearch.Stock(point, logs, space));
     }
 
-    private BarrelBlockEntity barrel(BlockPoint point) {
+    BarrelBlockEntity barrel(BlockPoint point) {
         var world = owner.level();
         var nativePoint = pos(point);
         var chunk = world.getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16), Math.floorDiv(point.z(), 16));

@@ -153,7 +153,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST }
+    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -351,8 +351,20 @@ public final class MinecraftRealmZones {
         }
     }
 
-    private static final long WOOD_WINDUP_TICKS = 12;
+    private record StarterCraftOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
+            MinecraftStarterCraft.Plan plan, long expires, MemoryReservation memory) {}
+
+    private static final long WOOD_SWING_TICKS = 14;
     private static final long WOOD_SETTLE_TICKS = 36;
+    private static final long CRAFT_WORK_TICKS = 22;
+    private static final long CRAFT_TIMEOUT_TICKS = 600;
+    private static final long CRAFT_RETAINED_BYTES = 2048;
+    private StarterCraftOrder starterCraft;
+    private long craftFinishedAt;
+    private int woodStrikes;
+    private ServerLevel woodStrikeWorld;
+    private int woodStrikeEntity;
     private static final double WOOD_REACH_SQUARED = 2.25;
     private static final double WOOD_FALL_RADIUS_SQUARED = 25.0;
     private static final double WOOD_CARRY_HEIGHT = 0.85;
@@ -571,6 +583,7 @@ public final class MinecraftRealmZones {
             tickTrailWork();
             tickWoodWork();
             tickWoodHaul();
+            tickStarterCraft();
             tickCitizenProjection(server);
             tickDemography(server);
             tickStorageSurvey();
@@ -702,6 +715,7 @@ public final class MinecraftRealmZones {
                 trail = null;
             }
             if (wood != null) {
+                clearWoodCracks(wood);
                 wood.memory().close();
                 wood = null;
             }
@@ -709,6 +723,10 @@ public final class MinecraftRealmZones {
                 releaseWoodDrops(woodHaul);
                 woodHaul.order.memory().close();
                 woodHaul = null;
+            }
+            if (starterCraft != null) {
+                starterCraft.memory().close();
+                starterCraft = null;
             }
             shelterApprovalRoot = null;
             shelterApprovalSync = null;
@@ -847,6 +865,10 @@ public final class MinecraftRealmZones {
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
                                                                 StarterShelterCheck.WOOD_HARVEST))))
+                                        .then(Commands.literal("starter_craft")
+                                                .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.STARTER_CRAFT))))
                                         .then(Commands.literal("barrel")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
                                         .then(Commands.literal("assign")
@@ -1724,7 +1746,8 @@ public final class MinecraftRealmZones {
     private boolean publicWorksCitizen(UUID citizen) {
         return (trail != null && trail.worker().equals(citizen))
                 || (wood != null && wood.worker().equals(citizen))
-                || (woodHaul != null && woodHaul.order.worker().equals(citizen));
+                || (woodHaul != null && woodHaul.order.worker().equals(citizen))
+                || (starterCraft != null && starterCraft.worker().equals(citizen));
     }
 
     private void interruptIdleStep(UUID citizen) {
@@ -1933,7 +1956,8 @@ public final class MinecraftRealmZones {
             lastCitizenPathTick = uiTick;
             var held = stagedShelters.get(route.settlement().id());
             boolean construction = held != null && held.phase() == BuilderPhase.BUILDING_HOME;
-            boolean hauling = woodHaul != null && woodHaul.order.worker().equals(route.citizen());
+            boolean hauling = (woodHaul != null && woodHaul.order.worker().equals(route.citizen()))
+                    || (starterCraft != null && starterCraft.worker().equals(route.citizen()));
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
                     construction || hauling ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
             if (publicWorksCitizen(route.citizen())
@@ -2472,6 +2496,9 @@ public final class MinecraftRealmZones {
         return withOwnedFoundingMarker(player, (settlement, anchor) -> {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
+            }
+            if (check == StarterShelterCheck.STARTER_CRAFT) {
+                return startStarterCraft(player, settlement, anchor, StringArgumentType.getString(context, STOCK_SOURCE));
             }
             if (check == StarterShelterCheck.WOOD_SURVEY || check == StarterShelterCheck.WOOD_HARVEST) {
                 var selected = selectionBounds(player).toOptional();
@@ -3136,7 +3163,7 @@ public final class MinecraftRealmZones {
             BlockPoint marker, Cuboid grove, boolean harvest) {
         if (harvest && (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
                 || !MinecraftStarterWoodSurvey.dropsEnabled(player))) return settlementFeedback(player, "wood_private");
-        if (lastCitizenPathTick == uiTick || (harvest && (wood != null || woodHaul != null || settlements.isDirty() || citizens.isDirty()
+        if (lastCitizenPathTick == uiTick || (harvest && (wood != null || woodHaul != null || starterCraft != null || settlements.isDirty() || citizens.isDirty()
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY))) return settlementFeedback(player, "busy");
         var roots = StarterWoodSearch.roots(grove);
         if (roots.isEmpty() || !settlement.territory().contains(grove.min())
@@ -3226,6 +3253,7 @@ public final class MinecraftRealmZones {
             wood = new WoodOrder(player, settlement, marker, approach.citizen(), grove, work,
                     uiTick + TRAIL_TIMEOUT_TICKS, admitted.value());
             woodStrikeAt = 0;
+            woodStrikes = 0;
             return settlementFeedback(player, "wood_started");
         } finally {
             if (wood == null) admitted.value().close();
@@ -3260,18 +3288,30 @@ public final class MinecraftRealmZones {
             finishWoodWork(job, 0);
             return;
         }
-        if (woodStrikeAt == 0) {
+        if (uiTick < woodStrikeAt) return;
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        if (woodStrikes < work.logCount()) {
+            if (survey.terrain(work.root()) != StarterWoodSearch.Cell.OAK_TRUNK) {
+                finishWoodWork(job, 0);
+                return;
+            }
             var root = work.root();
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(root.x() + .5, root.y() + 1, root.z() + .5));
             worker.showWorkProp(CitizenEntity.WorkProp.AXE);
             worker.animateWorkStroke();
-            woodStrikeAt = uiTick + WOOD_WINDUP_TICKS;
+            woodStrikeWorld = player.level();
+            woodStrikeEntity = worker.getId();
+            var pos = new BlockPos(root.x(), root.y(), root.z());
+            int cracks = ++woodStrikes * 9 / work.logCount();
+            woodStrikeWorld.destroyBlockProgress(woodStrikeEntity, pos, cracks);
+            var sound = net.minecraft.world.level.block.SoundType.WOOD;
+            woodStrikeWorld.playSound(null, pos, sound.getHitSound(), net.minecraft.sounds.SoundSource.BLOCKS,
+                    sound.getVolume() * .28F, sound.getPitch());
+            woodStrikeAt = uiTick + WOOD_SWING_TICKS;
             return;
         }
-        if (uiTick < woodStrikeAt) return;
 
-        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).filter(work.stock()::equals)
                 .andThen(survey::stock);
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), work.stance(),
@@ -3288,6 +3328,7 @@ public final class MinecraftRealmZones {
             return;
         }
         // Consume before invoking Minecraft callbacks. No save/load replay and no stock credit.
+        clearWoodCracks(job);
         wood = null;
         int felled = -1;
         try {
@@ -3505,7 +3546,15 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private void clearWoodCracks(WoodOrder job) {
+        if (woodStrikeWorld == null) return;
+        var root = job.work().root();
+        woodStrikeWorld.destroyBlockProgress(woodStrikeEntity, new BlockPos(root.x(), root.y(), root.z()), -1);
+        woodStrikeWorld = null;
+    }
+
     private void finishWoodWork(WoodOrder job, int felled) {
+        clearWoodCracks(job);
         wood = null;
         try {
             woodWorker(job).ifPresent(worker -> worker.showWorkProp(CitizenEntity.WorkProp.NONE));
@@ -3518,6 +3567,113 @@ public final class MinecraftRealmZones {
                 else if (felled == 0) settlementFeedback(job.owner(), "wood_stopped");
                 else settlementFeedback(job.owner(), "wood_felled", felled, job.work().logCount());
             }
+        } finally {
+            job.memory().close();
+        }
+    }
+
+    private int startStarterCraft(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, String expected) {
+        if (!privateScaffoldOwner(player) || wood != null || woodHaul != null || starterCraft != null
+                || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
+            return settlementFeedback(player, "craft_unavailable");
+        }
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement))
+                .filter(point -> SettlementDialog.stockArgument(point).equals(expected)).toOptional();
+        if (stock.isEmpty()) return settlementFeedback(player, "craft_stock");
+        var source = stock.orElseThrow();
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var barrel = survey.barrel(source);
+        if (barrel == null) return settlementFeedback(player, "craft_stock");
+        var plan = MinecraftStarterCraft.plan(player.level(), barrel);
+        if (plan.isEmpty()) return settlementFeedback(player, "craft_material");
+        var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        try {
+            var residents = citizens.positionedCitizens(settlement.id());
+            lastCitizenPathTick = uiTick;
+            for (int dy : new int[]{0, 1, -1}) {
+                for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    var berth = new BlockPoint(source.x() + side.getStepX(), source.y() + dy, source.z() + side.getStepZ());
+                    if (!survey.safeBerth(berth)) continue;
+                    var offer = CitizenWorkDispatch.select(settlement.id(), settlement.territory(), berth,
+                            citizens.day(), residents, worker -> busyForWork(worker) || activeCitizenSteps.containsKey(worker)
+                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity))
+                            .ok().toOptional();
+                    if (offer.isEmpty()) continue;
+                    var selected = offer.orElseThrow();
+                    var start = selected.route().expected();
+                    var occupied = occupiedRouteCells(residents, selected.citizen(), start, CitizenPathSearch.CONSTRUCTION_RADIUS);
+                    avoidBuilderOwner(occupied, player, start);
+                    if (occupied.contains(berth)
+                            || findWoodTravel(player, settlement, start, berth, occupied).isErr()
+                            || enqueueCitizenRoute(player, settlement, marker, selected.citizen(), selected.route(), false) == 0) continue;
+                    starterCraft = new StarterCraftOrder(player, settlement, marker, source, berth, selected.citizen(),
+                            plan.orElseThrow(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value());
+                    craftFinishedAt = 0;
+                    return settlementFeedback(player, "craft_started");
+                }
+            }
+            return settlementFeedback(player, "craft_unavailable");
+        } finally {
+            if (starterCraft == null) admitted.value().close();
+        }
+    }
+
+    private void tickStarterCraft() {
+        var job = starterCraft;
+        if (job == null) return;
+        var player = job.owner();
+        var settlement = job.settlement();
+        var pos = player.blockPosition();
+        if (uiTick >= job.expires() || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
+                || !dimension(player.level()).equals(settlement.dimension())
+                || !settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
+                || !(foundingMarkerAvailable(player, job.marker(), true) || foundingMarkerAvailable(player, job.marker(), false))
+                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(job.stock()::equals)
+                || !(player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
+                || worker.level() != player.level() || !worker.isAlive() || !worker.belongsToProjection(settlement.id())) {
+            finishStarterCraft(job, false);
+            return;
+        }
+        if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
+                || citizens.isDirty() || settlements.isDirty()) return;
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        if (!survey.safeBerth(job.berth()) || !StarterWoodSearch.stockAdjacent(job.berth(), job.stock())
+                || !MinecraftCitizenProjection.atFeet(worker, new CitizenPosition.Rest(job.berth(), 0).feet())) {
+            finishStarterCraft(job, false);
+            return;
+        }
+        if (craftFinishedAt == 0) {
+            var point = job.stock();
+            worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
+                    new net.minecraft.world.phys.Vec3(point.x() + .5, point.y() + .75, point.z() + .5));
+            craftFinishedAt = uiTick + CRAFT_WORK_TICKS;
+            return;
+        }
+        if (uiTick < craftFinishedAt) return;
+        var barrel = survey.barrel(job.stock());
+        boolean crafted = false;
+        starterCraft = null; // No repeat after the single native inventory replacement.
+        try {
+            crafted = barrel != null && MinecraftStarterCraft.apply(player.level(), barrel, job.plan());
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Cannot confirm starter crafting at {}", job.stock(), failure);
+        } finally {
+            finishStarterCraft(job, crafted);
+        }
+    }
+
+    private void finishStarterCraft(StarterCraftOrder job, boolean crafted) {
+        starterCraft = null;
+        try {
+            var route = activeCitizenRoutes.get(job.worker());
+            if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
+                cancelCitizenRouteStep(activeServer, job.worker());
+            }
+            if (currentUiPlayer(job.owner())) settlementFeedback(job.owner(), crafted ? "craft_done" : "craft_cancelled");
         } finally {
             job.memory().close();
         }
