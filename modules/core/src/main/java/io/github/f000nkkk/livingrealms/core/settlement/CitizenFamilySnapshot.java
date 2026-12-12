@@ -33,10 +33,22 @@ public record CitizenFamilySnapshot(Parentage parentage, Option<UUID> mother, Op
      */
     public static Option<CitizenFamilySnapshot> inspect(UUID settlement, UUID citizen,
             List<CitizenPosition.State> residents) {
+        return inspectBounded(settlement, citizen, residents, CitizenPopulation.MAX_ADMISSION_ROWS);
+    }
+
+    /** The world-level view can span many ECS partitions; the UI preview is still bounded. */
+    public static Option<CitizenFamilySnapshot> inspectSpatial(UUID settlement, UUID citizen,
+            List<CitizenPosition.State> residents) {
+        return inspectBounded(settlement, citizen, residents,
+                CitizenSpatialArchive.MAX_PARTITIONS * CitizenPopulation.MAX_ADMISSION_ROWS);
+    }
+
+    private static Option<CitizenFamilySnapshot> inspectBounded(UUID settlement, UUID citizen,
+            List<CitizenPosition.State> residents, int maximum) {
         requireNonNull(settlement);
         requireNonNull(citizen);
         requireNonNull(residents);
-        if (residents.size() > CitizenPopulation.MAX_ADMISSION_ROWS) return none();
+        if (residents.size() > maximum) return none();
         var subject = residents.stream().filter(row -> row.identity().citizen().equals(citizen)
                 && row.identity().settlement().equals(settlement)).findFirst();
         if (subject.isEmpty()) return none();
