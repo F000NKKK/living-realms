@@ -87,7 +87,7 @@ public final class CitizenSpatialPool {
         if (snapshot.day() != 0 || !snapshot.births().isEmpty()) {
             throw new java.io.IOException("Use restoreCheckpoint for demographic state");
         }
-        return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration);
+        return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration, none());
     }
 
     public record RestoredCheckpoint(CitizenSpatialPool pool, long day, java.util.List<CitizenBirthEvent> births) {
@@ -102,7 +102,7 @@ public final class CitizenSpatialPool {
             SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
             ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration) throws java.io.IOException {
         CitizenSpatialArchive.validate(snapshot);
-        return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration)
+        return restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration, none())
                 .map(restored -> new RestoredCheckpoint(restored, snapshot.day(), snapshot.births()));
     }
 
@@ -122,13 +122,45 @@ public final class CitizenSpatialPool {
             CitizenSpatialArchive.Snapshot snapshot, SettlementRegistry settlements, PartitionRegistry registry,
             MemoryBudget budget, MemoryBackend backend, ComponentTypeRegistry catalog,
             CitizenPartitionPool.Configuration configuration, int birthCapacity) throws java.io.IOException {
+        return restoreActiveCheckpoint(snapshot, settlements, registry, budget, backend, catalog,
+                configuration, birthCapacity, none());
+    }
+
+    /**
+     * Restore an active checkpoint with direct global UUID routing. The supplied
+     * empty index remains caller-owned and must outlive the restored pool.
+     * Its capacity is checked before any queue or resident storage is allocated.
+     */
+    public static Result<ActiveCheckpoint, RestoreFailure> restoreActiveCheckpoint(
+            CitizenSpatialArchive.Snapshot snapshot, SettlementRegistry settlements, PartitionRegistry registry,
+            MemoryBudget budget, MemoryBackend backend, ComponentTypeRegistry catalog,
+            CitizenPartitionPool.Configuration configuration, int birthCapacity,
+            CitizenIdentityIndex routes) throws java.io.IOException {
+        return restoreActiveCheckpoint(snapshot, settlements, registry, budget, backend, catalog,
+                configuration, birthCapacity, io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(requireNonNull(routes)));
+    }
+
+    private static Result<ActiveCheckpoint, RestoreFailure> restoreActiveCheckpoint(
+            CitizenSpatialArchive.Snapshot snapshot, SettlementRegistry settlements, PartitionRegistry registry,
+            MemoryBudget budget, MemoryBackend backend, ComponentTypeRegistry catalog,
+            CitizenPartitionPool.Configuration configuration, int birthCapacity,
+            Option<CitizenIdentityIndex> routes) throws java.io.IOException {
         CitizenSpatialArchive.validate(snapshot);
+        if (routes.isSome()) {
+            var index = routes.toOptional().orElseThrow();
+            if (index.size() != 0) throw new IllegalArgumentException("Global citizen route index must be empty");
+            int residents = snapshot.partitions().stream().mapToInt(partition -> partition.citizens().size()).sum();
+            if (residents > index.capacity()) {
+                return err(new ResidentRejected(new CitizenPartitionPool.DirectoryRejected(
+                        CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY)));
+            }
+        }
         var opened = CitizenDemographicState.open(budget, backend, birthCapacity, snapshot.day(), snapshot.births());
         if (opened.isErr()) return err(new DemographyRejected(opened.err().toOptional().orElseThrow()));
         var demographic = opened.ok().toOptional().orElseThrow();
         boolean committed = false;
         try {
-            var restored = restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration);
+            var restored = restoreResidents(snapshot, settlements, registry, budget, backend, catalog, configuration, routes);
             if (restored.isErr()) return err(restored.err().toOptional().orElseThrow());
             var result = new ActiveCheckpoint(restored.ok().toOptional().orElseThrow(), demographic);
             committed = true;
@@ -140,9 +172,10 @@ public final class CitizenSpatialPool {
 
     private static Result<CitizenSpatialPool, RestoreFailure> restoreResidents(CitizenSpatialArchive.Snapshot snapshot,
             SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
-            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration) {
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration,
+            Option<CitizenIdentityIndex> routes) {
         requireNonNull(settlements);
-        var restored = new CitizenSpatialPool(registry, budget, backend, catalog, configuration, snapshot.blocksPerRegion());
+        var restored = new CitizenSpatialPool(registry, budget, backend, catalog, configuration, snapshot.blocksPerRegion(), routes);
         boolean committed = false;
         try {
             for (var saved : snapshot.partitions()) {

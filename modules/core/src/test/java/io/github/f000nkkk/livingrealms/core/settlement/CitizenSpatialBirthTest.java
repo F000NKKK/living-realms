@@ -57,13 +57,15 @@ final class CitizenSpatialBirthTest {
             try (var scope = new MemoryScope(root, backend); var settlements = settlements(root)) {
                 var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
                         .ok().toOptional().orElseThrow();
+                var routes = CitizenIdentityIndex.allocate(scope.allocateArena(CitizenIdentityIndex.memoryBytes(8))
+                        .ok().toOptional().orElseThrow(), 8).ok().toOptional().orElseThrow();
                 long baseline = root.reservedBytes();
                 var catalog = CitizenDemographicStorageTest.completeCatalog();
                 var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
                 var mother = parent(MOTHER, -1, CitizenLifeProfile.Sex.FEMALE, MATERNAL, new CitizenLineage.Founder());
                 var father = parent(FATHER, 0, CitizenLifeProfile.Sex.MALE, PATERNAL, new CitizenLineage.Founder());
                 var active = CitizenSpatialPool.restoreActiveCheckpoint(saved(mother, father), settlements, registry,
-                        root, backend, catalog, config, 2).ok().toOptional().orElseThrow();
+                        root, backend, catalog, config, 2, routes).ok().toOptional().orElseThrow();
                 var pool = active.pool();
                 try (var state = active.demography()) {
                     var motherRef = pool.referenceFor(MOTHER).toOptional().orElseThrow();
@@ -91,6 +93,9 @@ final class CitizenSpatialBirthTest {
                         assertEquals(List.of(EVENT), state.snapshot());
                         assertTrue(pool.referenceFor(EVENT.id()).isNone());
                         assertEquals(2, registry.size());
+                        assertEquals(2, routes.size());
+                        assertEquals(io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots.NO_HANDLE,
+                                routes.handle(EVENT.id()));
                         assertEquals(constrained, root.reservedBytes());
                     }
                     assertEquals(before, root.reservedBytes());
@@ -99,6 +104,8 @@ final class CitizenSpatialBirthTest {
                     assertFalse(state.reserves(EVENT.id()));
                     var childRef = pool.referenceFor(EVENT.id()).toOptional().orElseThrow();
                     var childPartition = registry.route(childRef).toOptional().orElseThrow();
+                    assertEquals(3, routes.size());
+                    assertEquals(childPartition.handle(), routes.handle(EVENT.id()));
                     assertTrue(pool.locality(childPartition).toOptional().orElseThrow().isNone());
                     var child = new CitizenPosition(registry.storage(childPartition).toOptional().orElseThrow(), catalog)
                             .snapshot().ok().toOptional().orElseThrow().getFirst();
@@ -119,6 +126,7 @@ final class CitizenSpatialBirthTest {
                     assertTrue(pool.remove(id, pool.referenceFor(id).toOptional().orElseThrow()));
                 }
                 assertEquals(3, pool.reclaimEmpty(4));
+                assertEquals(0, routes.size());
                 assertEquals(baseline, root.reservedBytes());
             }
             assertEquals(0, root.reservedBytes());

@@ -206,6 +206,92 @@ final class CitizenSpatialArchiveTest {
     }
 
     @Test
+    void indexedActiveRestorePreflightsCapacityAndRebuildsRoutesAfterRollback() throws IOException {
+        var path = directory.resolve("indexed.lrsp");
+        var base = snapshot();
+        var event = CitizenBirthEvent.schedule(HOME, FIRST, SECOND, 9);
+        var saved = new CitizenSpatialArchive.Snapshot(16, base.partitions(), 10, List.of(event));
+        CitizenSpatialArchive.save(path, saved);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                var tiny = CitizenIdentityIndex.allocate(scope.allocateArena(CitizenIdentityIndex.memoryBytes(2))
+                        .ok().toOptional().orElseThrow(), 2).ok().toOptional().orElseThrow();
+                var routes = CitizenIdentityIndex.allocate(scope.allocateArena(CitizenIdentityIndex.memoryBytes(4))
+                        .ok().toOptional().orElseThrow(), 4).ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = CitizenDemographicStorageTest.completeCatalog();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var globalCapacity = new CitizenPartitionPool.DirectoryRejected(CitizenPartitionDirectory.Admission.GLOBAL_CAPACITY);
+                assertEquals(new CitizenSpatialPool.ResidentRejected(globalCapacity),
+                        CitizenSpatialPool.restoreActiveCheckpoint(saved, settlements, registry, budget, backend,
+                                catalog, config, 2, tiny).err().toOptional().orElseThrow());
+                assertEquals(0, tiny.size());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+
+                // Refuse a nonempty index without touching its preexisting entry.
+                var unrelated = new UUID(8, 8);
+                routes.publish(unrelated, 1);
+                assertThrows(IllegalArgumentException.class, () -> CitizenSpatialPool.restoreActiveCheckpoint(
+                        saved, settlements, registry, budget, backend, catalog, config, 2, routes));
+                assertEquals(1L, routes.handle(unrelated));
+                assertTrue(routes.remove(unrelated, 1));
+                assertEquals(baseline, budget.reservedBytes());
+
+                // Fail after restoring the first partition and admitting a second resident.
+                var bad = new CitizenPosition.State(new CitizenPopulation.Identity(SECOND, HOME),
+                        some(new BlockPoint(100, 64, 100)));
+                var invalid = new CitizenSpatialArchive.Snapshot(16, List.of(base.partitions().getFirst(),
+                        new CitizenSpatialArchive.Partition(none(), List.of(bad))), 10, List.of(event));
+                assertInstanceOf(CitizenSpatialPool.ComponentRejected.class,
+                        CitizenSpatialPool.restoreActiveCheckpoint(invalid, settlements, registry, budget, backend,
+                                catalog, config, 2, routes).err().toOptional().orElseThrow());
+                assertEquals(0, routes.size());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+
+                for (int attempt = 0; attempt < 2; attempt++) {
+                    var active = CitizenSpatialPool.restoreActiveCheckpoint(CitizenSpatialArchive.load(path),
+                            settlements, registry, budget, backend, catalog, config, 2, routes).ok().toOptional().orElseThrow();
+                    var pool = active.pool();
+                    try (var demography = active.demography()) {
+                        assertEquals(saved, active.snapshot());
+                        assertEquals(2, routes.size());
+                        assertTrue(demography.reserves(event.id()));
+                        var first = pool.referenceFor(FIRST).toOptional().orElseThrow();
+                        var second = pool.referenceFor(SECOND).toOptional().orElseThrow();
+                        var source = registry.route(first).toOptional().orElseThrow();
+                        assertEquals(source.handle(), routes.handle(FIRST));
+                        assertEquals(registry.route(second).toOptional().orElseThrow().handle(), routes.handle(SECOND));
+                        long before = budget.reservedBytes();
+                        assertEquals(new CitizenSpatialPool.PoolRejected(globalCapacity),
+                                pool.admit(settlements, unrelated, HOME).err().toOptional().orElseThrow());
+                        assertEquals(before, budget.reservedBytes());
+                        assertEquals(3, registry.size());
+                        // A full global index still permits nonallocating route replacement.
+                        var moved = pool.synchronize(settlements, FIRST, 32).ok().toOptional().orElseThrow();
+                        assertEquals(2, routes.size());
+                        assertTrue(registry.route(first).isNone());
+                        assertEquals(registry.route(moved).toOptional().orElseThrow().handle(), routes.handle(FIRST));
+                        assertNotEquals(source.handle(), routes.handle(FIRST));
+                        assertFalse(pool.remove(FIRST, first));
+                        assertTrue(pool.remove(FIRST, moved));
+                        assertTrue(pool.remove(SECOND, second));
+                        assertEquals(0, routes.size());
+                        assertEquals(4, pool.reclaimEmpty(4));
+                    }
+                    assertEquals(0, registry.size());
+                    assertEquals(baseline, budget.reservedBytes());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void rejectsGlobalBirthConflictsWithoutReplacingCheckpoint() throws IOException {
         var path = directory.resolve("births.lrsp");
         var base = snapshot();
