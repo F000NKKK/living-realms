@@ -67,6 +67,13 @@ public record CitizenLifeProfile(Sex sex, long birthDay) {
         return Stage.ELDER;
     }
 
+    /** Work and reproductive adulthood at a nonnegative simulation day.
+     * Threshold comparisons avoid overflow for extreme saved birth dates. */
+    public boolean isAdultAt(long day) {
+        if (day < 0) throw new IllegalArgumentException("Negative simulation day");
+        return birthDay <= day - ADULT_AGE_DAYS && birthDay > day - ELDER_AGE_DAYS;
+    }
+
     /** Provisional visual scale relative to adult model dimensions. */
     public float scale(long currentDay) {
         long days = ageDays(currentDay);

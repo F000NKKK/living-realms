@@ -676,6 +676,55 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void authoritativeWorkEligibilityFollowsCurrentDayAndSettlementWithoutAppearance() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("work-age-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var young = new UUID(3, 21);
+                var senior = new UUID(3, 22);
+                var unknown = new UUID(3, 23);
+                var future = new UUID(3, 24);
+                int adult = CitizenLifeProfile.ADULT_AGE_DAYS;
+                int elder = CitizenLifeProfile.ELDER_AGE_DAYS;
+                var sex = CitizenLifeProfile.Sex.FEMALE;
+                java.util.function.BiFunction<UUID, Long, CitizenPosition.State> row = (id, born) ->
+                        new CitizenPosition.State(new CitizenPopulation.Identity(id, HOME), none(),
+                                none(), some(new CitizenLifeProfile(sex, born)));
+                CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(
+                                row.apply(young, 1L - adult), row.apply(senior, 2L - elder),
+                                row.apply(future, Long.MAX_VALUE),
+                                new CitizenPosition.State(new CitizenPopulation.Identity(unknown, HOME), none()))))));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertFalse(session.canWork(HOME, young));
+                    assertTrue(session.canWork(HOME, senior));
+                    assertFalse(session.canWork(new UUID(9, 9), senior));
+                    assertFalse(session.canWork(HOME, unknown));
+                    assertFalse(session.canWork(HOME, future));
+                    assertFalse(session.canWork(HOME, new UUID(9, 10)));
+                    assertTrue(session.appearance(senior).isNone());
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    session.advanceDemography(42, 1, 0, id -> true);
+                    assertTrue(session.canWork(HOME, young));
+                    assertTrue(session.canWork(HOME, senior));
+                    session.advanceDemography(42, 2, 0, id -> true);
+                    assertFalse(session.canWork(HOME, senior));
+                    assertTrue(session.canWork(HOME, young));
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.canWork(HOME, young));
+                    assertFalse(session.canWork(HOME, senior));
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void agePopulationTracksAllStagesFutureAndUnknownWithoutChangingPairingRules() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

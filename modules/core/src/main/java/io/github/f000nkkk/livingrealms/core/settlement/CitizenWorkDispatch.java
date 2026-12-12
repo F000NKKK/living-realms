@@ -83,6 +83,6 @@ public final class CitizenWorkDispatch {
 
     private static boolean adult(CitizenPosition.State state, long day) {
         return state.life() instanceof Some<CitizenLifeProfile>(var life)
-                && life.birthDay() <= day && life.stage(day) == CitizenLifeProfile.Stage.ADULT;
+                && life.isAdultAt(day);
     }
 }

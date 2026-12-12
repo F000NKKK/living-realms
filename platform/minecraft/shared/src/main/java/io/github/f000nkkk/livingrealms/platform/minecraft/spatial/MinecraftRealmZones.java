@@ -1833,6 +1833,7 @@ public final class MinecraftRealmZones {
         long expires = held.phase() == BuilderPhase.BUILDING_HOME && build != null && build.job.equals(job.token())
                 ? build.expires : job.expires();
         return uiTick < expires && server == activeServer && currentUiPlayer(player) && player.mayBuild()
+                && citizens.canWork(job.settlement().id(), job.worker())
                 && !player.isSpectator() && dimension(player.level()).equals(job.settlement().dimension())
                 && job.settlement().territory().contains(new BlockPoint(ownerPos.getX(), ownerPos.getY(), ownerPos.getZ()))
                 && foundingMarkerAvailable(player, job.marker(), job.capital())
@@ -3682,6 +3683,7 @@ public final class MinecraftRealmZones {
         var settlement = job.settlement();
         var pos = owner.blockPosition();
         return uiTick < job.expires() && privateScaffoldOwner(owner) && owner.mayBuild() && !owner.isSpectator()
+                && citizens.canWork(settlement.id(), job.worker())
                 && dimension(owner.level()).equals(settlement.dimension())
                 && settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
                 && settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
@@ -4078,7 +4080,7 @@ public final class MinecraftRealmZones {
         var player = job.owner();
         var settlement = job.settlement();
         var pos = player.blockPosition();
-        if (uiTick >= job.expires() || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
+        if (!citizens.canWork(settlement.id(), job.worker()) || uiTick >= job.expires() || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
                 || !dimension(player.level()).equals(settlement.dimension())
                 || !settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
                 || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
@@ -4285,7 +4287,7 @@ public final class MinecraftRealmZones {
         var player = job.owner();
         var settlement = job.settlement();
         var pos = player.blockPosition();
-        if (uiTick >= job.expires() || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
+        if (!citizens.canWork(settlement.id(), job.worker()) || uiTick >= job.expires() || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
                 || !dimension(player.level()).equals(settlement.dimension())
                 || !settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
                 || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
@@ -4402,7 +4404,7 @@ public final class MinecraftRealmZones {
         var settlement = job.settlement();
         var ownerCell = player.blockPosition();
         var entity = trailWorker(job);
-        if (uiTick >= job.expires() || !privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
+        if (!citizens.canWork(settlement.id(), job.worker()) || uiTick >= job.expires() || !privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
                 || !dimension(player.level()).equals(settlement.dimension())
                 || !settlement.territory().contains(new BlockPoint(ownerCell.getX(), ownerCell.getY(), ownerCell.getZ()))
                 || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)

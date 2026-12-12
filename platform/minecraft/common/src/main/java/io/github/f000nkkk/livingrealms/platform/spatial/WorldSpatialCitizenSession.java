@@ -343,6 +343,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    /** Current logical work eligibility; never trust a possibly stale native age or scan all residents. */
+    public boolean canWork(UUID settlement, UUID citizen) {
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        return referenceFor(citizen).isSomeAnd(ref -> {
+            var storage = store(ref);
+            return new CitizenPopulation(storage, catalog).identity(ref)
+                    .isSomeAnd(identity -> identity.settlement().equals(settlement))
+                    && new CitizenLifeStorage(storage, catalog).profile(ref)
+                            .isSomeAnd(life -> life.isAdultAt(day()));
+        });
+    }
+
     public Option<CitizenPosition.Rest> rest(UUID citizen) {
         return referenceFor(citizen).andThen(ref -> positions(ref).rest(ref));
     }
