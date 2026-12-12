@@ -129,6 +129,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkRate;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMentorship;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLessonSchedule;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -272,16 +273,15 @@ public final class MinecraftRealmZones {
     private static final long LESSON_TICKS = 100;
     private static final int LESSON_NEARBY_LIMIT = 16;
     private static final double LESSON_RADIUS = 4;
+    private static final int LESSON_CAPACITY = 32;
+    private static final int LESSONS_PER_SETTLEMENT = 4;
+    private static final int LESSON_SEARCHES_PER_PROJECTION = 2;
     private record ActiveLesson(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID mentor, CitizenPosition.Rest mentorRest,
             UUID learner, CitizenPosition.Rest learnerRest, CitizenSkills.Trade trade,
-            long day, long finishes) {
-        boolean includes(UUID citizen) {
-            return mentor.equals(citizen) || learner.equals(citizen);
-        }
-    }
-    // A single world-owned lesson; no persistent queue or unbounded learner map.
-    private ActiveLesson activeLesson;
+            long day, long finishes) {}
+    private CitizenLessonSchedule<ActiveLesson> lessons;
+    private int lessonSearchesRemaining;
     private long lastCitizenPathTick;
     private long lastRailSurveyTick;
     private static final int MAX_RAIL_PREVIEWS = 16;
@@ -579,7 +579,8 @@ public final class MinecraftRealmZones {
             uiFeedback = new UiPendingFeedback<>(MAX_SELECTIONS);
             uiTick = 0;
             citizenProjectionCursor = 0;
-            activeLesson = null;
+            lessons = new CitizenLessonSchedule<>(worldBudget, LESSON_CAPACITY, LESSONS_PER_SETTLEMENT);
+            lessonSearchesRemaining = 0;
             lastCitizenPathTick = -1;
             lastRailSurveyTick = -1;
             uiDeliverySequence = 0;
@@ -747,7 +748,9 @@ public final class MinecraftRealmZones {
             railPreviews.clear();
             pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
-            activeLesson = null;
+            if (lessons != null) lessons.clear();
+            lessons = null;
+            lessonSearchesRemaining = 0;
             for (var step : activeCitizenSteps.values()) {
                 citizenMotionReservations.release(step.lease());
             }
@@ -1805,7 +1808,7 @@ public final class MinecraftRealmZones {
     }
 
     private boolean busyForWork(UUID citizen) {
-        return (activeLesson != null && activeLesson.includes(citizen)) || busyOutsideLesson(citizen);
+        return (lessons != null && lessons.busy(citizen)) || busyOutsideLesson(citizen);
     }
 
     private boolean busyOutsideLesson(UUID citizen) {
@@ -2442,6 +2445,7 @@ public final class MinecraftRealmZones {
                 || settlements.isDirty() || citizens.isDirty()) {
             return;
         }
+        lessonSearchesRemaining = Math.min(LESSON_SEARCHES_PER_PROJECTION, lessons.remaining());
         var turn = citizens.projectionBatch(citizenProjectionCursor, CITIZEN_PROJECTION_BUDGET);
         citizenProjectionCursor = turn.nextIndex();
         var maintenance = citizens.maintainSpatial(turn, WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY,
@@ -2514,12 +2518,16 @@ public final class MinecraftRealmZones {
      * never materialize an entire settlement to find a teacher. */
     private void tryStartLesson(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, CitizenPosition.State state, CitizenEntity learner, CitizenPosition.Rest rest) {
-        if (!ExperimentalFeatures.enabled() || activeLesson != null || citizens.isDirty() || settlements.isDirty()) return;
+        if (!ExperimentalFeatures.enabled() || lessonSearchesRemaining <= 0
+                || !lessons.hasRoom(settlement.id()) || citizens.isDirty() || settlements.isDirty()) return;
         UUID student = state.identity().citizen();
+        if (lessons.busy(student)) return;
         long day = citizens.day();
         if (!state.life().isSomeAnd(life -> CitizenMentorship.learnerEligible(life, day))
                 || !availableLessonParticipant(player, settlement, student, rest, learner)) return;
         var studentSkills = state.skills().unwrapOr(CitizenSkills.EMPTY);
+        // Only a genuinely eligible learner consumes a search slot, even if no mentor is found.
+        lessonSearchesRemaining--;
         var nearby = new ArrayList<CitizenEntity>(LESSON_NEARBY_LIMIT);
         player.level().getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(CitizenEntity.class),
                 learner.getBoundingBox().inflate(LESSON_RADIUS),
@@ -2530,7 +2538,8 @@ public final class MinecraftRealmZones {
         double bestDistance = Double.POSITIVE_INFINITY;
         for (var teacher : nearby) {
             UUID id = teacher.getUUID();
-            if (!citizens.lifeProfile(id).isSomeAnd(life -> CitizenMentorship.mentorEligible(life, day))) continue;
+            if (lessons.busy(id)
+                    || !citizens.lifeProfile(id).isSomeAnd(life -> CitizenMentorship.mentorEligible(life, day))) continue;
             var teacherRest = citizens.rest(id);
             if (teacherRest.isNone()) continue;
             var standing = teacherRest.toOptional().orElseThrow();
@@ -2550,7 +2559,10 @@ public final class MinecraftRealmZones {
                 bestDistance = distance;
             }
         }
-        if (best != null && lessonCurrent(best)) activeLesson = best;
+        if (best != null && lessonCurrent(best)) {
+            lessons.admit(new CitizenLessonSchedule.Lesson<>(settlement.id(), best.mentor(),
+                    best.learner(), best.finishes(), best));
+        }
     }
 
     private static double lessonDistanceSquared(CitizenEntity a, CitizenEntity b) {
@@ -2588,21 +2600,16 @@ public final class MinecraftRealmZones {
     }
 
     private void tickMentorship() {
-        var lesson = activeLesson;
-        if (lesson == null) return;
-        if (!lessonCurrent(lesson)) {
-            activeLesson = null;
-            return;
+        // Validate every admitted lesson every tick. The hard capacity bounds
+        // this pass; all completed leases are consumed before any ECS awards.
+        var completed = lessons.poll(uiTick, this::lessonCurrent);
+        for (var lesson : completed) {
+            if (citizens.teachSkill(lesson.settlement().id(), lesson.mentor(), lesson.learner(), lesson.trade())
+                    instanceof Err(var failure)) {
+                LOGGER.warn("Cannot record citizen lesson for {}: {}", lesson.learner(), failure);
+            }
         }
-        if (uiTick < lesson.finishes()) return;
-        // Consume before awarding. A failed award or interrupted lesson is not replayed.
-        activeLesson = null;
-        if (citizens.teachSkill(lesson.settlement().id(), lesson.mentor(), lesson.learner(), lesson.trade())
-                instanceof Err(var failure)) {
-            LOGGER.warn("Cannot record citizen lesson for {}: {}", lesson.learner(), failure);
-        } else if (citizens.isDirty()) {
-            requestSave();
-        }
+        if (!completed.isEmpty() && citizens.isDirty()) requestSave();
     }
 
     /** At most one four-cell attempt per existing projection turn; real work owns the citizen first. */

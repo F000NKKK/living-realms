@@ -1,0 +1,95 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.List;
+import java.util.UUID;
+import java.util.ArrayList;
+
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenLessonScheduleTest {
+    private static final UUID HOME = new UUID(0, 100), OTHER = new UUID(0, 200);
+    private static UUID id(int n) { return new UUID(0, n); }
+    private static CitizenLessonSchedule.Lesson<String> lesson(UUID settlement, int mentor, int learner,
+            long end, String label) {
+        return new CitizenLessonSchedule.Lesson<>(settlement, id(mentor), id(learner), end, label);
+    }
+
+    @Test
+    void independentSettlementsAndParticipantExclusivityWithBoundedCapacity() {
+        var budget = new MemoryBudget(3 * CitizenLessonSchedule.RETAINED_BYTES);
+        var schedule = new CitizenLessonSchedule<String>(budget, 3, 2);
+        assertTrue(schedule.admit(lesson(HOME, 1, 2, 10, "first")));
+        assertFalse(schedule.admit(lesson(OTHER, 2, 3, 10, "learner becomes teacher")));
+        assertFalse(schedule.admit(lesson(OTHER, 3, 1, 10, "teacher becomes learner")));
+        assertTrue(schedule.admit(lesson(HOME, 3, 4, 20, "second")));
+        assertFalse(schedule.hasRoom(HOME));
+        assertFalse(schedule.admit(lesson(HOME, 5, 6, 10, "local full")));
+        assertTrue(schedule.admit(lesson(OTHER, 5, 6, 10, "third")));
+        assertEquals(0, schedule.remaining());
+        assertFalse(schedule.hasRoom(OTHER));
+        assertFalse(schedule.admit(lesson(OTHER, 7, 8, 10, "world full")));
+        assertTrue(schedule.busy(id(1)));
+        assertTrue(schedule.busy(id(6)));
+        assertFalse(schedule.busy(id(8)));
+        assertEquals(3 * CitizenLessonSchedule.RETAINED_BYTES, budget.reservedBytes());
+
+        var checked = new ArrayList<String>();
+        assertTrue(schedule.poll(9, label -> { checked.add(label); return true; }).isEmpty());
+        assertEquals(List.of("first", "second", "third"), checked);
+        // Even when due, an invalid lesson cannot grant experience.
+        assertEquals(List.of("first"), schedule.poll(10, label -> !label.equals("third")));
+        assertEquals(2, schedule.remaining());
+        assertEquals(CitizenLessonSchedule.RETAINED_BYTES, budget.reservedBytes());
+        assertFalse(schedule.busy(id(1)));
+        assertFalse(schedule.busy(id(6)));
+        assertTrue(schedule.busy(id(3)));
+        assertTrue(schedule.admit(lesson(OTHER, 1, 2, 30, "new")));
+        assertTrue(schedule.poll(10, label -> true).isEmpty());
+        assertEquals(List.of("second"), schedule.poll(20, label -> true));
+        assertFalse(schedule.busy(id(4)));
+        schedule.clear();
+        schedule.clear();
+        assertEquals(3, schedule.remaining());
+        assertTrue(schedule.hasRoom(HOME));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void memoryPressureAdaptsAdmissionsAndCancellationReleasesCapacity() {
+        var budget = new MemoryBudget(CitizenLessonSchedule.RETAINED_BYTES);
+        var schedule = new CitizenLessonSchedule<String>(budget, 4, 2);
+        assertTrue(schedule.admit(lesson(HOME, 1, 2, 20, "a")));
+        assertEquals(3, schedule.remaining());
+        assertFalse(schedule.hasRoom(OTHER));
+        assertFalse(schedule.admit(lesson(OTHER, 3, 4, 20, "b")));
+        assertFalse(schedule.busy(id(3)));
+        assertTrue(schedule.poll(1, ignored -> false).isEmpty());
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(schedule.admit(lesson(OTHER, 3, 4, 20, "b")));
+        var completed = schedule.poll(20, ignored -> true);
+        assertEquals(List.of("b"), completed);
+        assertThrows(UnsupportedOperationException.class, completed::clear);
+        assertTrue(schedule.poll(21, ignored -> true).isEmpty());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void rejectsInvalidContract() {
+        var budget = new MemoryBudget(1024);
+        assertThrows(IllegalArgumentException.class, () -> new CitizenLessonSchedule<String>(budget, 0, 1));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenLessonSchedule<String>(budget, 1, 0));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenLessonSchedule<String>(budget, 1, 2));
+        assertThrows(NullPointerException.class, () -> new CitizenLessonSchedule<String>(null, 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> lesson(HOME, 1, 1, 1, "self"));
+        assertThrows(IllegalArgumentException.class, () -> lesson(HOME, 1, 2, -1, "past"));
+        var schedule = new CitizenLessonSchedule<String>(budget, 1, 1);
+        assertThrows(NullPointerException.class, () -> schedule.admit(null));
+        assertThrows(NullPointerException.class, () -> schedule.busy(null));
+        assertThrows(NullPointerException.class, () -> schedule.hasRoom(null));
+        assertThrows(NullPointerException.class, () -> schedule.poll(0, null));
+        assertThrows(IllegalArgumentException.class, () -> schedule.poll(-1, ignored -> true));
+    }
+}
