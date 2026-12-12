@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mojang.serialization.Codec;
@@ -35,7 +36,11 @@ final class MinecraftStudyAreas extends SavedData {
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "study_areas");
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos anchor,
-            BlockPos min, BlockPos max, CitizenSchoolPolicy policy) {
+            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher) {
+        boolean allowsTeacher(UUID citizen) {
+            return teacher.isEmpty() || teacher.get().equals(citizen);
+        }
+
         Cuboid bounds() {
             return new Cuboid(point(min), point(max));
         }
@@ -68,7 +73,8 @@ final class MinecraftStudyAreas extends SavedData {
             BlockPos.CODEC.fieldOf("anchor").forGetter(Entry::anchor),
             BlockPos.CODEC.fieldOf("min").forGetter(Entry::min),
             BlockPos.CODEC.fieldOf("max").forGetter(Entry::max),
-            POLICY.optionalFieldOf("policy", CitizenSchoolPolicy.DEFAULT).forGetter(Entry::policy)
+            POLICY.optionalFieldOf("policy", CitizenSchoolPolicy.DEFAULT).forGetter(Entry::policy),
+            UUIDUtil.CODEC.optionalFieldOf("teacher").forGetter(Entry::teacher)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftStudyAreas> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -81,7 +87,11 @@ final class MinecraftStudyAreas extends SavedData {
 
     private static DataResult<MinecraftStudyAreas> decode(List<Entry> saved) {
         var registry = new MinecraftStudyAreas();
+        var teachers = new java.util.HashSet<UUID>();
         for (var entry : saved) {
+            if (entry.teacher().isPresent() && !teachers.add(entry.teacher().get())) {
+                return DataResult.error(() -> "Duplicate assigned school teacher");
+            }
             try {
                 if (!entry.bounds().fitsVolume(CitizenMentorship.MAX_STUDY_CELLS)) {
                     return DataResult.error(() -> "Study area exceeds cell limit");
@@ -118,7 +128,8 @@ final class MinecraftStudyAreas extends SavedData {
         var policy = previous != null && previous.matches(settlement, anchor)
                 ? previous.policy() : CitizenSchoolPolicy.DEFAULT;
         var assignment = new Entry(settlement.id(), settlement.founder(),
-                Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy);
+                Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy,
+                previous != null && previous.matches(settlement, anchor) ? previous.teacher() : Optional.empty());
         if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
@@ -132,7 +143,20 @@ final class MinecraftStudyAreas extends SavedData {
         if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
         if (previous.policy().equals(policy)) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), policy));
+                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher()));
+        return Change.ASSIGNED;
+    }
+
+    /** Assignment is a saved identity, not a live work lease. The host checks residency and qualifications. */
+    Change assignTeacher(Settlement settlement, BlockPoint anchor, Optional<UUID> teacher) {
+        java.util.Objects.requireNonNull(teacher);
+        var previous = entries.get(settlement.id());
+        if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
+        if (teacher.isPresent() && entries.values().stream().anyMatch(entry ->
+                !entry.settlement().equals(settlement.id()) && entry.teacher().equals(teacher))) return Change.REFUSED;
+        if (previous.teacher().equals(teacher)) return Change.SAME;
+        entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher));
         return Change.ASSIGNED;
     }
 
