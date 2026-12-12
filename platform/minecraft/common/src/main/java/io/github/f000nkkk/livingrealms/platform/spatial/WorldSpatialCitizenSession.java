@@ -21,6 +21,7 @@ import io.github.f000nkkk.livingrealms.core.ecs.EntityRef;
 import io.github.f000nkkk.livingrealms.core.ecs.EcsStorage;
 import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenAppearance;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenBirthPlanner;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenetics;
@@ -64,6 +65,19 @@ import static java.util.Objects.requireNonNull;
  * validation and projection scheduling remain the caller's responsibility.
  */
 public final class WorldSpatialCitizenSession implements AutoCloseable {
+    /** Initial production limits; independent partition allocations grow on demand. */
+    public static final Configuration RUNTIME_CONFIGURATION = new Configuration(128, 16, 2048,
+            new CitizenPartitionPool.Configuration(64, 128, 4096, 65536),
+            new CitizenSpatialPool.RouteConfiguration(128, 16384));
+    public static final long RUNTIME_MEMORY_BYTES = 24L * 1024 * 1024;
+    public static final int MIGRATION_CHUNK_CAPACITY = 32;
+
+    public static long runtimeCheckpointMemoryBytes() {
+        var config = RUNTIME_CONFIGURATION;
+        return WorldZoneSession.checkpointMemoryBytes(config.partitions() * config.storage().entities()
+                + config.birthCapacity() + config.partitions());
+    }
+
     public record Configuration(int partitions, int blocksPerRegion, int birthCapacity,
             CitizenPartitionPool.Configuration storage, CitizenSpatialPool.RouteConfiguration routing) {
         public Configuration {
@@ -527,6 +541,29 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public long day() {
         checkOpen();
         return active.demography().day();
+    }
+
+    /** Cold settlement diagnostic; the queue remains the authoritative source. */
+    public int pendingBirthsFor(UUID settlement) {
+        checkOpen();
+        requireNonNull(settlement);
+        int count = 0;
+        for (var event : active.demography().snapshot()) {
+            if (settlement.equals(event.settlement())) count++;
+        }
+        return count;
+    }
+
+    public int countFor(UUID settlement) {
+        requireNonNull(settlement);
+        return populationBySettlement().getOrDefault(settlement, 0);
+    }
+
+    /** Include unplaced family members; retain the bounded display preview. */
+    public Option<CitizenFamilySnapshot> family(UUID settlement, UUID citizen) {
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        return CitizenFamilySnapshot.inspectSpatial(settlement, citizen, residentStates());
     }
 
     public int pendingBirths() {
