@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.List;
+import java.util.HashMap;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -155,17 +156,52 @@ public final class CitizenDemographicState implements AutoCloseable {
         requireNonNull(pool);
         requireNonNull(settlements);
         requireNonNull(resourcesAvailable);
+        return process(budget, event -> resolveBirth(pool, settlements, seed, event,
+                resourcesAvailable.test(event.settlement())));
+    }
+
+    /**
+     * Capture authoritative supply once per settlement during this delivery pass.
+     * Each completed birth converts a reservation to a resident; cancellation
+     * releases a reservation, and retry leaves both counts intact. The initial
+     * reader must include all outstanding reservations and must not mutate the pool.
+     */
+    public CitizenBirthQueue.Report processBirthsWithSupply(CitizenSpatialPool pool, SettlementRegistry settlements,
+            long seed, int budget, Function<UUID, CitizenResourcePolicy.Supply> initialSupply) {
+        requireNonNull(pool);
+        requireNonNull(settlements);
+        requireNonNull(initialSupply);
+        var demand = new HashMap<UUID, CitizenResourcePolicy.Supply>();
         return process(budget, event -> {
-            var result = pool.completeBirth(settlements, seed, day, event, resourcesAvailable.test(event.settlement()));
-            if (result.isOk()) return CitizenBirthQueue.Outcome.COMPLETED;
-            var failure = result.err().toOptional().orElseThrow();
-            if (failure instanceof CitizenSpatialPool.BirthPlanning(var reason)) {
-                return reason == CitizenBirthPlanner.Failure.INSUFFICIENT_RESOURCES
-                        ? CitizenBirthQueue.Outcome.RETRY : CitizenBirthQueue.Outcome.CANCELLED;
+            var settlement = event.settlement();
+            var supply = demand.computeIfAbsent(settlement, id -> requireNonNull(initialSupply.apply(id)));
+            if (supply.pendingBirths() == 0) {
+                throw new IllegalArgumentException("Due event is missing its supply reservation");
             }
-            return failure instanceof CitizenSpatialPool.BirthAdmission
-                    ? CitizenBirthQueue.Outcome.CANCELLED : CitizenBirthQueue.Outcome.RETRY;
+            var outcome = resolveBirth(pool, settlements, seed, event,
+                    CitizenResourcePolicy.delivery(supply) == CitizenResourcePolicy.Decision.AVAILABLE);
+            switch (outcome) {
+                case COMPLETED -> demand.put(settlement, new CitizenResourcePolicy.Supply(supply.verified(),
+                        supply.foodUnits(), supply.beds(), supply.residents() + 1, supply.pendingBirths() - 1));
+                case CANCELLED -> demand.put(settlement, new CitizenResourcePolicy.Supply(supply.verified(),
+                        supply.foodUnits(), supply.beds(), supply.residents(), supply.pendingBirths() - 1));
+                case RETRY -> { }
+            }
+            return outcome;
         });
+    }
+
+    private CitizenBirthQueue.Outcome resolveBirth(CitizenSpatialPool pool, SettlementRegistry settlements,
+            long seed, CitizenBirthEvent event, boolean resourcesAvailable) {
+        var result = pool.completeBirth(settlements, seed, day, event, resourcesAvailable);
+        if (result.isOk()) return CitizenBirthQueue.Outcome.COMPLETED;
+        var failure = result.err().toOptional().orElseThrow();
+        if (failure instanceof CitizenSpatialPool.BirthPlanning(var reason)) {
+            return reason == CitizenBirthPlanner.Failure.INSUFFICIENT_RESOURCES
+                    ? CitizenBirthQueue.Outcome.RETRY : CitizenBirthQueue.Outcome.CANCELLED;
+        }
+        return failure instanceof CitizenSpatialPool.BirthAdmission
+                ? CitizenBirthQueue.Outcome.CANCELLED : CitizenBirthQueue.Outcome.RETRY;
     }
 
     private void checkMutable() {
