@@ -267,4 +267,169 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void rejectsInvalidConfigurationAndSimulationBudgets() throws IOException {
+        var valid = config(4);
+        for (int partitions : new int[]{0, CitizenSpatialArchive.MAX_PARTITIONS + 1}) {
+            assertThrows(IllegalArgumentException.class, () -> new WorldSpatialCitizenSession.Configuration(
+                    partitions, 16, 8, valid.storage(), valid.routing()));
+        }
+        assertThrows(IllegalArgumentException.class, () -> new WorldSpatialCitizenSession.Configuration(
+                4, 0, 8, valid.storage(), valid.routing()));
+        for (int births : new int[]{0, CitizenSpatialArchive.MAX_PENDING_BIRTHS + 1}) {
+            assertThrows(IllegalArgumentException.class, () -> new WorldSpatialCitizenSession.Configuration(
+                    4, 16, births, valid.storage(), valid.routing()));
+        }
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var settlements = settlements(budget);
+                    var session = WorldSpatialCitizenSession.open(directory.resolve("validation-" + backend + ".lrsp"),
+                            settlements, budget, backend, valid)) {
+                assertTrue(session.checkpoint());
+                assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                        session.planFamilies(123, 0, (a, b) -> fail("No pair lookup"), id -> fail("No supply lookup")));
+                assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                        session.planFamilies(123, 8, (a, b) -> fail("Empty population"), id -> fail("Empty population")));
+                assertThrows(IllegalArgumentException.class,
+                        () -> session.planFamilies(123, -1, (a, b) -> true, id -> true));
+                assertThrows(IllegalArgumentException.class,
+                        () -> session.advanceDemography(123, 0, -1, id -> true));
+                for (long[] values : List.of(new long[]{0, -1, 0}, new long[]{0, 0, -1}, new long[]{-1, 0, 0})) {
+                    assertThrows(IllegalArgumentException.class, () -> session.simulateDay(123, values[0],
+                            (int) values[1], (int) values[2], id -> fail("Invalid cycle"), (a, b) -> true));
+                }
+                assertEquals(0, session.advanceDemography(123, 0, 1, id -> fail("Empty queue")).completed());
+                assertFalse(session.isDirty());
+                assertEquals(WorldSpatialCitizenSession.CrewAdmission.UNKNOWN_SETTLEMENT,
+                        session.ensureInitialCrew(new UUID(0, 99)).err().toOptional().orElseThrow());
+                assertTrue(session.scheduleBirth(123, MOTHER, FATHER, true).isErr());
+                assertFalse(session.householdAllows(MOTHER, MOTHER));
+                assertFalse(session.isDirty());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void reservesCapacityAndRejectsDuplicateConceptionWithoutMutation() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("capacity-" + backend + ".lrsp");
+            try (var settlements = settlements(budget);
+                    var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(1))) {
+                UUID mother = WorldCitizenSession.initialIdentity(HOME, 0);
+                UUID father = WorldCitizenSession.initialIdentity(HOME, 2);
+                assertTrue(session.admit(mother, HOME).isOk());
+                assertTrue(session.appearance(mother).isNone());
+                assertTrue(session.ensureInitialCrew(HOME).isOk());
+                assertTrue(session.appearance(mother).isSome());
+                assertEquals(4, session.availableAdmissionSlots());
+                var event = session.scheduleBirth(123, mother, father, true).ok().toOptional().orElseThrow();
+                assertEquals(3, session.availableAdmissionSlots());
+                assertTrue(session.checkpoint());
+                assertInstanceOf(WorldSpatialCitizenSession.ConceptionQueue.class,
+                        session.scheduleBirth(123, mother, father, true).err().toOptional().orElseThrow());
+                assertFalse(session.isDirty());
+                assertEquals(1, session.pendingBirths());
+                for (int i = 0; i < 3; i++) {
+                    assertTrue(session.admit(new UUID(1, i), HOME).isOk());
+                }
+                assertEquals(0, session.availableAdmissionSlots());
+                assertTrue(session.checkpoint());
+                assertTrue(session.admit(new UUID(1, 9), HOME).isErr());
+                assertEquals(CitizenDemographicState.Admission.CAPACITY,
+                        session.schedule(event).err().toOptional().orElseThrow());
+                assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                        session.planFamilies(123, 16, (a, b) -> fail("No capacity"), id -> fail("No capacity")));
+                assertEquals(7, session.count());
+                assertFalse(session.isDirty());
+                session.advanceDemography(123, 0, 1, id -> fail("Not due"));
+                assertTrue(session.isDirty());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void validatesTerrainScaffoldAndRecoveryBeforeChangingPosition() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("motion-" + backend + ".lrsp");
+            try (var settlements = settlements(budget);
+                    var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                var origin = new CitizenPosition.Rest(CENTER, 0);
+                var east = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 0);
+                var high = new CitizenPosition.Rest(new BlockPoint(1, 65, 0), 0);
+                var far = new CitizenPosition.Rest(new BlockPoint(90, 64, 0), 0);
+                var wrongWorld = new NamespacedId("minecraft", "the_nether");
+                assertTrue(session.checkpoint());
+                assertEquals(CitizenPosition.Admission.NOT_CITIZEN,
+                        session.placeRest(MOTHER, WORLD, origin, 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.UNKNOWN_CITIZEN,
+                        session.stepRest(MOTHER, WORLD, origin, east, 8).err().toOptional().orElseThrow());
+                assertFalse(session.isDirty());
+                assertTrue(session.admit(MOTHER, HOME).isOk());
+                assertTrue(session.placeRest(MOTHER, WORLD, origin, 8).isOk());
+                assertTrue(session.checkpoint());
+                assertThrows(IllegalArgumentException.class, () -> session.placeRest(MOTHER, WORLD, east, 0));
+                assertThrows(IllegalArgumentException.class, () -> session.stepRest(MOTHER, WORLD, origin, east, 0));
+                assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                        session.stepRest(MOTHER, WORLD, origin, high, 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                        session.stepRest(MOTHER, WORLD, origin, far, 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                        session.step(MOTHER, WORLD, CENTER, new BlockPoint(1, 66, 0), 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                        session.climbScaffold(MOTHER, WORLD, origin, east, 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                        session.recoverRest(MOTHER, WORLD, origin, origin, 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.INVALID_STEP,
+                        session.recoverRest(MOTHER, WORLD, origin, far, 8).err().toOptional().orElseThrow());
+                assertEquals(WorldSpatialCitizenSession.StepFailure.OUTSIDE_TERRITORY,
+                        session.stepRest(MOTHER, wrongWorld, origin, east, 8).err().toOptional().orElseThrow());
+                assertEquals(some(origin), session.rest(MOTHER));
+                assertFalse(session.isDirty());
+                assertTrue(session.stepRest(MOTHER, WORLD, origin, east, 8).isOk());
+                assertTrue(session.climbScaffold(MOTHER, WORLD, east, high, 8).isOk());
+                assertTrue(session.recoverRest(MOTHER, WORLD, high, east, 8).isOk());
+                assertEquals(some(east), session.rest(MOTHER));
+                assertTrue(session.checkpoint());
+                assertTrue(session.synchronize(MOTHER, 8).isOk());
+                assertFalse(session.isDirty());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void contradictoryPendingHouseholdsFailClosedAfterReload() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("conflicts-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                UUID first = WorldCitizenSession.initialIdentity(HOME, 0);
+                UUID second = WorldCitizenSession.initialIdentity(HOME, 1);
+                UUID father = WorldCitizenSession.initialIdentity(HOME, 2);
+                UUID other = WorldCitizenSession.initialIdentity(HOME, 3);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    // Low-level trusted event API can represent contradictory household evidence.
+                    assertTrue(session.schedule(CitizenBirthEvent.schedule(HOME, first, father, 0)).isOk());
+                    assertTrue(session.schedule(CitizenBirthEvent.schedule(HOME, second, father, 0)).isOk());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertFalse(session.householdAllows(first, father));
+                    assertFalse(session.householdAllows(second, father));
+                    assertFalse(session.householdAllows(first, other));
+                    assertFalse(session.householdAllows(other, father));
+                    assertEquals(0, session.planFamilies(123, 4, (a, b) -> true, id -> true).scheduled());
+                    assertEquals(2, session.pendingBirths());
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
