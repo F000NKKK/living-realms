@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -118,6 +119,39 @@ final class MinecraftSavedShelterObservation {
             return none();
         }
         return slot.observed.map(observation -> new AppliedSaveEvidence(current, observation,
+                ShelterPlacementSaveCoverage.requiredChunks(intent)));
+    }
+
+    /** Only the target and stock chunks of this exact paid placement are reported. */
+    record SelectedSaveEvidence(ShelterPlacementJournal.SelectedCheckpoint checkpoint,
+            ShelterPlacementIntent.Observation observation, Set<ShelterPlacementSaveCoverage.Chunk> chunks) {
+        SelectedSaveEvidence {
+            chunks = Set.copyOf(chunks);
+        }
+    }
+
+    /**
+     * Read-only evidence for a selected placement. A trusted host supplies the
+     * independent approved schedule and an exclusive, quiescent dimension.
+     * Matching region bytes do not acknowledge a flush, logical save, or replay.
+     */
+    static Option<SelectedSaveEvidence> observeSelectedAppliedSave(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, Path pendingPath, ShelterSelectedApproach selected,
+            ShelterPlacementJournal.SelectedCheckpoint current) throws IOException {
+        var intent = requireNonNull(current).intent();
+        if (!requireNonNull(dimension).equals(intent.dimension())
+                || !ShelterPlacementJournal.load(pendingPath).equals(intent)) {
+            return none();
+        }
+        var reader = new ColdReader(regionDirectory, dataVersion, dimension);
+        if (!selected.verifySavedPredecessors(current, reader::prefix)) {
+            return none();
+        }
+        var observation = reader.pending(intent);
+        if (intent.classify(observation) != ShelterPlacementIntent.Recovery.APPLIED) {
+            return none();
+        }
+        return observation.map(applied -> new SelectedSaveEvidence(current, applied,
                 ShelterPlacementSaveCoverage.requiredChunks(intent)));
     }
 

@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.UUID;
 import java.util.Set;
 import java.util.List;
@@ -18,7 +20,9 @@ import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -248,6 +252,22 @@ final class MinecraftSavedShelterObservationTest {
         var pendingBytes = Files.readAllBytes(pending);
         var receiptBytes = Files.readAllBytes(receipt);
         var sequence = ShelterPlacementJournal.RecoverySequence.PREDECESSOR;
+        var selectedPlacements = new ArrayList<ShelterBuildPlan.Placement>();
+        for (int i = 0; i < plan.cellCount(); i++) {
+            var cell = plan.cellAt(i);
+            if (cell.block().isNone()) continue;
+            var at = cell.point();
+            selectedPlacements.add(new ShelterBuildPlan.Placement(i, new BlockPoint(at.x(), at.y() + 1, at.z())));
+        }
+        // The selected sequence pays for cell 1 first. Cell 0 is not a
+        // prerequisite for that checkpoint even though it precedes it geometrically.
+        Collections.swap(selectedPlacements, 0, 1);
+        var selectedPath = directory.resolve("route.lrsq");
+        var selectedIdentity = ShelterPlacementJournal.saveSchedule(selectedPath, approved,
+                new ShelterPlacementJournal.SavedSchedule(new BlockPoint(-18, 64, 0), selectedPlacements));
+        var selected = ShelterSelectedApproach.load(selectedPath, approved, selectedIdentity);
+        var checkpointForSecond = new ShelterPlacementJournal.SelectedCheckpoint(selectedIdentity, 0, second);
+
 
         // A missing prefix blocks the pending read even though its barrel is also missing.
         var missing = MinecraftSavedShelterObservation.inspect(directory, VERSION, WORLD, archive, pending, receipt);
@@ -278,6 +298,8 @@ final class MinecraftSavedShelterObservationTest {
                         .finding());
         assertTrue(MinecraftSavedShelterObservation.observeAppliedSave(directory, VERSION, WORLD,
                 archive, pending, receipt, live).isNone());
+        assertTrue(MinecraftSavedShelterObservation.observeSelectedAppliedSave(directory, VERSION, WORLD,
+                pending, selected, checkpointForSecond).isNone());
         var sourceRegion = write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
                 list(barrel(seed.source(), list(stack(3, 28))))));
 
@@ -307,6 +329,26 @@ final class MinecraftSavedShelterObservationTest {
                 archive, pending, receipt, live).toOptional().orElseThrow();
         assertSame(live, physical.checkpoint());
         assertEquals(new ShelterPlacementIntent.Observation(STONE, STONE, 28), physical.observation());
+        // Keep the paid target, but remove canonical cell 0 from the native save.
+        var onlySelected = chunk(-1, 0, StringTag.valueOf("stone"), StringTag.valueOf("air"), list());
+        var selectedStates = onlySelected.getList("sections").orElseThrow().getCompound(0).orElseThrow()
+                .getCompound("block_states").orElseThrow();
+        long[] onlySelectedStates = new long[256];
+        onlySelectedStates[0] = 1L;
+        selectedStates.putLongArray("data", onlySelectedStates);
+        write(-1, 0, onlySelected);
+        var selectedEvidence = MinecraftSavedShelterObservation.observeSelectedAppliedSave(directory, VERSION, WORLD,
+                pending, selected, checkpointForSecond).toOptional().orElseThrow();
+        assertSame(checkpointForSecond, selectedEvidence.checkpoint());
+        assertEquals(physical.observation(), selectedEvidence.observation());
+        assertEquals(physical.chunks(), selectedEvidence.chunks());
+        write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));
+        var wrongOrdinal = new ShelterPlacementJournal.SelectedCheckpoint(selectedIdentity, 1, second);
+        assertTrue(MinecraftSavedShelterObservation.observeSelectedAppliedSave(directory, VERSION, WORLD,
+                pending, selected, wrongOrdinal).isNone());
+        assertTrue(MinecraftSavedShelterObservation.observeSelectedAppliedSave(directory, VERSION,
+                new NamespacedId("minecraft", "the_nether"), pending, selected, checkpointForSecond).isNone());
+
         assertEquals(Set.of(new ShelterPlacementSaveCoverage.Chunk(WORLD, -1, 0),
                 new ShelterPlacementSaveCoverage.Chunk(WORLD, 32, 0)), physical.chunks());
         assertFalse(new ShelterPlacementSaveCoverage(live, physical.chunks(), false).covers(live));

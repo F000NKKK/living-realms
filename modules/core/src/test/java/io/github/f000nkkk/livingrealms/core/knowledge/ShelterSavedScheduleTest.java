@@ -210,6 +210,33 @@ final class ShelterSavedScheduleTest {
     }
 
     @Test
+    void savedPredecessorsAreCheckedInSelectedOrderWithoutReadingTheUnpaidOrCurrentCell() throws IOException {
+        var archive = approval(7, 1);
+        var schedule = plan(archive);
+        var route = temp.resolve("saved-prefix.lrsq");
+        var selected = ShelterSelectedApproach.load(route, archive,
+                ShelterPlacementJournal.saveSchedule(route, archive, schedule));
+        int ordinal = 27; // includes already selected roof placements
+        var current = checkpoint(archive, selected, ordinal);
+        var seen = new ArrayList<BlockPoint>();
+        assertTrue(selected.verifySavedPredecessors(current, (world, cell) -> {
+            assertEquals(WORLD, world);
+            seen.add(cell.point());
+            return ShelterPlacementJournal.PrefixObservation.MATCH;
+        }));
+        assertEquals(schedule.placements().subList(0, ordinal).stream().map(step ->
+                archive.requirements().plan().cellAt(step.cellIndex()).point()).toList(), seen);
+        seen.clear();
+        assertFalse(selected.verifySavedPredecessors(current, (world, cell) -> {
+            seen.add(cell.point());
+            return ShelterPlacementJournal.PrefixObservation.UNAVAILABLE;
+        }));
+        assertEquals(1, seen.size());
+        var wrong = new ShelterPlacementJournal.SelectedCheckpoint(current.sequenceIdentity(), ordinal - 1, current.intent());
+        assertFalse(selected.verifySavedPredecessors(wrong, (world, cell) -> fail("foreign checkpoint must not access the world")));
+    }
+
+    @Test
     void sameOrderCannotSwapFrozenCostsOrSettlementOnSelectedRoute() throws IOException {
         var archive = approval(7, 1);
         var path = temp.resolve("bound.lrsq");

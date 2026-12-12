@@ -73,6 +73,25 @@ public final class ShelterSelectedApproach {
     }
 
     /**
+     * Match only the paid cells preceding this exact checkpoint in the selected order.
+     * A saved geometry match is not proof of when or how a previous block was placed.
+     */
+    public boolean verifySavedPredecessors(ShelterPlacementJournal.SelectedCheckpoint checkpoint,
+            ShelterPlacementJournal.PrefixReader reader) {
+        requireNonNull(checkpoint);
+        requireNonNull(reader);
+        if (!matches(checkpoint)) return false;
+        var plan = approved.requirements().plan();
+        for (int ordinal = 0; ordinal < checkpoint.ordinal(); ordinal++) {
+            var cell = plan.cellAt(schedule.placements().get(ordinal).cellIndex());
+            if (reader.read(approved.dimension(), cell) != ShelterPlacementJournal.PrefixObservation.MATCH) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * A durable canonical cursor cannot be interpreted as a selected ordinal.
      * Permit only the common paid prefix and only when this exact next cell is
      * the live claim's cursor. Legacy clearance remains a separate operation.

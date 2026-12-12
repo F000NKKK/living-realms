@@ -175,6 +175,17 @@ operation assumes exclusive ownership and independent proof of durable
 world and inventory effects from the host. It does not infer a debit,
 complete a world save, or resume a build automatically.
 
+A cold Minecraft adapter now checks the saved paid predecessors in that
+selected order and then the exact target and inventory slot of a matching
+pending record. It rejects missing predecessor geometry, a foreign intent
+and a partial write in either direction. A successful read reports the
+observed target/source chunks, not a save barrier or a logical-save proof.
+In an isolated Fabric 26.3 save from a real earlier elevated placement,
+the read found cobblestone and stock 63 in the charged slot; the other slot
+remained 64 and was rejected as evidence. When the test sequence was
+reordered to require a block that was still absent, the otherwise matching
+target and slot were refused. No applied receipt or replay was issued.
+
 ### Whole-shelter material check
 
 The trusted Minecraft host can compare all permanent costs of an exact materialized shelter with one loaded authorized ordinary barrel. The check shares worker, footprint, foundation, source and registry-cost admission with the actual reservation. It reports required, unclaimed available and missing quantities for each item; existing claims in the same reservation domain reduce the available quantity. An unknown source never becomes an invented zero. A completed check allocates no site or stock claim, consumes nothing, and is not authority to execute a geometric preview.
