@@ -211,6 +211,37 @@ final class MinecraftVanillaHomeTest {
                 .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
     }
 
+    @Test
+    void cutsOnlyShallowSoilTopFirstWithoutRemovingGroundSupports() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var selection = new Cuboid(new BlockPoint(3, 10, 4), new BlockPoint(9, 10, 10));
+        var territory = new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
+        var lower = new BlockPoint(5, 10, 7);
+        var upper = new BlockPoint(5, 11, 7);
+        var cut = MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> at.equals(lower) || at.equals(upper) || at.y() < 10 ? CLEARABLE : CLEAR)
+                .ok().toOptional().orElseThrow();
+        assertEquals(selection.min(), cut.origin());
+        assertEquals(java.util.List.of(upper, lower), cut.excavation());
+        assertTrue(cut.foundation().isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> cut.excavation().clear());
+    }
+
+    @Test
+    void refusesHighSoilAndNeverTreatsPlayerBlocksAsExcavatable() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var selection = new Cuboid(new BlockPoint(3, 10, 4), new BlockPoint(9, 10, 10));
+        var territory = new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, selection, territory, at -> at.y() < 10
+                || at.equals(new BlockPoint(5, 13, 7)) ? CLEARABLE : CLEAR)
+                .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+        assertTrue(MinecraftVanillaHomeSite.excavatable(Blocks.DIRT.defaultBlockState()));
+        assertTrue(MinecraftVanillaHomeSite.excavatable(Blocks.GRASS_BLOCK.defaultBlockState()));
+        assertFalse(MinecraftVanillaHomeSite.excavatable(Blocks.BRICKS.defaultBlockState()));
+        assertFalse(MinecraftVanillaHomeSite.excavatable(Blocks.CHEST.defaultBlockState()));
+        assertFalse(MinecraftVanillaHomeSite.excavatable(Blocks.WATER.defaultBlockState()));
+    }
+
     private static CompoundTag template() throws IOException {
         try (var input = StructureTemplate.class.getResourceAsStream(
                 "/data/minecraft/structure/village/plains/houses/plains_small_house_1.nbt")) {

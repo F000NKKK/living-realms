@@ -10,6 +10,8 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch.Reader;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
@@ -18,11 +20,23 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 final class MinecraftVanillaHomeSite {
     static final int MAX_FILL_DEPTH = 8;
 
-    /** Each column is grounded; cells are ordered bottom first. This is not a build order. */
-    record Site(BlockPoint origin, List<BlockPoint> foundation, int maxDepth) {
+    static final int MAX_CUT_HEIGHT = 2;
+
+    /** Grounded fill is bottom first; shallow cuts are top first. Neither list authorizes a write. */
+    record Site(BlockPoint origin, List<BlockPoint> foundation, List<BlockPoint> excavation, int maxDepth) {
         Site {
             foundation = List.copyOf(foundation);
+            excavation = List.copyOf(excavation);
         }
+
+        int terrainEdits() {
+            return foundation.size() + excavation.size();
+        }
+    }
+
+    /** Preview only: these two block types can still have been deliberately placed by a player. */
+    static boolean excavatable(BlockState state) {
+        return state.getFluidState().isEmpty() && (state.is(Blocks.DIRT) || state.is(Blocks.GRASS_BLOCK));
     }
 
     private MinecraftVanillaHomeSite() {}
@@ -37,7 +51,7 @@ final class MinecraftVanillaHomeSite {
             return err(Failure.INVALID_CANDIDATES);
         }
         boolean incomplete = false;
-        Site leastFill = null;
+        Site leastWork = null;
         // Upper selected level, one above (selection on the grass), then the remaining levels.
         long relief = (long) max.y() - min.y();
         for (int candidate = 0; candidate < relief + 2; candidate++) {
@@ -49,15 +63,15 @@ final class MinecraftVanillaHomeSite {
             var candidateSite = inspect(plan, origin, territory.min().y(), reader);
             if (candidateSite.isOk()) {
                 var ready = candidateSite.ok().toOptional().orElseThrow();
-                if (ready.foundation().isEmpty()) return ok(ready);
-                if (leastFill == null || leastFill.foundation().size() > ready.foundation().size()) {
-                    leastFill = ready;
+                if (ready.terrainEdits() == 0) return ok(ready);
+                if (leastWork == null || leastWork.terrainEdits() > ready.terrainEdits()) {
+                    leastWork = ready;
                 }
             } else if (candidateSite.isErrAnd(Failure.INCOMPLETE::equals)) {
                 incomplete = true;
             }
         }
-        if (leastFill != null) return ok(leastFill);
+        if (leastWork != null) return ok(leastWork);
         return err(incomplete ? Failure.INCOMPLETE : Failure.NO_SITE);
     }
 
@@ -71,7 +85,7 @@ final class MinecraftVanillaHomeSite {
                 int offset = support.getY() - depth;
                 if ((long) origin.y() + offset < minY) return err(Failure.NO_SITE);
                 var state = reader.read(at(origin, support.getX(), offset, support.getZ()));
-                if (state == Observation.SUPPORT) break;
+                if (ground(state)) break;
                 if (state != Observation.CLEAR) return refuse(state);
                 if (depth == MAX_FILL_DEPTH) return err(Failure.NO_SITE);
                 depth++;
@@ -81,13 +95,19 @@ final class MinecraftVanillaHomeSite {
                 foundation.add(at(origin, support.getX(), offset, support.getZ()));
             }
         }
-        // Keep both the occupied cells and the interior air empty before approving the site.
+        // Read from the top down so shallow cuts are ordered without mining under an overhang.
+        var excavation = new ArrayList<BlockPoint>();
         var shape = plan.quote();
-        for (int y = 0; y < shape.height(); y++) {
+        for (int y = shape.height() - 1; y >= 0; y--) {
             for (int z = 0; z < shape.depth(); z++) {
                 for (int x = 0; x < shape.width(); x++) {
-                    var state = reader.read(at(origin, x, y, z));
-                    if (state != Observation.CLEAR) return refuse(state);
+                    var cell = at(origin, x, y, z);
+                    var state = reader.read(cell);
+                    if (state == Observation.CLEARABLE && y < MAX_CUT_HEIGHT) {
+                        excavation.add(cell);
+                    } else if (state != Observation.CLEAR) {
+                        return refuse(state);
+                    }
                 }
             }
         }
@@ -98,13 +118,17 @@ final class MinecraftVanillaHomeSite {
             if (state != Observation.CLEAR) return refuse(state);
         }
         var landing = reader.read(at(origin, -1, -1, z));
-        if (landing != Observation.SUPPORT) {
+        if (!ground(landing)) {
             if (landing != Observation.CLEAR) return refuse(landing);
             if ((long) origin.y() - 2 < minY) return err(Failure.NO_SITE);
             var lower = reader.read(at(origin, -1, -2, z));
-            if (lower != Observation.SUPPORT) return refuse(lower);
+            if (!ground(lower)) return refuse(lower);
         }
-        return ok(new Site(origin, foundation, maxDepth));
+        return ok(new Site(origin, foundation, excavation, maxDepth));
+    }
+
+    private static boolean ground(Observation actual) {
+        return actual == Observation.SUPPORT || actual == Observation.CLEARABLE;
     }
 
     private static Result<Site, Failure> refuse(Observation actual) {

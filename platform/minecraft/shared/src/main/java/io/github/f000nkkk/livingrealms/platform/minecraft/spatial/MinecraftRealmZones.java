@@ -2658,11 +2658,21 @@ public final class MinecraftRealmZones {
         return MinecraftVanillaHome.readPlan().match(plan -> {
             var quote = plan.quote();
             selectionBounds(player).match(selection -> MinecraftVanillaHomeSite.find(plan, selection,
-                    settlement.territory(), cell -> shelterSiteCell(player, cell)).match(
-                            site -> site.foundation().isEmpty()
-                                    ? settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y())
-                                    : settlementFeedback(player, "shelter_vanilla_site_foundation", site.origin().y(),
-                                            site.foundation().size(), site.maxDepth()),
+                    settlement.territory(), cell -> shelterSiteCell(player, cell, true)).match(
+                            site -> {
+                                if (site.terrainEdits() == 0) {
+                                    return settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y());
+                                }
+                                if (!site.foundation().isEmpty()) {
+                                    settlementFeedback(player, "shelter_vanilla_site_foundation", site.origin().y(),
+                                            site.foundation().size(), site.maxDepth());
+                                }
+                                if (!site.excavation().isEmpty()) {
+                                    settlementFeedback(player, "shelter_vanilla_site_excavation", site.origin().y(),
+                                            site.excavation().size());
+                                }
+                                return 1;
+                            },
                             failure -> settlementFeedback(player, switch (failure) {
                                 case INVALID_CANDIDATES -> "shelter_vanilla_site_select";
                                 case INCOMPLETE -> "shelter_incomplete";
@@ -4380,6 +4390,10 @@ public final class MinecraftRealmZones {
     }
 
     private static ShelterSiteSearch.Observation shelterSiteCell(ServerPlayer player, BlockPoint cell) {
+        return shelterSiteCell(player, cell, false);
+    }
+
+    private static ShelterSiteSearch.Observation shelterSiteCell(ServerPlayer player, BlockPoint cell, boolean terrainPreview) {
         var level = player.level();
         var position = new BlockPos(cell.x(), cell.y(), cell.z());
         if (cell.y() < level.getMinY() || (long) cell.y() >= (long) level.getMinY() + level.getHeight()
@@ -4392,6 +4406,9 @@ public final class MinecraftRealmZones {
         var state = chunk.getBlockState(position);
         if (!state.getFluidState().isEmpty()) return ShelterSiteSearch.Observation.BLOCKED;
         if (MinecraftCitizenSpawnProbe.isClear(state.getBlock())) return ShelterSiteSearch.Observation.CLEAR;
+        if (terrainPreview && MinecraftVanillaHomeSite.excavatable(state)) {
+            return ShelterSiteSearch.Observation.CLEARABLE;
+        }
         return MinecraftCitizenSpawnProbe.isSupport(state.getBlock())
                 ? ShelterSiteSearch.Observation.SUPPORT : ShelterSiteSearch.Observation.BLOCKED;
     }
