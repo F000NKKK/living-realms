@@ -27,6 +27,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtIo;
@@ -342,6 +343,32 @@ final class MinecraftSavedShelterObservationTest {
         assertSame(checkpointForSecond, selectedEvidence.checkpoint());
         assertEquals(physical.observation(), selectedEvidence.observation());
         assertEquals(physical.chunks(), selectedEvidence.chunks());
+        var directoryCalls = new java.util.concurrent.atomic.AtomicInteger();
+        var forced = MinecraftSavedShelterObservation.forceSelectedPhysicalSave(directory, VERSION, WORLD,
+                pending, selected, checkpointForSecond, path -> {
+                    assertEquals(directory, path);
+                    directoryCalls.incrementAndGet();
+                    return DirectorySync.Outcome.FORCED;
+                });
+        assertEquals(some(selectedEvidence), forced);
+        assertEquals(1, directoryCalls.get());
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceSelectedPhysicalSave(
+                directory, VERSION, WORLD, pending, selected, checkpointForSecond,
+                path -> DirectorySync.Outcome.UNSUPPORTED));
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceSelectedPhysicalSave(
+                directory, VERSION, WORLD, pending, selected, checkpointForSecond,
+                path -> { throw new UnsupportedOperationException("test provider"); }));
+        assertTrue(MinecraftSavedShelterObservation.forceSelectedPhysicalSave(directory, VERSION, WORLD,
+                pending, selected, checkpointForSecond, path -> {
+                    // Simulate violation of the caller's quiescent-save requirement.
+                    write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
+                            list(barrel(seed.source(), list(stack(3, 30))))));
+                    return DirectorySync.Outcome.FORCED;
+                }).isNone());
+        assertTrue(MinecraftSavedShelterObservation.forceSelectedPhysicalSave(directory, VERSION, WORLD,
+                pending, selected, checkpointForSecond, path -> fail("no barrier on partial effects")).isNone());
+        write(32, 0, chunk(32, 0, StringTag.valueOf("barrel"), null,
+                list(barrel(seed.source(), list(stack(3, 28))))));
         write(-1, 0, chunk(-1, 0, StringTag.valueOf("stone"), null, list()));
         var wrongOrdinal = new ShelterPlacementJournal.SelectedCheckpoint(selectedIdentity, 1, second);
         assertTrue(MinecraftSavedShelterObservation.observeSelectedAppliedSave(directory, VERSION, WORLD,

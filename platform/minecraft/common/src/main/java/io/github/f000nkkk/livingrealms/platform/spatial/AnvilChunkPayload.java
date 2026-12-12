@@ -31,9 +31,7 @@ public final class AnvilChunkPayload {
      * The returned byte array belongs exclusively to the caller.
      */
     public static byte[] read(Path regionDirectory, int chunkX, int chunkZ) throws IOException {
-        var path = requireNonNull(regionDirectory).resolve("r."
-                + Math.floorDiv(chunkX, CHUNKS_PER_REGION) + "."
-                + Math.floorDiv(chunkZ, CHUNKS_PER_REGION) + ".mca");
+        var path = regionFile(regionDirectory, chunkX, chunkZ);
         int entry = Math.floorMod(chunkX, CHUNKS_PER_REGION)
                 + CHUNKS_PER_REGION * Math.floorMod(chunkZ, CHUNKS_PER_REGION);
         try (var file = new RandomAccessFile(path.toFile(), "r")) {
@@ -65,6 +63,13 @@ public final class AnvilChunkPayload {
             file.readFully(compressed);
             return inflate(compression, compressed);
         }
+    }
+
+    /** Region backing the inline payload; does not open or create it. */
+    public static Path regionFile(Path regionDirectory, int chunkX, int chunkZ) {
+        return requireNonNull(regionDirectory).resolve("r."
+                + Math.floorDiv(chunkX, CHUNKS_PER_REGION) + "."
+                + Math.floorDiv(chunkZ, CHUNKS_PER_REGION) + ".mca");
     }
 
     private static byte[] inflate(int compression, byte[] compressed) throws IOException {

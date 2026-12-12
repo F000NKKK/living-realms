@@ -3,9 +3,13 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
@@ -15,6 +19,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementIntent;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSelectedApproach;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -153,6 +158,41 @@ final class MinecraftSavedShelterObservation {
         }
         return observation.map(applied -> new SelectedSaveEvidence(current, applied,
                 ShelterPlacementSaveCoverage.requiredChunks(intent)));
+    }
+
+    /**
+     * Force the exact existing region files that contain the selected target
+     * and debited slot, then their directory, and check the same evidence again.
+     * This is a blocking, off-tick physical barrier only. The caller must own
+     * the authenticated dimension, supply a pre-existing durable region
+     * directory and exclude all writes throughout. Logical save, journal
+     * publication, replay and authorization remain separate.
+     */
+    static Option<SelectedSaveEvidence> forceSelectedPhysicalSave(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, Path pendingPath, ShelterSelectedApproach selected,
+            ShelterPlacementJournal.SelectedCheckpoint current, DirectorySync directorySync) throws IOException {
+        requireNonNull(directorySync);
+        var before = observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath, selected, current);
+        if (before.isNone()) return none();
+        var regions = new TreeSet<Path>();
+        for (var chunk : before.toOptional().orElseThrow().chunks()) {
+            regions.add(AnvilChunkPayload.regionFile(regionDirectory, chunk.x(), chunk.z()));
+        }
+        try {
+            for (var file : regions) {
+                try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS)) {
+                    channel.force(true);
+                }
+            }
+            if (directorySync.force(regionDirectory) != DirectorySync.Outcome.FORCED) {
+                throw new IOException("Anvil region directory durability is unsupported");
+            }
+        } catch (UnsupportedOperationException failure) {
+            throw new IOException("Anvil region durability is unsupported", failure);
+        }
+        var after = observeSelectedAppliedSave(regionDirectory, dataVersion, dimension, pendingPath, selected, current);
+        return before.equals(after) ? after : none();
     }
 
     /** Read-only terminal verification for an authenticated quiescent dimension. */

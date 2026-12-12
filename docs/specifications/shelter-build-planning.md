@@ -186,6 +186,17 @@ remained 64 and was rejected as evidence. When the test sequence was
 reordered to require a block that was still absent, the otherwise matching
 target and slot were refused. No applied receipt or replay was issued.
 
+A cold physical barrier is available for that exact selected evidence.
+After the read succeeds it forces only the existing Anvil region files
+backing the placed block and debited slot, deduplicating a shared region,
+then forces the existing region directory through the selected host
+provider. The observation must still match afterward. The owner must
+authenticate the dimension and keep it quiescent for the entire call.
+Unsupported sync, external chunk payloads and incomplete effects cannot
+acknowledge this barrier. Actual Linux forcing was checked on an isolated
+saved Fabric world. No logical save, receipt or restart behavior follows
+automatically from this operation.
+
 ### Whole-shelter material check
 
 The trusted Minecraft host can compare all permanent costs of an exact materialized shelter with one loaded authorized ordinary barrel. The check shares worker, footprint, foundation, source and registry-cost admission with the actual reservation. It reports required, unclaimed available and missing quantities for each item; existing claims in the same reservation domain reduce the available quantity. An unknown source never becomes an invented zero. A completed check allocates no site or stock claim, consumes nothing, and is not authority to execute a geometric preview.
