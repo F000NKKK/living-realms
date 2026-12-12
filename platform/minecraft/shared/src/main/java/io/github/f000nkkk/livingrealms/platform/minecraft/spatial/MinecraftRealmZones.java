@@ -2659,7 +2659,10 @@ public final class MinecraftRealmZones {
             var quote = plan.quote();
             selectionBounds(player).match(selection -> MinecraftVanillaHomeSite.find(plan, selection,
                     settlement.territory(), cell -> shelterSiteCell(player, cell)).match(
-                            origin -> settlementFeedback(player, "shelter_vanilla_site_ready", origin.y()),
+                            site -> site.foundation().isEmpty()
+                                    ? settlementFeedback(player, "shelter_vanilla_site_ready", site.origin().y())
+                                    : settlementFeedback(player, "shelter_vanilla_site_foundation", site.origin().y(),
+                                            site.foundation().size(), site.maxDepth()),
                             failure -> settlementFeedback(player, switch (failure) {
                                 case INVALID_CANDIDATES -> "shelter_vanilla_site_select";
                                 case INCOMPLETE -> "shelter_incomplete";

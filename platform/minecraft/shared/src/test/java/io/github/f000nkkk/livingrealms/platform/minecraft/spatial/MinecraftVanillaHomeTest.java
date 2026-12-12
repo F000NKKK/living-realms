@@ -156,7 +156,7 @@ final class MinecraftVanillaHomeTest {
         var selection = new Cuboid(new BlockPoint(3, 9, 4), new BlockPoint(9, 9, 10));
         var territory = new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
         assertEquals(origin, MinecraftVanillaHomeSite.find(plan, selection, territory,
-                at -> ground.contains(at) ? SUPPORT : CLEAR).ok().toOptional().orElseThrow());
+                at -> ground.contains(at) ? SUPPORT : CLEAR).ok().toOptional().orElseThrow().origin());
     }
 
     @Test
@@ -181,6 +181,34 @@ final class MinecraftVanillaHomeTest {
         assertTrue(MinecraftVanillaHomeSite.find(plan, new Cuboid(selection.min(), selection.min()), territory,
                 at -> fail("No reads for a wrong-size footprint"))
                 .isErrAnd(ShelterSiteSearch.Failure.INVALID_CANDIDATES::equals));
+    }
+
+    @Test
+    void foundationsReachGroundAndAreOrderedBottomFirst() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var selection = new Cuboid(new BlockPoint(3, 10, 4), new BlockPoint(9, 10, 10));
+        var territory = new Cuboid(new BlockPoint(-5, 0, -5), new BlockPoint(18, 30, 18));
+        var shaft = new BlockPoint(3, 9, 7);
+        var bottom = new BlockPoint(3, 8, 7);
+        var prepared = MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> at.equals(shaft) || at.equals(bottom) ? CLEAR : at.y() < 10 ? SUPPORT : CLEAR)
+                .ok().toOptional().orElseThrow();
+        assertEquals(selection.min(), prepared.origin());
+        assertEquals(java.util.List.of(bottom, shaft), prepared.foundation());
+        assertEquals(2, prepared.maxDepth());
+        assertThrows(UnsupportedOperationException.class, () -> prepared.foundation().clear());
+    }
+
+    @Test
+    void rejectsFoundationWithNoGroundInBudgetOrWithFluidOrObstruction() {
+        var plan = MinecraftVanillaHome.readPlan().ok().toOptional().orElseThrow();
+        var selection = new Cuboid(new BlockPoint(3, 10, 4), new BlockPoint(9, 10, 10));
+        var territory = new Cuboid(new BlockPoint(-5, -12, -5), new BlockPoint(18, 30, 18));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> at.y() <= 0 ? SUPPORT : CLEAR).isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
+        assertTrue(MinecraftVanillaHomeSite.find(plan, selection, territory,
+                at -> at.y() == 8 ? BLOCKED : at.y() <= 7 ? SUPPORT : CLEAR)
+                .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
     }
 
     private static CompoundTag template() throws IOException {
