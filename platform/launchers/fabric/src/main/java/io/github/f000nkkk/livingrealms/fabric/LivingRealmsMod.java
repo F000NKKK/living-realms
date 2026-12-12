@@ -20,6 +20,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
@@ -77,6 +78,7 @@ public final class LivingRealmsMod implements ModInitializer {
         var wand = Registry.register(BuiltInRegistries.ITEM, RealmWandItem.KEY, new RealmWandItem(zones));
         Registry.register(BuiltInRegistries.BLOCK, ConstructionScaffold.KEY, ConstructionScaffold.create());
         var scaffolding = Registry.register(BuiltInRegistries.BLOCK, RealmScaffolding.BLOCK_KEY, RealmScaffolding.create());
+        Registry.register(BuiltInRegistries.BLOCK_ENTITY_TYPE, RealmScaffoldClaim.KEY, RealmScaffoldClaim.type(scaffolding));
         var scaffoldingItem = Registry.register(BuiltInRegistries.ITEM, RealmScaffolding.ITEM_KEY, RealmScaffolding.item(scaffolding));
         var capital = Registry.register(BuiltInRegistries.BLOCK, FoundingBlocks.CAPITAL.blockKey(),
                 FoundingBlocks.CAPITAL.create(zones));

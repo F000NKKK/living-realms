@@ -22,6 +22,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.RealmWandItem;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmCreativeTab;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.FoundingBlocks;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.ConstructionScaffold;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.platform.minecraft.network.RealmOverlayPayload;
 import net.neoforged.fml.common.Mod;
@@ -91,6 +92,9 @@ public final class LivingRealmsMod {
         var capital = blocks.register(FoundingBlocks.CAPITAL.path(), () -> FoundingBlocks.CAPITAL.create(zones));
         var settlement = blocks.register(FoundingBlocks.SETTLEMENT.path(), () -> FoundingBlocks.SETTLEMENT.create(zones));
         blocks.register(modBus);
+        var blockEntities = DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, LivingRealmsCore.MOD_ID);
+        blockEntities.register(RealmScaffoldClaim.PATH, () -> RealmScaffoldClaim.type(scaffolding.get()));
+        blockEntities.register(modBus);
         var items = DeferredRegister.create(Registries.ITEM, LivingRealmsCore.MOD_ID);
         var scaffoldingItem = items.register(RealmScaffolding.PATH, () -> RealmScaffolding.item(scaffolding.get()));
         var wand = items.register(RealmWandItem.PATH, () -> new RealmWandItem(zones));

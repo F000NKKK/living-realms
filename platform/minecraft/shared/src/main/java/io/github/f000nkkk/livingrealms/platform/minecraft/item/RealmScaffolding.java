@@ -16,13 +16,18 @@ import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.ScaffoldingBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.StateDefinition;
+import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.material.Fluids;
 
 /** Vanilla collision, climb, waterlogging and placement extension with an independent support network. */
-public final class RealmScaffolding extends ScaffoldingBlock {
+public final class RealmScaffolding extends ScaffoldingBlock implements EntityBlock {
+    public static final BooleanProperty MANAGED = BooleanProperty.create("managed");
     public static final String PATH = "realm_scaffolding";
     private static final Identifier ID = Identifier.fromNamespaceAndPath(LivingRealmsCore.MOD_ID, PATH);
     public static final ResourceKey<Block> BLOCK_KEY = ResourceKey.create(Registries.BLOCK, ID);
@@ -30,6 +35,18 @@ public final class RealmScaffolding extends ScaffoldingBlock {
 
     private RealmScaffolding(BlockBehaviour.Properties properties) {
         super(properties);
+        registerDefaultState(defaultBlockState().setValue(MANAGED, false));
+    }
+
+    @Override
+    protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
+        super.createBlockStateDefinition(builder);
+        builder.add(MANAGED);
+    }
+
+    @Override
+    public BlockEntity newBlockEntity(BlockPos position, BlockState state) {
+        return state.getValue(MANAGED) ? RealmScaffoldClaim.create(position, state) : null;
     }
 
     public static Block create() {
@@ -70,7 +87,7 @@ public final class RealmScaffolding extends ScaffoldingBlock {
         var next = withSupport(state, world, position);
         if (next.getValue(DISTANCE) == STABILITY_MAX_DISTANCE) {
             if (state.getValue(DISTANCE) == STABILITY_MAX_DISTANCE) {
-                FallingBlockEntity.fall(world, position, next).dropItem = false;
+                FallingBlockEntity.fall(world, position, next.setValue(MANAGED, false)).dropItem = false;
             } else {
                 world.destroyBlock(position, false);
             }

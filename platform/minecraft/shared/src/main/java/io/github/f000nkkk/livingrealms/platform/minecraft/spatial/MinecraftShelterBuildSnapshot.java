@@ -109,8 +109,12 @@ final class MinecraftShelterBuildSnapshot {
             var point = action.point();
             var state = support.dryPlacement(point.x(), point.y(), point.z(), scaffold);
             if (state == null) return err(ShelterBuildPlan.Failure.NO_SCHEDULE);
-            overlay.put(point, state);
-            placements.add(new PreparedScaffold(action, state));
+            // Future worker writes use the managed variant. The state alone
+            // cannot authorize removal: a separate order receipt and native
+            // claim must identify this exact installation.
+            var managed = state.setValue(RealmScaffolding.MANAGED, true);
+            overlay.put(point, managed);
+            placements.add(new PreparedScaffold(action, managed));
         }
         return ok(List.copyOf(placements));
     }
