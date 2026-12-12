@@ -592,9 +592,10 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                             deliveryReservations.getOrDefault(settlement, 0));
                 });
         if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
-        // Deliveries can complete or cancel reservations. Capture counts after that phase.
-        var residents = populationBySettlement();
-        var reservations = pendingBySettlement();
+        // Reuse phase snapshots when delivery left them unchanged.
+        var residents = deliveries.completed() == 0 ? deliveryResidents : populationBySettlement();
+        var reservations = deliveries.completed() == 0 && deliveries.cancelled() == 0
+                ? deliveryReservations : pendingBySettlement();
         var pairs = planFamilies(seed, pairBudget, householdEligible, settlement -> {
             var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
             var demand = new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
