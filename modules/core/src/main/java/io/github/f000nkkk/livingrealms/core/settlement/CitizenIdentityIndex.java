@@ -36,9 +36,14 @@ public final class CitizenIdentityIndex {
     private int size;
 
     private CitizenIdentityIndex(ArenaColumns columns) {
-        high = columns.longs(0);
-        low = columns.longs(1);
-        encodedHandles = columns.longs(2);
+        this(columns, 0);
+    }
+
+    /** Package-local composition with a preflighted atomic arena batch. */
+    CitizenIdentityIndex(ArenaColumns columns, int offset) {
+        high = columns.longs(offset);
+        low = columns.longs(offset + 1);
+        encodedHandles = columns.longs(offset + 2);
         mask = high.length() - 1;
         capacity = high.length() / 2;
     }

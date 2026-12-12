@@ -20,7 +20,7 @@ final class CitizenBirthQueueTest {
     void boundedQueueRotatesRetriesAndRemovesExactEvents() {
         for (var backend : MemoryBackend.values()) {
             int bytes = CitizenBirthQueue.memoryBytes(3);
-            assertEquals(240, bytes);
+            assertEquals(648, bytes);
             var budget = new MemoryBudget(bytes);
             try (var scope = new MemoryScope(budget, backend)) {
                 var arena = scope.allocateArena(bytes).ok().toOptional().orElseThrow();
@@ -56,10 +56,12 @@ final class CitizenBirthQueueTest {
         assertThrows(IllegalArgumentException.class, () -> CitizenBirthQueue.memoryBytes(0));
         assertThrows(IllegalArgumentException.class, () -> CitizenBirthQueue.memoryBytes(-1));
         assertThrows(ArithmeticException.class, () -> CitizenBirthQueue.memoryBytes(Integer.MAX_VALUE));
-        var budget = new MemoryBudget(80);
+        int bytes = CitizenBirthQueue.memoryBytes(1);
+        var budget = new MemoryBudget(bytes);
         try (var scope = new MemoryScope(budget, MemoryBackend.HEAP)) {
-            var arena = scope.allocateArena(80).ok().toOptional().orElseThrow();
+            var arena = scope.allocateArena(bytes).ok().toOptional().orElseThrow();
             assertTrue(CitizenBirthQueue.allocate(arena, 2).isErr());
+            assertEquals(0, arena.usedBytes());
             var queue = CitizenBirthQueue.allocate(arena, 1).ok().toOptional().orElseThrow();
             var a = event(1, 0);
             assertTrue(queue.schedule(a).isOk());
@@ -78,5 +80,96 @@ final class CitizenBirthQueueTest {
             assertEquals(1, queue.process(500, 1, e -> CitizenBirthQueue.Outcome.COMPLETED).completed());
         }
         assertEquals(0, budget.reservedBytes());
+    }
+    @Test
+    void indexedQueueMatchesIndependentOrderedModelUnderMixedLifecycle() {
+        for (var backend : MemoryBackend.values()) {
+            int capacity = 127;
+            int bytes = CitizenBirthQueue.memoryBytes(capacity);
+            var budget = new MemoryBudget(bytes);
+            try (var scope = new MemoryScope(budget, backend)) {
+                var arena = scope.allocateArena(bytes).ok().toOptional().orElseThrow();
+                var queue = CitizenBirthQueue.allocate(arena, capacity).ok().toOptional().orElseThrow();
+                assertEquals(bytes, arena.usedBytes());
+                var model = new java.util.ArrayList<CitizenBirthEvent>();
+                var random = new java.util.Random(0xB17A51L);
+                int cursor = 0;
+                long day = 0;
+                int admitted = 0, completed = 0, cancelled = 0;
+                for (int step = 0; step < 10000; step++) {
+                    if (random.nextInt(3) != 0) {
+                        var candidate = event(random.nextInt(192), random.nextInt(1200));
+                        CitizenBirthQueue.Rejection refusal = null;
+                        if (model.stream().anyMatch(e -> e.id().equals(candidate.id()))) {
+                            refusal = CitizenBirthQueue.Rejection.DUPLICATE_EVENT;
+                        } else if (model.stream().anyMatch(e -> e.mother().equals(candidate.mother()))) {
+                            refusal = CitizenBirthQueue.Rejection.MOTHER_BUSY;
+                        } else if (model.size() == capacity) {
+                            refusal = CitizenBirthQueue.Rejection.CAPACITY;
+                        }
+                        var result = queue.schedule(candidate);
+                        if (refusal == null) {
+                            assertEquals(candidate, result.ok().toOptional().orElseThrow());
+                            model.add(candidate);
+                            admitted++;
+                        } else {
+                            assertEquals(refusal, result.err().toOptional().orElseThrow());
+                        }
+                    } else {
+                        day += random.nextInt(3);
+                        int limit = random.nextInt(8);
+                        int inspections = Math.min(limit, model.size());
+                        int done = 0, dropped = 0;
+                        var expectedCallbacks = new java.util.ArrayList<CitizenBirthEvent>();
+                        for (int i = 0; i < inspections; i++) {
+                            var current = model.get(cursor);
+                            var outcome = current.isDue(day) ? outcome(current) : CitizenBirthQueue.Outcome.RETRY;
+                            if (current.isDue(day)) expectedCallbacks.add(current);
+                            if (outcome == CitizenBirthQueue.Outcome.RETRY) {
+                                cursor = (cursor + 1) % model.size();
+                            } else {
+                                if (outcome == CitizenBirthQueue.Outcome.COMPLETED) done++;
+                                else dropped++;
+                                model.remove(cursor);
+                                if (cursor == model.size()) cursor = 0;
+                            }
+                        }
+                        var actualCallbacks = new java.util.ArrayList<CitizenBirthEvent>();
+                        assertEquals(new CitizenBirthQueue.Report(inspections, done, dropped, model.size()),
+                                queue.process(day, limit, current -> {
+                                    actualCallbacks.add(current);
+                                    return outcome(current);
+                                }));
+                        assertEquals(expectedCallbacks, actualCallbacks);
+                        completed += done;
+                        cancelled += dropped;
+                    }
+                    var expected = new java.util.ArrayList<CitizenBirthEvent>();
+                    for (int i = 0; i < model.size(); i++) expected.add(model.get((cursor + i) % model.size()));
+                    assertEquals(expected, queue.snapshot(), "inspection order at " + step);
+                    assertEquals(model.size(), queue.size());
+                    for (var live : model) assertTrue(queue.containsId(live.id()));
+                    assertFalse(queue.containsId(new UUID(0, 0)));
+                    assertEquals(bytes, budget.reservedBytes());
+                }
+                assertTrue(admitted > 500);
+                assertTrue(completed > 100);
+                assertTrue(cancelled > 100);
+                assertEquals(model.size(), queue.process(5000, capacity,
+                        e -> CitizenBirthQueue.Outcome.COMPLETED).completed());
+                assertEquals(List.of(), queue.snapshot());
+                assertTrue(queue.schedule(event(1, 0)).isOk());
+                assertTrue(queue.containsId(event(1, 0).id()));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    private static CitizenBirthQueue.Outcome outcome(CitizenBirthEvent event) {
+        return switch (Math.floorMod(event.mother().getLeastSignificantBits(), 5)) {
+            case 0 -> CitizenBirthQueue.Outcome.RETRY;
+            case 1 -> CitizenBirthQueue.Outcome.CANCELLED;
+            default -> CitizenBirthQueue.Outcome.COMPLETED;
+        };
     }
 }

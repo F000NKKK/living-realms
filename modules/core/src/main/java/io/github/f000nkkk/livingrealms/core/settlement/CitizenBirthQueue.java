@@ -6,6 +6,10 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.ArenaStorage;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumns;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumnRequest;
+import io.github.f000nkkk.livingrealms.foundation.memory.ArenaColumnType;
+import io.github.f000nkkk.livingrealms.foundation.memory.GenerationalSlots;
 import io.github.f000nkkk.livingrealms.foundation.memory.LongColumn;
 import io.github.f000nkkk.livingrealms.foundation.memory.ScratchError;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -14,7 +18,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static java.util.Objects.requireNonNull;
 
-/** One owner-confined partition. Persistent event payloads occupy LRMS columns. */
+/** Owner-confined indexed birth queue. Payloads, ring links and both UUID indexes occupy LRMS. */
 public final class CitizenBirthQueue {
     public static final int MAX_PENDING = CitizenPopulation.MAX_ADMISSION_ROWS / 2;
     private static final int ID = 0;
@@ -23,26 +27,49 @@ public final class CitizenBirthQueue {
     private static final int FATHER = 6;
     private static final int CONCEIVED = 8;
     private static final int DUE = 9;
-    private static final int WIDTH = 10;
+    private static final int NEXT = 10;
+    private static final int WIDTH = 11;
+    private static final int ABSENT = -1;
     private final LongColumn rows;
+    private final CitizenIdentityIndex children;
+    private final CitizenIdentityIndex mothers;
     private final int capacity;
     private int size;
-    private int cursor;
+    private int head = ABSENT;
+    private int tail = ABSENT;
+    private int cursor = ABSENT;
+    private int previousCursor = ABSENT;
+    private int free = ABSENT;
+    private int nextUnused;
     private boolean processing;
 
-    private CitizenBirthQueue(LongColumn rows, int capacity) {
-        this.rows = rows;
+    private CitizenBirthQueue(ArenaColumns columns, int capacity) {
+        rows = columns.longs(0);
+        children = new CitizenIdentityIndex(columns, 1);
+        mothers = new CitizenIdentityIndex(columns, 4);
         this.capacity = capacity;
+    }
+
+    private static int indexSlots(int capacity) {
+        int needed = Math.multiplyExact(capacity, 2);
+        // Power of two, with the same <= 50% occupancy invariant as resident indices.
+        return needed == 2 ? 2 : Math.multiplyExact(Integer.highestOneBit(needed - 1), 2);
     }
 
     public static int memoryBytes(int capacity) {
         if (capacity <= 0) throw new IllegalArgumentException("Birth capacity must be positive");
-        return Math.multiplyExact(Math.multiplyExact(capacity, WIDTH), Long.BYTES);
+        int payload = Math.multiplyExact(Math.multiplyExact(capacity, WIDTH), Long.BYTES);
+        return Math.addExact(payload, Math.multiplyExact(2, CitizenIdentityIndex.memoryBytes(indexSlots(capacity))));
     }
 
+    /** All seven columns are committed together, or none are allocated. */
     public static Result<CitizenBirthQueue, ScratchError> allocate(ArenaStorage arena, int capacity) {
-        return requireNonNull(arena).allocateLongColumn(memoryBytes(capacity) / Long.BYTES)
-                .map(column -> new CitizenBirthQueue(column, capacity));
+        memoryBytes(capacity);
+        int slots = indexSlots(capacity);
+        var requests = new ArrayList<ArenaColumnRequest>(7);
+        requests.add(new ArenaColumnRequest(ArenaColumnType.LONG, capacity * WIDTH));
+        for (int i = 0; i < 6; i++) requests.add(new ArenaColumnRequest(ArenaColumnType.LONG, slots));
+        return requireNonNull(arena).allocateBatch(requests).map(columns -> new CitizenBirthQueue(columns, capacity));
     }
 
     public enum Rejection { DUPLICATE_EVENT, MOTHER_BUSY, CAPACITY }
@@ -54,30 +81,37 @@ public final class CitizenBirthQueue {
         return size;
     }
 
-    /** Reserved identity lookup without allocating detached event records. */
+    /** Expected constant-time reserved identity lookup without detached event records. */
     public boolean containsId(UUID id) {
-        requireNonNull(id);
-        for (int i = 0; i < size(); i++) {
-            if (matches(i * WIDTH, ID, id)) return true;
-        }
-        return false;
-    }
-
-    private boolean matches(int base, int offset, UUID id) {
-        return rows.get(base + offset) == id.getMostSignificantBits()
-                && rows.get(base + offset + 1) == id.getLeastSignificantBits();
+        return children.handle(requireNonNull(id)) != GenerationalSlots.NO_HANDLE;
     }
 
     public Result<CitizenBirthEvent, Rejection> schedule(CitizenBirthEvent event) {
         requireNonNull(event);
         if (processing) throw new IllegalStateException("Reentrant birth queue mutation");
-        for (int i = 0; i < size(); i++) {
-            int base = i * WIDTH;
-            if (matches(base, ID, event.id())) return err(Rejection.DUPLICATE_EVENT);
-            if (matches(base, MOTHER, event.mother())) return err(Rejection.MOTHER_BUSY);
-        }
+        if (containsId(event.id())) return err(Rejection.DUPLICATE_EVENT);
+        if (mothers.handle(event.mother()) != GenerationalSlots.NO_HANDLE) return err(Rejection.MOTHER_BUSY);
         if (size == capacity) return err(Rejection.CAPACITY);
-        write(size++, event);
+        int slot;
+        if (free == ABSENT) {
+            slot = nextUnused++;
+        } else {
+            slot = free;
+            free = next(slot);
+        }
+        write(slot, event);
+        children.publish(event.id(), slot);
+        mothers.publish(event.mother(), slot);
+        if (size == 0) {
+            head = tail = cursor = previousCursor = slot;
+            link(slot, slot);
+        } else {
+            link(tail, slot);
+            link(slot, head);
+            tail = slot;
+            if (cursor == head) previousCursor = slot;
+        }
+        size++;
         return ok(event);
     }
 
@@ -104,11 +138,12 @@ public final class CitizenBirthQueue {
             inspected++;
             var outcome = event.isDue(day) ? requireNonNull(handler.apply(event)) : Outcome.RETRY;
             if (outcome == Outcome.RETRY) {
-                cursor = (cursor + 1) % size;
+                previousCursor = cursor;
+                cursor = next(cursor);
             } else {
                 if (outcome == Outcome.COMPLETED) completed++;
                 else cancelled++;
-                remove(cursor);
+                removeCurrent(event);
             }
         }
         return new Report(inspected, completed, cancelled, size);
@@ -117,18 +152,40 @@ public final class CitizenBirthQueue {
     /** Cold detached snapshot in inspection order; restoration preserves fairness. */
     public List<CitizenBirthEvent> snapshot() {
         var result = new ArrayList<CitizenBirthEvent>(size());
-        for (int i = 0; i < size; i++) result.add(read((cursor + i) % size));
+        int slot = cursor;
+        for (int i = 0; i < size; i++) {
+            result.add(read(slot));
+            slot = next(slot);
+        }
         return List.copyOf(result);
     }
 
-    private void remove(int index) {
-        for (int i = index; i < size - 1; i++) {
-            for (int field = 0; field < WIDTH; field++) {
-                rows.set(i * WIDTH + field, rows.get((i + 1) * WIDTH + field));
-            }
+    private int next(int slot) {
+        return (int) rows.get(slot * WIDTH + NEXT);
+    }
+
+    private void link(int slot, int successor) {
+        rows.set(slot * WIDTH + NEXT, successor);
+    }
+
+    /** Unlink only the inspected row; recycle its stable slot without shifting payloads. */
+    private void removeCurrent(CitizenBirthEvent event) {
+        int removed = cursor;
+        if (!children.remove(event.id(), removed) || !mothers.remove(event.mother(), removed)) {
+            throw new IllegalStateException("Birth queue index invariant violated");
         }
+        if (size == 1) {
+            head = tail = cursor = previousCursor = ABSENT;
+        } else {
+            int successor = next(removed);
+            link(previousCursor, successor);
+            if (removed == head) head = successor;
+            if (removed == tail) tail = previousCursor;
+            cursor = successor;
+        }
+        link(removed, free);
+        free = removed;
         size--;
-        if (cursor >= size) cursor = 0;
     }
 
     private UUID uuid(int base, int offset) {
