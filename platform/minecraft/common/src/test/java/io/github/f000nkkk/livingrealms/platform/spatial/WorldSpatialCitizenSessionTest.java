@@ -1068,6 +1068,57 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void foundingPlacementOnlyConsumesWaitingResidentsOfRequestedSettlement() throws IOException {
+        var other = new UUID(0, 40);
+        var otherCenter = new BlockPoint(240, 64, 0);
+        var remoteFirst = new UUID(0, 5);
+        var remoteSecond = new UUID(0, 6);
+        var first = new UUID(0, 10);
+        var second = new UUID(0, 11);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var folder = Files.createDirectory(directory.resolve("local-founding-" + backend));
+            try (var settlements = WorldSettlementSession.open(folder.resolve("settlements.lrzn"),
+                    Map.of(WORLD, new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(400, 319, 100))),
+                    2, budget)) {
+                assertTrue(settlements.found(HOME, MOTHER, WORLD, CENTER).isOk());
+                assertTrue(settlements.found(other, FATHER, WORLD, otherCenter).isOk());
+                var file = folder.resolve("citizens.lrsp");
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.admit(remoteFirst, other).isOk());
+                    assertTrue(session.admit(second, HOME).isOk());
+                    assertTrue(session.admit(remoteSecond, other).isOk());
+                    assertTrue(session.admit(first, HOME).isOk());
+                    assertTrue(session.placeRest(remoteFirst, WORLD, new CitizenPosition.Rest(otherCenter, 0), 8).isOk());
+                    assertEquals(new CitizenWorldContracts.PlacementReport(2, 0),
+                            session.placeUnassigned(HOME, CENTER, point -> CitizenSpawnSearch.Observation.CANDIDATE, 8));
+                    assertEquals(List.of(first, second), session.positionedCitizens(HOME).stream()
+                            .map(row -> row.identity().citizen()).toList());
+                    assertEquals(some(new CitizenPosition.Rest(otherCenter, 0)), session.rest(remoteFirst));
+                    assertTrue(session.rest(remoteSecond).isNone());
+                    assertEquals(new CitizenWorldContracts.PlacementReport(0, 0),
+                            session.placeUnassigned(HOME, CENTER, point -> fail("No local waiting residents"), 8));
+                    assertEquals(new CitizenWorldContracts.PlacementReport(1, 0),
+                            session.placeUnassigned(other, otherCenter, point -> {
+                                assertNotEquals(otherCenter, point);
+                                return CitizenSpawnSearch.Observation.CANDIDATE;
+                            }, 8));
+                    assertTrue(session.checkpoint());
+                }
+                try (var restored = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(2, restored.positionedCitizens(HOME).size());
+                    assertEquals(2, restored.positionedCitizens(other).size());
+                    assertEquals(some(new CitizenPosition.Rest(otherCenter, 0)), restored.rest(remoteFirst));
+                    assertFalse(restored.rest(remoteSecond).equals(restored.rest(remoteFirst)));
+                    assertEquals(new CitizenWorldContracts.PlacementReport(0, 0),
+                            restored.placeUnassigned(other, otherCenter, point -> fail("No local waiting residents"), 8));
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void occupancyBudgetRefusalFallsBackAndRebuildsAfterPressure() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
