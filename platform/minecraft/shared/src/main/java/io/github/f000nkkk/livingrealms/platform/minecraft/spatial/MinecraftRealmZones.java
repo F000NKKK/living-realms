@@ -108,7 +108,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.WorldZoneSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
 import io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSettlementSession;
-import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts;
 import io.github.f000nkkk.livingrealms.platform.spatial.WorldSpatialCitizenSession;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenProjectionBatch;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
@@ -1257,7 +1257,7 @@ public final class MinecraftRealmZones {
         if (settlements.count() >= MAX_SETTLEMENTS) {
             return rejectFoundingPreview(player, "preview_settlement_capacity");
         }
-        if (citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
+        if (citizens.availableAdmissionSlots() < CitizenWorldContracts.INITIAL_CREW) {
             return rejectFoundingPreview(player, "preview_population_capacity");
         }
         var result = settlements.previewFounding(player.getUUID(), world, anchor, capital);
@@ -1280,9 +1280,9 @@ public final class MinecraftRealmZones {
             return rejectFoundingPreview(player, "preview_bounds");
         }
         if (!overlaps) {
-            var positions = CitizenSpawnSearch.surveyFounding(bounds, anchor, WorldCitizenSession.INITIAL_CREW,
+            var positions = CitizenSpawnSearch.surveyFounding(bounds, anchor, CitizenWorldContracts.INITIAL_CREW,
                     citizenSpawnReader(player, anchor)).ok().toOptional().orElse(null);
-            if (positions == null || positions.candidates().size() != WorldCitizenSession.INITIAL_CREW) {
+            if (positions == null || positions.candidates().size() != CitizenWorldContracts.INITIAL_CREW) {
                 return rejectFoundingPreview(player, positions != null && positions.incomplete()
                         ? "preview_crew_unavailable" : "preview_crew_terrain");
             }
@@ -1406,7 +1406,7 @@ public final class MinecraftRealmZones {
                     placement.capital()) ? "marker_restored" : "marker_restore_denied");
             return;
         }
-        if (citizens.availableAdmissionSlots() < WorldCitizenSession.INITIAL_CREW) {
+        if (citizens.availableAdmissionSlots() < CitizenWorldContracts.INITIAL_CREW) {
             settlementFeedback(player, "crew_capacity");
             return;
         }
@@ -2300,7 +2300,7 @@ public final class MinecraftRealmZones {
         });
     }
 
-    private WorldCitizenSession.ResourceObservation demographicResources(UUID settlement) {
+    private CitizenWorldContracts.ResourceObservation demographicResources(UUID settlement) {
         var region = supplyRegions.get(settlement);
         if (region == null || activeServer == null) return DemographicSupplySurvey.UNKNOWN;
         var owner = activeServer.getPlayerList().getPlayer(region.founder());
@@ -2441,7 +2441,7 @@ public final class MinecraftRealmZones {
         return 1;
     }
 
-    private WorldCitizenSession.PlacementReport placeWaitingCitizens(ServerPlayer player, UUID settlement, BlockPoint anchor) {
+    private CitizenWorldContracts.PlacementReport placeWaitingCitizens(ServerPlayer player, UUID settlement, BlockPoint anchor) {
         var report = citizens.placeUnassigned(settlement, anchor, citizenSpawnReader(player, anchor),
                 WorldSpatialCitizenSession.MIGRATION_CHUNK_CAPACITY);
         if (report.placed() > 0) {
