@@ -2,7 +2,6 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
@@ -35,7 +34,7 @@ public final class CitizenLessonSchedule<T> {
     private final int capacity;
     private final int perSettlement;
     private final LinkedHashMap<UUID, Entry<T>> entries = new LinkedHashMap<>();
-    private final HashSet<UUID> participants = new HashSet<>();
+    private final HashMap<UUID, Integer> participants = new HashMap<>();
     private final HashMap<UUID, Integer> settlements = new HashMap<>();
 
     public CitizenLessonSchedule(MemoryBudget budget, int capacity, int perSettlement) {
@@ -52,7 +51,7 @@ public final class CitizenLessonSchedule<T> {
     }
 
     public boolean busy(UUID citizen) {
-        return participants.contains(requireNonNull(citizen));
+        return participants.containsKey(requireNonNull(citizen));
     }
 
     /** Capacity without memory availability, for a caller transferring an existing reservation. */
@@ -86,13 +85,36 @@ public final class CitizenLessonSchedule<T> {
     /** Refusal leaves both participants free and allocates no retained entry. */
     public boolean admit(Lesson<T> lesson) {
         requireNonNull(lesson);
-        if (!hasRoom(lesson.settlement()) || busy(lesson.mentor()) || busy(lesson.learner())) return false;
+        if (busy(lesson.mentor()) || busy(lesson.learner())) return false;
+        return retain(lesson);
+    }
+
+    /** Explicit shared mentor admission anchored to an already admitted class.
+     * The host must additionally ensure the same subject, location and start tick.
+     * Ordinary admission (including travel reservations) stays exclusive.
+     */
+    public boolean admitGroupMember(Lesson<T> lesson, UUID anchorLearner, T expectedAnchor, int maxLearners) {
+        requireNonNull(lesson);
+        requireNonNull(anchorLearner);
+        requireNonNull(expectedAnchor);
+        if (maxLearners < 2) throw new IllegalArgumentException("Invalid group capacity");
+        var anchor = entries.get(anchorLearner);
+        if (anchor == null || anchor.lesson().payload() != expectedAnchor || busy(lesson.learner())
+                || !anchor.lesson().mentor().equals(lesson.mentor())
+                || !anchor.lesson().settlement().equals(lesson.settlement())
+                || anchor.lesson().finishes() != lesson.finishes()
+                || participants.getOrDefault(lesson.mentor(), 0) >= maxLearners) return false;
+        return retain(lesson);
+    }
+
+    private boolean retain(Lesson<T> lesson) {
+        if (!hasRoom(lesson.settlement())) return false;
         var reserved = budget.reserve(RETAINED_BYTES);
         if (reserved.isErr()) return false;
         var memory = reserved.ok().toOptional().orElseThrow();
         entries.put(lesson.learner(), new Entry<>(lesson, memory));
-        participants.add(lesson.mentor());
-        participants.add(lesson.learner());
+        participants.merge(lesson.mentor(), 1, Integer::sum);
+        participants.merge(lesson.learner(), 1, Integer::sum);
         settlements.merge(lesson.settlement(), 1, Integer::sum);
         return true;
     }
@@ -120,8 +142,8 @@ public final class CitizenLessonSchedule<T> {
 
     private void release(Entry<T> entry) {
         var lesson = entry.lesson();
-        participants.remove(lesson.mentor());
-        participants.remove(lesson.learner());
+        participants.compute(lesson.mentor(), (id, count) -> count == 1 ? null : count - 1);
+        participants.compute(lesson.learner(), (id, count) -> count == 1 ? null : count - 1);
         settlements.compute(lesson.settlement(), (id, count) -> count == 1 ? null : count - 1);
         entry.reservation().close();
     }
