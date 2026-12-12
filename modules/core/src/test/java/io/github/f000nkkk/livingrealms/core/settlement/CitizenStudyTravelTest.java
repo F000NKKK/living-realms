@@ -41,6 +41,47 @@ final class CitizenStudyTravelTest {
     }
 
     @Test
+    void bothOutsideCanFindDeterministicDistinctMeetingPlaces() {
+        var area = new Cuboid(new BlockPoint(0, 64, 0), new BlockPoint(3, 64, 3));
+        var mentor = new BlockPoint(-1, 64, 0);
+        var pupil = new BlockPoint(-1, 64, 2);
+        var anchors = CitizenStudyTravel.rendezvousAnchors(area, mentor, pupil);
+        assertFalse(anchors.isEmpty());
+        assertEquals(new BlockPoint(0, 64, 0), anchors.getFirst());
+        assertEquals(anchors, CitizenStudyTravel.rendezvousAnchors(area, mentor, pupil));
+        for (var anchor : anchors) {
+            assertTrue(area.contains(anchor));
+            assertTrue(Math.abs(anchor.x() - mentor.x()) <= CitizenPathSearch.HORIZONTAL_RADIUS);
+            var neighbours = CitizenStudyTravel.goals(area, pupil, anchor);
+            assertFalse(neighbours.isEmpty());
+            assertFalse(neighbours.contains(anchor));
+        }
+        assertThrows(UnsupportedOperationException.class, anchors::clear);
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(area, mentor, mentor).isEmpty());
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(area, area.min(), pupil).isEmpty());
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(area, mentor, new BlockPoint(-20, 64, 2)).isEmpty());
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(new Cuboid(area.min(), area.min()), mentor, pupil).isEmpty());
+    }
+
+    @Test
+    void rendezvousShortlistIsBoundedAndDoesNotOverflow() {
+        var large = new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(20, 68, 20));
+        var mentor = new BlockPoint(-1, 64, 2);
+        var pupil = new BlockPoint(-1, 64, 3);
+        assertEquals(CitizenStudyTravel.MAX_RENDEZVOUS_ANCHORS,
+                CitizenStudyTravel.rendezvousAnchors(large, mentor, pupil).size());
+        int max = Integer.MAX_VALUE;
+        var edge = new Cuboid(new BlockPoint(max - 1, 64, max - 1), new BlockPoint(max, 65, max));
+        var anchors = CitizenStudyTravel.rendezvousAnchors(edge,
+                new BlockPoint(max - 2, 64, max), new BlockPoint(max - 2, 64, max - 1));
+        assertFalse(anchors.isEmpty());
+        assertTrue(anchors.stream().allMatch(edge::contains));
+        assertTrue(CitizenStudyTravel.rendezvousAnchors(edge,
+                new BlockPoint(Integer.MIN_VALUE, 64, max),
+                new BlockPoint(Integer.MIN_VALUE + 1, 64, max)).isEmpty());
+    }
+
+    @Test
     void extremeCoordinatesNeverWrapToOppositeSide() {
         int min = Integer.MIN_VALUE, max = Integer.MAX_VALUE;
         var west = new Cuboid(new BlockPoint(min, 64, min), new BlockPoint(min + 3, 66, min + 3));
