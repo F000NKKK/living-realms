@@ -126,6 +126,18 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         this.budget = budget;
     }
 
+    /** Current-format world startup. Never discard an existing obsolete population implicitly. */
+    public static WorldSpatialCitizenSession openRuntime(Path worldRoot, WorldSettlementSession settlements,
+            MemoryBudget budget, MemoryBackend backend) throws IOException {
+        requireNonNull(worldRoot);
+        var path = worldRoot.resolve("livingrealms-citizens.lrsp");
+        if (java.nio.file.Files.notExists(path)
+                && !java.nio.file.Files.notExists(worldRoot.resolve("livingrealms-citizens.lrct"))) {
+            throw new IOException("Obsolete LRCT citizen archive present; LRSP startup requires an explicit world reset");
+        }
+        return open(path, settlements, budget, backend, RUNTIME_CONFIGURATION);
+    }
+
     public static WorldSpatialCitizenSession open(Path path, WorldSettlementSession settlements,
             MemoryBudget budget, MemoryBackend backend, Configuration config) throws IOException {
         requireNonNull(path);
