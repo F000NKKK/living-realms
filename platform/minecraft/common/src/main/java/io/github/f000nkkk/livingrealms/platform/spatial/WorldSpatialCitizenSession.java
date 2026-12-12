@@ -247,7 +247,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (settlements.registry().find(settlement).isNone()) return err(CrewAdmission.UNKNOWN_SETTLEMENT);
         int missing = 0;
         for (int i = 0; i < CitizenLifeProfile.FOUNDER_COUNT; i++) {
-            var id = WorldCitizenSession.initialIdentity(settlement, i);
+            var id = CitizenWorldContracts.initialIdentity(settlement, i);
             var existing = active.pool().identity(id);
             if (existing.isSomeAnd(identity -> !settlement.equals(identity.settlement()))
                     || active.demography().reserves(id)) return err(CrewAdmission.IDENTITY_CONFLICT);
@@ -255,7 +255,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
         if (missing > availableAdmissionSlots()) return err(CrewAdmission.CAPACITY);
         for (int i = 0; i < CitizenLifeProfile.FOUNDER_COUNT; i++) {
-            var id = WorldCitizenSession.initialIdentity(settlement, i);
+            var id = CitizenWorldContracts.initialIdentity(settlement, i);
             var existing = referenceFor(id);
             if (existing.isSome()) {
                 var repaired = initializeFounder(settlement, id, existing.toOptional().orElseThrow(), i);
@@ -440,7 +440,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     /** At most four waiting residents per survey; occupied cells include pending migrations. */
-    public WorldCitizenSession.PlacementReport placeUnassigned(UUID settlement, BlockPoint anchor,
+    public CitizenWorldContracts.PlacementReport placeUnassigned(UUID settlement, BlockPoint anchor,
             CitizenSpawnSearch.Reader reader, int chunkCapacity) {
         checkOpen();
         requireNonNull(settlement);
@@ -456,19 +456,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             if (row.position().isNone()) missing.add(row.identity().citizen());
             else if (!indexed) fallbackCells.add(row.position().toOptional().orElseThrow());
         }
-        if (missing.isEmpty()) return new WorldCitizenSession.PlacementReport(0, 0);
+        if (missing.isEmpty()) return new CitizenWorldContracts.PlacementReport(0, 0);
         var surveyed = CitizenSpawnSearch.surveyFounding(territory.territory(), anchor,
                 Math.min(missing.size(), CitizenLifeProfile.FOUNDER_COUNT),
                 point -> (indexed ? occupiedCells.containsKey(new OccupiedCell(settlement, point))
                         : fallbackCells.contains(point)) ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(point));
-        if (surveyed.isErr()) return new WorldCitizenSession.PlacementReport(0, missing.size());
+        if (surveyed.isErr()) return new CitizenWorldContracts.PlacementReport(0, missing.size());
         int placed = 0;
         for (var point : surveyed.ok().toOptional().orElseThrow().candidates()) {
             var id = missing.get(placed);
             if (placeRest(id, territory.dimension(), new CitizenPosition.Rest(point, 0), chunkCapacity).isErr()) break;
             placed++;
         }
-        return new WorldCitizenSession.PlacementReport(placed, missing.size() - placed);
+        return new CitizenWorldContracts.PlacementReport(placed, missing.size() - placed);
     }
 
     /** Revalidate a detached candidate's exact physical rest through current UUID routing. */
@@ -681,15 +681,15 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     }
 
     /** Logical placement, not the number of loaded native entities. */
-    public Map<UUID, WorldCitizenSession.PopulationStatus> placementBySettlement() {
+    public Map<UUID, CitizenWorldContracts.PopulationStatus> placementBySettlement() {
         checkOpen();
-        var counts = new HashMap<UUID, WorldCitizenSession.PopulationStatus>();
+        var counts = new HashMap<UUID, CitizenWorldContracts.PopulationStatus>();
         for (var partition : registry.snapshot()) {
             var storage = registry.storage(partition).toOptional().orElseThrow();
             var local = new CitizenPosition(storage, catalog).placementCounts().ok().toOptional().orElseThrow();
             local.forEach((settlement, status) -> counts.merge(settlement,
-                    new WorldCitizenSession.PopulationStatus(status.placed(), status.waiting()),
-                    WorldCitizenSession.PopulationStatus::plus));
+                    new CitizenWorldContracts.PopulationStatus(status.placed(), status.waiting()),
+                    CitizenWorldContracts.PopulationStatus::plus));
         }
         return Map.copyOf(counts);
     }
@@ -857,7 +857,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             UUID paternal = father.citizen();
             if (!mother.settlement().equals(father.settlement()) || busy.contains(maternal)) continue;
             Long previous = lastBirth.get(maternal);
-            if (previous != null && now - previous < WorldCitizenSession.BIRTH_COOLDOWN_DAYS) continue;
+            if (previous != null && now - previous < CitizenWorldContracts.BIRTH_COOLDOWN_DAYS) continue;
             if (!index.allows(maternal, paternal) || !householdEligible.test(maternal, paternal)
                     || !resourcesAvailable.test(mother.settlement())) continue;
             if (scheduleBirth(seed, maternal, paternal, true).isOk()) {
@@ -876,7 +876,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
      * Delivery and conception each capture phase-local demand, then adjust it
      * only for committed outcomes. Callbacks are trusted read-only observers. */
     public DemographyReport simulateDay(long seed, long targetDay, int eventBudget, int pairBudget,
-            Function<UUID, WorldCitizenSession.ResourceObservation> observations,
+            Function<UUID, CitizenWorldContracts.ResourceObservation> observations,
             BiPredicate<UUID, UUID> householdEligible) {
         checkOpen();
         requireNonNull(observations);
@@ -884,7 +884,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (eventBudget < 0 || pairBudget < 0 || targetDay < day()) {
             throw new IllegalArgumentException("Invalid demographic cycle");
         }
-        var observed = new HashMap<UUID, WorldCitizenSession.ResourceObservation>();
+        var observed = new HashMap<UUID, CitizenWorldContracts.ResourceObservation>();
         advanceClock(targetDay, eventBudget);
         var deliveryResidents = populationBySettlement();
         var deliveryReservations = pendingBySettlement();
