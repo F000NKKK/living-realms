@@ -64,6 +64,23 @@ public final class CitizenStudyTravel {
         return List.copyOf(candidates.subList(0, Math.min(MAX_RENDEZVOUS_ANCHORS, candidates.size())));
     }
 
+    /** Match the motion reservation's conservative two-block body clearance. */
+    public static boolean seatsOverlap(BlockPoint a, BlockPoint b) {
+        requireNonNull(a);
+        requireNonNull(b);
+        return a.x() == b.x() && a.z() == b.z() && Math.abs((long) a.y() - b.y()) < 2;
+    }
+
+    /** The rest coordinates that conflict with this seat, without integer wrapping. */
+    public static List<BlockPoint> blockedSeatCells(BlockPoint seat) {
+        requireNonNull(seat);
+        var cells = new ArrayList<BlockPoint>(3);
+        if (seat.y() > Integer.MIN_VALUE) cells.add(new BlockPoint(seat.x(), seat.y() - 1, seat.z()));
+        cells.add(seat);
+        if (seat.y() < Integer.MAX_VALUE) cells.add(new BlockPoint(seat.x(), seat.y() + 1, seat.z()));
+        return List.copyOf(cells);
+    }
+
     private static long distance(BlockPoint a, BlockPoint b) {
         return Math.abs((long) a.x() - b.x()) + Math.abs((long) a.y() - b.y()) + Math.abs((long) a.z() - b.z());
     }
