@@ -1,0 +1,185 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
+import io.github.f000nkkk.livingrealms.core.knowledge.StorageStockSnapshot;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.types.Option;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
+import net.minecraft.world.level.block.state.properties.ChestType;
+
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
+
+/** Loaded-only owner snapshot; no transfer, loot generation, or block mutations. */
+final class MinecraftShelterStorageProbe {
+    private static final int CHUNK_BLOCKS = 16;
+    private static final int MAX_TAG_BYTES = 64 * 1024;
+    private static final int MAX_NESTING = 16;
+    private static final int MAX_ENTRIES = 256;
+    private static final long VIEW_BYTES_PER_SLOT = 384;
+    private static final long DIGEST_SCRATCH_BYTES = MAX_TAG_BYTES * 2L;
+
+    private record View(Container container, BlockPoint remote) {}
+
+    private MinecraftShelterStorageProbe() {}
+
+    static Option<ShelterStorageRelocation.Observation> inspect(ServerLevel level, ServerPlayer player,
+            Cuboid territory, BlockPoint source, MemoryBudget budget) {
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return none();
+        }
+        var at = position(source);
+        var state = MinecraftShelterBuildSnapshot.loadedState(level, player, territory::contains, at, source);
+        if (state == null) return none();
+        var view = storage(level, player, territory, source, at, state);
+        if (view == null) return none();
+        int count = view.container().getContainerSize();
+        if (count < 1 || count > StorageStockSnapshot.MAX_SLOTS) return none();
+        var admitted = budget.reserve(VIEW_BYTES_PER_SLOT * count + DIGEST_SCRATCH_BYTES).ok().toOptional();
+        if (admitted.isEmpty()) return none();
+        try (var scratch = admitted.orElseThrow()) {
+            var block = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+            var site = new ShelterStorageRelocation.Site(new NamespacedId(block.getNamespace(), block.getPath()),
+                    Cuboid.between(source, view.remote()), count);
+            return contents(site, view.container(), level.registryAccess());
+        }
+    }
+
+    private static View storage(ServerLevel level, ServerPlayer player, Cuboid territory, BlockPoint source,
+            BlockPos at, net.minecraft.world.level.block.state.BlockState state) {
+        var local = entity(level, source, at);
+        if (state.is(Blocks.BARREL) && local instanceof BarrelBlockEntity barrel) return new View(barrel, source);
+        if (!state.is(Blocks.CHEST) || !(local instanceof ChestBlockEntity chest)) return null;
+        var type = state.getValue(ChestBlock.TYPE);
+        if (type == ChestType.SINGLE) return new View(chest, source);
+        var otherPos = at.relative(ChestBlock.getConnectedDirection(state));
+        var other = new BlockPoint(otherPos.getX(), otherPos.getY(), otherPos.getZ());
+        var partner = MinecraftShelterBuildSnapshot.loadedState(level, player, territory::contains, otherPos, other);
+        if (partner == null || !partner.is(Blocks.CHEST) || partner.getValue(ChestBlock.TYPE) != type.getOpposite()
+                || partner.getValue(ChestBlock.FACING) != state.getValue(ChestBlock.FACING)
+                || !otherPos.relative(ChestBlock.getConnectedDirection(partner)).equals(at)
+                || !(entity(level, other, otherPos) instanceof ChestBlockEntity)) return null;
+        var joined = ChestBlock.getContainer((ChestBlock) Blocks.CHEST, state, level, at, true);
+        return joined == null || joined.getContainerSize() != 54 ? null : new View(joined, other);
+    }
+
+    private static RandomizableContainerBlockEntity entity(ServerLevel level, BlockPoint point, BlockPos at) {
+        var chunk = level.getChunkSource().getChunkNow(Math.floorDiv(point.x(), CHUNK_BLOCKS),
+                Math.floorDiv(point.z(), CHUNK_BLOCKS));
+        if (chunk == null || !(chunk.getBlockEntities().get(at) instanceof RandomizableContainerBlockEntity storage)
+                || storage.isRemoved() || storage.isLocked() || storage.getLootTable() != null
+                || storage.getCustomName() != null) return null;
+        return storage;
+    }
+
+    static Option<ShelterStorageRelocation.Observation> contents(ShelterStorageRelocation.Site site,
+            Container container, HolderLookup.Provider registries) {
+        if (container.getContainerSize() != site.slots()) return none();
+        var slots = new ArrayList<Option<ShelterStorageRelocation.Stack>>(site.slots());
+        var ops = RegistryOps.create(NbtOps.INSTANCE, registries);
+        for (int i = 0; i < site.slots(); i++) {
+            var item = container.getItem(i);
+            if (item.isEmpty()) {
+                slots.add(none());
+                continue;
+            }
+            var key = BuiltInRegistries.ITEM.getKey(item.getItem());
+            var tag = ItemStack.CODEC.encodeStart(ops, item).result();
+            if (tag.isEmpty()) return none();
+            var digest = fingerprint(tag.orElseThrow()).toOptional();
+            if (digest.isEmpty()) return none();
+            slots.add(some(new ShelterStorageRelocation.Stack(new NamespacedId(key.getNamespace(), key.getPath()),
+                    item.getCount(), digest.orElseThrow())));
+        }
+        return some(new ShelterStorageRelocation.Observation(site, slots));
+    }
+
+    static Option<String> fingerprint(Tag tag) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            try (var sink = new DataOutputStream(new BoundedDigest(digest))) {
+                encode(tag, sink, 0);
+            }
+            return some(HexFormat.of().formatHex(digest.digest()));
+        } catch (IOException outsideProfile) {
+            return none();
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private static final class BoundedDigest extends OutputStream {
+        private final MessageDigest digest;
+        private int remaining = MAX_TAG_BYTES;
+
+        BoundedDigest(MessageDigest digest) { this.digest = digest; }
+
+        @Override public void write(int value) throws IOException {
+            consume(1);
+            digest.update((byte) value);
+        }
+
+        @Override public void write(byte[] values, int offset, int length) throws IOException {
+            java.util.Objects.checkFromIndexSize(offset, length, values.length);
+            consume(length);
+            digest.update(values, offset, length);
+        }
+
+        private void consume(int length) throws IOException {
+            if (length > remaining) throw new IOException("Storage stack exceeds byte budget");
+            remaining -= length;
+        }
+    }
+
+    private static void encode(Tag tag, DataOutputStream sink, int depth) throws IOException {
+        if (depth > MAX_NESTING) throw new IOException("Storage stack nested too deeply");
+        sink.writeByte(tag.getId());
+        switch (tag) {
+            case CompoundTag map -> {
+                if (map.size() > MAX_ENTRIES) throw new IOException("Too many stack components");
+                sink.writeInt(map.size());
+                for (String key : map.keySet().stream().sorted().toList()) {
+                    sink.writeUTF(key);
+                    encode(map.get(key), sink, depth + 1);
+                }
+            }
+            case ListTag list -> {
+                if (list.size() > MAX_ENTRIES) throw new IOException("Too many stack component entries");
+                sink.writeInt(list.size());
+                for (int i = 0; i < list.size(); i++) encode(list.get(i), sink, depth + 1);
+            }
+            default -> tag.write(sink);
+        }
+    }
+
+    private static BlockPos position(BlockPoint point) {
+        return new BlockPos(point.x(), point.y(), point.z());
+    }
+}

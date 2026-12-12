@@ -89,6 +89,29 @@ final class ShelterStorageRelocationTest {
     }
 
     @Test
+    void exactSlotEvidenceDistinguishesACompletedMoveFromDuplicationOrLoss() {
+        var source = doubleChest(1);
+        var target = barrel(10);
+        var one = new ShelterStorageRelocation.Observation(source, slots(54, 1));
+        var empty1 = new ShelterStorageRelocation.Observation(source, slots(54, 0));
+        var empty2 = new ShelterStorageRelocation.Observation(target, slots(27, 0));
+        var transferred = new ShelterStorageRelocation.Observation(target, slots(27, 1));
+        var move = ShelterStorageRelocation.prepareSlotMove(one, 0, empty2, 0).toOptional().orElseThrow();
+        assertEquals(ShelterStorageRelocation.SlotState.UNCHANGED, move.classify(one, empty2));
+        assertEquals(ShelterStorageRelocation.SlotState.APPLIED, move.classify(empty1, transferred));
+        assertEquals(ShelterStorageRelocation.SlotState.DUPLICATED, move.classify(one, transferred));
+        assertEquals(ShelterStorageRelocation.SlotState.MISSING, move.classify(empty1, empty2));
+        assertEquals(ShelterStorageRelocation.SlotState.CONFLICT, move.classify(one,
+                new ShelterStorageRelocation.Observation(barrel(11), slots(27, 0))));
+        var difference = slots(27, 1);
+        difference.set(0, some(new ShelterStorageRelocation.Stack(STACK.item(), STACK.count(), "ff".repeat(32))));
+        assertEquals(ShelterStorageRelocation.SlotState.CONFLICT, move.classify(empty1,
+                new ShelterStorageRelocation.Observation(target, difference)));
+        assertTrue(ShelterStorageRelocation.prepareSlotMove(one, 0, transferred, 0).isNone());
+        assertTrue(ShelterStorageRelocation.prepareSlotMove(empty1, 0, empty2, 0).isNone());
+    }
+
+    @Test
     void neverReturnsAPartialOrOverlappingRelocation() {
         var original = new ShelterStorageRelocation.Observation(doubleChest(1), slots(54, 54));
         var target = doubleChest(7);

@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static java.util.Objects.requireNonNull;
 
 /** Detached storage relocation proposal. Never transfers an item or permits a world write by itself. */
@@ -55,6 +56,46 @@ public final class ShelterStorageRelocation {
 
     /** Return each unchanged stack from this buffer slot to its original logical slot. */
     public record Transfer(int originalSlot, int buffer, int bufferSlot) {}
+
+    public enum SlotState { UNCHANGED, APPLIED, DUPLICATED, MISSING, CONFLICT }
+
+    /** Exact zero-copy logical slot proposal; never a write permit or automatic recovery decision. */
+    public record SlotMove(Site source, int sourceSlot, Site target, int targetSlot, Stack expected) {
+        public SlotMove {
+            requireNonNull(source);
+            requireNonNull(target);
+            requireNonNull(expected);
+            if (sourceSlot < 0 || sourceSlot >= source.slots() || targetSlot < 0 || targetSlot >= target.slots()
+                    || source.footprint().intersects(target.footprint())) {
+                throw new IllegalArgumentException("Invalid trusted storage transfer");
+            }
+        }
+
+        public SlotState classify(Observation from, Observation to) {
+            if (!source.equals(from.site()) || !target.equals(to.site())) return SlotState.CONFLICT;
+            var old = from.slots().get(sourceSlot);
+            var next = to.slots().get(targetSlot);
+            if (old.isSomeAnd(expected::equals)) {
+                if (next.isNone()) return SlotState.UNCHANGED;
+                return next.isSomeAnd(expected::equals) ? SlotState.DUPLICATED : SlotState.CONFLICT;
+            }
+            if (old.isNone()) {
+                if (next.isNone()) return SlotState.MISSING;
+                return next.isSomeAnd(expected::equals) ? SlotState.APPLIED : SlotState.CONFLICT;
+            }
+            return SlotState.CONFLICT;
+        }
+    }
+
+    /** Propose a move only from a known complete stack to a known empty slot. */
+    public static Option<SlotMove> prepareSlotMove(Observation source, int sourceSlot, Observation target, int targetSlot) {
+        if (sourceSlot < 0 || sourceSlot >= source.site().slots() || targetSlot < 0 || targetSlot >= target.site().slots()
+                || source.site().footprint().intersects(target.site().footprint())
+                || target.slots().get(targetSlot).isSome()) {
+            return none();
+        }
+        return source.slots().get(sourceSlot).map(stack -> new SlotMove(source.site(), sourceSlot, target.site(), targetSlot, stack));
+    }
 
     public record Plan(Observation original, Site restored, List<Site> buffers, List<Transfer> transfers) {
         public Plan {
