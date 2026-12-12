@@ -13,7 +13,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Marker
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.platform.spatial.WorldCitizenSession.PopulationStatus;
+import io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.PopulationStatus;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.ClickEvent;
