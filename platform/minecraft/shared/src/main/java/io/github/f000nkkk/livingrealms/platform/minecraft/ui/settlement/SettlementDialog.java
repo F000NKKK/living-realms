@@ -126,6 +126,8 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value() + " trail " + trailArgument(strip))));
         actions.add(action("shelter_preview", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value()));
+        actions.add(action("shelter_vanilla_materials", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " vanilla_materials"));
         actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " route"));
         String buildCommand = "/" + commandRoot + " " + PREVIEW_SHELTER + " "

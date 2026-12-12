@@ -153,7 +153,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -874,6 +874,9 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(TARGET_REVISION, LongArgumentType.longArg(0))
                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.SITE))
+                                        .then(Commands.literal("vanilla_materials")
+                                                .executes(context -> previewStarterShelter(context,
+                                                        StarterShelterCheck.VANILLA_MATERIALS)))
                                         .then(Commands.literal("route")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.ROUTE)))
                                         .then(Commands.literal("stage")
@@ -2564,6 +2567,7 @@ public final class MinecraftRealmZones {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
             }
+            if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHomeMaterials(player);
             if (check == StarterShelterCheck.STARTER_CRAFT) {
                 return startStarterCraft(player, settlement, anchor, StringArgumentType.getString(context, STOCK_SOURCE));
             }
@@ -2645,6 +2649,22 @@ public final class MinecraftRealmZones {
             }
             return 1;
         });
+    }
+
+    /** Catalogue preview only: does not read stock, prepare terrain, or submit a build order. */
+    private static int reportVanillaHomeMaterials(ServerPlayer player) {
+        return MinecraftVanillaHome.read().match(quote -> {
+            settlementFeedback(player, "shelter_vanilla_quote", quote.width(), quote.height(),
+                    quote.depth(), quote.blocks());
+            var items = Component.empty();
+            for (var need : quote.items()) {
+                if (!items.getSiblings().isEmpty()) items.append(Component.literal(", "));
+                items.append(Component.translatable(SETTLEMENT_MESSAGE + "shelter_vanilla_item",
+                        need.count(), need.item().getDefaultInstance().getHoverName()));
+            }
+            player.sendSystemMessage(items);
+            return 1;
+        }, failure -> settlementFeedback(player, "shelter_vanilla_unavailable"));
     }
 
     /** Check the full plan before staging a builder. Sending the worker does not approve any block writes. */

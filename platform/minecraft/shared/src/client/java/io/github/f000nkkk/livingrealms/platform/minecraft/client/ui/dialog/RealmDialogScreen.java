@@ -278,6 +278,7 @@ public final class RealmDialogScreen extends Screen {
                 || key.equals(SETTLEMENT_KEY + "starter_pickaxe") || key.equals(SETTLEMENT_KEY + "starter_stone_pickaxe") || key.equals(SETTLEMENT_KEY + "starter_stone")
                 || key.equals(SETTLEMENT_KEY + "starter_workshop") || key.equals(SETTLEMENT_KEY + "wood_harvest")
                 || key.equals(SETTLEMENT_KEY + "trail_build")
+                || key.equals(SETTLEMENT_KEY + "shelter_vanilla_materials")
                 || key.equals(SETTLEMENT_KEY + "shelter_preview") || key.equals(SETTLEMENT_KEY + "shelter_route")
                 || key.equals(SETTLEMENT_KEY + "shelter_stage") || key.equals(SETTLEMENT_KEY + "shelter_stage_cancel")
                 || key.equals(SETTLEMENT_KEY + "shelter_stage_approve")

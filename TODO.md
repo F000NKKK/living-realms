@@ -880,6 +880,8 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Add a Construction tab action to check the exact starter house materials in one explicitly selected vanilla barrel. The owner sees needed, present and missing counts without any reservation, transfer, terrain approval or command entry.
 - [x] Survey nearby founder positions as a single bounded batch; fall back to a slightly wider terrace only if the inner neighborhood cannot fit all waiting citizens. Preview and actual placement use the same marker exclusion and never force chunk loads. Core and shared placement regression tests added; loader play-through still required.
 - [x] The first-house site action checks up to five heights for a 5 × 5 wand footprint without moving its horizontal boundaries, and reports the verified floor level. No terrain cutting, fill, or placement permission granted by the survey.
+- [x] Add a read-only material quote for the bundled plains small_house_1 in Construction. Resolve the two connectors without running jigsaw generation; validate and charge bed and door pairs once. Template ordering, live placement and settlement generation are not yet connected.
+
 
 
 - [x] Allow the founder to assign one explicitly selected barrel as construction stock in the Build tab. Minecraft world saved data retains the location; the saved location can be checked without reselecting it. Assignment is not authority for programmatic extraction or automatic order admission.
