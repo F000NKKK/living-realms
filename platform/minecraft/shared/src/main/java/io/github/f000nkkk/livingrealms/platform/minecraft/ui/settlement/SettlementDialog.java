@@ -59,7 +59,7 @@ public final class SettlementDialog {
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
             Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder,
-            Optional<Cuboid> trail, Optional<Cuboid> grove) {
+            Optional<Cuboid> trail, Optional<Cuboid> grove, Optional<Cuboid> workshop) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -107,6 +107,10 @@ public final class SettlementDialog {
         constructionStock.ifPresent(stock -> actions.add(action("starter_craft", "/" + commandRoot + " "
                 + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value() + " starter_craft "
                 + stockArgument(stock))));
+        workshop.filter(ignored -> constructionStock.isPresent()).ifPresent(support ->
+                actions.add(action("starter_workshop", "/" + commandRoot + " "
+                        + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value()
+                        + " starter_workshop " + trailArgument(support))));
         grove.ifPresent(plot -> actions.add(action("wood_survey", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " wood_survey " + trailArgument(plot))));
         grove.ifPresent(plot -> actions.add(action("wood_harvest", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
