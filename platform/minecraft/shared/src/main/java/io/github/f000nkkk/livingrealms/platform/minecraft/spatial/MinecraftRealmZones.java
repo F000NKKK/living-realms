@@ -3742,8 +3742,7 @@ public final class MinecraftRealmZones {
                     yield MinecraftStarterTools.vanilla(player.level(), tier)
                             .andThen(output -> MinecraftStarterTools.plan(barrel, output, tier)).map(PickaxeMaterials::new);
                 }
-                case MINE_STONE -> MinecraftStarterStone.reserve(barrel,
-                        new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WOODEN_PICKAXE))
+                case MINE_STONE -> MinecraftStarterStone.reserve(barrel)
                         .map(StoneMaterials::new);
             };
             if (materials.isNone()) return settlementFeedback(player, install ? "workshop_missing" : workshopMessage(task, "material"));
@@ -3865,7 +3864,7 @@ public final class MinecraftRealmZones {
                 case WorkbenchMaterial ignored -> CitizenEntity.WorkProp.CRAFTING_TABLE;
                 case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
                         ? CitizenEntity.WorkProp.BUILD_BLOCK : CitizenEntity.WorkProp.OAK_PLANKS;
-                case StoneMaterials ignored -> CitizenEntity.WorkProp.WOODEN_PICKAXE;
+                case StoneMaterials material -> MinecraftStarterStone.workProp(material.pick());
             });
             return;
         }

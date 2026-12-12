@@ -11,6 +11,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
@@ -19,7 +20,7 @@ import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
-/** One authorized exposed stone block, one plain wooden pickaxe and one physical vanilla drop. */
+/** One authorized exposed stone block, one eligible plain pickaxe and one physical vanilla drop. */
 final class MinecraftStarterStone {
     record PickSlot(int index, ItemStack expected) {}
 
@@ -32,17 +33,31 @@ final class MinecraftStarterStone {
                 && new MinecraftStarterWoodSurvey(owner, territory).rock(target);
     }
 
-    static Option<PickSlot> reserve(Container barrel, ItemStack plainPickaxe) {
+    static Option<PickSlot> reserve(Container barrel) {
+        return reserve(barrel, new ItemStack(Items.STONE_PICKAXE), new ItemStack(Items.WOODEN_PICKAXE));
+    }
+
+    static Option<PickSlot> reserve(Container barrel, ItemStack plainStone, ItemStack plainWood) {
         if (!room(barrel)) return none();
+        return findTool(barrel, plainStone, Items.STONE_PICKAXE)
+                .orElse(() -> findTool(barrel, plainWood, Items.WOODEN_PICKAXE));
+    }
+
+    private static Option<PickSlot> findTool(Container barrel, ItemStack plain, Item tier) {
         for (int i = 0; i < barrel.getContainerSize(); i++) {
             var tool = barrel.getItem(i);
-            if (!tool.is(Items.WOODEN_PICKAXE) || tool.getCount() != 1
+            if (!tool.is(tier) || tool.getCount() != 1
                     || tool.getDamageValue() >= tool.getMaxDamage()) continue;
-            var expected = plainPickaxe.copy();
+            var expected = plain.copy();
             expected.setDamageValue(tool.getDamageValue());
             if (ItemStack.matches(expected, tool)) return some(new PickSlot(i, tool.copy()));
         }
         return none();
+    }
+
+    static CitizenEntity.WorkProp workProp(PickSlot pick) {
+        return pick.expected().is(Items.STONE_PICKAXE) ? CitizenEntity.WorkProp.STONE_PICKAXE
+                : CitizenEntity.WorkProp.WOODEN_PICKAXE;
     }
 
     private static boolean room(Container stock) {

@@ -905,5 +905,6 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Make the first wooden pickaxe on a marked installed workbench using vanilla recipes. The resident visits stock, works at the bench, and returns the pickaxe and unused planks/sticks to the designated barrel.
 - [x] Mine one marked stone with the stocked wooden pickaxe and deliver the actual vanilla cobblestone drop to the same barrel. Check reachability, damage the tool once and stop safely on a stale tool, changed site or full barrel.
 - [x] Craft a stone pickaxe at the installed workbench using the actual server recipe, three cobblestone and two sticks from construction stock. The resident carries the finished tool back; ingredients and output are applied together on arrival.
-- [ ] Use the stocked stone pickaxe for the next tier of mining work and automate dispatch when the inputs are ready.
+- [x] Prefer a plain stone pickaxe in the stock barrel when mining a marked stone block; keep wooden pickaxes as a fallback and damage only the reserved tool.
+- [ ] Use the stone tool on additional resources and automate dispatch when the inputs are ready.
 - [ ] Produce stone tools from cobblestone and connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.
