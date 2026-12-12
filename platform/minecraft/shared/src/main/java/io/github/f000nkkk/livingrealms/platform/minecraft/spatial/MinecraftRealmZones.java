@@ -2791,6 +2791,9 @@ public final class MinecraftRealmZones {
         var result = proposal.orElseThrow();
         settlementFeedback(player, "shelter_vanilla_scaffold_preview", result.towers().size(), result.install().size(),
                 result.covered(), result.elevatedGroups(), result.groundApproach(), result.groundRetreat());
+        if (result.extendedTowers() > 0) {
+            settlementFeedback(player, "shelter_vanilla_scaffold_extensions", result.extendedTowers());
+        }
     }
 
     /** Check the full plan before staging a builder. Sending the worker does not approve any block writes. */

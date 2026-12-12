@@ -55,6 +55,50 @@ final class MinecraftVanillaHomeScaffoldsTest {
     }
 
     @Test
+    void anInwardDeckUsesTheTowerForBothStepsAndAvoidsEveryPermanentCell() {
+        var anchor = new BlockPos(BASE.x(), BASE.y() - 1, BASE.z());
+        var first = new BlockPoint(3, DECK.y(), DECK.z());
+        var second = new BlockPoint(4, DECK.y(), DECK.z());
+        var path = List.of(DECK, first, second);
+        MinecraftScaffoldSupport.LoadedState ground = pos -> pos.equals(anchor)
+                ? Blocks.COBBLESTONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+        var installed = MinecraftVanillaHomeScaffolds.dryDeck(BASE, path, TERRITORY, ground, point -> true,
+                scaffold(), java.util.Set.of());
+        assertEquals(5, installed.size());
+        assertEquals(List.of(new BlockPoint(3, 12, 4), new BlockPoint(4, 12, 4)), installed.subList(3, 5));
+        assertEquals(new BlockPoint(4, 12, 4), installed.reversed().getFirst());
+        for (var clash : List.of(new BlockPoint(3, 12, 4), first, new BlockPoint(3, 14, 4))) {
+            assertTrue(MinecraftVanillaHomeScaffolds.dryDeck(BASE, path, TERRITORY, ground, point -> true,
+                    scaffold(), java.util.Set.of(clash)).isEmpty());
+        }
+        assertTrue(MinecraftVanillaHomeScaffolds.dryDeck(BASE, path, TERRITORY,
+                pos -> pos.equals(new BlockPos(4, 14, 4)) ? Blocks.WATER.defaultBlockState() : ground.read(pos),
+                point -> true, scaffold(), java.util.Set.of()).isEmpty());
+        assertTrue(MinecraftVanillaHomeScaffolds.dryDeck(BASE, List.of(DECK, second), TERRITORY, ground, point -> true,
+                scaffold(), java.util.Set.of()).isEmpty());
+    }
+
+    @Test
+    void anExtensionCanReachAnOtherwiseInaccessibleCentralCell() {
+        var landing = new BlockPoint(2, 10, 7);
+        var center = new BlockPoint(6, 14, 7);
+        var footprint = new Cuboid(new BlockPoint(3, 10, 4), new BlockPoint(9, 10, 10));
+        var roof = new MinecraftVanillaHomeWorkPlan.Placement(net.minecraft.world.item.Items.OAK_PLANKS,
+                List.of(new MinecraftVanillaHomeWorkPlan.Cell(center, Blocks.OAK_PLANKS.defaultBlockState())), List.of());
+        var work = new MinecraftVanillaHomeWorkPlan(List.of(), List.of(new MinecraftVanillaHomeSlices.Slice(
+                MinecraftVanillaHomeSlices.Phase.STRUCTURE, center.y(), List.of(roof))), List.of());
+        var budget = new MemoryBudget(512_000);
+        var proposal = MinecraftVanillaHomeScaffolds.inspect(work, footprint, TERRITORY, landing, budget,
+                (a, b) -> Edge.PASSABLE, pos -> pos.getY() == 9 ? Blocks.COBBLESTONE.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState(), p -> true, scaffold(), (stance, targets, prior) -> true)
+                .orElseThrow();
+        assertEquals(1, proposal.covered());
+        assertEquals(1, proposal.extendedTowers());
+        assertEquals(proposal.install().reversed(), proposal.cleanup());
+        assertFalse(proposal.install().contains(center));
+    }
+
+    @Test
     void exteriorTowersCombineCoverageWithoutOverlappingAndCleanUpInReverseOrder() {
         var landing = new BlockPoint(2, 10, 7);
         var origin = new BlockPoint(3, 10, 4);
@@ -64,22 +108,30 @@ final class MinecraftVanillaHomeScaffoldsTest {
         var work = MinecraftVanillaHomeWorkPlan.at(house, site, TERRITORY).ok().toOptional().orElseThrow();
         var budget = new MemoryBudget(512_000);
         var checked = new ArrayList<BlockPoint>();
-        var visibleGroups = new java.util.HashMap<BlockPoint, java.util.Set<List<BlockPoint>>>();
         var tower = MinecraftVanillaHomeScaffolds.inspect(work, footprint, TERRITORY, landing, budget,
                 (a, b) -> Edge.PASSABLE, pos -> pos.getY() == 9 ? Blocks.COBBLESTONE.defaultBlockState()
                         : Blocks.AIR.defaultBlockState(), p -> true, scaffold(), (stance, targets, prior) -> {
-                            assertFalse(footprint.min().x() <= stance.x() && stance.x() <= footprint.max().x()
-                                    && footprint.min().z() <= stance.z() && stance.z() <= footprint.max().z());
                             assertTrue(targets.stream().noneMatch(prior::contains));
                             checked.add(stance);
-                            visibleGroups.computeIfAbsent(stance, key -> new java.util.HashSet<>()).add(List.copyOf(targets));
                             return true;
                         }).orElseThrow();
         assertTrue(tower.covered() > 0 && tower.covered() < tower.elevatedGroups());
         assertTrue(tower.towers().size() > 1 && tower.towers().size() <= 4);
-        assertTrue(tower.towers().stream().allMatch(part -> checked.contains(part.deck())));
-        assertEquals(tower.covered(), tower.towers().stream()
-                .flatMap(part -> visibleGroups.get(part.deck()).stream()).distinct().count());
+        assertTrue(tower.towers().stream().allMatch(part -> part.stances().stream().anyMatch(checked::contains)));
+        assertTrue(tower.towers().stream().noneMatch(part -> footprint.min().x() <= part.deck().x()
+                && part.deck().x() <= footprint.max().x() && footprint.min().z() <= part.deck().z()
+                && part.deck().z() <= footprint.max().z()));
+        int reach = io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder.MAX_REACH;
+        assertEquals(tower.covered(), work.placements().stream().filter(group ->
+                group.cells().stream().anyMatch(cell -> cell.point().y() - landing.y() > reach)
+                        && tower.towers().stream().anyMatch(part -> part.stances().stream().anyMatch(stance ->
+                                group.cells().stream().allMatch(cell -> {
+                                    var at = cell.point();
+                                    int dy = at.y() - stance.y();
+                                    return (part.stances().size() > 1 || dy >= 0)
+                                            && Math.abs(at.x() - stance.x()) + Math.abs(at.z() - stance.z())
+                                                + Math.abs(dy) <= reach;
+                                })))).count());
         assertEquals(tower.install().size(), new java.util.HashSet<>(tower.install()).size());
         assertTrue(tower.install().size() <= io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite.MAX_TEMPORARY_SUPPORTS);
         assertEquals(tower.install().reversed(), tower.cleanup());
