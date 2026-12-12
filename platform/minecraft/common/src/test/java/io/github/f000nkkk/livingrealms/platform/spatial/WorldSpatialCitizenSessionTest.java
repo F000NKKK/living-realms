@@ -676,6 +676,38 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void exactProjectionRestAuthorizationFollowsPlacementAndMembership() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("exact-rest-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var old = new CitizenPosition.Rest(new BlockPoint(-1, 64, 0), 512);
+                var next = new CitizenPosition.Rest(new BlockPoint(1, 64, 0), 0);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertFalse(session.matchesRest(HOME, MOTHER, old));
+                    assertTrue(session.admit(MOTHER, HOME).isOk());
+                    assertFalse(session.matchesRest(HOME, MOTHER, old));
+                    assertTrue(session.placeRest(MOTHER, WORLD, old, 8).isOk());
+                    assertTrue(session.matchesRest(HOME, MOTHER, old));
+                    assertFalse(session.matchesRest(new UUID(9, 9), MOTHER, old));
+                    assertFalse(session.matchesRest(HOME, MOTHER, new CitizenPosition.Rest(old.point(), 0)));
+                    assertTrue(session.placeRest(MOTHER, WORLD, next, 8).isOk());
+                    assertFalse(session.matchesRest(HOME, MOTHER, old));
+                    assertTrue(session.matchesRest(HOME, MOTHER, next));
+                    assertEquals(0, session.demographicSnapshotReservedBytes());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.matchesRest(HOME, MOTHER, next));
+                    assertFalse(session.matchesRest(HOME, MOTHER, old));
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void authoritativeWorkEligibilityFollowsCurrentDayAndSettlementWithoutAppearance() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);

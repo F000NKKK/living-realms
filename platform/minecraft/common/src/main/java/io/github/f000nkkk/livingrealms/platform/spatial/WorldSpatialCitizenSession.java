@@ -356,6 +356,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         });
     }
 
+    /** Authoritative exact rest and membership for one native projection; no settlement snapshot. */
+    public boolean matchesRest(UUID settlement, UUID citizen, CitizenPosition.Rest expected) {
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        requireNonNull(expected);
+        return referenceFor(citizen).isSomeAnd(ref -> {
+            var storage = store(ref);
+            return new CitizenPopulation(storage, catalog).identity(ref)
+                    .isSomeAnd(identity -> identity.settlement().equals(settlement))
+                    && new CitizenPosition(storage, catalog).rest(ref).isSomeAnd(expected::equals);
+        });
+    }
+
     public Option<CitizenPosition.Rest> rest(UUID citizen) {
         return referenceFor(citizen).andThen(ref -> positions(ref).rest(ref));
     }

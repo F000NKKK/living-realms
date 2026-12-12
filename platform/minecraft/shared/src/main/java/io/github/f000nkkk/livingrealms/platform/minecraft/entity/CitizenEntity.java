@@ -119,6 +119,8 @@ public final class CitizenEntity extends PathfinderMob {
         }
     }
 
+    // Transient server-only context of the last successfully published style.
+    private CitizenWardrobe.Context appliedWardrobe;
     private UUID projectionSettlement;
     private FamilyLookup familyLookup;
 
@@ -299,14 +301,23 @@ public final class CitizenEntity extends PathfinderMob {
     /** Invoked by the authoritative server projection adapter only. */
     public void applyAppearance(CitizenAppearance appearance, CitizenWardrobe.Context wardrobe) {
         requireNonNull(appearance);
+        requireNonNull(wardrobe);
         var scale = getAttribute(Attributes.SCALE);
         if (scale != null && scale.getBaseValue() != appearance.scale()) {
             scale.setBaseValue(appearance.scale());
         }
-        entityData.set(GENOME, appearance.genome().packed());
-        entityData.set(PROFILE, (appearance.sex().ordinal() << STAGE_BITS) | appearance.stage().ordinal());
-        entityData.set(VISUAL_STYLE, CitizenVisualStyle.derive(appearance.genome(), getUUID(),
-                appearance.sex(), appearance.stage(), wardrobe));
+        long genome = appearance.genome().packed();
+        int profile = (appearance.sex().ordinal() << STAGE_BITS) | appearance.stage().ordinal();
+        // Continuous growth changes scale independently of the discrete style.
+        // Recompute only on biological stage, genetic profile or wardrobe changes.
+        if (entityData.get(GENOME) == genome && entityData.get(PROFILE) == profile
+                && wardrobe.equals(appliedWardrobe)) return;
+        int style = CitizenVisualStyle.derive(appearance.genome(), getUUID(),
+                appearance.sex(), appearance.stage(), wardrobe);
+        entityData.set(GENOME, genome);
+        entityData.set(PROFILE, profile);
+        entityData.set(VISUAL_STYLE, style);
+        appliedWardrobe = wardrobe;
     }
 
     public boolean hasAppearance() {

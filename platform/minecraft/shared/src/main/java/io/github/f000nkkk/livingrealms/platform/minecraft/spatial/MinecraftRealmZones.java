@@ -2236,8 +2236,7 @@ public final class MinecraftRealmZones {
             if (members.isEmpty() || !foundingMarkerAvailable(player, anchor, members.getFirst().id().equals(value.id()))) {
                 return false;
             }
-            return citizens.positionedCitizens(value.id()).stream().anyMatch(state ->
-                    state.identity().citizen().equals(citizen) && state.rest().isSomeAnd(rest::equals));
+            return citizens.matchesRest(value.id(), citizen, rest);
         }, citizens::appearance, citizenArrivalFacing, residentFamilyLookup);
     }
 
