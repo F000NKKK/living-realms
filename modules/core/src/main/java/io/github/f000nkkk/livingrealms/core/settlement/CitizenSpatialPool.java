@@ -187,6 +187,115 @@ public final class CitizenSpatialPool {
         });
     }
 
+    public sealed interface BirthFailure permits BirthAdmission, BirthPlanning, BirthStorage, BirthComponents {}
+    public enum BirthAdmission implements BirthFailure { DUPLICATE_CHILD, UNKNOWN_PARENT, INCOMPLETE_PARENT, WRONG_SETTLEMENT }
+    public record BirthPlanning(CitizenBirthPlanner.Failure cause) implements BirthFailure {}
+    public record BirthStorage(CitizenPartitionPool.Failure cause) implements BirthFailure {}
+    public record BirthComponents(CitizenArchiveFile.RestoreFailure cause) implements BirthFailure {}
+
+    /** Resolve biological parents and ancestry across all owned partitions. */
+    Result<CitizenBirthPlanner.Newborn, BirthFailure> completeBirth(SettlementRegistry settlements,
+            long seed, long day, CitizenBirthEvent event, boolean resourcesAvailable) {
+        registry.size();
+        requireNonNull(settlements);
+        requireNonNull(event);
+        if (referenceFor(event.id()).isSome()) return err(BirthAdmission.DUPLICATE_CHILD);
+        var maternal = referenceFor(event.mother());
+        var paternal = referenceFor(event.father());
+        if (maternal.isNone() || paternal.isNone()) return err(BirthAdmission.UNKNOWN_PARENT);
+        var mother = birthParent(maternal.toOptional().orElseThrow());
+        var father = birthParent(paternal.toOptional().orElseThrow());
+        if (mother.isNone() || father.isNone()) return err(BirthAdmission.INCOMPLETE_PARENT);
+        var first = mother.toOptional().orElseThrow();
+        var second = father.toOptional().orElseThrow();
+        if (!event.settlement().equals(first.settlement()) || !event.settlement().equals(second.settlement())
+                || settlements.find(event.settlement()).isNone()) return err(BirthAdmission.WRONG_SETTLEMENT);
+        return CitizenBirthPlanner.plan(seed, day, event.id(), first, second, resourcesAvailable, this::lineage)
+                .<BirthFailure>mapErr(BirthPlanning::new)
+                .andThen(child -> commitNewborn(settlements, child).map(reference -> child));
+    }
+
+    private io.github.f000nkkk.livingrealms.core.ecs.EcsStorage storeFor(EntityRef reference) {
+        return registry.storage(registry.route(reference).toOptional().orElseThrow()).toOptional().orElseThrow();
+    }
+
+    private Option<CitizenBirthPlanner.Parent> birthParent(EntityRef reference) {
+        var store = storeFor(reference);
+        var identity = new CitizenPopulation(store, catalog).identity(reference).toOptional().orElseThrow();
+        var life = new CitizenLifeStorage(store, catalog).profile(reference);
+        var genome = new CitizenGenomeStorage(store, catalog).genome(reference);
+        if (life.isNone() || genome.isNone()) return none();
+        return io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(new CitizenBirthPlanner.Parent(
+                identity.citizen(), identity.settlement(), life.toOptional().orElseThrow(), genome.toOptional().orElseThrow()));
+    }
+
+    private Option<CitizenLineage> lineage(UUID citizen) {
+        return referenceFor(citizen).andThen(reference ->
+                new CitizenLineageStorage(storeFor(reference), catalog).lineage(reference));
+    }
+
+    /**
+     * No partial newborn escapes. Try only unplaced stores, then at most one
+     * new store. A failed component initialization rolls back the UUID and row;
+     * existing stores may retain reusable empty chunks under their own budget.
+     */
+    private Result<EntityRef, BirthFailure> commitNewborn(SettlementRegistry settlements,
+            CitizenBirthPlanner.Newborn child) {
+        for (var partition : registry.snapshot()) {
+            var locality = localities.get(partition);
+            if (locality == null || locality.isSome()
+                    || !registry.state(partition).isSomeAnd(PartitionState.ACTIVE::equals)) continue;
+            var result = initializeNewborn(partition, settlements, child);
+            if (!result.isErrAnd(CitizenSpatialPool::retryableBirth)) return result;
+        }
+        var provisioned = pool.provision();
+        if (provisioned.isErr()) return err(new BirthStorage(provisioned.err().toOptional().orElseThrow()));
+        var partition = provisioned.ok().toOptional().orElseThrow();
+        boolean committed = false;
+        try {
+            var result = initializeNewborn(partition, settlements, child);
+            if (result.isOk()) {
+                localities.put(partition, none());
+                committed = true;
+            }
+            return result;
+        } finally {
+            if (!committed) pool.reclaimEmpty(partition);
+        }
+    }
+
+    private static boolean retryableBirth(BirthFailure failure) {
+        if (failure instanceof BirthStorage(var cause)) {
+            return cause instanceof CitizenPartitionPool.DirectoryRejected(var refusal)
+                    && CitizenPartitionDirectory.resourceRefusal(refusal);
+        }
+        return failure instanceof BirthComponents;
+    }
+
+    private Result<EntityRef, BirthFailure> initializeNewborn(PartitionRef partition,
+            SettlementRegistry settlements, CitizenBirthPlanner.Newborn child) {
+        var admission = pool.admitTo(partition, settlements, child.id(), child.settlement());
+        if (admission.isErr()) return err(new BirthStorage(admission.err().toOptional().orElseThrow()));
+        var reference = admission.ok().toOptional().orElseThrow();
+        boolean committed = false;
+        try {
+            var store = storeFor(reference);
+            var state = new CitizenPosition.State(new CitizenPopulation.Identity(child.id(), child.settlement()), none(),
+                    io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(child.genome()),
+                    io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(child.life()),
+                    io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(child.lineage()));
+            var components = CitizenArchiveFile.restoreComponents(store, catalog, new CitizenPosition(store, catalog),
+                    settlements, reference, state);
+            if (components.isErr()) return err(new BirthComponents(components.err().toOptional().orElseThrow()));
+            committed = true;
+            return ok(reference);
+        } finally {
+            if (!committed && !pool.remove(child.id(), reference)) {
+                throw new IllegalStateException("Newborn rollback invariant violated");
+            }
+        }
+    }
+
     public Result<EntityRef, Failure> admit(SettlementRegistry settlements, UUID citizen, UUID settlement) {
         registry.size();
         if (requireNonNull(settlements).find(settlement).isNone()) {

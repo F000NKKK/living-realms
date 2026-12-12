@@ -117,6 +117,30 @@ public final class CitizenDemographicState implements AutoCloseable {
         }
     }
 
+    /**
+     * Complete due births using actual cross-partition parent components.
+     * Resource and storage refusals keep the same event for a later inspection.
+     * Biological/identity refusals cancel it; only a fully initialized child
+     * completes the event. The trusted resource reader must not mutate the pool.
+     */
+    public CitizenBirthQueue.Report processBirths(CitizenSpatialPool pool, SettlementRegistry settlements,
+            long seed, int budget, java.util.function.Predicate<UUID> resourcesAvailable) {
+        requireNonNull(pool);
+        requireNonNull(settlements);
+        requireNonNull(resourcesAvailable);
+        return process(budget, event -> {
+            var result = pool.completeBirth(settlements, seed, day, event, resourcesAvailable.test(event.settlement()));
+            if (result.isOk()) return CitizenBirthQueue.Outcome.COMPLETED;
+            var failure = result.err().toOptional().orElseThrow();
+            if (failure instanceof CitizenSpatialPool.BirthPlanning(var reason)) {
+                return reason == CitizenBirthPlanner.Failure.INSUFFICIENT_RESOURCES
+                        ? CitizenBirthQueue.Outcome.RETRY : CitizenBirthQueue.Outcome.CANCELLED;
+            }
+            return failure instanceof CitizenSpatialPool.BirthAdmission
+                    ? CitizenBirthQueue.Outcome.CANCELLED : CitizenBirthQueue.Outcome.RETRY;
+        });
+    }
+
     private void checkMutable() {
         queue.size();
         if (processing) throw new IllegalStateException("Reentrant demographic mutation");
