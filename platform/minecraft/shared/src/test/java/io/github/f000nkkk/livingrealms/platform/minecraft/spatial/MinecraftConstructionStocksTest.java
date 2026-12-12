@@ -1,0 +1,79 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.UUID;
+
+import com.mojang.serialization.JsonOps;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+final class MinecraftConstructionStocksTest {
+
+    private static final UUID ID = new UUID(0, 1);
+    private static final UUID FOUNDER = new UUID(0, 2);
+    private static final NamespacedId WORLD = new NamespacedId("minecraft", "overworld");
+    private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(0, 0, 0), new BlockPoint(9, 9, 9));
+    private static final BlockPoint BARREL = new BlockPoint(3, 5, 7);
+    private static final Settlement SETTLEMENT = new Settlement(ID, FOUNDER, WORLD, TERRITORY, new Revision(1));
+
+    @Test
+    void archivesExactPositionAndRefusesCrossOwnerDimensionAndTerritory() {
+        var stocks = new MinecraftConstructionStocks();
+        assertTrue(stocks.source(SETTLEMENT).isNone());
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assign(SETTLEMENT, BARREL));
+        assertEquals(MinecraftConstructionStocks.Change.SAME, stocks.assign(SETTLEMENT, BARREL));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED,
+                stocks.assign(SETTLEMENT, new BlockPoint(10, 5, 7)));
+        var encoded = MinecraftConstructionStocks.CODEC.encodeStart(JsonOps.INSTANCE, stocks).getOrThrow();
+        var recovered = MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(BARREL, recovered.source(SETTLEMENT).toOptional().orElseThrow());
+
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(1));
+        var wrongDimension = new Settlement(ID, FOUNDER, new NamespacedId("minecraft", "the_nether"),
+                TERRITORY, new Revision(1));
+        var movedTerritory = new Settlement(ID, FOUNDER, WORLD,
+                new Cuboid(new BlockPoint(4, 0, 0), TERRITORY.max()), new Revision(2));
+        for (var wrong : new Settlement[]{wrongOwner, wrongDimension, movedTerritory}) {
+            assertTrue(recovered.source(wrong).isNone());
+        }
+    }
+
+    @Test
+    void enforcesCapacityWithoutPreventingReplacementOfAnExistingEntry() {
+        var stocks = new MinecraftConstructionStocks();
+        for (int ordinal = 1; ordinal <= 256; ordinal++) {
+            var settlement = new Settlement(new UUID(0, ordinal), FOUNDER, WORLD, TERRITORY, new Revision(1));
+            assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assign(settlement, BARREL));
+        }
+        var over = new Settlement(new UUID(0, 257), FOUNDER, WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftConstructionStocks.Change.REFUSED, stocks.assign(over, BARREL));
+        var moved = new BlockPoint(3, 5, 8);
+        assertEquals(MinecraftConstructionStocks.Change.ASSIGNED, stocks.assign(SETTLEMENT, moved));
+        assertEquals(moved, stocks.source(SETTLEMENT).toOptional().orElseThrow());
+
+        var json = MinecraftConstructionStocks.CODEC.encodeStart(JsonOps.INSTANCE, stocks).getOrThrow().getAsJsonObject();
+        var rows = json.getAsJsonArray("sources");
+        var extra = rows.get(0).deepCopy().getAsJsonObject();
+        extra.add("settlement", JsonOps.INSTANCE.createIntList(
+                java.util.stream.IntStream.of(0, 0, 0, 257)));
+        rows.add(extra);
+        assertTrue(MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, json).error().isPresent());
+    }
+
+    @Test
+    void rejectsDuplicateSavedIdentities() {
+        var stocks = new MinecraftConstructionStocks();
+        stocks.assign(SETTLEMENT, BARREL);
+        var encoded = MinecraftConstructionStocks.CODEC.encodeStart(JsonOps.INSTANCE, stocks).getOrThrow()
+                .getAsJsonObject();
+        var rows = encoded.getAsJsonArray("sources");
+        rows.add(rows.get(0).deepCopy());
+        assertTrue(MinecraftConstructionStocks.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
+    }
+}

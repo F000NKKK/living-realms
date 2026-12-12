@@ -53,7 +53,8 @@ public final class SettlementDialog {
     private SettlementDialog() {}
 
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
-            Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage) {
+            Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
+            Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -76,6 +77,7 @@ public final class SettlementDialog {
         }
         body.add(line("shelter_hint"));
         body.add(line("shelter_barrel_hint"));
+        constructionStock.ifPresent(point -> body.add(line("shelter_stock_location", point.x(), point.y(), point.z())));
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
         var actions = new ArrayList<ActionButton>();
@@ -97,6 +99,9 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value() + " route"));
         actions.add(action("shelter_barrel", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " barrel"));
+        selectedBarrel.filter(point -> !constructionStock.equals(Optional.of(point))).ifPresent(point ->
+                actions.add(action("shelter_stock_assign", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                        + settlement.id() + " " + settlement.revision().value() + " assign " + stockArgument(point))));
         actions.add(action("pickup", "/" + commandRoot + " " + PICKUP + " "
                 + settlement.id() + " " + settlement.revision().value()));
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
@@ -119,6 +124,10 @@ public final class SettlementDialog {
                 action("pickup_cancel", "/" + root + " " + PICKUP_CANCEL + " " + token),
                 action("pickup_confirm", "/" + root + " " + PICKUP_CONFIRM + " " + token)),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    public static String stockArgument(BlockPoint point) {
+        return point.x() + "_" + point.y() + "_" + point.z();
     }
 
     private static ActionButton action(String label, String command) {

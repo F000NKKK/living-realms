@@ -138,8 +138,9 @@ public final class MinecraftRealmZones {
     private static final String TARGET_ID = "zone";
     private static final String TARGET_REVISION = "revision";
     private static final String AUTOSAVE_REQUEST = "request";
+    private static final String STOCK_SOURCE = "source";
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, ROUTE, BARREL }
+    private enum StarterShelterCheck { SITE, ROUTE, BARREL, ASSIGN_STOCK }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -242,6 +243,7 @@ public final class MinecraftRealmZones {
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private record SupplyRegion(UUID founder, NamespacedId dimension, Cuboid bounds, BlockPoint anchor, boolean capital) {}
     private final Map<UUID, SupplyRegion> supplyRegions = new LinkedHashMap<>();
+    private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
     private int citizenProjectionCursor;
     private long lastCitizenPathTick;
@@ -337,6 +339,7 @@ public final class MinecraftRealmZones {
                     dimensions, TYPES, MAX_ZONES, MAX_ZONE_VOLUME, worldBudget.child(SPATIAL_INDEX_MEMORY_BYTES));
             settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
+            constructionStocks = MinecraftConstructionStocks.open(server);
             citizens = WorldCitizenSession.open(server.getWorldPath(LevelResource.ROOT).resolve(CITIZEN_ARCHIVE),
                     settlements, worldBudget.child(WorldCitizenSession.ARENA_BYTES), MemoryBackend.HEAP);
             var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
@@ -503,6 +506,7 @@ public final class MinecraftRealmZones {
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions.clear();
+            constructionStocks = none();
             railPreviews.clear();
             pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
@@ -623,7 +627,11 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("route")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.ROUTE)))
                                         .then(Commands.literal("barrel")
-                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL))))))
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.BARREL)))
+                                        .then(Commands.literal("assign")
+                                                .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.ASSIGN_STOCK)))))))
                 .then(Commands.literal(SettlementDialog.ROSTER_PAGE)
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
@@ -2043,7 +2051,10 @@ public final class MinecraftRealmZones {
         SettlementDialog.open(player, COMMAND, view, anchor, settlements.polityMembers(player.getUUID(), view.polity()),
                 citizens.placementBySettlement(),
                 settlements.namesFor(player.getUUID(), view.settlement().id()).unwrapOr(SettlementNames.EMPTY).settlement(),
-                settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page);
+                settlements.namesFor(player.getUUID(), view.polity()).unwrapOr(SettlementNames.EMPTY).polity(), page,
+                constructionStocks.andThen(stock -> stock.source(view.settlement())).toOptional(),
+                constructionStocks.isSome() ? singleSelectedStock(player, view.settlement()).toOptional()
+                        : java.util.Optional.empty());
     }
 
     /** Player-facing readiness checks only; these never reserve stock or issue work. */
@@ -2062,6 +2073,9 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "marker_access_denied");
             }
             if (check == StarterShelterCheck.BARREL) return previewStarterStock(player, settlement);
+            if (check == StarterShelterCheck.ASSIGN_STOCK) {
+                return assignStarterStock(player, settlement, StringArgumentType.getString(context, STOCK_SOURCE));
+            }
             if (!(selectionBounds(player) instanceof Some<Cuboid>(var floor))) {
                 return settlementFeedback(player, "shelter_selection");
             }
@@ -2136,13 +2150,28 @@ public final class MinecraftRealmZones {
                         activeWorldBudget.child(SHELTER_PREVIEW_BUDGET)).ok());
     }
 
-    /** Inspect one explicitly selected block, never a surrounding region or a worker's inventory. */
+    private Option<BlockPoint> singleSelectedStock(ServerPlayer player, SettlementRegistry.Settlement settlement) {
+        return selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max())
+                && settlement.territory().contains(bounds.min())).map(Cuboid::min);
+    }
+
+    /** Read one selected or remembered block, never a region or another player's inventory. */
     private int previewStarterStock(ServerPlayer player, SettlementRegistry.Settlement settlement) {
-        if (!(selectionBounds(player) instanceof Some<Cuboid>(var selected))
-                || !selected.min().equals(selected.max())) {
-            return settlementFeedback(player, "shelter_barrel_selection");
-        }
-        BlockPoint source = selected.min();
+        var selected = selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max())).map(Cuboid::min);
+        return selected.orElse(() -> constructionStocks.andThen(stock -> stock.source(settlement)))
+                .match(source -> reportStarterStock(player, settlement, source, false),
+                        () -> settlementFeedback(player, "shelter_barrel_selection"));
+    }
+
+    private int assignStarterStock(ServerPlayer player, SettlementRegistry.Settlement settlement, String expected) {
+        return singleSelectedStock(player, settlement)
+                .filter(source -> SettlementDialog.stockArgument(source).equals(expected))
+                .match(source -> reportStarterStock(player, settlement, source, true),
+                        () -> settlementFeedback(player, "shelter_stock_stale"));
+    }
+
+    private int reportStarterStock(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint source,
+            boolean designate) {
         if (!settlement.territory().contains(source)) {
             return settlementFeedback(player, "shelter_barrel_outside");
         }
@@ -2158,6 +2187,17 @@ public final class MinecraftRealmZones {
         List<PlacementMaterialAvailability.Line> lines = stock.ok().toOptional().orElseThrow();
         if (lines.size() != 1 || !lines.getFirst().item().equals(StarterShelterBlueprint.MATERIAL)) {
             return settlementFeedback(player, "shelter_barrel_cost_unknown");
+        }
+        if (designate) {
+            if (!(constructionStocks instanceof Some<MinecraftConstructionStocks>(var registry))) {
+                return settlementFeedback(player, "shelter_stock_unavailable");
+            }
+            switch (registry.assign(settlement, source)) {
+                case REFUSED -> { return settlementFeedback(player, "shelter_stock_unavailable"); }
+                case ASSIGNED -> registry.queueSave(activeServer);
+                case SAME -> { }
+            }
+            settlementFeedback(player, "shelter_stock_assigned", source.x(), source.y(), source.z());
         }
         var line = lines.getFirst();
         settlementFeedback(player, "shelter_barrel_stock", source.x(), source.y(), source.z(),
