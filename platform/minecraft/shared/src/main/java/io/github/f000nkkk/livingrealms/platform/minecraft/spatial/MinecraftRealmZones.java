@@ -129,6 +129,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkRate;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMentorship;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenSchoolPolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStudyTravel;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLessonSchedule;
@@ -179,7 +180,7 @@ public final class MinecraftRealmZones {
     private static final int CITIZEN_PROJECTION_INTERVAL_TICKS = 20;
     private static final int CITIZEN_PROJECTION_BUDGET = 8;
     private static final int CITIZEN_RECLAIM_BUDGET = 4;
-    private static final long DEMOGRAPHY_DAY_TICKS = 24000L;
+    private static final long DEMOGRAPHY_DAY_TICKS = CitizenSchoolPolicy.DAY_TICKS;
     private static final int DEMOGRAPHY_EVENT_BUDGET = 8;
     private static final int DEMOGRAPHY_PAIR_BUDGET = 32;
     private static final int MAX_DEMOGRAPHY_REGIONS = 8;
@@ -1042,7 +1043,15 @@ public final class MinecraftRealmZones {
                         .then(Commands.literal("clear")
                                 .executes(context -> clearStudyArea(context.getSource().getPlayerOrException())))
                         .then(Commands.literal("status")
-                                .executes(context -> studyAreaStatus(context.getSource().getPlayerOrException()))))
+                                .executes(context -> studyAreaStatus(context.getSource().getPlayerOrException())))
+                        .then(Commands.literal("configure")
+                                .then(Commands.argument("subject", StringArgumentType.word())
+                                        .then(Commands.argument("opens", IntegerArgumentType.integer(0, CitizenSchoolPolicy.DAY_TICKS - 1))
+                                                .then(Commands.argument("closes", IntegerArgumentType.integer(0, CitizenSchoolPolicy.DAY_TICKS - 1))
+                                                        .executes(context -> configureStudyArea(context.getSource().getPlayerOrException(),
+                                                                StringArgumentType.getString(context, "subject"),
+                                                                IntegerArgumentType.getInteger(context, "opens"),
+                                                                IntegerArgumentType.getInteger(context, "closes"))))))))
                 .then(Commands.literal("rail").then(Commands.literal("survey")
                         .executes(context -> surveyRail(context.getSource().getPlayerOrException()))))
                 .then(Commands.literal("navigation")
@@ -2463,6 +2472,37 @@ public final class MinecraftRealmZones {
         });
     }
 
+    private int configureStudyArea(ServerPlayer player, String subject, int opens, int closes) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!ExperimentalFeatures.enabled() || !activeServer.getPlayerList().isOp(player.nameAndId())) return 0;
+            if (!(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return 0;
+            CitizenSchoolPolicy policy;
+            try {
+                policy = new CitizenSchoolPolicy(subject, opens, closes);
+            } catch (IllegalArgumentException invalid) {
+                player.sendSystemMessage(Component.literal("Subject must be all, builder, farmer, crafter, woodworker or miner."));
+                return 0;
+            }
+            switch (registry.configure(value, anchor, policy)) {
+                case REFUSED -> {
+                    player.sendSystemMessage(Component.literal("Register a current owned study area first."));
+                    return 0;
+                }
+                case ASSIGNED -> registry.queueSave(activeServer);
+                case SAME -> { }
+            }
+            player.sendSystemMessage(Component.literal("School policy: " + schoolPolicyStatus(policy)));
+            return 1;
+        });
+    }
+
+    private String schoolPolicyStatus(CitizenSchoolPolicy policy) {
+        return policy.subject() + "; hours " + (policy.opens() == policy.closes() ? "all day"
+                : policy.opens() + "–" + policy.closes()) + "; "
+                + (policy.openAt(uiTick) ? "open" : "closed")
+                + " at simulation tick " + uiTick % CitizenSchoolPolicy.DAY_TICKS;
+    }
+
     private int clearStudyArea(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (!activeServer.getPlayerList().isOp(player.nameAndId())) return 0;
@@ -2487,6 +2527,7 @@ public final class MinecraftRealmZones {
             player.sendSystemMessage(Component.literal(area == null ? "No study area; local learning enabled."
                     : !area.matches(value, anchor) ? "Study area is stale; register again or clear."
                             : "Study area: " + area.bounds().min() + " to " + area.bounds().max()
+                                    + "; " + schoolPolicyStatus(area.policy())
                                     + "; family lessons may take place outside."));
             return 1;
         });
@@ -2690,8 +2731,12 @@ public final class MinecraftRealmZones {
                     && !(area.bounds().contains(standing.point()) && area.bounds().contains(rest.point()))
                     && standing.offset() == 0 && rest.offset() == 0;
             if (!direct && !travel) continue;
+            boolean schoolInstruction = area != null && (!parent
+                    || (area.bounds().contains(standing.point()) && area.bounds().contains(rest.point())));
+            if (schoolInstruction && !area.policy().openAt(uiTick)) continue;
             var knowledge = citizens.skills(id).unwrapOr(CitizenSkills.EMPTY);
-            var offer = CitizenMentorship.bestTrade(knowledge, studentSkills);
+            var offer = schoolInstruction ? area.policy().bestTrade(knowledge, studentSkills)
+                    : CitizenMentorship.bestTrade(knowledge, studentSkills);
             if (offer.isNone()) continue;
             var trade = offer.toOptional().orElseThrow();
             int gain = CitizenMentorship.experience(knowledge, studentSkills, trade);
@@ -2713,7 +2758,14 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private boolean classroomLesson(ActiveLesson lesson) {
+        return lesson.area() != null && lesson.area().bounds().contains(lesson.mentorRest().point())
+                && lesson.area().bounds().contains(lesson.learnerRest().point());
+    }
+
     private void admitLesson(ActiveLesson lesson) {
+        if (classroomLesson(lesson) && (!lesson.area().policy().openAt(uiTick)
+                || !lesson.area().policy().allows(lesson.trade()))) return;
         if (!lessons.admit(new CitizenLessonSchedule.Lesson<>(lesson.settlement().id(), lesson.mentor(),
                 lesson.learner(), lesson.finishes(), lesson))) return;
         // Only a new lesson inside a registered classroom can recruit additional
@@ -2763,7 +2815,8 @@ public final class MinecraftRealmZones {
                 || !lessonScopeCurrent(offer)) return;
         var settlement = offer.settlement();
         var owner = offer.owner();
-        if (offer.area() == null) return;
+        if (offer.area() == null || !offer.area().policy().openAt(uiTick)
+                || !offer.area().policy().allows(offer.trade())) return;
         var bounds = offer.area().bounds();
         boolean mentorInside = bounds.contains(offer.mentorRest().point());
         boolean learnerInside = bounds.contains(offer.learnerRest().point());
@@ -2901,7 +2954,8 @@ public final class MinecraftRealmZones {
         var offer = visit.offer;
         var owner = offer.owner();
         var settlement = offer.settlement();
-        if (!lessonScopeCurrent(offer) || uiTick - visit.startedAt >= ROUTE_TIMEOUT_TICKS
+        if (!lessonScopeCurrent(offer) || !offer.area().policy().openAt(uiTick)
+                || !offer.area().policy().allows(offer.trade()) || uiTick - visit.startedAt >= ROUTE_TIMEOUT_TICKS
                 || !(owner.level().getEntityInAnyDimension(offer.mentor()) instanceof CitizenEntity teacher)
                 || !(owner.level().getEntityInAnyDimension(offer.learner()) instanceof CitizenEntity student)
                 || !teacher.isAlive() || teacher.level() != owner.level() || !teacher.belongsToProjection(settlement.id())
@@ -2970,7 +3024,8 @@ public final class MinecraftRealmZones {
     }
 
     private boolean lessonCurrent(ActiveLesson lesson) {
-        if (!lessonScopeCurrent(lesson)) return false;
+        if (!lessonScopeCurrent(lesson)
+                || (classroomLesson(lesson) && !lesson.area().policy().allows(lesson.trade()))) return false;
         var owner = lesson.owner();
         var settlement = lesson.settlement();
         if (!(owner.level().getEntityInAnyDimension(lesson.mentor()) instanceof CitizenEntity teacher)
