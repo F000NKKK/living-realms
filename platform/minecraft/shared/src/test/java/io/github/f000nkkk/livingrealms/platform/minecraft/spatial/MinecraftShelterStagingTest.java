@@ -63,6 +63,19 @@ final class MinecraftShelterStagingTest {
         assertThrows(IllegalArgumentException.class, () -> task.arrived(REFUGE, 40, 50));
     }
 
+    @Test
+    void scaffoldTerminalOutcomesReleaseTheWorkerWithoutReleasingTheOrderInFlight() {
+        var phase = MinecraftShelterStaging.BuilderPhase.class;
+        var active = java.util.EnumSet.of(MinecraftShelterStaging.BuilderPhase.UNAPPROVED,
+                MinecraftShelterStaging.BuilderPhase.SAVED, MinecraftShelterStaging.BuilderPhase.APPROACHING,
+                MinecraftShelterStaging.BuilderPhase.AT_SCAFFOLD, MinecraftShelterStaging.BuilderPhase.SAVING_INTENT,
+                MinecraftShelterStaging.BuilderPhase.INTENT_SAVED, MinecraftShelterStaging.BuilderPhase.APPLYING_FIRST,
+                MinecraftShelterStaging.BuilderPhase.BUILDING_HOME);
+        for (var value : java.util.EnumSet.allOf(phase)) {
+            assertEquals(active.contains(value), value.holdsWorker(), value.name());
+        }
+    }
+
     private static MinecraftShelterStaging staging(ShelterBuildSite.Schedule schedule) {
         return new MinecraftShelterStaging(TOKEN, WORKER, SETTLEMENT, MARKER, true, STOCK, PLAN, PLOT, REFUGE,
                 schedule, 40, MinecraftShelterStaging.Phase.WALKING);

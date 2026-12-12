@@ -16,6 +16,21 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
         ShelterBuildSite.Schedule schedule, long expires, Phase phase) {
     enum Phase { WALKING, WAITING }
 
+    /** Terminal results keep the saved order inspectable but do not reserve the worker. */
+    enum BuilderPhase {
+        UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, APPLYING_FIRST, BUILDING_HOME,
+        INTENT_FAILED, FIRST_PLACED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE, HOME_COMPLETE, HOME_STOPPED;
+
+        boolean holdsWorker() {
+            return switch (this) {
+                case UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED,
+                        APPLYING_FIRST, BUILDING_HOME -> true;
+                case INTENT_FAILED, FIRST_PLACED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE,
+                        HOME_COMPLETE, HOME_STOPPED -> false;
+            };
+        }
+    }
+
     MinecraftShelterStaging {
         requireNonNull(token);
         requireNonNull(worker);

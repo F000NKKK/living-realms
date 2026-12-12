@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftShelterStaging.BuilderPhase;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
@@ -281,14 +282,6 @@ public final class MinecraftRealmZones {
     private static final long SHELTER_BUILD_RETRY_TICKS = 10;
     private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
 
-    private enum BuilderPhase {
-        UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, INTENT_FAILED,
-        APPLYING_FIRST, FIRST_PLACED, MUTATION_STOPPED, BUILDING_HOME, HOME_COMPLETE, HOME_STOPPED;
-
-        boolean holdsWorker() {
-            return this != HOME_COMPLETE && this != HOME_STOPPED;
-        }
-    }
     private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
             MemoryReservation memory, BuilderPhase phase, long retryAt,
             java.util.Optional<MinecraftStarterApproval.SavedSelection> selection,
@@ -302,7 +295,7 @@ public final class MinecraftRealmZones {
         BlockPoint destination() {
             return switch (phase) {
                 case APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED, INTENT_FAILED,
-                        APPLYING_FIRST, FIRST_PLACED, MUTATION_STOPPED ->
+                        APPLYING_FIRST, FIRST_PLACED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE ->
                         job.firstScaffoldStance().orElseThrow();
                 default -> job.refuge();
             };
@@ -1803,18 +1796,29 @@ public final class MinecraftRealmZones {
                     if (build == null && !buildWrites.isOccupied()) beginStarterBuild(held);
                     continue;
                 }
+                if (!privateScaffoldOwner(player)) {
+                    markScaffoldUnavailable(held);
+                    continue;
+                }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
                 approachFirstScaffold(attempt, job.firstScaffoldStance().orElseThrow());
             } else if (held.phase() == BuilderPhase.AT_SCAFFOLD && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()
                     && !scaffoldIntents.isOccupied()) {
+                if (!privateScaffoldOwner(player)) {
+                    markScaffoldUnavailable(held);
+                    continue;
+                }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
                 prepareFirstScaffoldIntent(attempt);
             } else if (held.phase() == BuilderPhase.INTENT_SAVED && uiTick >= held.retryAt()
-                    && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()
-                    && privateScaffoldOwner(player)) {
+                    && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
+                if (!privateScaffoldOwner(player)) {
+                    markScaffoldUnavailable(held);
+                    continue;
+                }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
                 applyFirstScaffold(attempt);
@@ -2508,8 +2512,8 @@ public final class MinecraftRealmZones {
                 ? java.util.Optional.of(new SettlementDialog.BuilderStatus(held.job().token(), held.destination(),
                         switch (held.phase()) {
                             case APPROACHING -> "shelter_scaffold_approach";
-                            case AT_SCAFFOLD, SAVING_INTENT, INTENT_FAILED,
-                                    APPLYING_FIRST, MUTATION_STOPPED -> "shelter_scaffold_stance";
+                            case AT_SCAFFOLD, SAVING_INTENT, APPLYING_FIRST -> "shelter_scaffold_stance";
+                            case INTENT_FAILED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE -> "shelter_scaffold_paused";
                             case INTENT_SAVED -> "shelter_scaffold_intent_ready";
                             case FIRST_PLACED -> "shelter_scaffold_first_placed";
                             case BUILDING_HOME -> "shelter_home_building";
@@ -3164,6 +3168,13 @@ public final class MinecraftRealmZones {
                 && activeServer.getPlayerList().getPlayers().size() == 1
                 && currentUiPlayer(player) && activeServer.isSingleplayerOwner(
                         new net.minecraft.server.players.NameAndId(player.getGameProfile()));
+    }
+
+    /** A placement terminal leaves the journal inspectable but never holds the resident. */
+    private void markScaffoldUnavailable(HeldShelter held) {
+        if (stagedShelters.replace(held.job().settlement().id(), held, held.in(BuilderPhase.SCAFFOLD_UNAVAILABLE))) {
+            settlementFeedback(held.player(), "shelter_scaffold_placement_unavailable");
+        }
     }
 
     /** Consume the live in-memory ticket at most once. Never infer one from a pending file on disk. */

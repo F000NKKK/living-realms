@@ -264,3 +264,5 @@ and pending debit remain; ordinary game dispatch still has to call this
 coordinator with real world and stock exclusions.
 
 The ordinary Build-tab staging action can assign an idle adult already at the chosen refuge. That adult must have the exact saved whole-block rest and match the live projection. Only the assigned resident is excluded from that forecast; the founder and other physical occupants still count. The zero-step task uses the normal route arrival handler and cannot bypass a save, stock check or explicit approval.
+
+The current native scaffold pilot still stops after one installed section; that native write does not prove a durable successor. A terminal scaffold result leaves its journal and placement untouched, marks the site paused and frees the resident for other work. An unavailable host refuses the attempt instead of reserving a worker for a mutation it cannot perform.
