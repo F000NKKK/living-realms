@@ -276,6 +276,8 @@ public final class MinecraftRealmZones {
     private static final int LESSON_NEARBY_LIMIT = 16;
     private static final double LESSON_RADIUS = 4;
     private static final int LESSON_CAPACITY = 32;
+    private static final int CLASS_LEARNER_CAPACITY = 3;
+    private static final int CLASS_CANDIDATE_LIMIT = 8;
     private static final int LESSONS_PER_SETTLEMENT = 4;
     private static final int LESSON_SEARCHES_PER_PROJECTION = 2;
     private Option<MinecraftStudyAreas> studyAreas = none();
@@ -2712,8 +2714,44 @@ public final class MinecraftRealmZones {
     }
 
     private void admitLesson(ActiveLesson lesson) {
-        lessons.admit(new CitizenLessonSchedule.Lesson<>(lesson.settlement().id(), lesson.mentor(),
-                lesson.learner(), lesson.finishes(), lesson));
+        if (!lessons.admit(new CitizenLessonSchedule.Lesson<>(lesson.settlement().id(), lesson.mentor(),
+                lesson.learner(), lesson.finishes(), lesson))) return;
+        // Only a new lesson inside a registered classroom can recruit additional
+        // students. No mid-session joins or travel reservations share a mentor.
+        var area = lesson.area();
+        var owner = lesson.owner();
+        var settlement = lesson.settlement();
+        if (area == null || !area.bounds().contains(lesson.mentorRest().point())
+                || !area.bounds().contains(lesson.learnerRest().point())
+                || !lessons.hasRoom(settlement.id())
+                || !(owner.level().getEntityInAnyDimension(lesson.mentor()) instanceof CitizenEntity teacher)) return;
+        var knowledge = citizens.skills(lesson.mentor()).unwrapOr(CitizenSkills.EMPTY);
+        var nearby = new ArrayList<CitizenEntity>(CLASS_CANDIDATE_LIMIT);
+        owner.level().getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(CitizenEntity.class),
+                teacher.getBoundingBox().inflate(LESSON_RADIUS),
+                entity -> entity != teacher && entity.isAlive() && entity.belongsToProjection(settlement.id())
+                        && !lessons.busy(entity.getUUID()) && !visitingSchool(entity.getUUID()),
+                nearby, CLASS_CANDIDATE_LIMIT);
+        nearby.sort(java.util.Comparator.comparingDouble((CitizenEntity entity) -> lessonDistanceSquared(teacher, entity))
+                .thenComparing(CitizenEntity::getUUID));
+        int enrolled = 1;
+        for (var learner : nearby) {
+            if (enrolled >= CLASS_LEARNER_CAPACITY || !lessons.hasRoom(settlement.id())) break;
+            UUID id = learner.getUUID();
+            if (lessons.busy(id) || visitingSchool(id)
+                    || !citizens.lifeProfile(id).isSomeAnd(life -> CitizenMentorship.learnerEligible(life, lesson.day()))) continue;
+            var rest = citizens.rest(id);
+            if (rest.isNone()) continue;
+            var standing = rest.toOptional().orElseThrow();
+            if (!area.bounds().contains(standing.point())
+                    || CitizenMentorship.experience(knowledge, citizens.skills(id).unwrapOr(CitizenSkills.EMPTY),
+                            lesson.trade()) <= 0) continue;
+            var member = new ActiveLesson(owner, settlement, lesson.anchor(), lesson.mentor(), lesson.mentorRest(),
+                    id, standing, lesson.trade(), lesson.day(), lesson.finishes(), area);
+            if (!lessonCurrent(member)) continue;
+            if (lessons.admitGroupMember(new CitizenLessonSchedule.Lesson<>(settlement.id(), lesson.mentor(),
+                    id, lesson.finishes(), member), lesson.learner(), lesson, CLASS_LEARNER_CAPACITY)) enrolled++;
+        }
     }
 
     /** At most one extra local route search, sharing the existing path tick gate.
@@ -2937,7 +2975,11 @@ public final class MinecraftRealmZones {
         var settlement = lesson.settlement();
         if (!(owner.level().getEntityInAnyDimension(lesson.mentor()) instanceof CitizenEntity teacher)
                 || !(owner.level().getEntityInAnyDimension(lesson.learner()) instanceof CitizenEntity learner)) return false;
-        return availableLessonParticipant(owner, settlement, lesson.mentor(), lesson.mentorRest(), teacher)
+        return citizens.lifeProfile(lesson.mentor()).isSomeAnd(life -> CitizenMentorship.mentorEligible(life, lesson.day()))
+                && citizens.lifeProfile(lesson.learner()).isSomeAnd(life -> CitizenMentorship.learnerEligible(life, lesson.day()))
+                && CitizenMentorship.experience(citizens.skills(lesson.mentor()).unwrapOr(CitizenSkills.EMPTY),
+                        citizens.skills(lesson.learner()).unwrapOr(CitizenSkills.EMPTY), lesson.trade()) > 0
+                && availableLessonParticipant(owner, settlement, lesson.mentor(), lesson.mentorRest(), teacher)
                 && availableLessonParticipant(owner, settlement, lesson.learner(), lesson.learnerRest(), learner)
                 && lessonDistanceSquared(teacher, learner) <= LESSON_RADIUS * LESSON_RADIUS
                 && learner.hasLineOfSight(teacher);
