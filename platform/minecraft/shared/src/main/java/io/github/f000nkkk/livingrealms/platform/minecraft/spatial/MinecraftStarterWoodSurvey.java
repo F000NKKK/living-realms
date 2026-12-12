@@ -132,6 +132,13 @@ final class MinecraftStarterWoodSurvey {
                 && stack.getCount() == 1 && stack.getComponentsPatch().isEmpty();
     }
 
+    boolean rock(BlockPoint point) {
+        var p = pos(point);
+        var loaded = owner.level().getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
+                Math.floorDiv(point.z(), 16));
+        return loaded != null && allowed(point, p) && loaded.getBlockState(p).is(Blocks.STONE);
+    }
+
     boolean safeBerth(BlockPoint point) {
         return allowed(point, pos(point))
                 && new MinecraftCitizenSpawnProbe(owner.level()).readTravel(point) == CitizenSpawnSearch.Observation.CANDIDATE;

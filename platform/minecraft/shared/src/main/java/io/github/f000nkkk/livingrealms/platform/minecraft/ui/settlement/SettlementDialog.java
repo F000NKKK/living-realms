@@ -59,7 +59,7 @@ public final class SettlementDialog {
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
             Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder,
-            Optional<Cuboid> trail, Optional<Cuboid> grove, Optional<Cuboid> workshop, boolean markedBench) {
+            Optional<Cuboid> trail, Optional<Cuboid> grove, Optional<Cuboid> workshop, boolean markedBench, boolean markedStone) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -108,9 +108,11 @@ public final class SettlementDialog {
                 + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value() + " starter_craft "
                 + stockArgument(stock))));
         workshop.filter(ignored -> constructionStock.isPresent()).ifPresent(support ->
-                actions.add(action(markedBench ? "starter_pickaxe" : "starter_workshop", "/" + commandRoot + " "
-                        + PREVIEW_SHELTER + " " + settlement.id() + " " + settlement.revision().value()
-                        + (markedBench ? " starter_pickaxe " : " starter_workshop ") + trailArgument(support))));
+                {
+                    String task = markedBench ? "starter_pickaxe" : markedStone ? "starter_stone" : "starter_workshop";
+                    actions.add(action(task, "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                            + settlement.id() + " " + settlement.revision().value() + " " + task + " " + trailArgument(support)));
+                });
         grove.ifPresent(plot -> actions.add(action("wood_survey", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " wood_survey " + trailArgument(plot))));
         grove.ifPresent(plot -> actions.add(action("wood_harvest", "/" + commandRoot + " " + PREVIEW_SHELTER + " "

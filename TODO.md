@@ -903,4 +903,5 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Add an owner-issued first-workbench order near the assigned barrel, using vanilla oak planks and crafting-table recipes. One log becomes one workbench inside the same verified barrel, or nothing changes.
 - [x] Place the crafted workbench on the support marked by the founder. The resident visits the assigned barrel, walks with a visible workbench and places it through vanilla; both stock and target must share the same loaded chunk.
 - [x] Make the first wooden pickaxe on a marked installed workbench using vanilla recipes. The resident visits stock, works at the bench, and returns the pickaxe and unused planks/sticks to the designated barrel.
-- [ ] Equip the wooden pickaxe for a stone order, produce stone tools and connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.
+- [x] Mine one marked stone with the stocked wooden pickaxe and deliver the actual vanilla cobblestone drop to the same barrel. Check reachability, damage the tool once and stop safely on a stale tool, changed site or full barrel.
+- [ ] Produce stone tools from cobblestone and connect automatic dispatch. Evaluate any stronger cross-storage persistence contract separately from normal vanilla saves.
