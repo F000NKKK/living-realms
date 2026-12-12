@@ -113,3 +113,5 @@ Regression tests cover the exact scaffold install receipt and selected successor
 Regression tests distinguish logical citizen capacity from physical registry and index capacity, reject stale directory bindings after replacement of the registry-owned store, and verify repair receipts advance the serial without debiting another installed scaffold. These are explicit boundary tests, not coverage exclusions.
 
 Selected construction sequence regression coverage now exercises immutable ordinal-zero publication, strict adjacent paid ordinal advancement, wrong pending identity, skipped and replayed ordinals, predecessor verification, and corrupted receipt refusal. Resource translations added by parallel floor construction are sorted without modifying their values.
+
+Scaffold-stock regression tests isolate permanent and temporary materials, reject unavailable or negative stock, reject foreign and released proposals, verify callback exclusion and exhaust/replenish the repair allowance without changing the installed count. Both memory backends are exercised with exact balance checks and zero retained reservations after close.

@@ -752,6 +752,95 @@ final class ShelterScaffoldOrderTest {
     }
 
     @Test
+    void scaffoldStockRejectsInvalidReadsForeignProposalsAndExhaustedRepairAllowance() {
+        var approved = approved();
+        var schedule = schedule(approved);
+        var order = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var foreignOrder = bind(approved, REFUGE, SITE, schedule).ok().toOptional().orElseThrow();
+        var wrongPlan = new ShelterPlacementJournal.SavedPlan(new UUID(91, 1), approved.settlement(),
+                approved.worker(), approved.approval(), WORLD, approved.requirements());
+        var timber = new NamespacedId("minecraft", "oak_planks");
+        var cost = new PlacementMaterialDemand.Cost(timber, 2);
+        int permanent = approved.requirements().demand().getFirst().count();
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(ShelterWorkReservations.MEMORY_BYTES);
+            try (var work = ShelterWorkReservations.open(budget, backend).ok().toOptional().orElseThrow()) {
+                assertEquals(ShelterWorkReservations.Admission.UNKNOWN_ORDER,
+                        work.reserveScaffoldStock(approved, order, cost, item -> fail("unknown order"))
+                                .err().toOptional().orElseThrow());
+                assertEquals(ShelterWorkReservations.Admission.INVALID_SCAFFOLD,
+                        work.reserveScaffoldStock(wrongPlan, order, cost, item -> fail("foreign identity"))
+                                .err().toOptional().orElseThrow());
+                assertTrue(work.reserve(approved.order(), approved.settlement(), approved.worker(), approved.approval(),
+                        WORLD, approved.requirements(), item -> some(permanent)).isOk());
+                assertEquals(new ShelterWorkReservations.StockRejected(new PlacementMaterialAvailability.InvalidStock(timber)),
+                        work.reserveScaffoldStock(approved, order, cost, item -> some(-1)).err().toOptional().orElseThrow());
+                assertEquals(new ShelterWorkReservations.StockRejected(new PlacementMaterialAvailability.Unavailable(timber)),
+                        work.reserveScaffoldStock(approved, order, cost,
+                                item -> io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none())
+                                .err().toOptional().orElseThrow());
+                assertEquals(0, work.reserved(timber));
+                var lease = work.reserveScaffoldStock(approved, order, cost, item -> {
+                    assertEquals(timber, item);
+                    assertEquals(ShelterWorkReservations.Admission.BUSY,
+                            work.reserveScaffoldStock(approved, order, cost, nested -> fail("nested reserve"))
+                                    .err().toOptional().orElseThrow());
+                    return some(4);
+                }).ok().toOptional().orElseThrow();
+                assertEquals(4, work.reserved(timber));
+                assertEquals(permanent, work.reserved(COBBLE));
+                var before = new Checkpoint(order.identity(), new Progress(0, false, 0), 0);
+                var foreign = foreignOrder.prepare(before, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
+                assertEquals(ShelterWorkReservations.Admission.STALE_PREVIEW,
+                        work.spendScaffoldStock(lease, before, foreign, (a, c, n) -> fail("foreign proposal"))
+                                .err().toOptional().orElseThrow());
+                var first = order.prepare(before, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
+                var one = work.spendScaffoldStock(lease, before, first, (a, c, n) -> {
+                    assertEquals(ShelterWorkReservations.Admission.BUSY,
+                            work.spendScaffoldStock(lease, before, first, (x, y, z) -> fail("nested spend"))
+                                    .err().toOptional().orElseThrow());
+                    assertEquals(ShelterWorkReservations.Admission.BUSY,
+                            work.releaseScaffoldStock(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF)
+                                    .err().toOptional().orElseThrow());
+                    return ShelterConstructionOrder.Outcome.COMMITTED;
+                }).ok().toOptional().orElseThrow();
+                assertEquals(2, work.reserved(timber));
+                var second = order.prepare(one, point -> point.equals(A.point()) ? Observation.OWNED : Observation.ABSENT)
+                        .ok().toOptional().orElseThrow();
+                var two = work.spendScaffoldStock(lease, one, second, (a, c, n) -> ShelterConstructionOrder.Outcome.COMMITTED)
+                        .ok().toOptional().orElseThrow();
+                assertEquals(0, work.reserved(timber));
+                var build = order.prepare(two, point -> Observation.OWNED).ok().toOptional().orElseThrow();
+                assertEquals(ShelterWorkReservations.Admission.INVALID_SCAFFOLD,
+                        work.spendScaffoldStock(lease, two, build, (a, c, n) -> fail("not an install"))
+                                .err().toOptional().orElseThrow());
+                var repair = order.prepare(two, point -> Observation.ABSENT).ok().toOptional().orElseThrow();
+                assertEquals(new ShelterWorkReservations.Shortage(new PlacementMaterialAvailability.Line(timber, 2, 0, 2)),
+                        work.spendScaffoldStock(lease, two, repair, (a, c, n) -> fail("no allowance"))
+                                .err().toOptional().orElseThrow());
+                assertEquals(0, work.reserved(timber));
+                assertEquals(permanent, work.reserved(COBBLE));
+                assertTrue(work.replenishScaffoldStock(lease, item -> some(2)).isOk());
+                var repaired = work.spendScaffoldStock(lease, two, repair, (a, c, n) -> ShelterConstructionOrder.Outcome.COMMITTED)
+                        .ok().toOptional().orElseThrow();
+                assertEquals(two.progress(), repaired.progress());
+                assertEquals(two.serial() + 1, repaired.serial());
+                assertTrue(work.releaseScaffoldStock(lease, ShelterSiteClaims.Release.CLEARED_AND_HANDED_OFF).isOk());
+                assertEquals(ShelterWorkReservations.Admission.STALE_PREVIEW,
+                        work.replenishScaffoldStock(lease, item -> fail("released lease")).err().toOptional().orElseThrow());
+                assertEquals(ShelterWorkReservations.Admission.STALE_PREVIEW,
+                        work.spendScaffoldStock(lease, two, repair, (a, c, n) -> fail("released lease"))
+                                .err().toOptional().orElseThrow());
+                assertEquals(ShelterWorkReservations.Admission.STALE_PREVIEW,
+                        work.scaffoldOrder(lease).err().toOptional().orElseThrow());
+                assertEquals(permanent, work.reserved(COBBLE));
+                assertEquals(0, work.reserved(timber));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void uncertainScaffoldSpendKeepsStockQuarantined() {
         var approved = approved();
         var order = bind(approved, REFUGE, SITE, schedule(approved)).ok().toOptional().orElseThrow();
