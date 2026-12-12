@@ -2101,12 +2101,19 @@ public final class MinecraftRealmZones {
         });
     }
 
-    /** A geometric proposal, not proof of available stock or a native route permission. */
+    /** One read-only readiness report for the exact site and its assigned barrel, never a work order. */
     private int previewShelterAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
             ShelterPlan plan) {
         if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
         lastShelterRouteCheck = uiTick;
         var bounds = plan.bounds();
+        var remembered = constructionStocks.andThen(stock -> stock.source(settlement));
+        if (!(remembered instanceof Some<BlockPoint>(var source))) {
+            return settlementFeedback(player, "shelter_readiness_needs_stock");
+        }
+        if (bounds.contains(source)) {
+            return settlementFeedback(player, "shelter_readiness_stock_in_site");
+        }
         var pos = player.blockPosition();
         var refuge = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
         if (bounds.contains(refuge)
@@ -2125,6 +2132,14 @@ public final class MinecraftRealmZones {
         var site = new Cuboid(min, max);
         var model = StarterShelterBlueprint.materialize(plan);
         if (model.isErr()) return settlementFeedback(player, "shelter_route_unknown");
+        var snapshot = model.ok().toOptional().orElseThrow();
+        var requirements = ShelterMaterialRequirements.resolve(snapshot, MinecraftPlacementMaterials::resolve,
+                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
+        if (requirements.isErr()) return settlementFeedback(player, "shelter_barrel_cost_unknown");
+        var materials = inspectStarterStock(player, settlement, source, requirements.ok().toOptional().orElseThrow());
+        if (!(materials instanceof Some<PlacementMaterialAvailability.Line>(var stock))) {
+            return settlementFeedback(player, "shelter_barrel_unavailable");
+        }
         var occupying = new java.util.HashSet<BlockPoint>();
         for (var state : citizens.positionedCitizens(settlement.id())) {
             state.position().filter(site::contains).inspect(point -> {
@@ -2135,12 +2150,17 @@ public final class MinecraftRealmZones {
             });
         }
         var route = MinecraftShelterBuildSnapshot.inspectAutomaticAccess(player.level(), player, allowed, site,
-                refuge, model.ok().toOptional().orElseThrow(), 512,
-                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), occupying, 4);
+                refuge, snapshot, 512, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), occupying, 4);
         if (route.isErr()) return settlementFeedback(player, "shelter_route_unknown");
         var schedule = route.ok().toOptional().orElseThrow();
-        settlementFeedback(player, schedule.install().isEmpty() ? "shelter_route_open" : "shelter_route_supports",
-                schedule.permanent().size(), schedule.install().size());
+        int supports = schedule.install().size();
+        var quote = StarterShelterBlueprint.quote(stock.required(), supports, stock.available());
+        if (quote.missing() != 0) {
+            return settlementFeedback(player, "shelter_readiness_shortage", schedule.permanent().size(), supports,
+                    quote.required(), quote.available(), quote.missing());
+        }
+        settlementFeedback(player, "shelter_readiness_ready", schedule.permanent().size(), supports,
+                quote.required(), quote.available());
         return 1;
     }
 
@@ -2170,6 +2190,15 @@ public final class MinecraftRealmZones {
                         () -> settlementFeedback(player, "shelter_stock_stale"));
     }
 
+    private Option<PlacementMaterialAvailability.Line> inspectStarterStock(ServerPlayer player,
+            SettlementRegistry.Settlement settlement, BlockPoint source, ShelterMaterialRequirements requirements) {
+        var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
+                step -> false, source::equals);
+        return probe.inspectBarrel(requirements, source, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET)).ok()
+                .filter(lines -> lines.size() == 1 && lines.getFirst().item().equals(StarterShelterBlueprint.MATERIAL))
+                .map(List::getFirst);
+    }
+
     private int reportStarterStock(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint source,
             boolean designate) {
         if (!settlement.territory().contains(source)) {
@@ -2177,16 +2206,9 @@ public final class MinecraftRealmZones {
         }
         var requirements = starterShelterRequirements(StarterShelterBlueprint.reference());
         if (requirements.isNone()) return settlementFeedback(player, "shelter_barrel_cost_unknown");
-        var probe = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
-                step -> false, source::equals);
-        var stock = probe.inspectBarrel(requirements.toOptional().orElseThrow(), source,
-                activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
-        if (stock.isErr()) {
+        var stock = inspectStarterStock(player, settlement, source, requirements.toOptional().orElseThrow());
+        if (!(stock instanceof Some<PlacementMaterialAvailability.Line>(var line))) {
             return settlementFeedback(player, "shelter_barrel_unavailable");
-        }
-        List<PlacementMaterialAvailability.Line> lines = stock.ok().toOptional().orElseThrow();
-        if (lines.size() != 1 || !lines.getFirst().item().equals(StarterShelterBlueprint.MATERIAL)) {
-            return settlementFeedback(player, "shelter_barrel_cost_unknown");
         }
         if (designate) {
             if (!(constructionStocks instanceof Some<MinecraftConstructionStocks>(var registry))) {
@@ -2199,7 +2221,6 @@ public final class MinecraftRealmZones {
             }
             settlementFeedback(player, "shelter_stock_assigned", source.x(), source.y(), source.z());
         }
-        var line = lines.getFirst();
         settlementFeedback(player, "shelter_barrel_stock", source.x(), source.y(), source.z(),
                 Items.COBBLESTONE.getDefaultInstance().getHoverName(), line.required(), line.available(), line.missing());
         return 1;
