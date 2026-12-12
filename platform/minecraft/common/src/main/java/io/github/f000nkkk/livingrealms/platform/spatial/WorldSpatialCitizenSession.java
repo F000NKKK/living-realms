@@ -39,6 +39,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpatialArchive;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpatialPool;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
@@ -431,6 +432,63 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             local.forEach((settlement, count) -> counts.merge(settlement, count, Integer::sum));
         }
         return Map.copyOf(counts);
+    }
+
+    /** Logical placement, not the number of loaded native entities. */
+    public Map<UUID, WorldCitizenSession.PopulationStatus> placementBySettlement() {
+        checkOpen();
+        var counts = new HashMap<UUID, WorldCitizenSession.PopulationStatus>();
+        for (var partition : registry.snapshot()) {
+            var storage = registry.storage(partition).toOptional().orElseThrow();
+            var local = new CitizenPosition(storage, catalog).placementCounts().ok().toOptional().orElseThrow();
+            local.forEach((settlement, status) -> counts.merge(settlement,
+                    new WorldCitizenSession.PopulationStatus(status.placed(), status.waiting()),
+                    WorldCitizenSession.PopulationStatus::plus));
+        }
+        return Map.copyOf(counts);
+    }
+
+    /** Detached, persistently ordered positioned rows, including pending spatial migrations. */
+    public List<CitizenPosition.State> positionedCitizens(UUID settlement) {
+        requireNonNull(settlement);
+        return residentStates().stream().filter(row -> settlement.equals(row.identity().settlement())
+                && row.position().isSome()).toList();
+    }
+
+    public record ProjectionCandidate(SettlementRegistry.Settlement settlement, CitizenPosition.State state) {
+        /** Position absence is authoritative, regardless of region or native entity state. */
+        public boolean matchesLocation(NamespacedId dimension, BlockPoint point) {
+            return settlement.dimension().equals(dimension) && state.position().isSomeAnd(point::equals);
+        }
+    }
+
+    public record ProjectionBatch(int nextIndex, List<ProjectionCandidate> candidates) {
+        public ProjectionBatch {
+            candidates = List.copyOf(candidates);
+        }
+    }
+
+    /**
+     * At most one rotation per invocation, counting unplaced rows against the budget.
+     * Capture one UUID-ordered view for the entire batch, not one snapshot per citizen.
+     * Consumers must revalidate detached candidates before committing native mutations.
+     */
+    public ProjectionBatch projectionBatch(int cursor, int budget) {
+        checkOpen();
+        if (budget < 0) throw new IllegalArgumentException("Negative projection budget");
+        if (budget == 0) return new ProjectionBatch(cursor, List.of());
+        var rows = residentStates();
+        if (rows.isEmpty()) return new ProjectionBatch(0, List.of());
+        int index = Math.floorMod(cursor, rows.size());
+        int limit = Math.min(budget, rows.size());
+        var candidates = new ArrayList<ProjectionCandidate>(limit);
+        for (int i = 0; i < limit; i++) {
+            var state = rows.get(index);
+            var settlement = settlements.registry().find(state.identity().settlement()).toOptional().orElseThrow();
+            candidates.add(new ProjectionCandidate(settlement, state));
+            index = (index + 1) % rows.size();
+        }
+        return new ProjectionBatch(index, candidates);
     }
 
     private HashMap<UUID, Integer> pendingBySettlement() {
