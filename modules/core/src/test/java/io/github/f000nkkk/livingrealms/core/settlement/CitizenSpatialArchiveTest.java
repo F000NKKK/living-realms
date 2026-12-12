@@ -6,9 +6,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import io.github.f000nkkk.livingrealms.core.ecs.PartitionRegistry;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryScope;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -51,6 +57,119 @@ final class CitizenSpatialArchiveTest {
         var empty = new CitizenSpatialArchive.Snapshot(32, List.of());
         CitizenSpatialArchive.save(path, empty);
         assertEquals(empty, CitizenSpatialArchive.load(path));
+    }
+
+    private static SettlementRegistry settlements(MemoryBudget budget) {
+        var settlements = SettlementRegistry.create(Map.of(WORLD,
+                new Cuboid(new BlockPoint(-100, -64, -100), new BlockPoint(100, 319, 100))), 1, budget)
+                .ok().toOptional().orElseThrow();
+        settlements.found(HOME, FIRST, WORLD, new BlockPoint(0, 64, 0)).ok().toOptional().orElseThrow();
+        return settlements;
+    }
+
+    @Test
+    void restoresAllComponentsAndResumesPendingMigrationAcrossBackends() throws IOException {
+        var file = directory.resolve("restore.lrsp");
+        CitizenSpatialArchive.save(file, snapshot());
+        var saved = CitizenSpatialArchive.load(file);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var catalog = CitizenDemographicStorageTest.completeCatalog();
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 4)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                var pool = CitizenSpatialPool.restore(saved, settlements, registry, budget, backend, catalog, config)
+                        .ok().toOptional().orElseThrow();
+                assertEquals(saved, pool.snapshot());
+                var first = pool.referenceFor(FIRST).toOptional().orElseThrow();
+                var second = pool.referenceFor(SECOND).toOptional().orElseThrow();
+                var oldPartition = registry.route(first).toOptional().orElseThrow();
+                var newRef = pool.synchronize(settlements, FIRST, 32).ok().toOptional().orElseThrow();
+                assertTrue(registry.route(first).isNone());
+                var newPartition = registry.route(newRef).toOptional().orElseThrow();
+                assertNotEquals(oldPartition, newPartition);
+                assertEquals(some(new CitizenRegion(WORLD, 16, 0, 0)),
+                        pool.locality(newPartition).toOptional().orElseThrow());
+                var positions = new CitizenPosition(registry.storage(newPartition).toOptional().orElseThrow(), catalog);
+                assertEquals(saved.partitions().getFirst().citizens(), positions.snapshot().ok().toOptional().orElseThrow());
+                assertEquals(second, pool.referenceFor(SECOND).toOptional().orElseThrow());
+                assertTrue(pool.remove(FIRST, newRef));
+                assertTrue(pool.remove(SECOND, second));
+                assertEquals(4, pool.reclaimEmpty(4));
+                assertEquals(baseline, budget.reservedBytes());
+                // Reload the same bytes: runtime references belong to new registries.
+                var reloaded = CitizenSpatialPool.restore(saved, settlements, registry, budget, backend, catalog, config)
+                        .ok().toOptional().orElseThrow();
+                assertEquals(saved, reloaded.snapshot());
+                assertNotEquals(first, reloaded.referenceFor(FIRST).toOptional().orElseThrow());
+                assertTrue(reloaded.remove(FIRST, reloaded.referenceFor(FIRST).toOptional().orElseThrow()));
+                assertTrue(reloaded.remove(SECOND, reloaded.referenceFor(SECOND).toOptional().orElseThrow()));
+                assertEquals(3, reloaded.reclaimEmpty(4));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void failedRestoreReclaimsEveryPreviouslyAdmittedResidentAndPartition() throws IOException {
+        var saved = snapshot();
+        var firstPartition = saved.partitions().getFirst();
+        var unknown = new CitizenPosition.State(new CitizenPopulation.Identity(SECOND, new UUID(9, 9)), none());
+        var invalidPosition = new CitizenPosition.State(new CitizenPopulation.Identity(SECOND, HOME),
+                some(new BlockPoint(100, 64, 100)));
+        var invalidLineage = new CitizenPosition.State(new CitizenPopulation.Identity(SECOND, HOME), none(),
+                none(), none(), some(new CitizenLineage.Parents(SECOND, FIRST)));
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var catalog = CitizenDemographicStorageTest.completeCatalog();
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 3)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var config = new CitizenPartitionPool.Configuration(32, 64, 4096, 65536);
+                for (var bad : List.of(unknown, invalidPosition, invalidLineage)) {
+                    var invalid = new CitizenSpatialArchive.Snapshot(16, List.of(firstPartition,
+                            new CitizenSpatialArchive.Partition(none(), List.of(bad))));
+                    var error = CitizenSpatialPool.restore(invalid, settlements, registry, budget, backend, catalog, config)
+                            .err().toOptional().orElseThrow();
+                    if (bad == unknown) {
+                        assertInstanceOf(CitizenSpatialPool.ResidentRejected.class, error);
+                    } else {
+                        assertInstanceOf(CitizenSpatialPool.ComponentRejected.class, error);
+                    }
+                    assertEquals(0, registry.size());
+                    assertEquals(baseline, budget.reservedBytes());
+                }
+
+                // Measure the exact cost of a successful first partition, then
+                // deny the second partition using a child budget of that size.
+                var single = new CitizenSpatialArchive.Snapshot(16, List.of(firstPartition));
+                var probe = CitizenSpatialPool.restore(single, settlements, registry, budget, backend, catalog, config)
+                        .ok().toOptional().orElseThrow();
+                long bytes = budget.reservedBytes() - baseline;
+                assertTrue(probe.remove(FIRST, probe.referenceFor(FIRST).toOptional().orElseThrow()));
+                assertEquals(1, probe.reclaimEmpty(1));
+                var limited = budget.child(bytes);
+                assertInstanceOf(CitizenSpatialPool.ProvisionRejected.class,
+                        CitizenSpatialPool.restore(saved, settlements, registry, limited, backend, catalog, config)
+                                .err().toOptional().orElseThrow());
+                assertEquals(0, limited.reservedBytes());
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+                // Successful retry after all failures uses the same registry.
+                var restored = CitizenSpatialPool.restore(saved, settlements, registry, budget, backend, catalog, config)
+                        .ok().toOptional().orElseThrow();
+                assertEquals(saved, restored.snapshot());
+                assertTrue(restored.remove(FIRST, restored.referenceFor(FIRST).toOptional().orElseThrow()));
+                assertTrue(restored.remove(SECOND, restored.referenceFor(SECOND).toOptional().orElseThrow()));
+                assertEquals(3, restored.reclaimEmpty(3));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
     }
 
     @Test

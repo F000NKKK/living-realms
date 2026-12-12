@@ -183,35 +183,9 @@ public final class CitizenArchiveFile {
                             if (admission instanceof Err(var failure)) {
                                 return err(new CitizenRejected(failure));
                             }
-                            if (state.position() instanceof Some<BlockPoint>(var point)) {
-                                var home = settlements.find(identity.settlement()).toOptional().orElseThrow();
-                                var placed = positions.placeRest(settlements, admission.ok().toOptional().orElseThrow(),
-                                        home.dimension(), new CitizenPosition.Rest(point, state.restOffset()));
-                                if (placed instanceof Err(var failure)) {
-                                    return err(new PositionRejected(failure));
-                                }
-                            }
-                            if (state.genome() instanceof Some<CitizenGenetics.Genome>(var genome)) {
-                                var initialized = new CitizenGenomeStorage(store, catalog)
-                                        .initialize(admission.ok().toOptional().orElseThrow(), genome);
-                                if (initialized instanceof Err(var failure)) {
-                                    return err(new GenomeRejected(failure));
-                                }
-                            }
-                            if (state.life() instanceof Some<CitizenLifeProfile>(var life)) {
-                                var initialized = new CitizenLifeStorage(store, catalog)
-                                        .initialize(admission.ok().toOptional().orElseThrow(), life);
-                                if (initialized instanceof Err(var failure)) {
-                                    return err(new LifeRejected(failure));
-                                }
-                            }
-                            if (state.lineage() instanceof Some<CitizenLineage>(var lineage)) {
-                                var initialized = new CitizenLineageStorage(store, catalog)
-                                        .initialize(admission.ok().toOptional().orElseThrow(), lineage);
-                                if (initialized instanceof Err(var failure)) {
-                                    return err(new LineageRejected(failure));
-                                }
-                            }
+                            var restored = restoreComponents(store, catalog, positions, settlements,
+                                    admission.ok().toOptional().orElseThrow(), state);
+                            if (restored instanceof Err(var failure)) return err(failure);
                         }
                         retained = true;
                         return ok(store);
@@ -221,6 +195,43 @@ public final class CitizenArchiveFile {
                         }
                     }
                 });
+    }
+
+    /** Initialize the saved optional components on an admitted citizen. The caller owns rollback. */
+    static Result<Boolean, RestoreFailure> restoreComponents(EcsStorage store, ComponentTypeRegistry catalog, CitizenPosition positions,
+            SettlementRegistry settlements, io.github.f000nkkk.livingrealms.core.ecs.EntityRef reference,
+            CitizenPosition.State state) {
+        var identity = state.identity();
+        if (state.position() instanceof Some<BlockPoint>(var point)) {
+            var home = settlements.find(identity.settlement()).toOptional().orElseThrow();
+            var placed = positions.placeRest(settlements, reference,
+                    home.dimension(), new CitizenPosition.Rest(point, state.restOffset()));
+            if (placed instanceof Err(var failure)) {
+                return err(new PositionRejected(failure));
+            }
+        }
+        if (state.genome() instanceof Some<CitizenGenetics.Genome>(var genome)) {
+            var initialized = new CitizenGenomeStorage(store, catalog)
+                    .initialize(reference, genome);
+            if (initialized instanceof Err(var failure)) {
+                return err(new GenomeRejected(failure));
+            }
+        }
+        if (state.life() instanceof Some<CitizenLifeProfile>(var life)) {
+            var initialized = new CitizenLifeStorage(store, catalog)
+                    .initialize(reference, life);
+            if (initialized instanceof Err(var failure)) {
+                return err(new LifeRejected(failure));
+            }
+        }
+        if (state.lineage() instanceof Some<CitizenLineage>(var lineage)) {
+            var initialized = new CitizenLineageStorage(store, catalog)
+                    .initialize(reference, lineage);
+            if (initialized instanceof Err(var failure)) {
+                return err(new LineageRejected(failure));
+            }
+        }
+        return ok(true);
     }
 
     private static void validateSnapshot(Snapshot snapshot) throws IOException {

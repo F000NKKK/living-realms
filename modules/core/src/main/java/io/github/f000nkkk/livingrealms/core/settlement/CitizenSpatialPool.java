@@ -55,6 +55,61 @@ public final class CitizenSpatialPool {
         pool = new CitizenPartitionPool(registry, budget, backend, catalog, configuration);
     }
 
+    public sealed interface RestoreFailure permits ProvisionRejected, ResidentRejected, ComponentRejected {}
+    public record ProvisionRejected(CitizenPartitionPool.Failure cause) implements RestoreFailure {}
+    public record ResidentRejected(CitizenPartitionPool.Failure cause) implements RestoreFailure {}
+    public record ComponentRejected(CitizenArchiveFile.RestoreFailure cause) implements RestoreFailure {}
+
+    /**
+     * Restore a validated resident checkpoint into an exclusively owned empty registry.
+     * No partial pool is returned. The caller must not observe or mutate the registry
+     * during this cold owner-local transaction. Handles are rebuilt, not deserialized.
+     * Saved locality can intentionally lag the committed position until synchronize.
+     */
+    public static Result<CitizenSpatialPool, RestoreFailure> restore(CitizenSpatialArchive.Snapshot snapshot,
+            SettlementRegistry settlements, PartitionRegistry registry, MemoryBudget budget, MemoryBackend backend,
+            ComponentTypeRegistry catalog, CitizenPartitionPool.Configuration configuration) throws java.io.IOException {
+        CitizenSpatialArchive.validate(snapshot);
+        requireNonNull(settlements);
+        var restored = new CitizenSpatialPool(registry, budget, backend, catalog, configuration, snapshot.blocksPerRegion());
+        boolean committed = false;
+        try {
+            for (var saved : snapshot.partitions()) {
+                var provisioned = restored.pool.provision();
+                if (provisioned.isErr()) return err(new ProvisionRejected(provisioned.err().toOptional().orElseThrow()));
+                var partition = provisioned.ok().toOptional().orElseThrow();
+                restored.localities.put(partition, saved.locality());
+                var store = registry.storage(partition).toOptional().orElseThrow();
+                var positions = new CitizenPosition(store, catalog);
+                for (var state : saved.citizens()) {
+                    var identity = state.identity();
+                    var admission = restored.pool.admitTo(partition, settlements, identity.citizen(), identity.settlement());
+                    if (admission.isErr()) return err(new ResidentRejected(admission.err().toOptional().orElseThrow()));
+                    var components = CitizenArchiveFile.restoreComponents(store, catalog, positions, settlements,
+                            admission.ok().toOptional().orElseThrow(), state);
+                    if (components.isErr()) return err(new ComponentRejected(components.err().toOptional().orElseThrow()));
+                }
+            }
+            committed = true;
+            return ok(restored);
+        } finally {
+            if (!committed) restored.rollbackRestore(snapshot);
+        }
+    }
+
+    private void rollbackRestore(CitizenSpatialArchive.Snapshot snapshot) {
+        // The input UUIDs have already been globally validated. Reuse them
+        // rather than retaining a second population-sized map of references.
+        for (var partition : snapshot.partitions()) {
+            for (var state : partition.citizens()) {
+                var citizen = state.identity().citizen();
+                var reference = pool.referenceFor(citizen);
+                if (reference.isSome()) pool.remove(citizen, reference.toOptional().orElseThrow());
+            }
+        }
+        reclaimEmpty(registry.size());
+    }
+
     /** Outer absence means no managed store; inner absence means unplaced locality. */
     public Option<Option<CitizenRegion>> locality(PartitionRef partition) {
         registry.size();
