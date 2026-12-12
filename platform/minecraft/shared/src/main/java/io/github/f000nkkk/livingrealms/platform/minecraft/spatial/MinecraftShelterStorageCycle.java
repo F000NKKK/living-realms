@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -13,9 +14,11 @@ import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import net.minecraft.SharedConstants;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.chunk.storage.IOWorker;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -158,20 +161,53 @@ final class MinecraftShelterStorageCycle implements AutoCloseable {
         }
     }
 
+    @FunctionalInterface
+    private interface Verify {
+        Option<MinecraftSavedShelterObservation.StoragePhysicalEvidence> run() throws IOException;
+    }
+
     boolean verifySave(QuiescentSave saved) {
         checkOwner();
         if (phase != Phase.WAITING_SAVE || !selected.dimension().equals(saved.dimension())) return false;
-        var admission = memory.reserve(SAVE_BYTES).ok().toOptional();
-        if (admission.isEmpty()) return false;
-        var lease = admission.orElseThrow();
         Path path = journal;
         var current = selected;
         var identity = receipt.identity();
+        return startVerification(() -> MinecraftSavedShelterObservation.forceStoragePhysicalSave(saved.regions(),
+                saved.dataVersion(), saved.dimension(), path, current, identity, saved.registries(), saved.host()));
+    }
+
+    /** Bind the save to the exact live level's terrain worker on the server thread. */
+    boolean verifyNativeSave(ServerLevel level, DirectorySync host) {
+        checkOwner();
+        if (phase != Phase.WAITING_SAVE || !level.getServer().isSameThread()
+                || !(level.getChunkSource().chunkScanner() instanceof IOWorker terrain)) return false;
+        var dimension = level.dimension().identifier();
+        if (!selected.dimension().namespace().equals(dimension.getNamespace())
+                || !selected.dimension().path().equals(dimension.getPath())) return false;
+        var frozenRegistries = level.registryAccess();
+        int dataVersion = SharedConstants.getCurrentVersion().dataVersion().version();
+        Path path = journal;
+        var current = selected;
+        var identity = receipt.identity();
+        return startVerification(() -> {
+            try {
+                // Only this bounded detached worker waits; the Minecraft tick keeps polling.
+                return MinecraftStorageSaveLane.verify(terrain, path, current, identity, dataVersion,
+                        frozenRegistries, host).join();
+            } catch (CompletionException failure) {
+                throw new IOException("Native storage verification did not complete", failure.getCause());
+            }
+        });
+    }
+
+    private boolean startVerification(Verify operation) {
+        var admission = memory.reserve(SAVE_BYTES).ok().toOptional();
+        if (admission.isEmpty()) return false;
+        var lease = admission.orElseThrow();
         try {
             if (!pending.submit(() -> {
                 try (lease) {
-                    var proof = MinecraftSavedShelterObservation.forceStoragePhysicalSave(saved.regions(),
-                            saved.dataVersion(), saved.dimension(), path, current, identity, saved.registries(), saved.host());
+                    var proof = operation.run();
                     return ok(proof.<Completion>map(Verified::new).toOptional().orElse(Failed.MISMATCH));
                 } catch (IOException failure) {
                     return err(failure);

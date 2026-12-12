@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "io.github.f000nkkk.livingrealms.platform.minecraft.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["BarrelInventoryInvoker", "StarterTimberDropMixin"],
+  "mixins": ["BarrelInventoryInvoker", "StarterTimberDropMixin", "StorageIoWorkerAccess", "StorageRegionDirectoryAccess"],
   "injectors": { "defaultRequire": 1 }
 }

@@ -910,6 +910,7 @@ For unresolved architecture or UI behavior, consult the owner's Yog-Mod-Loader a
 - [x] Confirm a journalled stack transfer in quiescent Anvil storage: verify both endpoints and double-chest halves, force the matching regions, and reread exact effects.
 - [x] Bind a transfer intent to one owner-side preparation, the same native storage objects, current approved scope, and closed menus on both halves.
 - [x] Coordinate one slot across detached journal I/O, owner-only native apply and physical save confirmation; no owner waits, replay or teardown.
+- [x] Verify exact saved slots inside the native terrain I/O lane, after pending writes complete and without a synchronous save on the server tick.
 - [ ] Relocate eligible obstructing storage outside the active construction site: new verified destination, journalled exact item transfer, no source removal before verified empty, reject concurrent storage edits.
 - [ ] Bind the section prefetch to real world updates and revalidate live access and claims before making any change.
 - [ ] Split long construction orders into verified work sections linked by shared refuges and live scaffold access. Prove a safe return per section, keep shared supports until dependants leave and replan only uncommitted sections.
