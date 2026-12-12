@@ -545,4 +545,56 @@ final class WorldSpatialCitizenSessionTest {
             assertEquals(0, budget.reservedBytes());
         }
     }
+
+    @Test
+    void incompleteProfilesCannotParticipateInDemographyUntilEligible() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("partial-profiles-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var adult = some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -25L * 365));
+                var future = some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 1));
+                var lineage = some((CitizenLineage) new CitizenLineage.Founder());
+                UUID noLife = new UUID(2, 1);
+                UUID noGenome = new UUID(2, 2);
+                UUID noLineage = new UUID(2, 3);
+                UUID futureBirth = new UUID(2, 4);
+                var rows = List.of(
+                        new CitizenPosition.State(new CitizenPopulation.Identity(noLife, HOME), none(),
+                                some(CitizenGenetics.founder(123, noLife)), none(), lineage),
+                        new CitizenPosition.State(new CitizenPopulation.Identity(noGenome, HOME), none(),
+                                none(), adult, lineage),
+                        new CitizenPosition.State(new CitizenPopulation.Identity(noLineage, HOME), none(),
+                                some(CitizenGenetics.founder(123, noLineage)), adult, none()),
+                        new CitizenPosition.State(new CitizenPopulation.Identity(futureBirth, HOME), none(),
+                                some(CitizenGenetics.founder(123, futureBirth)), future, lineage),
+                        new CitizenPosition.State(new CitizenPopulation.Identity(FATHER, HOME), none(),
+                                some(CitizenGenetics.founder(123, FATHER)),
+                                some(new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, -25L * 365)), lineage));
+                CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
+                        List.of(new CitizenSpatialArchive.Partition(none(), rows))));
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.appearance(noLife).isNone());
+                    assertTrue(session.appearance(noGenome).isNone());
+                    assertTrue(session.appearance(futureBirth).isNone());
+                    assertTrue(session.appearance(noLineage).isSome());
+                    assertEquals(Map.of(HOME, 5), session.populationBySettlement());
+                    assertEquals(new WorldSpatialCitizenSession.PairingReport(0, 0),
+                            session.planFamilies(123, 32, (a, b) -> fail("No eligible mother"), id -> true));
+                    assertFalse(session.isDirty());
+                    session.advanceDemography(123, 20L * 365, 0, id -> true);
+                    assertTrue(session.appearance(futureBirth).isSome());
+                    assertEquals(1, session.planFamilies(123, 32, (a, b) -> true, id -> true).scheduled());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                var registryOnly = budget.child(4 * 64);
+                assertThrows(IOException.class, () ->
+                        WorldSpatialCitizenSession.open(file, settlements, registryOnly, backend, config(4)));
+                assertEquals(0, registryOnly.reservedBytes());
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
