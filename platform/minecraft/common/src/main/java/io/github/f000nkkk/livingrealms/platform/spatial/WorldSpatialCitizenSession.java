@@ -398,11 +398,15 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         checkOpen();
         requireNonNull(resourcesAvailable);
         if (budget < 0) throw new IllegalArgumentException("Invalid birth inspection budget");
+        advanceClock(targetDay, budget);
+        return active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
+    }
+
+    private void advanceClock(long targetDay, int budget) {
         long old = day();
         active.demography().advanceTo(targetDay);
         // A retry can rotate the persisted cursor, even when no birth completes.
         if (old != targetDay || (budget > 0 && pendingBirths() > 0)) dirty = true;
-        return active.demography().processBirths(active.pool(), settlements.registry(), seed, budget, resourcesAvailable);
     }
 
     /** Cold demographic view; UUID order is independent of storage migration. */
@@ -429,8 +433,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return Map.copyOf(counts);
     }
 
-    private int countFor(UUID settlement) {
-        return populationBySettlement().getOrDefault(settlement, 0);
+    private HashMap<UUID, Integer> pendingBySettlement() {
+        var counts = new HashMap<UUID, Integer>();
+        for (var event : active.demography().snapshot()) {
+            counts.merge(event.settlement(), 1, Integer::sum);
+        }
+        return counts;
     }
 
     private static final class Households {
@@ -561,8 +569,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     public record DemographyReport(CitizenBirthQueue.Report births, PairingReport pairs) {}
 
     /** Trusted inventory observation is read once per settlement per cycle.
-     * Delivery reads live demand; conception uses a phase-local count and updates it
-     * only after successful reservations. Callbacks are trusted read-only observers. */
+     * Delivery and conception each capture phase-local demand, then adjust it
+     * only for committed outcomes. Callbacks are trusted read-only observers. */
     public DemographyReport simulateDay(long seed, long targetDay, int eventBudget, int pairBudget,
             Function<UUID, WorldCitizenSession.ResourceObservation> observations,
             BiPredicate<UUID, UUID> householdEligible) {
@@ -573,24 +581,20 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
             throw new IllegalArgumentException("Invalid demographic cycle");
         }
         var observed = new HashMap<UUID, WorldCitizenSession.ResourceObservation>();
-        Function<UUID, CitizenResourcePolicy.Supply> supply = settlement -> {
-            var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
-            int pending = 0;
-            for (var event : active.demography().snapshot()) {
-                if (settlement.equals(event.settlement())) pending++;
-            }
-            return new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
-                    observation.beds(), countFor(settlement), pending);
-        };
-        var deliveries = advanceDemography(seed, targetDay, eventBudget, settlement ->
-                CitizenResourcePolicy.delivery(supply.apply(settlement)) == CitizenResourcePolicy.Decision.AVAILABLE);
+        advanceClock(targetDay, eventBudget);
+        var deliveryResidents = populationBySettlement();
+        var deliveryReservations = pendingBySettlement();
+        var deliveries = active.demography().processBirthsWithSupply(active.pool(), settlements.registry(),
+                seed, eventBudget, settlement -> {
+                    var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
+                    return new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
+                            observation.beds(), deliveryResidents.getOrDefault(settlement, 0),
+                            deliveryReservations.getOrDefault(settlement, 0));
+                });
         if (pairBudget == 0) return new DemographyReport(deliveries, new PairingReport(0, 0));
         // Deliveries can complete or cancel reservations. Capture counts after that phase.
         var residents = populationBySettlement();
-        var reservations = new HashMap<UUID, Integer>();
-        for (var event : active.demography().snapshot()) {
-            reservations.merge(event.settlement(), 1, Integer::sum);
-        }
+        var reservations = pendingBySettlement();
         var pairs = planFamilies(seed, pairBudget, householdEligible, settlement -> {
             var observation = observed.computeIfAbsent(settlement, id -> requireNonNull(observations.apply(id)));
             var demand = new CitizenResourcePolicy.Supply(observation.verified(), observation.foodUnits(),
