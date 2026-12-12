@@ -190,6 +190,151 @@ final class CitizenPartitionPoolTest {
     }
 
     @Test
+    void localMemoryExhaustionProvisionsAnotherPartitionBeforeLogicalCapacity() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(512).ok().toOptional().orElseThrow(), 2)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var catalog = catalog();
+                int indexBytes = CitizenIdentityIndex.memoryBytes(128);
+                var probe = new CitizenPartitionPool(registry, budget, backend, catalog,
+                        new CitizenPartitionPool.Configuration(64, 128, 4096, 65536));
+                for (int i = 0; i < 32; i++) {
+                    var id = new UUID(100, i);
+                    assertTrue(probe.admit(settlements, id, HOME).isOk());
+                }
+                assertEquals(1, probe.partitionCount());
+                // Measure the exact registry and first archetype allocation, excluding
+                // the separately budgeted UUID index. No hardcoded allocator overhead.
+                long oneChunkBudget = budget.reservedBytes() - baseline - indexBytes;
+                assertTrue(oneChunkBudget >= 4096);
+                for (int i = 0; i < 32; i++) {
+                    var id = new UUID(100, i);
+                    assertTrue(probe.remove(id, probe.referenceFor(id).toOptional().orElseThrow()));
+                }
+                assertEquals(1, probe.reclaimEmpty(1));
+                assertEquals(baseline, budget.reservedBytes());
+
+                var pool = new CitizenPartitionPool(registry, budget, backend, catalog,
+                        new CitizenPartitionPool.Configuration(64, 128, 4096, oneChunkBudget));
+                var residents = new java.util.LinkedHashMap<UUID, io.github.f000nkkk.livingrealms.core.ecs.EntityRef>();
+                for (int i = 0; i < 33; i++) {
+                    var id = new UUID(101, i);
+                    residents.put(id, pool.admit(settlements, id, HOME).ok().toOptional().orElseThrow());
+                }
+                assertEquals(2, pool.partitionCount());
+                var first = registry.route(residents.get(new UUID(101, 0))).toOptional().orElseThrow();
+                var second = registry.route(residents.get(new UUID(101, 32))).toOptional().orElseThrow();
+                assertNotEquals(first, second);
+                assertEquals(32, registry.storage(first).toOptional().orElseThrow().size());
+                assertEquals(1, registry.storage(second).toOptional().orElseThrow().size());
+                residents.forEach((id, ref) -> assertEquals(ref, pool.referenceFor(id).toOptional().orElseThrow()));
+                residents.forEach((id, ref) -> assertTrue(pool.remove(id, ref)));
+                assertEquals(2, pool.reclaimEmpty(2));
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
+    void seededLifecycleMatchesIndependentIdentityModelOnBothBackends() {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            try (var scope = new MemoryScope(budget, backend); var settlements = settlements(budget)) {
+                var registry = PartitionRegistry.allocate(scope.allocateArena(1024).ok().toOptional().orElseThrow(), 6)
+                        .ok().toOptional().orElseThrow();
+                long baseline = budget.reservedBytes();
+                var pool = new CitizenPartitionPool(registry, budget, backend, catalog(),
+                        new CitizenPartitionPool.Configuration(8, 16, 1024, 8192));
+                var expected = new java.util.HashMap<UUID, io.github.f000nkkk.livingrealms.core.ecs.EntityRef>();
+                var random = new java.util.Random(0x51A7EL);
+                var keys = new UUID[64];
+                for (int i = 0; i < keys.length; i++) keys[i] = new UUID(123, i);
+                int admissions = 0;
+                int removals = 0;
+                int moves = 0;
+                for (int step = 0; step < 1200; step++) {
+                    var id = keys[random.nextInt(keys.length)];
+                    var prior = expected.get(id);
+                    switch (random.nextInt(8)) {
+                        case 0, 1, 2 -> {
+                            var result = pool.admit(settlements, id, HOME);
+                            if (prior != null) {
+                                assertTrue(result.isErr());
+                            } else if (result.isOk()) {
+                                expected.put(id, result.ok().toOptional().orElseThrow());
+                                admissions++;
+                            } else {
+                                assertEquals(48, expected.size());
+                            }
+                        }
+                        case 3, 4 -> {
+                            if (prior != null) {
+                                assertTrue(pool.remove(id, prior));
+                                assertFalse(pool.remove(id, prior));
+                                assertTrue(registry.route(prior).isNone());
+                                expected.remove(id);
+                                removals++;
+                            } else {
+                                assertTrue(pool.referenceFor(id).isNone());
+                            }
+                        }
+                        case 5 -> {
+                            var partitions = registry.snapshot();
+                            if (prior != null && !partitions.isEmpty()) {
+                                var target = partitions.get(random.nextInt(partitions.size()));
+                                var result = pool.migrate(id, target, 8);
+                                if (result.isOk()) {
+                                    var current = result.ok().toOptional().orElseThrow();
+                                    assertEquals(target, registry.route(current).toOptional().orElseThrow());
+                                    assertTrue(registry.route(prior).isNone());
+                                    expected.put(id, current);
+                                    moves++;
+                                } else {
+                                    assertEquals(prior, pool.referenceFor(id).toOptional().orElseThrow());
+                                }
+                            }
+                        }
+                        case 6 -> {
+                            var report = pool.rebalance(3, 8);
+                            assertTrue(report.moves().size() <= 3);
+                            assertTrue(report.refusal().isNone());
+                            for (var move : report.moves()) {
+                                assertEquals(expected.get(move.citizen()), move.previous());
+                                assertTrue(registry.route(move.previous()).isNone());
+                                expected.put(move.citizen(), move.current());
+                                moves++;
+                            }
+                        }
+                        default -> assertTrue(pool.reclaimEmpty(2) <= 2);
+                    }
+                    int live = registry.snapshot().stream()
+                            .mapToInt(partition -> registry.storage(partition).toOptional().orElseThrow().size()).sum();
+                    assertEquals(expected.size(), live, "live rows at step " + step);
+                    assertEquals(registry.size(), pool.partitionCount());
+                    for (var key : keys) {
+                        var actual = pool.referenceFor(key).toOptional().orElse(null);
+                        assertEquals(expected.get(key), actual, "UUID " + key + " at step " + step);
+                        if (actual != null) assertTrue(registry.route(actual).isSome());
+                    }
+                    assertTrue(budget.reservedBytes() >= baseline);
+                }
+                assertTrue(admissions > 100);
+                assertTrue(removals > 100);
+                assertTrue(moves > 0);
+                expected.forEach((id, ref) -> assertTrue(pool.remove(id, ref)));
+                assertEquals(pool.partitionCount(), pool.reclaimEmpty(6));
+                assertEquals(0, registry.size());
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void failedProvisioningReleasesRegistrationStoreAndIndex() {
         for (var backend : MemoryBackend.values()) {
             var root = new MemoryBudget(65536);
