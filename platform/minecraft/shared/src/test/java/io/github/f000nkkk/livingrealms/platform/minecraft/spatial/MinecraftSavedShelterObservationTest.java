@@ -303,6 +303,48 @@ final class MinecraftSavedShelterObservationTest {
                 path -> DirectorySync.Outcome.FORCED));
         assertArrayEquals(originalStock, Files.readAllBytes(stock));
         assertArrayEquals(originalBlock, Files.readAllBytes(block));
+        var receiptFile = journals.resolve("receipt.lrsr");
+        var successorFile = journals.resolve("successor.lrsc");
+        var initialBytes = Files.readAllBytes(checkpointFile);
+        var pendingBytes = Files.readAllBytes(pending);
+        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.UNCONFIRMED,
+                MinecraftSavedShelterObservation.publishScaffoldSave(directory, VERSION, WORLD, receiptFile,
+                        successorFile, approved, territory, permit, path -> DirectorySync.Outcome.FORCED,
+                        expected -> none()));
+        assertFalse(Files.exists(receiptFile));
+        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.UNCERTAIN,
+                MinecraftSavedShelterObservation.publishScaffoldSave(directory, VERSION, WORLD, receiptFile,
+                        successorFile, approved, territory, permit, path -> DirectorySync.Outcome.FORCED,
+                        expected -> some(chosen))); // not even the expected file, let alone the successor
+        assertFalse(Files.exists(receiptFile));
+
+        var next = permit.expectedSuccessor();
+        assertEquals(1, next.serial());
+        assertEquals(1, next.progress().installed());
+        String successorIdentity = ShelterPlacementJournal.saveScaffold(successorFile, approved, territory,
+                new ShelterPlacementJournal.SavedScaffold(refuge, schedule, next));
+        var syncs = new ArrayList<Path>();
+        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.DURABLE,
+                MinecraftSavedShelterObservation.publishScaffoldSave(directory, VERSION, WORLD, receiptFile,
+                        successorFile, approved, territory, permit, path -> {
+                            syncs.add(path);
+                            return DirectorySync.Outcome.FORCED;
+                        }, expected -> {
+                            assertEquals(next, expected);
+                            return some(successorIdentity);
+                        }));
+        assertEquals(List.of(directory, journals, journals), syncs);
+        var receipt = ShelterPlacementJournal.loadScaffoldReceipt(receiptFile, successorFile, approved, territory,
+                permit, successorIdentity);
+        assertEquals(next, receipt.successor());
+        assertEquals(ticket, receipt.installIdentity());
+        assertArrayEquals(initialBytes, Files.readAllBytes(checkpointFile));
+        assertArrayEquals(pendingBytes, Files.readAllBytes(pending));
+        assertEquals(MinecraftSavedShelterObservation.SelectedPublication.UNCONFIRMED,
+                MinecraftSavedShelterObservation.publishScaffoldSave(directory, VERSION, WORLD, receiptFile,
+                        successorFile, approved, territory, permit, path -> fail("existing receipt must not force"),
+                        expected -> fail("existing receipt must not repeat logical mutation")));
+
         write(0, 0, chunk(0, 0, StringTag.valueOf("air"), null, list()));
         assertEquals(ShelterPlacementIntent.Recovery.ITEM_ONLY,
                 MinecraftSavedShelterObservation.observeScaffoldSave(directory, VERSION, WORLD, permit));

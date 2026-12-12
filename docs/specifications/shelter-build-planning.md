@@ -260,3 +260,16 @@ forces the existing region files covering the two cells, forces their directory,
 and rechecks the same evidence. It does not update the logical cursor, write a
 receipt or grant permission to retry; the coordinator remains responsible for
 owner journal selection, exclusion, and logical acknowledgement.
+
+After a complete physical match, the off-tick publisher asks the independent
+logical owner to save the exact next LRSC cursor and select its digest.
+Readback checks the successor's plan, territory, schedule and cursor against
+the original permit. The publisher forces the successor file and its
+directory, rechecks the physical evidence, then publishes and reads back one
+LRSR receipt binding the independently selected install and successor digests.
+It forces the receipt directory; an existing receipt never invokes a second
+logical save. Journal and region reads or forces by themselves cannot choose
+the logical successor. Missing acknowledgement, partial physical effects, or
+an uncertain publication never authorize replay or cleanup. The old cursor
+and pending debit remain; ordinary game dispatch still has to call this
+coordinator with real world and stock exclusions.

@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -24,6 +25,8 @@ import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -287,6 +290,64 @@ final class MinecraftSavedShelterObservation {
     }
 
     enum SelectedPublication { UNCONFIRMED, DURABLE, UNCERTAIN }
+
+    @FunctionalInterface
+    interface ScaffoldLogicalSave {
+        /** Return the independently chosen LRSC digest only after saving the exact logical successor. */
+        Option<String> force(ShelterScaffoldOrder.Checkpoint successor) throws IOException;
+    }
+
+    /**
+     * Owner-exclusive, off-tick publication for a quiescent authenticated world.
+     * Physical proof is necessary but does not authorize choosing a logical
+     * successor. The owner must retain the selected pending intent throughout.
+     * No replay, stock mutation, or pending-record cleanup occurs here.
+     * An unconfirmed result is never permission to reapply a native step.
+     */
+    static SelectedPublication publishScaffoldSave(Path regionDirectory, int dataVersion, NamespacedId dimension,
+            Path receiptPath, Path successorPath, ShelterPlacementJournal.SavedPlan approved, Cuboid territory,
+            ShelterPlacementJournal.ScaffoldInstallPermit permit, DirectorySync directorySync,
+            ScaffoldLogicalSave logicalSave) throws IOException {
+        requireNonNull(logicalSave);
+        var receiptDirectory = receiptPath.toAbsolutePath().normalize().getParent();
+        var successorDirectory = successorPath.toAbsolutePath().normalize().getParent();
+        if (receiptDirectory == null || successorDirectory == null
+                || receiptPath.toAbsolutePath().normalize().equals(successorPath.toAbsolutePath().normalize())
+                || !Files.notExists(receiptPath, LinkOption.NOFOLLOW_LINKS)
+                || !forceScaffoldPhysicalSave(regionDirectory, dataVersion, dimension, permit, directorySync)) {
+            return SelectedPublication.UNCONFIRMED;
+        }
+        String successorIdentity;
+        try {
+            var chosen = logicalSave.force(permit.expectedSuccessor());
+            if (chosen.isNone()) return SelectedPublication.UNCONFIRMED;
+            successorIdentity = chosen.toOptional().orElseThrow();
+            ShelterPlacementJournal.verifiedScaffoldSuccessor(successorPath, approved, territory, permit, successorIdentity);
+            try (var channel = FileChannel.open(successorPath, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS)) {
+                channel.force(true);
+            }
+            if (directorySync.force(successorDirectory) != DirectorySync.Outcome.FORCED
+                    || observeScaffoldSave(regionDirectory, dataVersion, dimension, permit)
+                            != ShelterPlacementIntent.Recovery.APPLIED) {
+                return SelectedPublication.UNCERTAIN;
+            }
+        } catch (IOException | UnsupportedOperationException failure) {
+            return SelectedPublication.UNCERTAIN;
+        }
+        try {
+            var receipt = ShelterPlacementJournal.saveScaffoldReceipt(receiptPath, successorPath, approved,
+                    territory, permit, successorIdentity);
+            if (directorySync.force(receiptDirectory) != DirectorySync.Outcome.FORCED) {
+                return SelectedPublication.UNCERTAIN;
+            }
+            return receipt.equals(ShelterPlacementJournal.loadScaffoldReceipt(receiptPath, successorPath,
+                    approved, territory, permit, successorIdentity))
+                    ? SelectedPublication.DURABLE : SelectedPublication.UNCERTAIN;
+        } catch (IOException | UnsupportedOperationException failure) {
+            return SelectedPublication.UNCERTAIN;
+        }
+    }
 
     @FunctionalInterface
     interface SelectedLogicalSave {

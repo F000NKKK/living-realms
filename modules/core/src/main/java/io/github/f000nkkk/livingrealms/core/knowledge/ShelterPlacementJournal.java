@@ -49,6 +49,7 @@ public final class ShelterPlacementJournal {
     private static final int SCAFFOLD_MAGIC = 0x4c525343; // LRSC
     private static final int SCAFFOLD_INSTALL_MAGIC = 0x4c525344; // LRSD: stock-bound scaffold debit
     private static final int SCAFFOLD_INSTALL_BYTES = 1024;
+    private static final int SCAFFOLD_RECEIPT_MAGIC = 0x4c525352; // LRSR
     private static final int VERSION = 1;
     private static final int MAX_SHELTER_CELLS = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
             * (ShelterPlan.MAX_WALL_HEIGHT + 2);
@@ -56,6 +57,7 @@ public final class ShelterPlacementJournal {
     public static final int MAX_PLAN_BYTES = 32768;
     public static final int MAX_SCHEDULE_BYTES = 16_384;
     private static final int SHA_256_BYTES = 32;
+    private static final int SCAFFOLD_RECEIPT_BYTES = 2 * SHA_256_BYTES + 3 * Integer.BYTES;
     private static final List<ShelterPlan.Role> SOLID_ROLES = List.of(
             ShelterPlan.Role.FLOOR, ShelterPlan.Role.WALL, ShelterPlan.Role.ROOF);
 
@@ -372,15 +374,18 @@ public final class ShelterPlacementJournal {
         private final Cuboid territory;
         private final UUID token;
         private final ScaffoldDebit debit;
+        private final String installIdentity;
 
         private ScaffoldInstallPermit(ShelterScaffoldOrder order, ShelterScaffoldOrder.Checkpoint before,
-                ShelterScaffoldOrder.Prepared prepared, Cuboid territory, UUID token, ScaffoldDebit debit) {
+                ShelterScaffoldOrder.Prepared prepared, Cuboid territory, UUID token, ScaffoldDebit debit,
+                String installIdentity) {
             this.order = order;
             this.before = before;
             this.prepared = prepared;
             this.territory = territory;
             this.token = token;
             this.debit = debit;
+            this.installIdentity = installIdentity;
         }
 
         public boolean matches(ShelterScaffoldOrder current, ShelterScaffoldOrder.Checkpoint checkpoint,
@@ -394,6 +399,12 @@ public final class ShelterPlacementJournal {
         public NamespacedId dimension() { return order.identity().dimension(); }
         public UUID orderId() { return order.identity().order(); }
         public BlockPoint target() { return prepared.decision().target().toOptional().orElseThrow().point(); }
+
+        /** Necessary exact successor, not a physical or logical acknowledgement. */
+        public ShelterScaffoldOrder.Checkpoint expectedSuccessor() {
+            return order.confirm(before, prepared, ShelterScaffoldOrder.Confirmation.SUPPORT_PRESENT)
+                    .ok().toOptional().orElseThrow();
+        }
     }
 
     /** Publish the intent at a new path; no game state is mutated. */
@@ -432,7 +443,55 @@ public final class ShelterPlacementJournal {
             if (!MessageDigest.isEqual(expected, in.readNBytes(expected.length))) {
                 throw new IOException("Scaffold install differs from selected request");
             }
-            return new ScaffoldInstallPermit(order, before, prepared, territory, token, debit);
+            return new ScaffoldInstallPermit(order, before, prepared, territory, token, debit, selectedInstall);
+        });
+    }
+
+    /** Receipt binds the exact pending debit to an independently selected successor. */
+    public record ScaffoldReceipt(String installIdentity, String successorIdentity,
+            ShelterScaffoldOrder.Checkpoint successor) {}
+
+    /** Read the exact next LRSC, without updating the selected generation. */
+    public static SavedScaffold verifiedScaffoldSuccessor(Path file, SavedPlan approved, Cuboid territory,
+            ScaffoldInstallPermit permit, String successorIdentity) throws IOException {
+        requireNonNull(permit);
+        if (!permit.territory.equals(territory)) throw new IOException("Scaffold successor territory changed");
+        var saved = loadScaffold(file, approved, territory, successorIdentity);
+        if (!saved.checkpoint().equals(permit.expectedSuccessor())
+                || !saved.refuge().equals(permit.order.refuge()) || !saved.schedule().equals(permit.order.schedule())) {
+            throw new IOException("Scaffold successor differs from exact completed install");
+        }
+        return saved;
+    }
+
+    /**
+     * Publish at a new path only after the owner has independently confirmed
+     * the physical and logical durability of the exact selected effect.
+     * The pending record and previous checkpoint are never removed here.
+     */
+    public static ScaffoldReceipt saveScaffoldReceipt(Path path, Path successorFile, SavedPlan approved,
+            Cuboid territory, ScaffoldInstallPermit permit, String successorIdentity) throws IOException {
+        var successor = verifiedScaffoldSuccessor(successorFile, approved, territory, permit, successorIdentity);
+        var hex = HexFormat.of();
+        writeRecord(path, SCAFFOLD_RECEIPT_MAGIC, data -> {
+            data.write(hex.parseHex(permit.installIdentity));
+            data.write(hex.parseHex(successorIdentity));
+        });
+        return new ScaffoldReceipt(permit.installIdentity, successorIdentity, successor.checkpoint());
+    }
+
+    /** Reload exact independently selected pending and successor identities, not the latest file. */
+    public static ScaffoldReceipt loadScaffoldReceipt(Path path, Path successorFile, SavedPlan approved,
+            Cuboid territory, ScaffoldInstallPermit permit, String successorIdentity) throws IOException {
+        var successor = verifiedScaffoldSuccessor(successorFile, approved, territory, permit, successorIdentity);
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing scaffold receipt");
+        var hex = HexFormat.of();
+        return readRecord(path, SCAFFOLD_RECEIPT_MAGIC, SCAFFOLD_RECEIPT_BYTES, data -> {
+            if (!MessageDigest.isEqual(hex.parseHex(permit.installIdentity), data.readNBytes(SHA_256_BYTES))
+                    || !MessageDigest.isEqual(hex.parseHex(successorIdentity), data.readNBytes(SHA_256_BYTES))) {
+                throw new IOException("Scaffold receipt differs from selected identities");
+            }
+            return new ScaffoldReceipt(permit.installIdentity, successorIdentity, successor.checkpoint());
         });
     }
 
