@@ -247,11 +247,29 @@ public final class WorldCheckpoint {
     }
 
     public Result<Unit, Failure> poll() {
-        return observe(flight.poll());
+        return observeFlight(flight::poll);
     }
 
     Result<Unit, Failure> awaitPending() {
-        return observe(flight.await());
+        return observeFlight(flight::await);
+    }
+
+    /**
+     * SingleFlight consumes exceptional completions as well as successful ones.
+     * Release owner-held LRSP staging even when an unexpected worker exception
+     * escapes; do not acknowledge any revision or replay a coalesced request.
+     */
+    private Result<Unit, Failure> observeFlight(java.util.function.Supplier<Option<Completion>> receive) {
+        Option<Completion> completed;
+        try {
+            completed = receive.get();
+        } catch (java.util.concurrent.CompletionException failure) {
+            finishSpatial(spatialInFlight, false);
+            spatialInFlight = none();
+            followUpRequested = false;
+            throw failure;
+        }
+        return observe(completed);
     }
 
     private void finishSpatial(Option<WorldSpatialCitizenSession.Checkpoint> ticket, boolean durable) {
