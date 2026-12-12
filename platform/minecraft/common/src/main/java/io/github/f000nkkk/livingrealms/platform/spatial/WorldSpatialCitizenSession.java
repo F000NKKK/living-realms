@@ -416,9 +416,15 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return rows;
     }
 
+    /** Aggregate only identity columns; resource checks never need detached citizen profiles. */
     public Map<UUID, Integer> populationBySettlement() {
+        checkOpen();
         var counts = new HashMap<UUID, Integer>();
-        for (var row : residentStates()) counts.merge(row.identity().settlement(), 1, Integer::sum);
+        for (var partition : registry.snapshot()) {
+            var storage = registry.storage(partition).toOptional().orElseThrow();
+            var local = new CitizenPopulation(storage, catalog).countBySettlement().ok().toOptional().orElseThrow();
+            local.forEach((settlement, count) -> counts.merge(settlement, count, Integer::sum));
+        }
         return Map.copyOf(counts);
     }
 
