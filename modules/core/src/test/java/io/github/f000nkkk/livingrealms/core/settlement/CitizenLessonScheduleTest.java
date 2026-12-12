@@ -114,6 +114,55 @@ final class CitizenLessonScheduleTest {
     }
 
     @Test
+    void classroomSharesOnlyItsMentorAndReleasesEachPupilIndependently() {
+        long bytes = CitizenLessonSchedule.RETAINED_BYTES;
+        var budget = new MemoryBudget(5 * bytes);
+        var schedule = new CitizenLessonSchedule<String>(budget, 5, 4);
+        var anchor = new String("first");
+        assertTrue(schedule.admit(lesson(HOME, 1, 2, 100, anchor)));
+        assertFalse(schedule.admit(lesson(HOME, 1, 3, 100, "ordinary")));
+        assertFalse(schedule.admitGroupMember(lesson(HOME, 1, 3, 100, "wrong anchor"),
+                id(2), new String("first"), 3));
+        assertFalse(schedule.admitGroupMember(lesson(OTHER, 1, 3, 100, "other home"), id(2), anchor, 3));
+        assertFalse(schedule.admitGroupMember(lesson(HOME, 1, 3, 101, "late"), id(2), anchor, 3));
+        assertFalse(schedule.admitGroupMember(lesson(HOME, 5, 3, 100, "wrong teacher"), id(2), anchor, 3));
+        assertTrue(schedule.admitGroupMember(lesson(HOME, 1, 3, 100, "second"), id(2), anchor, 3));
+        assertTrue(schedule.admitGroupMember(lesson(HOME, 1, 4, 100, "third"), id(2), anchor, 3));
+        assertFalse(schedule.admitGroupMember(lesson(HOME, 1, 5, 100, "fourth"), id(2), anchor, 3));
+        assertFalse(schedule.admit(lesson(OTHER, 3, 5, 100, "busy pupil")));
+        assertFalse(schedule.admit(lesson(OTHER, 5, 1, 100, "busy mentor")));
+        assertEquals(3 * bytes, budget.reservedBytes());
+
+        assertTrue(schedule.cancel(id(2), anchor));
+        assertTrue(schedule.busy(id(1)));
+        assertFalse(schedule.busy(id(2)));
+        assertTrue(schedule.poll(99, label -> !label.equals("second")).isEmpty());
+        assertTrue(schedule.busy(id(1)));
+        assertFalse(schedule.busy(id(3)));
+        assertEquals(bytes, budget.reservedBytes());
+        assertEquals(List.of("third"), schedule.poll(100, ignored -> true));
+        assertFalse(schedule.busy(id(1)));
+        assertFalse(schedule.busy(id(4)));
+        assertTrue(schedule.poll(101, ignored -> true).isEmpty());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void classroomStillHonoursWorldLocalAndMemoryLimits() {
+        long bytes = CitizenLessonSchedule.RETAINED_BYTES;
+        var budget = new MemoryBudget(2 * bytes);
+        var schedule = new CitizenLessonSchedule<String>(budget, 4, 2);
+        var anchor = "first";
+        assertTrue(schedule.admit(lesson(HOME, 1, 2, 100, anchor)));
+        assertTrue(schedule.admitGroupMember(lesson(HOME, 1, 3, 100, "second"), id(2), anchor, 3));
+        assertFalse(schedule.admitGroupMember(lesson(HOME, 1, 4, 100, "third"), id(2), anchor, 3));
+        assertFalse(schedule.admit(lesson(OTHER, 5, 6, 100, "other")));
+        schedule.clear();
+        assertFalse(schedule.busy(id(1)));
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void rejectsInvalidContract() {
         var budget = new MemoryBudget(1024);
         assertThrows(IllegalArgumentException.class, () -> new CitizenLessonSchedule<String>(budget, 0, 1));
