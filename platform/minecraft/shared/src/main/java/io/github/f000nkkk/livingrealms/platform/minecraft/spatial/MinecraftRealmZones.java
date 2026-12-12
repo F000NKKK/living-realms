@@ -2777,9 +2777,9 @@ public final class MinecraftRealmZones {
         if (studyVisits == null) return false;
         for (var visit : studyVisits.snapshot()) {
             if (!visit.offer.settlement().dimension().equals(dimension)) continue;
-            if (!visit.mover().equals(citizen) && visit.goal.equals(point)) return true;
+            if (!visit.mover().equals(citizen) && CitizenStudyTravel.seatsOverlap(visit.goal, point)) return true;
             if (visit.pupilGoal != null && !visit.offer.learner().equals(citizen)
-                    && visit.pupilGoal.equals(point)) return true;
+                    && CitizenStudyTravel.seatsOverlap(visit.pupilGoal, point)) return true;
         }
         return false;
     }
@@ -2788,8 +2788,10 @@ public final class MinecraftRealmZones {
         if (studyVisits == null) return;
         for (var visit : studyVisits.snapshot()) {
             if (!visit.offer.settlement().dimension().equals(dimension)) continue;
-            if (!visit.mover().equals(citizen)) occupied.add(visit.goal);
-            if (visit.pupilGoal != null && !visit.offer.learner().equals(citizen)) occupied.add(visit.pupilGoal);
+            if (!visit.mover().equals(citizen)) occupied.addAll(CitizenStudyTravel.blockedSeatCells(visit.goal));
+            if (visit.pupilGoal != null && !visit.offer.learner().equals(citizen)) {
+                occupied.addAll(CitizenStudyTravel.blockedSeatCells(visit.pupilGoal));
+            }
         }
     }
 
@@ -2797,7 +2799,8 @@ public final class MinecraftRealmZones {
             Set<BlockPoint> occupied, BlockPoint point) {
         return !occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
                 && activeCitizenRoutes.values().stream().noneMatch(route ->
-                        route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
+                        route.settlement().dimension().equals(settlement.dimension())
+                                && CitizenStudyTravel.seatsOverlap(route.task().goal(), point))
                 && adapter.site(settlement.id(), new CitizenPosition.Rest(point, 0)) == CitizenProjectionBatch.Site.READY;
     }
 
