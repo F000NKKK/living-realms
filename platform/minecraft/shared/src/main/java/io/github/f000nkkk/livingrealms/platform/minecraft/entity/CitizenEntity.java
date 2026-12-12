@@ -27,6 +27,7 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -65,6 +66,8 @@ public final class CitizenEntity extends PathfinderMob {
             EntityDataSerializers.LONG);
     private static final EntityDataAccessor<Integer> WORK_PROP = SynchedEntityData.defineId(
             CitizenEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<ItemStack> WORK_ITEM = SynchedEntityData.defineId(
+            CitizenEntity.class, EntityDataSerializers.ITEM_STACK);
     private static final int SOUND_RADIUS = 7;
     private static final int SOUND_HOLD_TICKS = 12;
     private static final int REHEARSAL_HEIGHT_SCALE = 1024;
@@ -144,14 +147,27 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(REHEARSAL_ORIGIN, 0L);
         builder.define(ATTENTION, 0L);
         builder.define(WORK_PROP, WorkProp.NONE.ordinal());
+        builder.define(WORK_ITEM, ItemStack.EMPTY);
     }
 
-    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, AXE, CARRY, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE }
+    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, AXE, CARRY, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM }
     private static final WorkProp[] WORK_PROPS = WorkProp.values();
 
     /** Renderer cue only: no inventory, persistence or loot. */
     public void showWorkProp(WorkProp prop) {
-        if (level() instanceof ServerLevel) entityData.set(WORK_PROP, prop.ordinal());
+        if (!(level() instanceof ServerLevel)) return;
+        if (prop != WorkProp.STOCK_ITEM && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
+        entityData.set(WORK_PROP, prop.ordinal());
+    }
+
+    public void showWorkItem(ItemStack item) {
+        if (!(level() instanceof ServerLevel) || item.isEmpty()) return;
+        entityData.set(WORK_ITEM, new ItemStack(item.getItem()));
+        showWorkProp(WorkProp.STOCK_ITEM);
+    }
+
+    public ItemStack workItem() {
+        return entityData.get(WORK_ITEM);
     }
 
     public WorkProp workProp() {

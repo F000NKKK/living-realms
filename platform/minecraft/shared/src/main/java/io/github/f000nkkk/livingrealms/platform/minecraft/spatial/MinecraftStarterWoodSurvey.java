@@ -19,6 +19,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import io.github.f000nkkk.livingrealms.platform.minecraft.entity.StarterTimberDrop;
@@ -132,11 +133,13 @@ final class MinecraftStarterWoodSurvey {
                 && stack.getCount() == 1 && stack.getComponentsPatch().isEmpty();
     }
 
-    boolean rock(BlockPoint point) {
+    BlockState rock(BlockPoint point) {
         var p = pos(point);
         var loaded = owner.level().getChunkSource().getChunkNow(Math.floorDiv(point.x(), 16),
                 Math.floorDiv(point.z(), 16));
-        return loaded != null && allowed(point, p) && loaded.getBlockState(p).is(Blocks.STONE);
+        if (loaded == null || !allowed(point, p)) return null;
+        var state = loaded.getBlockState(p);
+        return MinecraftStarterStone.dropFor(state) == null ? null : state;
     }
 
     boolean safeBerth(BlockPoint point) {

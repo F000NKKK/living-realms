@@ -154,6 +154,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         var workProp = entity.workProp();
         var prop = switch (workProp) {
             case NONE, CARRY -> ItemStack.EMPTY;
+            case STOCK_ITEM -> entity.workItem();
             case BUILD_BLOCK -> {
                 if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
                 yield buildProp;
