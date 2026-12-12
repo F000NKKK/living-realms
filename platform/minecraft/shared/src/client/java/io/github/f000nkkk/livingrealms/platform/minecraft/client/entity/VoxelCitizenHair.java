@@ -88,6 +88,12 @@ final class VoxelCitizenHair {
             case LONG -> throw new AssertionError(style);
         }
         LongVoxelHair.closeHairline(cells);
+        // Match the nape to the cut rather than enlarging the whole hair mass.
+        switch (style) {
+            case BOB -> LongVoxelHair.coverRearScalp(cells, -3, -1);
+            case WOLFCUT -> LongVoxelHair.coverRearScalp(cells, -2, -2);
+            default -> LongVoxelHair.coverRearScalp(cells, -5, -4);
+        }
         return Set.copyOf(cells);
     }
 

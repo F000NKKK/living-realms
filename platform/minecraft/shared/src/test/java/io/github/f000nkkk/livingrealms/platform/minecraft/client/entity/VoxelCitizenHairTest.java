@@ -70,6 +70,30 @@ final class VoxelCitizenHairTest {
     }
 
     @Test
+    void coversTheRearScalpContinuouslyWithoutChangingTheCutOrMovingLocks() {
+        for (var style : CitizenHairSilhouette.values()) {
+            var cells = VoxelCitizenHair.shape(style);
+            for (int x = -4; x <= 3; x++) {
+                boolean edge = x == -4 || x == 3;
+                int nape = switch (style) {
+                    case LONG -> -1;
+                    case BOB -> edge ? -3 : -1;
+                    case WOLFCUT -> -2;
+                    default -> edge ? -5 : -4;
+                };
+                for (int y = -9; y <= nape; y++) {
+                    var cell = new Cell(x, y, 4);
+                    assertTrue(cells.contains(cell), style + " rear scalp gap at " + cell);
+                    assertEquals(0, LongVoxelHair.section(cell), style + " moving rear scalp");
+                }
+            }
+            if (style != CitizenHairSilhouette.LONG) {
+                assertFalse(cells.contains(new Cell(-1, 1, 4)), style + " covers the neck");
+            }
+        }
+    }
+
+    @Test
     void layeredModelRetainsOnlyTheCurrentStyle() {
         var head = JointedCitizenLimbs.bake(0, false, false, true, false).getChild("head");
         for (var active : CitizenHairSilhouette.values()) {

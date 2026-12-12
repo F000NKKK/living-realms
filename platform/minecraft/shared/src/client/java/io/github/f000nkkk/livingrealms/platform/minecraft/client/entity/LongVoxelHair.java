@@ -90,6 +90,7 @@ final class LongVoxelHair {
         for (int y = -4; y <= -1; y++) cells.add(new Cell(-3, y, 6));
         for (int y = -3; y <= 0; y++) cells.add(new Cell(2, y, 6));
         closeHairline(cells);
+        coverRearScalp(cells, -1, -1);
         return Set.copyOf(cells);
     }
 
@@ -104,6 +105,15 @@ final class LongVoxelHair {
             for (int y = -8; y <= -7; y++) cells.add(new Cell(sideX, y, -5));
             cells.add(new Cell(edgeX, -6, -5));
             for (int y = -8; y <= -6; y++) cells.add(new Cell(edgeX, y, 4));
+        }
+    }
+
+    /** A single voxel of scalp coverage; taper the short cuts at the sides.
+     * This is fixed head geometry, not part of either moving long lock. */
+    static void coverRearScalp(Set<Cell> cells, int edgeNape, int centerNape) {
+        for (int x = -4; x <= 3; x++) {
+            int nape = x == -4 || x == 3 ? edgeNape : centerNape;
+            for (int y = -9; y <= nape; y++) cells.add(new Cell(x, y, 4));
         }
     }
 
