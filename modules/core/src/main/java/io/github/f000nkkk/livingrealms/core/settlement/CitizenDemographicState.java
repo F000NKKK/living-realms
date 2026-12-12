@@ -77,6 +77,14 @@ public final class CitizenDemographicState implements AutoCloseable {
         return queue.size();
     }
 
+    public int pendingCountFor(UUID settlement) {
+        return queue.countFor(settlement);
+    }
+
+    public java.util.Map<UUID, Integer> pendingBySettlement() {
+        return queue.countBySettlement();
+    }
+
     public boolean reserves(UUID child) {
         return queue.containsId(child);
     }
