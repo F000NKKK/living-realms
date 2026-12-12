@@ -88,6 +88,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
     private final ComponentTypeRegistry catalog;
     private final CitizenSpatialPool.ActiveCheckpoint active;
     private final int residentLimit;
+    private final MemoryBudget budget;
+    private MemoryReservation occupancyReservation;
     private long pairingCursor;
     private boolean dirty;
     private long mutationVersion;
@@ -98,7 +100,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
 
     private WorldSpatialCitizenSession(Path path, WorldSettlementSession settlements, MemoryScope scope,
             PartitionRegistry registry, ComponentTypeRegistry catalog,
-            CitizenSpatialPool.ActiveCheckpoint active, boolean dirty, int residentLimit) {
+            CitizenSpatialPool.ActiveCheckpoint active, boolean dirty, int residentLimit, MemoryBudget budget) {
         this.path = path;
         this.settlements = settlements;
         this.scope = scope;
@@ -107,6 +109,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         this.active = active;
         this.dirty = dirty;
         this.residentLimit = residentLimit;
+        this.budget = budget;
     }
 
     public static WorldSpatialCitizenSession open(Path path, WorldSettlementSession settlements,
@@ -146,7 +149,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                     + restored.err().toOptional().orElseThrow());
             var active = restored.ok().toOptional().orElseThrow();
             int limit = Math.min(config.partitions() * config.storage().entities(), config.routing().maxSlots() / 2);
-            var session = new WorldSpatialCitizenSession(path, settlements, scope, registry, catalog, active, missing, limit);
+            var session = new WorldSpatialCitizenSession(path, settlements, scope, registry, catalog, active, missing, limit, budget);
             committed = true;
             return session;
         } finally {
@@ -290,13 +293,21 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return referenceFor(citizen).andThen(ref -> positions(ref).rest(ref));
     }
 
+    /** Conservative policy for the retained Java hash graph, not measured object size. */
+    private static final long OCCUPANCY_BYTES_PER_RESIDENT = 512;
+
     /**
-     * Derived owner-local index of actual position components, not partition localities.
-     * Built once on first use; unplaced admissions and newborns do not occupy cells.
-     * The index has at most one membership per positioned citizen and is not persisted.
+     * Lazily reserve the full logical admission bound before retaining the index.
+     * If LRMS cannot grant the reservation, the owner uses authoritative ECS scans
+     * instead. No movement or birth is denied merely to maintain a derived cache.
      */
-    private Map<OccupiedCell, Set<UUID>> occupancy() {
-        if (occupiedCells == null) {
+    private boolean ensureOccupancy() {
+        if (occupiedCells != null) return true;
+        var reserved = budget.reserve(128L + OCCUPANCY_BYTES_PER_RESIDENT * residentLimit);
+        if (reserved.isErr()) return false;
+        var reservation = reserved.ok().toOptional().orElseThrow();
+        boolean retained = false;
+        try {
             var cells = new HashMap<OccupiedCell, Set<UUID>>();
             for (var row : residentStates()) {
                 row.position().map(point -> {
@@ -307,29 +318,63 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 });
             }
             occupiedCells = cells;
+            occupancyReservation = reservation;
+            retained = true;
+            return true;
+        } finally {
+            if (!retained) reservation.close();
         }
-        return occupiedCells;
+    }
+
+    /** Optional cache accounting; zero means checks fall back to authoritative rows. */
+    public long occupancyReservedBytes() {
+        checkOpen();
+        return occupancyReservation == null ? 0 : 128L + OCCUPANCY_BYTES_PER_RESIDENT * residentLimit;
+    }
+
+    /** Reclaim derived state without changing the persistent world revision. */
+    public void releaseOccupancyIndex() {
+        checkOpen();
+        if (occupancyReservation != null) {
+            occupiedCells = null;
+            occupancyReservation.close();
+            occupancyReservation = null;
+        }
     }
 
     private void updateOccupancy(UUID citizen, UUID settlement, Option<BlockPoint> previous, Option<BlockPoint> next) {
-        var cells = occupancy();
+        if (occupiedCells == null) return;
         previous.map(point -> {
             var key = new OccupiedCell(settlement, point);
-            var members = requireNonNull(cells.get(key));
+            var members = requireNonNull(occupiedCells.get(key));
             members.remove(citizen);
-            if (members.isEmpty()) cells.remove(key);
+            if (members.isEmpty()) occupiedCells.remove(key);
             return point;
         });
         next.map(point -> {
-            cells.computeIfAbsent(new OccupiedCell(settlement, point), ignored -> new HashSet<>()).add(citizen);
+            occupiedCells.computeIfAbsent(new OccupiedCell(settlement, point), ignored -> new HashSet<>()).add(citizen);
             return point;
         });
     }
 
     /** True when a different resident occupies the actual destination cell. */
     private boolean occupiedByOther(UUID settlement, BlockPoint point, UUID citizen) {
-        return occupancy().getOrDefault(new OccupiedCell(settlement, point), Set.of())
-                .stream().anyMatch(id -> !id.equals(citizen));
+        if (ensureOccupancy()) {
+            return occupiedCells.getOrDefault(new OccupiedCell(settlement, point), Set.of())
+                    .stream().anyMatch(id -> !id.equals(citizen));
+        }
+        // Allocation refusal must not disable collision checking.
+        for (var partition : registry.snapshot()) {
+            var rows = new CitizenPosition(registry.storage(partition).toOptional().orElseThrow(), catalog)
+                    .snapshot().ok().toOptional().orElseThrow();
+            for (var row : rows) {
+                if (settlement.equals(row.identity().settlement())
+                        && !citizen.equals(row.identity().citizen()) && row.position().isSomeAnd(point::equals)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Trusted placement after native terrain checks. A failed migration retains the committed rest. */
@@ -343,7 +388,6 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var position = positions(old);
         var previous = position.position(old);
         var settlement = active.pool().identity(citizen).toOptional().orElseThrow().settlement();
-        occupancy(); // Initialize from the pre-mutation state.
         return position.placeRest(settlements.registry(), old, dimension, rest).map(committed -> {
             updateOccupancy(citizen, settlement, previous, some(committed.point()));
             markDirty();
@@ -365,7 +409,6 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var position = positions(old);
         var previous = position.position(old);
         var settlement = active.pool().identity(citizen).toOptional().orElseThrow().settlement();
-        occupancy();
         return position.unplace(old).map(changed -> {
             if (changed) {
                 updateOccupancy(citizen, settlement, previous, none());
@@ -385,18 +428,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(reader);
         if (chunkCapacity <= 0) throw new IllegalArgumentException("Invalid migration chunk capacity");
         var territory = settlements.registry().find(settlement).toOptional().orElseThrow();
-        var cells = occupancy();
+        boolean indexed = ensureOccupancy();
+        var fallbackCells = new HashSet<BlockPoint>();
         var missing = new ArrayList<UUID>();
         for (var row : residentStates()) {
-            if (settlement.equals(row.identity().settlement()) && row.position().isNone()) {
-                missing.add(row.identity().citizen());
-            }
+            if (!settlement.equals(row.identity().settlement())) continue;
+            if (row.position().isNone()) missing.add(row.identity().citizen());
+            else if (!indexed) fallbackCells.add(row.position().toOptional().orElseThrow());
         }
         if (missing.isEmpty()) return new WorldCitizenSession.PlacementReport(0, 0);
         var surveyed = CitizenSpawnSearch.surveyFounding(territory.territory(), anchor,
                 Math.min(missing.size(), CitizenLifeProfile.FOUNDER_COUNT),
-                point -> cells.containsKey(new OccupiedCell(settlement, point))
-                        ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(point));
+                point -> (indexed ? occupiedCells.containsKey(new OccupiedCell(settlement, point))
+                        : fallbackCells.contains(point)) ? CitizenSpawnSearch.Observation.BLOCKED : reader.read(point));
         if (surveyed.isErr()) return new WorldCitizenSession.PlacementReport(0, missing.size());
         int placed = 0;
         for (var point : surveyed.ok().toOptional().orElseThrow().candidates()) {
@@ -867,8 +911,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         if (closed) return;
         checkOpen();
         if (outstanding != null) finishCheckpoint(outstanding);
+        releaseOccupancyIndex();
         active.retire();
-        occupiedCells = null;
         scope.close();
         closed = true;
     }
