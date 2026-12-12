@@ -172,4 +172,43 @@ final class CitizenBirthQueueTest {
             default -> CitizenBirthQueue.Outcome.COMPLETED;
         };
     }
+
+    @Test
+    void settlementCountsFollowRingRotationRemovalAndSlotReuse() {
+        var other = new UUID(1, 3);
+        var unknown = new UUID(2, 2);
+        for (var backend : MemoryBackend.values()) {
+            int bytes = CitizenBirthQueue.memoryBytes(3);
+            var budget = new MemoryBudget(bytes);
+            try (var scope = new MemoryScope(budget, backend)) {
+                var queue = CitizenBirthQueue.allocate(scope.allocateArena(bytes).ok().toOptional().orElseThrow(), 3)
+                        .ok().toOptional().orElseThrow();
+                assertEquals(0, queue.countFor(HOME));
+                assertEquals(java.util.Map.of(), queue.countBySettlement());
+                var a = event(1, 0);
+                var b = CitizenBirthEvent.schedule(other, new UUID(5, 2), FATHER, 0);
+                var c = event(3, 0);
+                for (var e : List.of(a, b, c)) assertTrue(queue.schedule(e).isOk());
+                var counts = queue.countBySettlement();
+                assertEquals(java.util.Map.of(HOME, 2, other, 1), counts);
+                assertEquals(2, queue.countFor(HOME));
+                assertEquals(1, queue.countFor(other));
+                assertEquals(0, queue.countFor(unknown));
+                assertThrows(NullPointerException.class, () -> queue.countFor(null));
+                assertThrows(UnsupportedOperationException.class, counts::clear);
+                queue.process(500, 1, e -> CitizenBirthQueue.Outcome.RETRY);
+                assertEquals(counts, queue.countBySettlement());
+                queue.process(500, 1, e -> CitizenBirthQueue.Outcome.CANCELLED);
+                assertEquals(0, queue.countFor(other));
+                assertEquals(java.util.Map.of(HOME, 2), queue.countBySettlement());
+                assertTrue(queue.schedule(b).isOk());
+                assertEquals(counts, queue.countBySettlement());
+                queue.process(500, 3, e -> CitizenBirthQueue.Outcome.COMPLETED);
+                assertEquals(java.util.Map.of(), queue.countBySettlement());
+                assertEquals(0, queue.countFor(HOME));
+                assertEquals(java.util.Map.of(HOME, 2, other, 1), counts);
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
 }
