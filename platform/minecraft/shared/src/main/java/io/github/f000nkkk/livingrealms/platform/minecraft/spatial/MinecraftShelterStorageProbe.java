@@ -12,6 +12,8 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageRelocation;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
@@ -39,6 +41,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BarrelBlock;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -57,7 +60,36 @@ final class MinecraftShelterStorageProbe {
     private static final long VIEW_BYTES_PER_SLOT = 384;
     private static final long DIGEST_SCRATCH_BYTES = MAX_TAG_BYTES * 2L;
 
-    private record View(Container container, BlockPoint remote) {}
+    /** Owner-confined references, not persisted or sent to the I/O worker. */
+    record StorageIdentity(RandomizableContainerBlockEntity anchor, RandomizableContainerBlockEntity partner) {
+        boolean matches(StorageIdentity observed) {
+            return anchor == observed.anchor && partner == observed.partner;
+        }
+    }
+
+    private record View(Container container, BlockPoint remote, StorageIdentity identity) {}
+
+    /** One scoped owner preparation; send only detached() through the persistence queue. */
+    static final class OwnerTransfer {
+        private final ServerLevel level;
+        private final UUID actor;
+        private final Cuboid territory;
+        private final StorageIdentity source;
+        private final StorageIdentity target;
+        private final PreparedTransfer detached;
+
+        private OwnerTransfer(ServerLevel level, UUID actor, Cuboid territory,
+                StorageIdentity source, StorageIdentity target, PreparedTransfer detached) {
+            this.level = level;
+            this.actor = actor;
+            this.territory = territory;
+            this.source = source;
+            this.target = target;
+            this.detached = detached;
+        }
+
+        PreparedTransfer detached() { return detached; }
+    }
 
     /**
      * Bounded, cold pending transfer input. It owns the encoded bytes, carries no live
@@ -66,6 +98,8 @@ final class MinecraftShelterStorageProbe {
     static final class PreparedTransfer {
         private final ShelterStorageTransferJournal.Selection selection;
         private final byte[] stack;
+        private final Object binding = new Object();
+        private final AtomicBoolean publishedOrPending = new AtomicBoolean();
 
         private PreparedTransfer(ShelterStorageTransferJournal.Selection selection, byte[] stack) {
             this.selection = selection;
@@ -73,7 +107,9 @@ final class MinecraftShelterStorageProbe {
         }
 
         DurableTransfer publish(Path path, DirectorySync host) throws IOException {
-            return new DurableTransfer(selection, ShelterStorageTransferJournal.publish(path, selection, stack, host));
+            if (!publishedOrPending.compareAndSet(false, true)) throw new IOException("Storage transfer already published or pending");
+            return new DurableTransfer(selection, binding,
+                    ShelterStorageTransferJournal.publish(path, selection, stack, host));
         }
     }
 
@@ -81,11 +117,13 @@ final class MinecraftShelterStorageProbe {
     static final class DurableTransfer {
         private final ShelterStorageTransferJournal.Selection selection;
         private final String identity;
+        private final Object binding;
         private boolean attempted;
 
-        private DurableTransfer(ShelterStorageTransferJournal.Selection selection, String identity) {
+        private DurableTransfer(ShelterStorageTransferJournal.Selection selection, Object binding, String identity) {
             this.selection = selection;
             this.identity = identity;
+            this.binding = binding;
         }
 
         String identity() { return identity; }
@@ -130,14 +168,9 @@ final class MinecraftShelterStorageProbe {
      * of the active order, access and exact loaded containers is still required
      * before consuming any future durable intent.
      */
-    static Option<PreparedTransfer> prepare(ServerLevel level, ServerPlayer player, Cuboid territory,
+    static Option<OwnerTransfer> prepare(ServerLevel level, ServerPlayer player, Cuboid territory,
             ShelterStorageTransferJournal.Selection selection, MemoryBudget budget) {
-        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
-            return none();
-        }
-        var dimension = level.dimension().identifier();
-        if (!selection.dimension().namespace().equals(dimension.getNamespace())
-                || !selection.dimension().path().equals(dimension.getPath())) return none();
+        if (!ownerContext(level, player, selection)) return none();
         var move = selection.move();
         var source = resolve(level, player, territory, move.source());
         if (source == null) return none();
@@ -146,11 +179,55 @@ final class MinecraftShelterStorageProbe {
         var admitted = budget.reserve(DIGEST_SCRATCH_BYTES + MAX_TAG_BYTES).ok().toOptional();
         if (admitted.isEmpty()) return none();
         try (var scratch = admitted.orElseThrow()) {
-            return prepareSlots(selection, source, target, level.registryAccess());
+            return prepareSlots(selection, source.container(), target.container(), level.registryAccess())
+                    .map(detached -> new OwnerTransfer(level, player.getUUID(), territory,
+                            source.identity(), target.identity(), detached));
         }
     }
 
-    private static Container resolve(ServerLevel level, ServerPlayer player, Cuboid territory,
+    /**
+     * Accept only the independently current approved transfer, actor and exact world.
+     * Same coordinates, block kinds and stack contents are not enough after a replacement.
+     */
+    static TransferOutcome apply(ServerLevel level, ServerPlayer player, Cuboid territory,
+            ShelterStorageTransferJournal.Selection current, OwnerTransfer owner, DurableTransfer intent,
+            MemoryBudget budget) {
+        if (!ownerContext(level, player, current) || owner.level != level || !owner.actor.equals(player.getUUID())
+                || !owner.territory.equals(territory) || !receiptMatches(owner.detached, current, intent)) {
+            return TransferOutcome.NO_EFFECT;
+        }
+        if (intent.attempted) return TransferOutcome.RECEIPT_CONSUMED;
+        var move = current.move();
+        var source = resolve(level, player, territory, move.source());
+        var target = resolve(level, player, territory, move.target());
+        if (source == null || target == null || !owner.source.matches(source.identity())
+                || !owner.target.matches(target.identity())) {
+            intent.attempted = true;
+            return TransferOutcome.NO_EFFECT;
+        }
+        var admitted = budget.reserve(DIGEST_SCRATCH_BYTES).ok().toOptional();
+        if (admitted.isEmpty()) return TransferOutcome.NO_EFFECT;
+        try (var scratch = admitted.orElseThrow()) {
+            return transferSlots(current, intent, source.container(), target.container(), level.registryAccess());
+        }
+    }
+
+    static boolean receiptMatches(PreparedTransfer prepared, ShelterStorageTransferJournal.Selection selected,
+            DurableTransfer receipt) {
+        return prepared.binding == receipt.binding && prepared.selection.equals(selected) && receipt.selection.equals(selected);
+    }
+
+    private static boolean ownerContext(ServerLevel level, ServerPlayer player,
+            ShelterStorageTransferJournal.Selection selection) {
+        if (!level.getServer().isSameThread() || player.level() != level || player.isSpectator() || !player.mayBuild()) {
+            return false;
+        }
+        var dimension = level.dimension().identifier();
+        return selection.dimension().namespace().equals(dimension.getNamespace())
+                && selection.dimension().path().equals(dimension.getPath());
+    }
+
+    private static View resolve(ServerLevel level, ServerPlayer player, Cuboid territory,
             ShelterStorageRelocation.Site expected) {
         var anchor = expected.footprint().min();
         var at = position(anchor);
@@ -161,8 +238,19 @@ final class MinecraftShelterStorageProbe {
                 || !expected.kind().path().equals(block.getPath())) return null;
         var view = storage(level, player, territory, anchor, at, state);
         if (view == null || view.container().getContainerSize() != expected.slots()
-                || !Cuboid.between(anchor, view.remote()).equals(expected.footprint())) return null;
-        return view.container();
+                || !Cuboid.between(anchor, view.remote()).equals(expected.footprint())
+                || !closed(level, view.identity().anchor())
+                || view.identity().partner() != null && !closed(level, view.identity().partner())) return null;
+        return view;
+    }
+
+    private static boolean closed(ServerLevel level, RandomizableContainerBlockEntity entity) {
+        if (entity.getLevel() != level || entity.isRemoved()) return false;
+        if (entity instanceof BarrelBlockEntity barrel) {
+            return !barrel.getBlockState().getValue(BarrelBlock.OPEN) && barrel.getEntitiesWithContainerOpen().isEmpty();
+        }
+        return entity instanceof ChestBlockEntity chest && ChestBlockEntity.getOpenCount(level, chest.getBlockPos()) == 0
+                && chest.getEntitiesWithContainerOpen().isEmpty();
     }
 
     static Option<PreparedTransfer> prepareSlots(ShelterStorageTransferJournal.Selection selection,
@@ -211,19 +299,19 @@ final class MinecraftShelterStorageProbe {
     private static View storage(ServerLevel level, ServerPlayer player, Cuboid territory, BlockPoint source,
             BlockPos at, net.minecraft.world.level.block.state.BlockState state) {
         var local = entity(level, source, at);
-        if (state.is(Blocks.BARREL) && local instanceof BarrelBlockEntity barrel) return new View(barrel, source);
+        if (state.is(Blocks.BARREL) && local instanceof BarrelBlockEntity barrel) return new View(barrel, source, new StorageIdentity(barrel, null));
         if (!state.is(Blocks.CHEST) || !(local instanceof ChestBlockEntity chest)) return null;
         var type = state.getValue(ChestBlock.TYPE);
-        if (type == ChestType.SINGLE) return new View(chest, source);
+        if (type == ChestType.SINGLE) return new View(chest, source, new StorageIdentity(chest, null));
         var otherPos = at.relative(ChestBlock.getConnectedDirection(state));
         var other = new BlockPoint(otherPos.getX(), otherPos.getY(), otherPos.getZ());
         var partner = MinecraftShelterBuildSnapshot.loadedState(level, player, territory::contains, otherPos, other);
         if (partner == null || !partner.is(Blocks.CHEST) || partner.getValue(ChestBlock.TYPE) != type.getOpposite()
                 || partner.getValue(ChestBlock.FACING) != state.getValue(ChestBlock.FACING)
                 || !otherPos.relative(ChestBlock.getConnectedDirection(partner)).equals(at)
-                || !(entity(level, other, otherPos) instanceof ChestBlockEntity)) return null;
+                || !(entity(level, other, otherPos) instanceof ChestBlockEntity partnerChest)) return null;
         var joined = ChestBlock.getContainer((ChestBlock) Blocks.CHEST, state, level, at, true);
-        return joined == null || joined.getContainerSize() != 54 ? null : new View(joined, other);
+        return joined == null || joined.getContainerSize() != 54 ? null : new View(joined, other, new StorageIdentity(chest, partnerChest));
     }
 
     private static RandomizableContainerBlockEntity entity(ServerLevel level, BlockPoint point, BlockPos at) {

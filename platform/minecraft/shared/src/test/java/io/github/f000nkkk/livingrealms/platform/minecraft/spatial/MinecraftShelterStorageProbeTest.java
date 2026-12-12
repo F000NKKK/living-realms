@@ -12,6 +12,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -21,6 +22,9 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -139,7 +143,14 @@ final class MinecraftShelterStorageProbeTest {
         assertSame(item, source.getItem(5));
         assertTrue(target.getItem(3).isEmpty());
 
-        var live = prepared.publish(directory.resolve("live.lrst"), ignored -> DirectorySync.Outcome.FORCED);
+        assertThrows(java.io.IOException.class, () -> prepared.publish(directory.resolve("replay.lrst"),
+                ignored -> DirectorySync.Outcome.FORCED));
+        var renewed = MinecraftShelterStorageProbe.prepareSlots(selected, source, target, registries)
+                .toOptional().orElseThrow();
+        var live = renewed.publish(directory.resolve("live.lrst"), ignored -> DirectorySync.Outcome.FORCED);
+        assertTrue(MinecraftShelterStorageProbe.receiptMatches(renewed, selected, live));
+        assertFalse(MinecraftShelterStorageProbe.receiptMatches(renewed, selected, durable));
+        assertFalse(MinecraftShelterStorageProbe.receiptMatches(prepared, selected, live));
         var stale = new ShelterStorageTransferJournal.Selection(selected.order(), new Revision(2),
                 selected.dimension(), selected.ordinal(), move);
         assertEquals(MinecraftShelterStorageProbe.TransferOutcome.NO_EFFECT,
@@ -159,13 +170,34 @@ final class MinecraftShelterStorageProbeTest {
                 throw new IllegalStateException("Injected failure after writing the target");
             }
         };
-        var uncertain = prepared.publish(directory.resolve("fault.lrst"), ignored -> DirectorySync.Outcome.FORCED);
+        var uncertain = MinecraftShelterStorageProbe.prepareSlots(selected, source, faulty, registries)
+                .toOptional().orElseThrow().publish(directory.resolve("fault.lrst"), ignored -> DirectorySync.Outcome.FORCED);
         assertEquals(MinecraftShelterStorageProbe.TransferOutcome.UNCERTAIN,
                 MinecraftShelterStorageProbe.transferSlots(selected, uncertain, source, faulty, registries));
         assertSame(item, source.getItem(5));
         assertTrue(ItemStack.matches(item, faulty.getItem(3)));
         assertEquals(MinecraftShelterStorageProbe.TransferOutcome.RECEIPT_CONSUMED,
                 MinecraftShelterStorageProbe.transferSlots(selected, uncertain, source, new SimpleContainer(27), registries));
+    }
+
+    @Test
+    void exactStorageIdentityDetectsReplacementAtTheSamePosition() {
+        var at = new BlockPos(-1, 64, 0);
+        var other = new BlockPos(0, 64, 0);
+        var barrel = new BarrelBlockEntity(at, Blocks.BARREL.defaultBlockState());
+        var replacement = new BarrelBlockEntity(at, Blocks.BARREL.defaultBlockState());
+        var originalSingle = new MinecraftShelterStorageProbe.StorageIdentity(barrel, null);
+        assertTrue(originalSingle.matches(new MinecraftShelterStorageProbe.StorageIdentity(barrel, null)));
+        assertFalse(originalSingle.matches(new MinecraftShelterStorageProbe.StorageIdentity(replacement, null)));
+
+        var left = new ChestBlockEntity(at, Blocks.CHEST.defaultBlockState());
+        var right = new ChestBlockEntity(other, Blocks.CHEST.defaultBlockState());
+        var newRight = new ChestBlockEntity(other, Blocks.CHEST.defaultBlockState());
+        var originalPair = new MinecraftShelterStorageProbe.StorageIdentity(left, right);
+        assertTrue(originalPair.matches(new MinecraftShelterStorageProbe.StorageIdentity(left, right)));
+        assertFalse(originalPair.matches(new MinecraftShelterStorageProbe.StorageIdentity(left, newRight)));
+        assertFalse(originalPair.matches(new MinecraftShelterStorageProbe.StorageIdentity(right, left)));
+        assertFalse(originalPair.matches(new MinecraftShelterStorageProbe.StorageIdentity(left, null)));
     }
 
     @Test
