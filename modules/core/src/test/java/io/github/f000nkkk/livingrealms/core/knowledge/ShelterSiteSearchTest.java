@@ -50,9 +50,36 @@ final class ShelterSiteSearchTest {
         var maximum = new AtomicInteger();
         assertTrue(ShelterSiteSearch.find(List.of(FIRST),11,11,5,PLOT,point -> {
             maximum.incrementAndGet();
-            return terrain(point);
+            return point.y() == 63 ? SUPPORT : CLEAR;
         }).isOk());
         assertEquals(ShelterSiteSearch.MAX_READS_PER_SITE, maximum.get());
+    }
+
+    @Test
+    void acceptsNaturalGroundOneStepBelowTheDoorWithoutAnExtraLandingBlock() {
+        var terrain = new HashSet<BlockPoint>();
+        var inspected = ShelterSiteSearch.find(List.of(FIRST), 5, 5, 3, PLOT, point -> {
+            assertTrue(PLOT.contains(point));
+            assertTrue(terrain.add(point));
+            return point.y() == 63 ? SUPPORT : CLEAR;
+        });
+        assertTrue(inspected.isOk(), inspected.toString());
+        assertEquals(125 + 25 + 4, terrain.size());
+        for (int y = 63; y <= 66; y++) assertTrue(terrain.contains(new BlockPoint(2, y, -1)));
+
+        var entrance = new BlockPoint(2, 64, -1);
+        for (var point : List.of(new BlockPoint(2, 63, -1), new BlockPoint(2, 66, -1))) {
+            for (var observation : List.of(BLOCKED, UNAVAILABLE)) {
+                var invalid = modified(Map.of(entrance, CLEAR, point, observation));
+                var failure = observation == UNAVAILABLE ? ShelterSiteSearch.Failure.INCOMPLETE
+                        : ShelterSiteSearch.Failure.NO_SITE;
+                assertTrue(ShelterSiteSearch.find(List.of(FIRST), 5, 5, 3, PLOT, invalid)
+                        .isErrAnd(failure::equals));
+            }
+        }
+        assertTrue(ShelterSiteSearch.find(List.of(FIRST), 5, 5, 3, PLOT,
+                modified(Map.of(entrance, CLEAR, new BlockPoint(2, 63, -1), CLEAR)))
+                .isErrAnd(ShelterSiteSearch.Failure.NO_SITE::equals));
     }
 
     @Test

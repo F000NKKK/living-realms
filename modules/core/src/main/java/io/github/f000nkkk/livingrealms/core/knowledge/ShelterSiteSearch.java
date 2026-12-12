@@ -19,7 +19,7 @@ public final class ShelterSiteSearch {
 
     public static final int MAX_CANDIDATES = 16;
     public static final int MAX_READS_PER_SITE = ShelterPlan.MAX_SIDE * ShelterPlan.MAX_SIDE
-            * (ShelterPlan.MAX_WALL_HEIGHT + 3) + 3;
+            * (ShelterPlan.MAX_WALL_HEIGHT + 3) + 4;
 
     public enum Observation { CLEAR, SUPPORT, CLEARABLE, BLOCKED, UNAVAILABLE }
     public enum Failure { INVALID_CANDIDATES, INVALID_SIZE, NO_SITE, INCOMPLETE }
@@ -109,13 +109,21 @@ public final class ShelterSiteSearch {
                 return clearance;
             }
         }
-        // Outside landing supports two-block-tall pedestrian access. This
-        // does not prove a global path from the settlement to the doorway.
+        // A natural approach can be one step below the floor. Keep the two
+        // clear cells above the doorway-side block in both cases; for the
+        // lower approach this also checks the swept head space for ascent.
+        // This is a local check, not a path approval.
         int x = origin.x() + width / 2;
+        int y = origin.y();
         int z = origin.z() - 1;
-        var landing = check(reader, new BlockPoint(x, origin.y(), z), Observation.SUPPORT);
-        if (landing != Site.READY) {
-            return landing;
+        switch (requireNonNull(reader.read(new BlockPoint(x, y, z)))) {
+            case SUPPORT -> { }
+            case CLEAR -> {
+                var base = check(reader, new BlockPoint(x, y - 1, z), Observation.SUPPORT);
+                if (base != Site.READY) return base;
+            }
+            case UNAVAILABLE -> { return Site.UNAVAILABLE; }
+            default -> { return Site.BLOCKED; }
         }
         var feet = check(reader, new BlockPoint(x, origin.y() + 1, z), Observation.CLEAR);
         if (feet != Site.READY) {

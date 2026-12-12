@@ -5,6 +5,12 @@ unchanged. The separate `ShelterBuildPlan` searches for a complete alternative
 order before reserving or placing any permanent block. It is not called by
 gameplay and does not authorize or modify a journal, inventory, or world.
 
+A plot survey accepts a north approach at floor height or one step lower
+on verified firm ground, with two clear cells above the floor height for
+local entry clearance. Natural level terrain does not need a manually
+placed landing block. Unknown space or a deeper drop still refuses;
+this does not certify the full resident path.
+
 ## No-scaffold search
 
 1. A trusted host supplies one detached terrain and worker snapshot, one known
