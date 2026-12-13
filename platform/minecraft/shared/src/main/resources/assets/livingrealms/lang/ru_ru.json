@@ -200,6 +200,8 @@
   "gui.livingrealms.settlement.shelter_home_stopped": "Строительство остановилось.",
   "gui.livingrealms.settlement.shelter_preview": "Проверить площадку",
   "gui.livingrealms.settlement.shelter_suggest": "Предложить площадку для дома",
+  "message.livingrealms.realm.settlement_housing_completed_homes": "Зарегистрировано построенных домов: %s; подтверждено дополнительных кроватей: %s; непроверенных домов: %s.",
+  "message.livingrealms.realm.settlement_housing_home_registered": "Дом зарегистрирован. Поставьте внутри кровати, чтобы увеличить вместимость жилья.",
   "message.livingrealms.realm.settlement_housing_unknown": "Потребность в жилье: %s кроватей с учётом ожидаемых рождений. Наличие кроватей не подтверждено.",
   "message.livingrealms.realm.settlement_housing_enough": "Проверено кроватей: %s; требуется: %s. Дефицита жилья нет.",
   "message.livingrealms.realm.settlement_housing_shortage": "Не хватает %s кроватей (проверено: %s, требуется: %s).",
