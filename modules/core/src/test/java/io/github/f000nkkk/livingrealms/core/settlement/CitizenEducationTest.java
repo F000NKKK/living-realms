@@ -47,6 +47,25 @@ final class CitizenEducationTest {
     }
 
     @Test
+    void graduationDistinguishesReadinessAndIncompleteEducation() {
+        var life = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0);
+        long adult = CitizenLifeProfile.ADULT_AGE_DAYS;
+        var partial = CitizenEducation.EMPTY.recordLesson(BUILDER, 5);
+        var full = CitizenEducation.EMPTY;
+        for (int i = 0; i < 10; i++) full = full.recordLesson(BUILDER, 10);
+        assertEquals(CitizenEducation.Qualification.NONE, full.qualification(FARMER, life, adult));
+        assertEquals(CitizenEducation.Qualification.STUDYING, partial.qualification(BUILDER, life, adult - 1));
+        assertEquals(CitizenEducation.Qualification.INCOMPLETE, partial.qualification(BUILDER, life, adult));
+        assertEquals(CitizenEducation.Qualification.READY, full.qualification(BUILDER, life, adult - 1));
+        assertEquals(CitizenEducation.Qualification.CERTIFIED, full.qualification(BUILDER, life, adult));
+        assertEquals(CitizenEducation.Qualification.CERTIFIED,
+                full.qualification(BUILDER, life, CitizenLifeProfile.ELDER_AGE_DAYS));
+        assertEquals(CitizenEducation.Qualification.NONE, CitizenEducation.EMPTY.qualification(BUILDER, life, adult));
+        var evidence = full;
+        assertThrows(IllegalArgumentException.class, () -> evidence.qualification(BUILDER, life, -1));
+    }
+
+    @Test
     void jointLessonRefusesMemoryPressureWithoutPublishingEitherComponent() {
         for (var backend : MemoryBackend.values()) {
             var catalog = CitizenDemographicStorageTest.catalog(CitizenLifeStorage.SCHEMA,
