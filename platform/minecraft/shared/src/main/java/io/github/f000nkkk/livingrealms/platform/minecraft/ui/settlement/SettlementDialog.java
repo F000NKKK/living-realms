@@ -169,6 +169,31 @@ public final class SettlementDialog {
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
     }
 
+    public static void farmMaintenance(ServerPlayer player, String root, UUID settlement, long revision,
+            Cuboid field, Optional<BlockPoint> stock, Optional<StarterFarm.Crop> activeCrop) {
+        var body = new ArrayList<PlainMessage>();
+        body.add(line("farm_auto_hint"));
+        body.add(line("farm_auto_bound", field.min().toString(), field.max().toString()));
+        if (activeCrop.isPresent()) body.add(line("farm_auto_active",
+                Component.translatable(KEY + "farm_plant_" + activeCrop.orElseThrow().id())));
+        else body.add(line("farm_auto_inactive"));
+        if (stock.isEmpty()) body.add(line("farm_auto_stock_hint"));
+        var command = "/" + root + " " + PREVIEW_SHELTER + " " + settlement + " " + revision;
+        var actions = new ArrayList<ActionButton>();
+        stock.ifPresent(point -> {
+            for (var crop : StarterFarm.Crop.values()) {
+                actions.add(action("farm_auto_" + crop.id(), command + " farm_auto_set "
+                        + crop.id() + " " + trailArgument(field) + " " + stockArgument(point)));
+            }
+        });
+        if (activeCrop.isPresent()) actions.add(action("farm_auto_stop", command + " farm_auto_stop"));
+        actions.add(action("development", command + " development"));
+        var common = new CommonDialogData(Component.translatable(KEY + "farm_auto"), Optional.empty(),
+                true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
+        player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
+                Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
             SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
             boolean supplyAllowed, Optional<Cuboid> supplySelection, Optional<StarterFarm.Survey> farm,
@@ -220,6 +245,7 @@ public final class SettlementDialog {
                 actions.add(action("development_food_register_action", command + " food_register " + trailArgument(bounds))));
         if (supplyAllowed) farmSelection.ifPresent(bounds ->
                 actions.add(action("farm_register", command + " farm_register " + trailArgument(bounds))));
+        if (constructionAvailable && farm.isPresent()) actions.add(action("farm_auto", command + " farm_auto"));
         if (constructionAvailable && farm.filter(survey -> survey.founded() && survey.mature() > 0).isPresent()) {
             actions.add(action("farm_harvest", command + " farm_harvest"));
         }
