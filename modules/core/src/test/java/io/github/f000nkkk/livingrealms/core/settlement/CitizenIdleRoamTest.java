@@ -17,6 +17,28 @@ final class CitizenIdleRoamTest {
     private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-32, 0, -32), new BlockPoint(32, 319, 32));
 
     @Test
+    void socialTurnsAreOccasionalDeterministicAndDaytimeOnly() {
+        int count = 0;
+        for (long tick = 0; tick < 1024; tick++) {
+            boolean social = CitizenIdleRoam.socialTurn(ID, tick);
+            assertEquals(social, CitizenIdleRoam.socialTurn(ID, tick));
+            if (social) count++;
+        }
+        assertTrue(count > 128 && count < 384);
+        assertFalse(CitizenIdleRoam.socialTurn(ID, -1));
+        for (long tick = CitizenHomeRest.NIGHT_START; tick < CitizenHomeRest.NIGHT_END; tick += 17) {
+            assertFalse(CitizenIdleRoam.socialTurn(ID, tick));
+        }
+        assertThrows(NullPointerException.class, () -> CitizenIdleRoam.socialTurn(null, 0));
+        assertFalse(CitizenIdleRoam.socialDistance(0.99));
+        assertTrue(CitizenIdleRoam.socialDistance(1));
+        assertTrue(CitizenIdleRoam.socialDistance(9));
+        assertFalse(CitizenIdleRoam.socialDistance(9.01));
+        assertFalse(CitizenIdleRoam.socialDistance(Double.NaN));
+        assertFalse(CitizenIdleRoam.socialDistance(Double.POSITIVE_INFINITY));
+    }
+
+    @Test
     void probesOnlyFourCandidatesAndCanChooseADifferentFirstDirectionOnLaterTurns() {
         var tried = new ArrayList<BlockPoint>();
         assertTrue(CitizenIdleRoam.choose(ID, 0, HOME, HOME, TERRITORY, point -> {
