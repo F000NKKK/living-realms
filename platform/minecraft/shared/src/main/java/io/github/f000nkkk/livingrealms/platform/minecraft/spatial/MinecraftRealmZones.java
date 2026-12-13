@@ -183,7 +183,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -501,12 +501,14 @@ public final class MinecraftRealmZones {
     private static final long CRAFT_TIMEOUT_TICKS = 600;
     private static final long CRAFT_RETAINED_BYTES = 2048;
     private record FarmSeed(BlockPoint stock, BlockPoint berth, MinecraftStarterSeeding.SeedSlot slot) {}
+    private record FarmDelivery(BlockPoint stock, BlockPoint berth, MinecraftFarmCargo.Drop drop) {}
     private record FarmOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
             MinecraftFarmRegions.Region field, StarterFarm.Work work, UUID worker, long expires, MemoryReservation memory,
-            FarmSeed seed) {}
+            FarmSeed seed, FarmDelivery delivery) {}
     private FarmOrder farmOrder;
     private long farmStrikeAt;
     private boolean farmFetchingSeed;
+    private CitizenEntity farmCarrier;
     private StarterCraftOrder starterCraft;
     private long craftFinishedAt;
     private StarterWorkshopOrder starterWorkshop;
@@ -1022,6 +1024,7 @@ public final class MinecraftRealmZones {
             }
             starterToolFollowup = null;
             if (farmOrder != null) {
+                releaseFarmCargo(farmOrder);
                 farmOrder.memory().close();
                 farmOrder = null;
             }
@@ -1147,6 +1150,8 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("food_register")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.FOOD_REGISTER))))
+                                        .then(Commands.literal("farm_collect")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_COLLECT)))
                                         .then(Commands.literal("farm_plant")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_PLANT)))
                                         .then(Commands.literal("farm_harvest")
@@ -3968,6 +3973,7 @@ public final class MinecraftRealmZones {
                 }
                 return registerSupplyAt(player, settlement, anchor);
             }
+            if (check == StarterShelterCheck.FARM_COLLECT) return startFarmCollection(player, settlement, anchor);
             if (check == StarterShelterCheck.FARM_HARVEST || check == StarterShelterCheck.FARM_PLANT) {
                 return startFarmOrder(player, settlement, anchor, check == StarterShelterCheck.FARM_PLANT);
             }
@@ -4131,7 +4137,7 @@ public final class MinecraftRealmZones {
                             assigned.citizen(), assigned.route(), false) == 0) continue;
                     stopCitizenRestVisual(player, assigned.citizen());
                     farmOrder = new FarmOrder(player, settlement, anchor, field, work, assigned.citizen(),
-                            uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), plant ? new FarmSeed(stock, stop, seedSlot) : null);
+                            uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), plant ? new FarmSeed(stock, stop, seedSlot) : null, null);
                     farmStrikeAt = 0;
                     farmFetchingSeed = plant;
                     settlementFeedback(player, plant ? "farm_plant_started" : "farm_work_started");
@@ -4149,6 +4155,64 @@ public final class MinecraftRealmZones {
             for (long x = field.min().x(); x <= field.max().x(); x++) {
                 occupied.add(new BlockPoint((int) x, field.min().y(), (int) z));
             }
+        }
+    }
+
+    private int startFarmCollection(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
+        if (!privateScaffoldOwner(player) || farmOrder != null || citizens.isDirty() || settlements.isDirty()
+                || lastCitizenPathTick == uiTick || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
+            return settlementFeedback(player, "farm_work_unavailable");
+        }
+        var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
+        if (field == null || !field.matches(settlement, anchor)) return settlementFeedback(player, "farm_selection");
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var barrel = stock == null ? null : survey.barrel(stock);
+        if (barrel == null) return settlementFeedback(player, "farm_collect_stock");
+        var offers = MinecraftDemographicSupplyReader.plantingOffers(player, field.bounds(), settlement.territory());
+        var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        try {
+            var residents = citizens.positionedCitizens(settlement.id());
+            int attempts = 0;
+            lastCitizenPathTick = uiTick;
+            for (var work : offers) {
+                if (!survey.safeBerth(work.stance())) continue;
+                var drop = MinecraftFarmCargo.nearby(player, field.bounds(), settlement.territory(), work.stance())
+                        .stream().filter(candidate -> MinecraftFarmCargo.room(barrel, candidate.expected())).findFirst().orElse(null);
+                if (drop == null) continue;
+                if (++attempts > MAX_WOOD_ROUTE_CHECKS) break;
+                var choice = CitizenWorkDispatch.inspectLandingForTrade(settlement.id(), settlement.territory(),
+                        work.stance(), citizens.day(), residents, worker -> busyForWork(worker)
+                                || activeCitizenSteps.containsKey(worker)
+                                || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity entity)
+                                || !entity.workCargo().getItem(0).isEmpty(), CitizenSkills.Trade.FARMER);
+                if (choice.isErr()) continue;
+                var assigned = choice.ok().toOptional().orElseThrow();
+                var start = assigned.route().expected();
+                if (field.bounds().contains(start)) continue;
+                var occupied = occupiedRouteCells(residents, assigned.citizen(), start, CitizenPathSearch.CONSTRUCTION_RADIUS);
+                avoidBuilderOwner(occupied, player, start);
+                blockFarmCells(occupied, field.bounds());
+                var approach = findWoodTravel(player, settlement, start, work.stance(), occupied);
+                if (approach.isErr() || !workshopFirstStep(player, settlement, anchor, assigned.citizen(),
+                        start, approach.ok().toOptional().orElseThrow())) continue;
+                var berth = new BlockPoint[1];
+                if (woodBerth(player, settlement, survey, work.stance(), stock, occupied,
+                        point -> berth[0] = point) != StarterWoodSearch.Access.REACHABLE) continue;
+                if (!start.equals(work.stance()) && enqueueCitizenRoute(player, settlement, anchor,
+                        assigned.citizen(), assigned.route(), false) == 0) continue;
+                stopCitizenRestVisual(player, assigned.citizen());
+                farmOrder = new FarmOrder(player, settlement, anchor, field, work, assigned.citizen(),
+                        uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), null, new FarmDelivery(stock, berth[0], drop));
+                farmCarrier = null;
+                farmStrikeAt = 0;
+                farmFetchingSeed = false;
+                return settlementFeedback(player, "farm_collect_started");
+            }
+            return settlementFeedback(player, "farm_collect_none");
+        } finally {
+            if (farmOrder == null) admitted.value().close();
         }
     }
 
@@ -4172,6 +4236,10 @@ public final class MinecraftRealmZones {
         }
         if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
                 || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick) return;
+        if (job.delivery() != null) {
+            tickFarmCollection(job, worker);
+            return;
+        }
         var seed = job.seed();
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         if (seed != null && (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(seed.stock()::equals)
@@ -4223,6 +4291,67 @@ public final class MinecraftRealmZones {
         if (harvested) awardCompletedWork(settlement.id(), job.worker(), seed == null ? CitizenWorkExperience.HARVEST : CitizenWorkExperience.PLANT, 1);
     }
 
+    private void tickFarmCollection(FarmOrder job, CitizenEntity worker) {
+        var delivery = job.delivery();
+        var player = job.owner();
+        var settlement = job.settlement();
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var barrel = survey.barrel(delivery.stock());
+        if (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(delivery.stock()::equals)
+                || barrel == null) {
+            finishFarmOrder(job, false);
+            return;
+        }
+        var stance = farmCarrier == null ? job.work().stance() : delivery.berth();
+        if (!survey.safeBerth(stance)
+                || !MinecraftCitizenProjection.atFeet(worker, new CitizenPosition.Rest(stance, 0).feet())
+                || citizens.positionedCitizens(settlement.id()).stream().noneMatch(row ->
+                    row.identity().citizen().equals(job.worker()) && row.rest().isSomeAnd(rest ->
+                        rest.equals(new CitizenPosition.Rest(stance, 0))))) {
+            finishFarmOrder(job, false);
+            return;
+        }
+        if (farmCarrier != null) {
+            var held = worker.workCargo().getItem(0);
+            if (farmCarrier != worker || !MinecraftFarmCargo.ordinary(held)
+                    || !MinecraftFarmCargo.room(barrel, held)) {
+                finishFarmOrder(job, false);
+                return;
+            }
+            try {
+                MinecraftWorkCargo.deposit(worker.workCargo(), barrel);
+                finishFarmOrder(job, worker.workCargo().getItem(0).isEmpty());
+            } catch (RuntimeException error) {
+                if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm crop delivery", error);
+                finishFarmOrder(job, false);
+            }
+            return;
+        }
+        var item = MinecraftFarmCargo.current(player, job.field().bounds(), settlement.territory(), delivery.drop());
+        if (item == null || item.distanceToSqr(worker) > MinecraftFarmCargo.REACH_SQUARED
+                || !MinecraftFarmCargo.room(barrel, item.getItem()) || !worker.workCargo().getItem(0).isEmpty()) {
+            finishFarmOrder(job, false);
+            return;
+        }
+        farmCarrier = worker;
+        if (!MinecraftFarmCargo.pickup(worker.workCargo(), item)) {
+            finishFarmOrder(job, false);
+            return;
+        }
+        worker.showWorkItem(worker.workCargo().getItem(0));
+        if (!stance.equals(delivery.berth()) && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
+                CitizenRouteTask.start(stance, delivery.berth()), false) == 0) finishFarmOrder(job, false);
+    }
+
+    private void releaseFarmCargo(FarmOrder job) {
+        var carrier = farmCarrier;
+        farmCarrier = null;
+        if (job.delivery() != null && carrier != null && carrier.level() instanceof ServerLevel world
+                && MinecraftFarmCargo.ordinary(carrier.workCargo().getItem(0))) {
+            MinecraftWorkCargo.release(carrier.workCargo(), world, carrier.position());
+        }
+    }
+
     private void finishFarmOrder(FarmOrder job, boolean harvested) {
         farmOrder = null;
         farmStrikeAt = 0;
@@ -4235,8 +4364,10 @@ public final class MinecraftRealmZones {
             if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
             }
-            if (currentUiPlayer(job.owner())) settlementFeedback(job.owner(), harvested
-                    ? (job.seed() == null ? "farm_work_done" : "farm_plant_done") : "farm_work_stopped");
+            releaseFarmCargo(job);
+            if (currentUiPlayer(job.owner())) settlementFeedback(job.owner(), job.delivery() != null
+                    ? (harvested ? "farm_collect_done" : "farm_collect_stopped")
+                    : harvested ? (job.seed() == null ? "farm_work_done" : "farm_plant_done") : "farm_work_stopped");
         } finally {
             job.memory().close();
         }
