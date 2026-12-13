@@ -81,6 +81,39 @@ final class CitizenIdleRoamTest {
     }
 
     @Test
+    void blockedResidentsUseBothFallbackRotationsWithoutExtraProbes() {
+        var orders = new HashSet<java.util.List<BlockPoint>>();
+        var directions = Set.of(new BlockPoint(1, 64, 0), new BlockPoint(0, 64, 1),
+                new BlockPoint(-1, 64, 0), new BlockPoint(0, 64, -1));
+        for (long turn = 0; turn < 512; turn += 4) {
+            var tried = new ArrayList<BlockPoint>();
+            assertTrue(CitizenIdleRoam.choose(ID, turn, HOME, HOME, TERRITORY, point -> {
+                tried.add(point);
+                return false;
+            }).isNone());
+            assertEquals(4, tried.size());
+            assertEquals(directions, Set.copyOf(tried));
+            orders.add(java.util.List.copyOf(tried));
+
+            var repeated = new ArrayList<BlockPoint>();
+            CitizenIdleRoam.choose(ID, turn, HOME, HOME, TERRITORY, point -> {
+                repeated.add(point);
+                return false;
+            });
+            assertEquals(tried, repeated);
+
+            var accepted = tried.get(1);
+            var partial = new ArrayList<BlockPoint>();
+            assertEquals(accepted, CitizenIdleRoam.choose(ID, turn, HOME, HOME, TERRITORY, point -> {
+                partial.add(point);
+                return accepted.equals(point);
+            }).toOptional().orElseThrow());
+            assertEquals(tried.subList(0, 2), partial);
+        }
+        assertEquals(8, orders.size());
+    }
+
+    @Test
     void clipsAgainstAllTerritoryEdgesBeforeTheProbeAndRejectsAnOutsideStart() {
         var singleton = new Cuboid(HOME, HOME);
         assertTrue(CitizenIdleRoam.choose(ID, 0, HOME, HOME, singleton, p -> {
