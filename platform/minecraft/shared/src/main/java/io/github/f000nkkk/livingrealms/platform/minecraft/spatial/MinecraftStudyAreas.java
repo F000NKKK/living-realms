@@ -33,10 +33,19 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Small owner-thread designation registry, independent of temporary lesson leases. */
 final class MinecraftStudyAreas extends SavedData {
     static final int CAPACITY = 32;
+    static final int ROSTER_CAPACITY = 8;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "study_areas");
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos anchor,
-            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher) {
+            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher, Optional<List<UUID>> roster) {
+        Entry {
+            roster = roster.map(List::copyOf);
+        }
+
+        boolean allowsLearner(UUID citizen) {
+            return roster.isEmpty() || roster.get().contains(citizen);
+        }
+
         boolean allowsTeacher(UUID citizen) {
             return teacher.isEmpty() || teacher.get().equals(citizen);
         }
@@ -74,7 +83,8 @@ final class MinecraftStudyAreas extends SavedData {
             BlockPos.CODEC.fieldOf("min").forGetter(Entry::min),
             BlockPos.CODEC.fieldOf("max").forGetter(Entry::max),
             POLICY.optionalFieldOf("policy", CitizenSchoolPolicy.DEFAULT).forGetter(Entry::policy),
-            UUIDUtil.CODEC.optionalFieldOf("teacher").forGetter(Entry::teacher)
+            UUIDUtil.CODEC.optionalFieldOf("teacher").forGetter(Entry::teacher),
+            UUIDUtil.CODEC.listOf(0, ROSTER_CAPACITY).optionalFieldOf("roster").forGetter(Entry::roster)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftStudyAreas> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -88,9 +98,13 @@ final class MinecraftStudyAreas extends SavedData {
     private static DataResult<MinecraftStudyAreas> decode(List<Entry> saved) {
         var registry = new MinecraftStudyAreas();
         var teachers = new java.util.HashSet<UUID>();
+        var pupils = new java.util.HashSet<UUID>();
         for (var entry : saved) {
             if (entry.teacher().isPresent() && !teachers.add(entry.teacher().get())) {
                 return DataResult.error(() -> "Duplicate assigned school teacher");
+            }
+            for (var pupil : entry.roster().orElse(List.of())) {
+                if (!pupils.add(pupil)) return DataResult.error(() -> "Duplicate enrolled school pupil");
             }
             try {
                 if (!entry.bounds().fitsVolume(CitizenMentorship.MAX_STUDY_CELLS)) {
@@ -103,6 +117,7 @@ final class MinecraftStudyAreas extends SavedData {
                 return DataResult.error(() -> "Duplicate study area settlement");
             }
         }
+        if (teachers.stream().anyMatch(pupils::contains)) return DataResult.error(() -> "Teacher is also enrolled as pupil");
         return DataResult.success(registry);
     }
 
@@ -129,7 +144,8 @@ final class MinecraftStudyAreas extends SavedData {
                 ? previous.policy() : CitizenSchoolPolicy.DEFAULT;
         var assignment = new Entry(settlement.id(), settlement.founder(),
                 Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy,
-                previous != null && previous.matches(settlement, anchor) ? previous.teacher() : Optional.empty());
+                previous != null && previous.matches(settlement, anchor) ? previous.teacher() : Optional.empty(),
+                previous != null && previous.matches(settlement, anchor) ? previous.roster() : Optional.empty());
         if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
@@ -143,7 +159,7 @@ final class MinecraftStudyAreas extends SavedData {
         if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
         if (previous.policy().equals(policy)) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher()));
+                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher(), previous.roster()));
         return Change.ASSIGNED;
     }
 
@@ -153,10 +169,42 @@ final class MinecraftStudyAreas extends SavedData {
         var previous = entries.get(settlement.id());
         if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
         if (teacher.isPresent() && entries.values().stream().anyMatch(entry ->
-                !entry.settlement().equals(settlement.id()) && entry.teacher().equals(teacher))) return Change.REFUSED;
+                (!entry.settlement().equals(settlement.id()) && entry.teacher().equals(teacher))
+                        || entry.roster().orElse(List.of()).contains(teacher.get()))) return Change.REFUSED;
         if (previous.teacher().equals(teacher)) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher));
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher, previous.roster()));
+        return Change.ASSIGNED;
+    }
+
+    /** Explicit roster mode: absent means open enrollment; an empty list means no pupils. */
+    Change changeRoster(Settlement settlement, BlockPoint anchor, UUID pupil, boolean add) {
+        java.util.Objects.requireNonNull(pupil);
+        var previous = entries.get(settlement.id());
+        if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
+        var roster = new ArrayList<>(previous.roster().orElse(List.of()));
+        if (add) {
+            if (roster.contains(pupil)) return Change.SAME;
+            if (roster.size() >= ROSTER_CAPACITY || entries.values().stream().anyMatch(entry ->
+                    entry.teacher().filter(pupil::equals).isPresent()
+                    || entry.roster().orElse(List.of()).contains(pupil))) return Change.REFUSED;
+            roster.add(pupil);
+        } else if (!roster.remove(pupil)) {
+            return Change.SAME;
+        }
+        return replaceRoster(previous, Optional.of(roster));
+    }
+
+    Change automaticRoster(Settlement settlement, BlockPoint anchor) {
+        var previous = entries.get(settlement.id());
+        if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
+        return replaceRoster(previous, Optional.empty());
+    }
+
+    private Change replaceRoster(Entry previous, Optional<List<UUID>> roster) {
+        if (previous.roster().equals(roster)) return Change.SAME;
+        entries.put(previous.settlement(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), previous.teacher(), roster));
         return Change.ASSIGNED;
     }
 
