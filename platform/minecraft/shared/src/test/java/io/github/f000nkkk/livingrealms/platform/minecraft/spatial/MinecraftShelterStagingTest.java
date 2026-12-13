@@ -51,6 +51,22 @@ final class MinecraftShelterStagingTest {
     }
 
     @Test
+    void directBuildRequestIsConsumedOnceOnlyAfterArrival() {
+        var task = staging(new ShelterBuildSite.Schedule(List.of(), List.of(), List.of()));
+        var otherToken = new UUID(0, 99);
+        var requests = new java.util.HashSet<>(List.of(TOKEN, otherToken));
+        assertFalse(task.consumeAutomaticApproval(requests, 29));
+        assertTrue(requests.contains(TOKEN));
+        var arrived = task.arrived(REFUGE, 30, 55);
+        assertFalse(arrived.consumeAutomaticApproval(requests, 55));
+        assertTrue(requests.contains(TOKEN));
+        assertTrue(arrived.consumeAutomaticApproval(requests, 54));
+        assertFalse(arrived.consumeAutomaticApproval(requests, 54));
+        assertEquals(java.util.Set.of(otherToken), requests);
+        assertFalse(arrived.consumeAutomaticApproval(new java.util.HashSet<>(), 31));
+    }
+
+    @Test
     void staleScopeCannotConfirmOrExtendTheStaging() {
         var task = staging(new ShelterBuildSite.Schedule(List.of(), List.of(), List.of()));
         var revised = new Settlement(SETTLEMENT.id(), SETTLEMENT.founder(), WORLD, PLOT, new Revision(4));
