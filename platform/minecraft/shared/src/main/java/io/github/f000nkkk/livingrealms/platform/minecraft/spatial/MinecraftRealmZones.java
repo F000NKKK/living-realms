@@ -3630,21 +3630,29 @@ public final class MinecraftRealmZones {
                 }).thenComparingInt(home -> home.origin().getX()).thenComparingInt(home -> home.origin().getZ()))
                 .limit(CitizenHomeRest.MAX_HOME_CHECKS).toList();
         var goals = new java.util.HashMap<BlockPoint, MinecraftHomes.Home>();
+        var preferred = new HashSet<BlockPoint>();
+        var family = CitizenHomeRest.family(settlement.id(), citizen, residents);
         for (var home : nearby) {
             var layer = home.bedLayer();
             int beds = MinecraftDemographicSupplyReader.homeBeds(player, home).orElse(0);
             if (beds == 0) continue;
             if (layer.contains(start)) return true;
-            if (!CitizenHomeRest.hasRoom(beds, homeUsers(settlement, layer, residents, citizen))) continue;
+            var users = homeUserIds(settlement, layer, residents, citizen);
+            if (!CitizenHomeRest.hasRoom(beds, users.size())) continue;
+            boolean familyInside = users.stream().anyMatch(family::contains);
             for (var point : CitizenHomeRest.goals(layer, start)) {
                 if (!occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
                         && activeCitizenRoutes.values().stream().noneMatch(route ->
                                 route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
-                        && path.standing(point) == CitizenPathSearch.Edge.PASSABLE) goals.put(point, home);
+                        && path.standing(point) == CitizenPathSearch.Edge.PASSABLE) {
+                    goals.put(point, home);
+                    if (familyInside) preferred.add(point);
+                }
             }
         }
         if (goals.isEmpty() || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return false;
-        var result = CitizenPathSearch.findAny(settlement.territory(), start, goals.keySet(), activeWorldBudget, path);
+        var result = CitizenPathSearch.findPreferred(settlement.territory(), start, goals.keySet(),
+                preferred, activeWorldBudget, path);
         if (result.ok() instanceof Some<CitizenPathSearch.GoalRoute>(var reached)
                 && reached.route().distance() > 0 && reached.route().distance() <= CitizenRouteTask.MAX_STEPS) {
             enqueueCitizenRoute(player, settlement, anchor, citizen, CitizenRouteTask.start(start, reached.goal()),
@@ -3656,6 +3664,11 @@ public final class MinecraftRealmZones {
     /** Count each other resident once, including residents already walking to this interior. */
     private int homeUsers(SettlementRegistry.Settlement settlement, Cuboid layer,
             List<CitizenPosition.State> residents, UUID excluded) {
+        return homeUserIds(settlement, layer, residents, excluded).size();
+    }
+
+    private Set<UUID> homeUserIds(SettlementRegistry.Settlement settlement, Cuboid layer,
+            List<CitizenPosition.State> residents, UUID excluded) {
         var users = new HashSet<UUID>();
         for (var row : residents) {
             if (!row.identity().citizen().equals(excluded) && row.position().isSomeAnd(layer::contains)) {
@@ -3666,7 +3679,7 @@ public final class MinecraftRealmZones {
             if (!route.citizen().equals(excluded) && route.settlement().dimension().equals(settlement.dimension())
                     && layer.contains(route.task().goal())) users.add(route.citizen());
         }
-        return users.size();
+        return users;
     }
 
     private void recoverCitizenRest(WorldSpatialCitizenSession.ProjectionCandidate candidate,
