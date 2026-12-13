@@ -164,7 +164,9 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
         long food = 0;
         for (int slot = 0; slot < inventory.getContainerSize(); slot++) {
             var stack = inventory.getItem(slot);
-            if (!stack.isEmpty() && stack.has(DataComponents.FOOD)) food += stack.getCount();
+            // Poisonous potatoes are a harvest byproduct, not demographic food reserves.
+            if (!stack.isEmpty() && stack.has(DataComponents.FOOD)
+                    && !stack.is(net.minecraft.world.item.Items.POISONOUS_POTATO)) food += stack.getCount();
         }
         return new DemographicSupplySurvey.Cell(true, food, 0);
     }
