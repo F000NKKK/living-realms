@@ -92,6 +92,13 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
         return StarterFarm.harvestOffers(field, territory, reader::farmCell);
     }
 
+    static java.util.List<StarterFarm.Work> plantingOffers(ServerPlayer owner, Cuboid field, Cuboid territory) {
+        if (!StarterFarm.eligible(field, territory)) return java.util.List.of();
+        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
+        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
+        return StarterFarm.plantingOffers(field, territory, reader::farmCell);
+    }
+
     /** Caller owns a single-use work order, and must verify the live resident at its stance. */
     static boolean harvestCrop(ServerPlayer owner, Cuboid field, Cuboid territory, StarterFarm.Work work) {
         if (!field.contains(work.crop()) || field.contains(work.stance())
