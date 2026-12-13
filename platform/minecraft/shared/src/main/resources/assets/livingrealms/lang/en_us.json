@@ -211,6 +211,7 @@
   "gui.livingrealms.settlement.shelter_stage_cancel": "Release builder",
   "gui.livingrealms.settlement.shelter_stock_assign": "Assign selected barrel as construction stock",
   "gui.livingrealms.settlement.shelter_stock_location": "Construction stock: %s, %s, %s",
+  "gui.livingrealms.settlement.shelter_supply_order": "Supply order: %s × %s (reserve: %s).",
   "gui.livingrealms.settlement.shelter_vanilla_materials": "Village house: site and materials",
   "gui.livingrealms.settlement.snapshot": "Read-only snapshot. Reopen this window to refresh.",
   "gui.livingrealms.settlement.starter_craft": "Craft the first crafting table",

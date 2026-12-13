@@ -2,6 +2,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.settlement.ConstructionRetreatSnapshot;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftShelterStaging.BuilderPhase;
+import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionSupplyDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
@@ -498,6 +499,9 @@ public final class MinecraftRealmZones {
     private MemoryReservation buildWriteReservation;
     private static final class StarterBuild {
         final UUID job;
+        final ConstructionSupplyDemand.Scope supplyScope;
+        Option<ConstructionSupplyDemand> supply = none();
+        long nextSupplyCheck;
         final MinecraftStarterApproval.SavedSelection selection;
         final java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> scaffold;
         final List<RealmScaffoldClaim.Installation> claims;
@@ -513,7 +517,11 @@ public final class MinecraftRealmZones {
         boolean retreatSubmitted;
         List<BlockPoint> retreatResult;
         final StarterBuildStall.ReturnRoute exit = new StarterBuildStall.ReturnRoute();
+        final StarterBuildStall.RepairApproach repairApproach = new StarterBuildStall.RepairApproach();
         boolean walking;
+        boolean repairTravel;
+        boolean repairOnReturn;
+        BlockPoint failedRepairStance;
         boolean editReported;
         boolean storageReported;
         boolean materialReported;
@@ -533,7 +541,11 @@ public final class MinecraftRealmZones {
             this.selection = selection;
             this.scaffold = scaffold;
             this.claims = scaffold.map(MinecraftStarterApproval.ConfirmedScaffold::claims).orElseGet(List::of);
-            this.job = selection.approval().stage().token();
+            var stage = selection.approval().stage();
+            this.job = stage.token();
+            var settlement = stage.settlement();
+            this.supplyScope = new ConstructionSupplyDemand.Scope(job, settlement.id(), settlement.revision(),
+                    settlement.dimension(), stage.stock(), StarterShelterBlueprint.MATERIAL);
             this.count = count;
             this.expires = expires;
         }
@@ -2198,7 +2210,11 @@ public final class MinecraftRealmZones {
                     if (held.phase() == BuilderPhase.BUILDING_HOME && build != null
                             && build.job.equals(held.job().token())) {
                         activeCitizenRoutes.remove(route.citizen(), route);
-                        if (!route.task().expected().equals(build.stance)
+                        if (build.repairTravel) {
+                            build.repairTravel = false;
+                            build.walking = false;
+                            build.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
+                        } else if (!route.task().expected().equals(build.stance)
                                 || !workerAtShelterPoint(held, build.stance)) {
                             stopStarterBuild(held);
                         } else {
@@ -3419,6 +3435,17 @@ public final class MinecraftRealmZones {
         return true;
     }
 
+    private java.util.Optional<SettlementDialog.SupplyStatus> starterSupplyStatus(HeldShelter held) {
+        if (held.phase() != BuilderPhase.BUILDING_HOME || build == null || !build.job.equals(held.job().token())) {
+            return java.util.Optional.empty();
+        }
+        return build.supply.filter(plan -> plan.dispatch() > 0).map(plan -> {
+            var id = net.minecraft.resources.Identifier.parse(plan.scope().item().toString());
+            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(id);
+            return new SettlementDialog.SupplyStatus(item.getDefaultInstance().getHoverName(), plan.dispatch(), plan.buffer());
+        }).toOptional();
+    }
+
     private void showSettlement(ServerPlayer player, SettlementRegistry.MarkerView view, BlockPoint anchor, int page) {
         var held = stagedShelters.get(view.settlement().id());
         var builder = held != null && held.player() == player
@@ -3436,7 +3463,7 @@ public final class MinecraftRealmZones {
                             default -> held.job().phase() == MinecraftShelterStaging.Phase.WAITING
                                     ? "shelter_builder_waiting" : "shelter_builder_walking";
                         }, held.job().phase() == MinecraftShelterStaging.Phase.WAITING,
-                        approvalPending(held.job()), held.approved()))
+                        approvalPending(held.job()), held.approved(), starterSupplyStatus(held)))
                 : java.util.Optional.<SettlementDialog.BuilderStatus>empty();
         var workshop = selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max())).toOptional();
         boolean markedBench = workshop.stream().anyMatch(bounds ->
@@ -4233,13 +4260,34 @@ public final class MinecraftRealmZones {
         if (scaffoldRepair == null) {
             // Recover from the first lost support, so dependent sections can regain footing.
             while (ordinal < claims.size() && probe.matchesAnchoredInstallations(List.of(claims.get(ordinal)))) ordinal++;
-            if (ordinal == claims.size()) return false;
+            if (ordinal == claims.size()) {
+                if (held.phase() == BuilderPhase.BUILDING_HOME && build != null) {
+                    build.repairApproach.repaired();
+                    build.failedRepairStance = null;
+                }
+                return false;
+            }
         }
         if (!privateScaffoldOwner(held.player()) || scaffoldRepairSaves.isOccupied() || scaffoldSaves.isOccupied()
                 || scaffoldIntents.isOccupied() || buildWrites.isOccupied()) return true;
         var claim = claims.get(ordinal);
         var position = claim.position();
         var target = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        var run = held.phase() == BuilderPhase.BUILDING_HOME ? build : null;
+        boolean placed = probe.matchesAnchoredInstallations(List.of(claim));
+        if (!placed && !probe.clearedScaffoldPosition(target)) return true;
+        if (!placed && run != null && (from.equals(run.failedRepairStance)
+                || !probe.canReachRepairFrom(from, target, job.worker(), settlement.id()))) {
+            var authored = job.schedule().install().get(ordinal).stance();
+            var alternative = run.repairApproach.next(target, authored, from,
+                    point -> probe.canReachRepairFrom(point, target, job.worker(), settlement.id()));
+            if (alternative != null) {
+                routeStarterRepair(held, run, from, alternative);
+            } else {
+                run.failedRepairStance = null; // Recheck the current position when terrain has changed.
+            }
+            return true;
+        }
         var dimension = settlement.dimension();
         var chunks = List.of(ShelterPlacementSaveCoverage.chunkAt(dimension, target));
         var queue = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
@@ -4249,8 +4297,7 @@ public final class MinecraftRealmZones {
         var lease = admitted.value();
         boolean submitted = false;
         try {
-            if (!probe.matchesAnchoredInstallations(List.of(claim))) {
-                if (!probe.clearedScaffoldPosition(target)) return true;
+            if (!placed) {
                 var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), from);
                 avoidBuilderOwner(occupied, held.player(), from);
                 var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied,
@@ -4259,7 +4306,12 @@ public final class MinecraftRealmZones {
                 var repairingProbe = new MinecraftShelterPlacementProbe(level, held.player(), settlement.territory(),
                         step -> false, source -> false, some(citizenProjectionAdapter(held.player(), settlement, job.marker())));
                 var outcome = repairingProbe.restoreConfirmedScaffold(proof, ordinal, from, retreat);
-                if (outcome != ShelterWorkReservations.NativeOutcome.APPLIED) return true;
+                if (outcome != ShelterWorkReservations.NativeOutcome.APPLIED) {
+                    if (run != null && outcome == ShelterWorkReservations.NativeOutcome.NO_EFFECT) {
+                        run.failedRepairStance = from;
+                    }
+                    return true;
+                }
             }
             // Keep the worker and exact cursor while the replacement is being saved.
             // If save admission fails, retry observation, not the physical placement.
@@ -4387,13 +4439,42 @@ public final class MinecraftRealmZones {
         recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
     }
 
+    /** Use the current resident position and normal bounded navigation. Do not advance the construction cursor. */
+    private void routeStarterRepair(HeldShelter held, StarterBuild run, BlockPoint start, BlockPoint goal) {
+        var job = held.job();
+        var rows = citizens.positionedCitizens(job.settlement().id());
+        var worker = rows.stream().filter(row -> job.worker().equals(row.identity().citizen())
+                && row.rest().isSomeAnd(rest -> rest.point().equals(start))).findFirst().orElse(null);
+        if (worker == null || !workerAtShelterPoint(held, start) || lastCitizenPathTick == uiTick) return;
+        lastCitizenPathTick = uiTick;
+        var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
+        avoidBuilderOwner(occupied, held.player(), start);
+        var route = findCitizenRoute(held.player(), job.settlement(), job.marker(), worker, goal, occupied, true);
+        if (route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS)
+                && enqueueCitizenRoute(held.player(), job.settlement(), job.marker(), job.worker(),
+                        CitizenRouteTask.start(start, goal), false) != 0) {
+            run.stance = goal;
+            run.walking = true;
+            run.repairTravel = true;
+        }
+    }
+
+    /** One current settlement demand per live order; refresh from the authorized stock, not failed attempts. */
+    private void refreshStarterSupply(HeldShelter held, StarterBuild run) {
+        if (uiTick < run.nextSupplyCheck || run.ordinal >= run.count) return;
+        run.nextSupplyCheck = uiTick + 20;
+        var job = held.job();
+        var available = inspectStarterStock(held.player(), job.settlement(), job.stock(),
+                run.selection.approval().requirements()).map(PlacementMaterialAvailability.Line::available);
+        // No mining assignments are issued from this view yet. The future dispatcher will deduct
+        // admitted but undelivered jobs for this scope, not every nearby batch of stone.
+        ConstructionSupplyDemand.reconcile(run.supplyScope, run.count - run.ordinal, available, 0, run.supply)
+                .ok().inspect(current -> run.supply = some(current));
+    }
+
     private void tickStarterBuild(HeldShelter held) {
         var run = build;
-        if (run.pending != null) {
-            if (run.writeGate.ready()) applyStarterBuildIntent(held, run, run.pending);
-            return;
-        }
-        if (buildWrites.isOccupied()) return;
+        refreshStarterSupply(held, run);
         boolean returning = run.ordinal == run.count;
         var job = held.job();
         var player = held.player();
@@ -4402,12 +4483,25 @@ public final class MinecraftRealmZones {
             if (!activeCitizenRoutes.containsKey(job.worker())) {
                 run.walking = false;
                 run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
-                if (returning) run.exit.rejected(run.stance, job.refuge());
+                if (run.repairTravel) {
+                    run.repairTravel = false;
+                    return;
+                }
+                if (returning) {
+                    run.exit.rejected(run.stance, job.refuge());
+                    run.repairOnReturn = run.scaffold.isPresent();
+                    if (run.repairOnReturn) return;
+                }
                 recordStarterObstruction(held, run, returning
                         ? StarterBuildStall.Obstruction.RETREAT : StarterBuildStall.Obstruction.APPROACH);
             }
             return;
         }
+        if (run.pending != null) {
+            if (run.writeGate.ready()) applyStarterBuildIntent(held, run, run.pending);
+            return;
+        }
+        if (buildWrites.isOccupied()) return;
         if (returning) setBuilderProp(held, false);
         run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
         var stance = returning ? job.refuge() : job.schedule().permanent().get(run.ordinal).stance();
@@ -4423,10 +4517,11 @@ public final class MinecraftRealmZones {
             stopStarterBuild(held);
             return;
         }
-        if (!returning && restoreStarterSupports(held, start)) {
+        if ((!returning || (run.repairOnReturn && !start.equals(job.refuge()))) && restoreStarterSupports(held, start)) {
             run.releaseRetreatScan();
             return;
         }
+        run.repairOnReturn = false;
         lastCitizenPathTick = uiTick;
         var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, start);
@@ -4434,7 +4529,12 @@ public final class MinecraftRealmZones {
             var destination = returning ? run.exit.destination(start, stance) : stance;
             var route = findCitizenRoute(player, settlement, job.marker(), worker, destination, occupied, true);
             boolean usable = route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS);
-            if (returning && !usable) run.exit.rejected(destination, stance);
+            if (returning && !usable) {
+                run.exit.rejected(destination, stance);
+                run.repairOnReturn = run.scaffold.isPresent();
+                // Check the former supports before counting this as a failed return.
+                if (run.repairOnReturn && !buildScaffoldsStillPlaced(held, run)) return;
+            }
             if (usable && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
                     CitizenRouteTask.start(start, destination), false) != 0) {
                 run.stance = destination;
@@ -4599,6 +4699,12 @@ public final class MinecraftRealmZones {
         }
         stopStarterBuild(held);
         return true;
+    }
+
+    private static boolean buildScaffoldsStillPlaced(HeldShelter held, StarterBuild run) {
+        var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), held.job().settlement().territory(),
+                step -> false, source -> false);
+        return probe.matchesAnchoredInstallations(run.claims);
     }
 
     private boolean buildPrefixStillPlaced(HeldShelter held, StarterBuild run) {
@@ -4896,8 +5002,16 @@ public final class MinecraftRealmZones {
             return;
         }
         run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
-        if (restoreStarterSupports(held, request.stance())) return;
-        if (!workerAtShelterPoint(held, request.stance()) || !buildPrefixStillPlaced(held, run)) {
+        var current = citizens.positionedCitizens(settlement.id()).stream()
+                .filter(row -> job.worker().equals(row.identity().citizen()))
+                .findFirst().flatMap(row -> row.rest().toOptional()).map(CitizenPosition.Rest::point).orElse(null);
+        if (current == null || !workerAtShelterPoint(held, current)) return;
+        if (restoreStarterSupports(held, current)) return;
+        if (!current.equals(request.stance())) {
+            routeStarterRepair(held, run, current, request.stance());
+            return;
+        }
+        if (!buildPrefixStillPlaced(held, run)) {
             recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
             return;
         }

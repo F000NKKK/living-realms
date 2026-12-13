@@ -1,7 +1,9 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.List;
+import java.util.function.Predicate;
 
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations.NativeOutcome;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
@@ -72,6 +74,50 @@ final class StarterBuildStall {
             // Skip an invalid intermediate point, leaving later waypoints
             // available when refuge itself exceeds the local search window.
             if (!tried.equals(refuge)) rejectedThrough = Math.max(rejectedThrough, witness.indexOf(tried));
+        }
+    }
+
+    /** One candidate per navigation attempt; revisit after terrain changes instead of cancelling the build. */
+    static final class RepairApproach {
+        private static final int[] HEIGHTS = {1, 0, 2, -1};
+        private static final int[][] SIDES = {{-1, 0}, {1, 0}, {0, -1}, {0, 1},
+                {-2, 0}, {2, 0}, {0, -2}, {0, 2}, {-1, -1}, {-1, 1}, {1, -1}, {1, 1}};
+        private static final int COUNT = 1 + HEIGHTS.length * SIDES.length;
+        private BlockPoint target;
+        private int cursor;
+
+        BlockPoint next(BlockPoint broken, BlockPoint authored, BlockPoint start, Predicate<BlockPoint> usable) {
+            if (!broken.equals(target)) {
+                target = broken;
+                cursor = 0;
+            }
+            for (int attempt = 0; attempt < COUNT; attempt++) {
+                int index = cursor;
+                cursor = (cursor + 1) % COUNT;
+                var point = index == 0 ? authored : offset(broken, index - 1);
+                if (point != null && !point.equals(start) && (index == 0 || !point.equals(authored))
+                        && reach(point, broken) && usable.test(point)) return point;
+            }
+            return null;
+        }
+
+        void repaired() {
+            target = null;
+            cursor = 0;
+        }
+
+        static boolean reach(BlockPoint from, BlockPoint target) {
+            long distance = Math.abs((long) from.x() - target.x()) + Math.abs((long) from.y() - target.y())
+                    + Math.abs((long) from.z() - target.z());
+            return distance > 0 && distance <= ShelterConstructionOrder.MAX_REACH;
+        }
+
+        private static BlockPoint offset(BlockPoint broken, int index) {
+            var side = SIDES[index % SIDES.length];
+            long x = (long) broken.x() + side[0], y = (long) broken.y() + HEIGHTS[index / SIDES.length];
+            long z = (long) broken.z() + side[1];
+            if (x != (int) x || y != (int) y || z != (int) z) return null;
+            return new BlockPoint((int) x, (int) y, (int) z);
         }
     }
 

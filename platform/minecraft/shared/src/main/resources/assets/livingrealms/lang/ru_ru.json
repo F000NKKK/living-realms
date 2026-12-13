@@ -211,6 +211,7 @@
   "gui.livingrealms.settlement.shelter_stage_cancel": "Отпустить строителя",
   "gui.livingrealms.settlement.shelter_stock_assign": "Назначить выбранную бочку складом",
   "gui.livingrealms.settlement.shelter_stock_location": "Склад стройки: %s, %s, %s",
+  "gui.livingrealms.settlement.shelter_supply_order": "Заказ поселения: %s × %s (запас: %s).",
   "gui.livingrealms.settlement.shelter_vanilla_materials": "Деревенский дом: участок и материалы",
   "gui.livingrealms.settlement.snapshot": "Сведения на момент открытия. Откройте окно повторно для обновления.",
   "gui.livingrealms.settlement.starter_craft": "Сделать первый верстак",

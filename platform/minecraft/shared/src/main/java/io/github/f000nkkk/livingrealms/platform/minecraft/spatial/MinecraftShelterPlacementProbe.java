@@ -621,6 +621,15 @@ final class MinecraftShelterPlacementProbe {
         return placeClaimedScaffold(id.worker(), id.settlement(), from, point, claim, retreat);
     }
 
+    /** Check an alternate stance without assuming the worker already stands there. */
+    boolean canReachRepairFrom(BlockPoint from, BlockPoint target, UUID workerId, UUID settlement) {
+        return StarterBuildStall.RepairApproach.reach(from, target)
+                && !(from.x() == target.x() && from.z() == target.z() && from.y() > target.y())
+                && level.getEntityInAnyDimension(workerId) instanceof CitizenEntity worker
+                && worker.level() == level && worker.isAlive() && worker.belongsToProjection(settlement)
+                && usableWorkStand(worker, from, new MinecraftCitizenSpawnProbe(level)) && scaffoldFaceAccess(from, target);
+    }
+
     private ShelterWorkReservations.NativeOutcome placeClaimedScaffold(UUID workerId, UUID settlement,
             BlockPoint from, BlockPoint point, RealmScaffoldClaim.Installation claim, Retreat retreat) {
         var target = claim.position();
@@ -746,9 +755,7 @@ final class MinecraftShelterPlacementProbe {
     }
 
     static boolean withinCleanupReach(BlockPoint from, BlockPoint target) {
-        long distance = Math.abs((long) from.x() - target.x()) + Math.abs((long) from.y() - target.y())
-                + Math.abs((long) from.z() - target.z());
-        return distance > 0 && distance <= ShelterConstructionOrder.MAX_REACH;
+        return StarterBuildStall.RepairApproach.reach(from, target);
     }
 
     /** Apply exactly the pending owner-selected native effect, with no drops or stock debit. */

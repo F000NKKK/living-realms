@@ -13,6 +13,38 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class StarterBuildStallTest {
     @Test
+    void repairApproachRotatesBetweenReachableStancesAndRechecksAfterTerrainChanges() {
+        var route = new StarterBuildStall.RepairApproach();
+        var missing = new BlockPoint(-16, 64, 15);
+        var original = new BlockPoint(-16, 65, 16);
+        var blocked = new BlockPoint(-17, 65, 15);
+        var alternate = new BlockPoint(-15, 65, 15);
+        var resident = new BlockPoint(-21, 65, 15);
+        var available = java.util.Set.of(original, alternate);
+        assertEquals(original, route.next(missing, original, resident, available::contains));
+        assertEquals(alternate, route.next(missing, original, resident, available::contains));
+        assertEquals(blocked, route.next(missing, original, resident, blocked::equals), "revisit newly clear terrain");
+        assertEquals(null, route.next(missing, original, blocked, blocked::equals), "do not walk to the current stance");
+        route.repaired();
+        assertEquals(original, route.next(missing, original, resident, available::contains));
+    }
+
+    @Test
+    void repairApproachDoesNotWrapWorldCoordinatesOrChoosePointsOutsideWorkReach() {
+        var route = new StarterBuildStall.RepairApproach();
+        var missing = new BlockPoint(Integer.MIN_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        var tooFar = new BlockPoint(Integer.MAX_VALUE, 0, 0);
+        var checked = new java.util.HashSet<BlockPoint>();
+        assertEquals(null, route.next(missing, tooFar, tooFar, point -> {
+            assertTrue(StarterBuildStall.RepairApproach.reach(point, missing));
+            assertTrue(point.x() < 0 && point.y() > 0 && point.z() > 0);
+            assertTrue(checked.add(point), "one pass examines each legal candidate once");
+            return false;
+        }));
+        assertFalse(checked.isEmpty());
+    }
+
+    @Test
     void retriesAnAdmittedIntentWithoutRewritingTheJournalAndNeverRetriesUncertainWrites() {
         var gate = new StarterBuildStall.WriteGate();
         assertFalse(gate.ready());
