@@ -1,11 +1,15 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
@@ -130,7 +134,35 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
 
     /** The permanent phase is archived; this is not permission to remove any support. */
     record CompletedScaffold(ConfirmedScaffold installation, ShelterScaffoldOrder.Checkpoint checkpoint,
-            String digest) {}
+            String digest, boolean cleanupSuccessor) {
+        CompletedScaffold(ConfirmedScaffold installation, ShelterScaffoldOrder.Checkpoint checkpoint, String digest) {
+            this(installation, checkpoint, digest, false);
+        }
+    }
+
+    /** Bound to one live completion and retained only by its native owner. Never loaded or replayed. */
+    static final class PendingCleanup {
+        private final SavedSelection selection;
+        private final CompletedScaffold completion;
+        private final ShelterScaffoldOrder.Prepared prepared;
+        private final RealmScaffoldClaim.Installation claim;
+        private final BlockPoint target;
+        private final byte[] marker;
+
+        private PendingCleanup(SavedSelection selection, CompletedScaffold completion,
+                ShelterScaffoldOrder.Prepared prepared, RealmScaffoldClaim.Installation claim,
+                BlockPoint target, byte[] marker) {
+            this.selection = selection;
+            this.completion = completion;
+            this.prepared = prepared;
+            this.claim = claim;
+            this.target = target;
+            this.marker = marker;
+        }
+
+        BlockPoint target() { return target; }
+        RealmScaffoldClaim.Installation claim() { return claim; }
+    }
 
     /** Exact selection retained by the live approval owner, never rediscovered from a directory. */
     record SavedSelection(MinecraftStarterApproval approval, Path directory, String checkpointDigest,
@@ -243,6 +275,129 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
                 throw new IOException("Saved completion differs from the selected house");
             }
             return some(new CompletedScaffold(installed, after, digest));
+        }
+
+        /**
+         * I/O-lane preparation for one exact reverse action. No block is touched and
+         * a retained marker alone can never resume it when the live owner is gone.
+         */
+        Option<PendingCleanup> prepareCleanup(Path regions, int version, CompletedScaffold completed,
+                DirectorySync sync) throws IOException {
+            verifyCompletion(completed);
+            var order = completed.installation().request().order();
+            var before = completed.checkpoint();
+            int ordinal = before.progress().removed();
+            var reverse = approval.stage().schedule().remove();
+            if (ordinal == reverse.size()) return none();
+            var target = reverse.get(ordinal).point();
+            var claim = completed.installation().claims().stream()
+                    .filter(item -> item.order().equals(order.identity().order())
+                            && item.position().getX() == target.x() && item.position().getY() == target.y()
+                            && item.position().getZ() == target.z())
+                    .findFirst().orElseThrow(() -> new IOException("Missing selected removal claim"));
+            var dimension = order.identity().dimension();
+            if (!MinecraftSavedShelterObservation.savedScaffoldPrefixMatches(regions, version, dimension, List.of(claim))
+                    || !forceCleanupFootprint(regions, version, ordinal, sync)
+                    || !MinecraftSavedShelterObservation.savedScaffoldPrefixMatches(
+                            regions, version, dimension, List.of(claim))) return none();
+            var prepared = order.prepare(before, point -> target.equals(point)
+                    ? ShelterScaffoldOrder.Observation.OWNED : ShelterScaffoldOrder.Observation.UNKNOWN)
+                    .ok().toOptional().orElseThrow(() -> new IOException("Cannot prepare selected cleanup"));
+            if (prepared.decision().kind() != ShelterScaffoldOrder.Kind.REMOVE) {
+                throw new IOException("Cleanup is not a removal");
+            }
+            byte[] marker = ("LRC1\n" + before.identity().order() + "\n" + before.serial() + "\n" + ordinal + "\n"
+                    + coordinates(target) + "\n" + claim.token() + "\n" + completed.digest() + "\n")
+                    .getBytes(StandardCharsets.US_ASCII);
+            var path = cleanupFile(ordinal, "lrc");
+            // Refuse an existing generation even if the bytes match. If the
+            // provider fails after creation, leave the uncertain evidence intact.
+            try (var channel = FileChannel.open(path, StandardOpenOption.CREATE_NEW,
+                    StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+                var buffer = ByteBuffer.wrap(marker);
+                while (buffer.hasRemaining()) {
+                    if (channel.write(buffer) <= 0) throw new IOException("Cannot write selected cleanup");
+                }
+                channel.force(true);
+            }
+            force(sync, directory);
+            verifyCompletion(completed);
+            verifyAuthorization(path, marker);
+            return some(new PendingCleanup(this, completed, prepared, claim, target, marker));
+        }
+
+        /**
+         * Confirm an already-effected exact pending action against saved terrain,
+         * without modifying the original completion or the installation receipts.
+         */
+        Option<CompletedScaffold> confirmCleanup(Path regions, int version, PendingCleanup pending,
+                DirectorySync sync) throws IOException {
+            if (pending.selection != this) throw new IOException("Foreign cleanup owner");
+            var completed = pending.completion;
+            verifyCompletion(completed);
+            var before = completed.checkpoint();
+            int ordinal = before.progress().removed();
+            var intent = cleanupFile(ordinal, "lrc");
+            verifyAuthorization(intent, pending.marker);
+            if (!forceCleanupFootprint(regions, version, ordinal + 1, sync)) return none();
+            verifyCompletion(completed);
+            verifyAuthorization(intent, pending.marker);
+            var order = completed.installation().request().order();
+            var checkpoint = order.confirm(before, pending.prepared, ShelterScaffoldOrder.Confirmation.SUPPORT_ABSENT)
+                    .ok().toOptional().orElseThrow(() -> new IOException("Cannot confirm selected cleanup"));
+            var snapshot = completionSnapshot(checkpoint);
+            var plan = approval.savedPlan();
+            var bounds = approval.stage().settlement().territory();
+            Path target = cleanupFile(ordinal, "lrsc");
+            var digest = ShelterPlacementJournal.saveScaffold(target, plan, bounds, snapshot);
+            force(sync, directory);
+            verifyCompletion(completed);
+            verifyAuthorization(intent, pending.marker);
+            if (!ShelterPlacementJournal.loadScaffold(target, plan, bounds, digest).equals(snapshot)) {
+                throw new IOException("Cleanup checkpoint differs from selected state");
+            }
+            return some(new CompletedScaffold(completed.installation(), checkpoint, digest, true));
+        }
+
+        private boolean forceCleanupFootprint(Path regions, int version, int removed, DirectorySync sync)
+                throws IOException {
+            var stage = approval.stage();
+            var cleared = new ArrayList<BlockPoint>(removed);
+            for (int i = 0; i < removed; i++) cleared.add(stage.schedule().remove().get(i).point());
+            return MinecraftSavedShelterObservation.forceStarterCompletion(regions, version,
+                    stage.settlement().dimension(), stage.plan().bounds(), approval.requirements().plan(), cleared, sync);
+        }
+
+        private Path cleanupFile(int ordinal, String extension) {
+            return directory.resolve("cleanup-" + ordinal + "." + extension);
+        }
+
+        private ShelterPlacementJournal.SavedScaffold completionSnapshot(ShelterScaffoldOrder.Checkpoint checkpoint) {
+            var stage = approval.stage();
+            return new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), checkpoint);
+        }
+
+        private void verifyCompletion(CompletedScaffold completed) throws IOException {
+            verifyPermanentHandoff(java.util.Optional.of(completed.installation()));
+            var checkpoint = completed.checkpoint();
+            var stage = approval.stage();
+            var progress = checkpoint.progress();
+            if (!progress.permanentComplete() || progress.installed() != stage.schedule().remove().size()
+                    || progress.removed() < 0 || progress.removed() > progress.installed()) {
+                throw new IOException("Invalid selected cleanup completion");
+            }
+            var originalSerial = completed.installation().request().permit().expectedSuccessor().serial() + 1
+                    + progress.removed();
+            if (checkpoint.serial() != originalSerial) throw new IOException("Unexpected cleanup serial");
+            if (completed.cleanupSuccessor() && progress.removed() == 0) {
+                throw new IOException("Missing cleanup successor ordinal");
+            }
+            var path = completed.cleanupSuccessor() ? cleanupFile(progress.removed() - 1, "lrsc")
+                    : directory.resolve("permanent-complete.lrsc");
+            var plan = approval.savedPlan();
+            var territory = stage.settlement().territory();
+            if (!ShelterPlacementJournal.loadScaffold(path, plan, territory, completed.digest())
+                    .equals(completionSnapshot(checkpoint))) throw new IOException("Selected completion changed");
         }
 
         Option<ConfirmedScaffold> confirmInstall(Path regions, int dataVersion,

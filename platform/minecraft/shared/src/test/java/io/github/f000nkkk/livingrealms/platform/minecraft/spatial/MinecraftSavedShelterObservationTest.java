@@ -309,6 +309,83 @@ final class MinecraftSavedShelterObservationTest {
         assertTrue(Files.exists(result));
     }
 
+    @Test
+    void selectedCleanupRefusesReplacementAndRequiresTheNativeEffect() throws Exception {
+        var world = Files.createDirectory(directory.resolve("world"));
+        var approval = MinecraftStarterApprovalTest.fixture(true);
+        var selected = approval.publish(world, DirectorySync::forceNio).orElseThrow();
+        var token = new UUID(0, 991);
+        var first = selected.publishInstall(token, DirectorySync::forceNio);
+        var point = first.permit().target();
+        var stage = approval.stage();
+        write(0, 0, starterScaffoldChunk(managedScaffoldState(), list(claimRow(point, stage.token(), token)), point));
+        var installed = selected.confirmInstall(directory, VERSION, first, java.util.Optional.empty(),
+                DirectorySync::forceNio).toOptional().orElseThrow();
+        var plan = approval.requirements().plan();
+        var site = MinecraftSavedShelterObservation.footprintChunks(WORLD, plan.bounds()).getFirst();
+        var original = selected.directory().resolve("permanent-complete.lrsc");
+        var marker = selected.directory().resolve("cleanup-0.lrc");
+        var later = selected.directory().resolve("cleanup-0.lrsc");
+        writeFootprintChunk(plan, site, null, point);
+        var completion = selected.publishCompletedScaffold(directory, VERSION, installed, DirectorySync::forceNio)
+                .toOptional().orElseThrow();
+        var completionBytes = Files.readAllBytes(original);
+        assertTrue(selected.prepareCleanup(directory, VERSION, completion, DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(marker));
+
+        writeFootprintWithScaffold(plan, site, point, stage.token(), new UUID(0, 992));
+        assertTrue(selected.prepareCleanup(directory, VERSION, completion, DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(marker));
+        writeFootprintWithScaffold(plan, site, point, stage.token(), token);
+        var pending = selected.prepareCleanup(directory, VERSION, completion, DirectorySync::forceNio)
+                .toOptional().orElseThrow();
+        assertEquals(point, pending.target());
+        assertEquals(token, pending.claim().token());
+        assertThrows(IOException.class, () -> selected.prepareCleanup(directory, VERSION, completion, DirectorySync::forceNio));
+        assertTrue(selected.confirmCleanup(directory, VERSION, pending, DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(later));
+        byte[] intent = Files.readAllBytes(marker);
+        Files.writeString(marker, "changed");
+        writeFootprintChunk(plan, site, null, point);
+        assertThrows(IOException.class, () -> selected.confirmCleanup(directory, VERSION, pending, DirectorySync::forceNio));
+        assertFalse(Files.exists(later));
+        Files.write(marker, intent);
+        assertThrows(IOException.class, () -> selected.confirmCleanup(directory, VERSION, pending, path -> {
+            Files.writeString(marker, "changed during native sync");
+            return DirectorySync.forceNio(path);
+        }));
+        assertFalse(Files.exists(later));
+        Files.write(marker, intent);
+
+        var confirmed = selected.confirmCleanup(directory, VERSION, pending, DirectorySync::forceNio)
+                .toOptional().orElseThrow();
+        assertEquals(new ShelterScaffoldOrder.Progress(1, true, 1), confirmed.checkpoint().progress());
+        assertTrue(selected.prepareCleanup(directory, VERSION, confirmed, DirectorySync::forceNio).isNone());
+        assertThrows(IOException.class, () -> selected.confirmCleanup(directory, VERSION, pending, DirectorySync::forceNio));
+        assertArrayEquals(completionBytes, Files.readAllBytes(original));
+        assertArrayEquals(intent, Files.readAllBytes(marker));
+    }
+
+    private void writeFootprintWithScaffold(MaterializedShelter plan, ShelterPlacementSaveCoverage.Chunk site,
+            BlockPoint target, UUID order, UUID token) throws IOException {
+        var root = chunk(site.x(), site.z(), StringTag.valueOf("air"), StringTag.valueOf("cobblestone"),
+                list(claimRow(target, order, token)));
+        var states = root.getListOrEmpty("sections").getCompoundOrEmpty(0).getCompoundOrEmpty("block_states");
+        var data = new long[256];
+        for (int i = 0; i < plan.cellCount(); i++) {
+            var cell = plan.cellAt(i);
+            var point = cell.point();
+            if (cell.block().isNone()) continue;
+            int index = Math.floorMod(point.x(), 16) + 16 * (Math.floorMod(point.z(), 16)
+                    + 16 * Math.floorMod(point.y(), 16));
+            data[index / 16] |= 1L << (4 * (index % 16));
+        }
+        states.putLongArray("data", data);
+        root.getListOrEmpty("sections").add(starterScaffoldChunk(managedScaffoldState(), list(), target)
+                .getListOrEmpty("sections").getCompoundOrEmpty(0));
+        write(site.x(), site.z(), root);
+    }
+
     private static CompoundTag starterScaffoldChunk(CompoundTag state, ListTag claims, BlockPoint... points) {
         var terrain = scaffoldChunk(state, claims, points);
         terrain.getListOrEmpty("sections").getCompoundOrEmpty(0)
