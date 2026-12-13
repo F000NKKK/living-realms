@@ -434,7 +434,9 @@ public final class MinecraftRealmZones {
     private record WoodTool(BlockPoint berth, MinecraftWorkTools.Slot axe) {}
     private record WoodOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
             UUID worker, Cuboid grove, StarterWoodSearch.Work work, Option<WoodTool> tool,
-            long expires, MemoryReservation memory) {}
+            long expires, MemoryReservation memory, boolean followup) {}
+    private record WoodRefill(ServerPlayer owner, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, Cuboid grove, BlockPoint stock, long expires) {}
     private record WoodRoute(UUID citizen, CitizenRouteTask approach) {}
     private static final class WoodHaul {
         private final WoodOrder order;
@@ -499,6 +501,7 @@ public final class MinecraftRealmZones {
     private WoodHaul woodHaul;
     private static final long WOOD_RETAINED_BYTES = 2048;
     private WoodOrder wood;
+    private WoodRefill woodRefill;
     private long woodStrikeAt;
     private boolean woodFetchingTool;
     private TrailOrder trail;
@@ -787,6 +790,7 @@ public final class MinecraftRealmZones {
             tickTrailWork();
             tickWoodWork();
             tickWoodHaul();
+            tickWoodRefill();
             tickStarterCraft();
             tickStarterWorkshop();
             tickStarterSupply();
@@ -943,6 +947,7 @@ public final class MinecraftRealmZones {
                 trail.memory().close();
                 trail = null;
             }
+            woodRefill = null;
             if (wood != null) {
                 clearWoodCracks(wood);
                 wood.memory().close();
@@ -3661,8 +3666,10 @@ public final class MinecraftRealmZones {
                         .equals(StringArgumentType.getString(context, TRAIL_SELECTION))) {
                     return settlementFeedback(player, "wood_selection");
                 }
+                if (check == StarterShelterCheck.WOOD_HARVEST && woodRefill != null
+                        && woodRefill.owner() == player) woodRefill = null;
                 return surveyStarterWood(player, settlement, anchor, selected.orElseThrow(),
-                        check == StarterShelterCheck.WOOD_HARVEST);
+                        check == StarterShelterCheck.WOOD_HARVEST, false);
             }
             if (check == StarterShelterCheck.TRAIL) {
                 var selected = selectionBounds(player).filter(TrailStrip::validSelection).toOptional();
@@ -5344,7 +5351,7 @@ public final class MinecraftRealmZones {
 
     /** A cold UI check of wood demand, native observations and both travel legs. */
     private int surveyStarterWood(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            BlockPoint marker, Cuboid grove, boolean harvest) {
+            BlockPoint marker, Cuboid grove, boolean harvest, boolean followup) {
         if (harvest && (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
                 || !MinecraftStarterWoodSurvey.dropsEnabled(player))) return settlementFeedback(player, "wood_private");
         if (lastCitizenPathTick == uiTick || (harvest && (wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null || settlements.isDirty() || citizens.isDirty()
@@ -5362,7 +5369,7 @@ public final class MinecraftRealmZones {
                 survey::terrain, (stance, destination) -> {
                     if (checks[0]++ >= MAX_WOOD_ROUTE_CHECKS) return StarterWoodSearch.Access.UNAVAILABLE;
                     return surveyWoodAccess(player, settlement, marker, residents, survey, stance, destination, approach);
-                }).match(work -> harvest ? startWoodWork(player, settlement, marker, grove, work, approach[0])
+                }).match(work -> harvest ? startWoodWork(player, settlement, marker, grove, work, approach[0], followup)
                         : settlementFeedback(player, "wood_survey_ready", work.logCount(),
                         work.root().x(), work.root().y(), work.root().z(), work.stock().x(), work.stock().y(), work.stock().z()),
                         failure -> settlementFeedback(player, "wood_" + failure.name().toLowerCase(java.util.Locale.ROOT)));
@@ -5426,7 +5433,7 @@ public final class MinecraftRealmZones {
     }
 
     private int startWoodWork(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
-            Cuboid grove, StarterWoodSearch.Work work, WoodRoute approach) {
+            Cuboid grove, StarterWoodSearch.Work work, WoodRoute approach, boolean followup) {
         if (approach == null) return settlementFeedback(player, "wood_incomplete");
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var axe = MinecraftWorkTools.forBlock(survey.barrel(work.stock()),
@@ -5458,7 +5465,7 @@ public final class MinecraftRealmZones {
                 return settlementFeedback(player, "busy");
             }
             wood = new WoodOrder(player, settlement, marker, approach.citizen(), grove, work, tool,
-                    uiTick + TRAIL_TIMEOUT_TICKS, admitted.value());
+                    uiTick + TRAIL_TIMEOUT_TICKS, admitted.value(), followup);
             woodFetchingTool = tool.isSome();
             woodStrikeAt = 0;
             woodStrikes = 0;
@@ -5585,16 +5592,40 @@ public final class MinecraftRealmZones {
     }
 
     private boolean liveWoodOrder(WoodOrder job) {
-        var owner = job.owner();
-        var settlement = job.settlement();
+        return uiTick < job.expires() && citizens.canWork(job.settlement().id(), job.worker())
+                && liveWoodScope(job.owner(), job.settlement(), job.marker(), job.grove());
+    }
+
+    private boolean liveWoodScope(ServerPlayer owner, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, Cuboid grove) {
         var pos = owner.blockPosition();
-        return uiTick < job.expires() && privateScaffoldOwner(owner) && owner.mayBuild() && !owner.isSpectator()
-                && citizens.canWork(settlement.id(), job.worker())
+        return privateScaffoldOwner(owner) && owner.mayBuild() && !owner.isSpectator()
                 && dimension(owner.level()).equals(settlement.dimension())
                 && settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
-                && settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
-                && (foundingMarkerAvailable(owner, job.marker(), true) || foundingMarkerAvailable(owner, job.marker(), false))
-                && selectionBounds(owner).isSomeAnd(job.grove()::equals);
+                && settlements.markerAt(settlement.dimension(), marker).isSomeAnd(settlement::equals)
+                && (foundingMarkerAvailable(owner, marker, true) || foundingMarkerAvailable(owner, marker, false))
+                && selectionBounds(owner).isSomeAnd(grove::equals);
+    }
+
+    /** Consume at most one continuation after a verified delivery. No replay or speculative stock credit. */
+    private void tickWoodRefill() {
+        var refill = woodRefill;
+        if (refill == null) return;
+        if (uiTick >= refill.expires() || !liveWoodScope(refill.owner(), refill.settlement(), refill.marker(), refill.grove())
+                || !MinecraftStarterWoodSurvey.dropsEnabled(refill.owner())
+                || !constructionStocks.andThen(stocks -> stocks.source(refill.settlement())).isSomeAnd(refill.stock()::equals)) {
+            woodRefill = null;
+            return;
+        }
+        if (wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null
+                || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return;
+        var survey = new MinecraftStarterWoodSurvey(refill.owner(), refill.settlement().territory());
+        var stock = survey.stock(refill.stock());
+        // Consume before dispatch. A failed survey is not an unlimited retry loop.
+        woodRefill = null;
+        if (!stock.isSomeAnd(value -> StarterWoodSearch.needsRestock(value, MinecraftStarterWoodSurvey.TARGET_LOGS))) return;
+        surveyStarterWood(refill.owner(), refill.settlement(), refill.marker(), refill.grove(), true, true);
     }
 
     private static net.minecraft.world.entity.item.ItemEntity looseLog(ServerPlayer owner, UUID id) {
@@ -5792,6 +5823,11 @@ public final class MinecraftRealmZones {
             }
             releaseCarriedWood(haul);
             releaseWoodDrops(haul);
+            if (arrived && haul.stored == job.work().logCount() && !job.followup()
+                    && liveWoodScope(job.owner(), job.settlement(), job.marker(), job.grove())) {
+                woodRefill = new WoodRefill(job.owner(), job.settlement(), job.marker(), job.grove(),
+                        job.work().stock(), uiTick + 200);
+            }
             if (currentUiPlayer(job.owner())) settlementFeedback(job.owner(),
                     arrived ? "wood_carry_arrived" : "wood_carry_stopped", haul.stored, haul.looseLogs.size());
         } finally {
