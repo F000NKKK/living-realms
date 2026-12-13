@@ -34,6 +34,25 @@ public final class CitizenIdleRoam {
         return MIN_PAUSE + sample(citizen, attemptTick ^ PAUSE_SALT, MAX_PAUSE - MIN_PAUSE + 1);
     }
 
+    /** Age changes the frequency of free daytime movement, never route speed or work. */
+    public static int pause(UUID citizen, long attemptTick, CitizenLifeProfile.Stage stage) {
+        requireNonNull(stage);
+        int ordinary = pause(citizen, attemptTick);
+        if (CitizenHomeRest.night(attemptTick)) return ordinary;
+        return switch (stage) {
+            case INFANT -> ordinary * 2;
+            case CHILD -> ordinary * 2 / 3;
+            case ADOLESCENT -> ordinary * 5 / 6;
+            case ADULT -> ordinary;
+            case ELDER -> ordinary * 3 / 2;
+        };
+    }
+
+    /** Prefer another child for play without rejecting ordinary greetings. */
+    public static boolean playPeers(CitizenLifeProfile.Stage first, CitizenLifeProfile.Stage second) {
+        return first == CitizenLifeProfile.Stage.CHILD && second == CitizenLifeProfile.Stage.CHILD;
+    }
+
     public static final int SOCIAL_RADIUS = 3;
     public static final int SOCIAL_CANDIDATES = 6;
     public static final int SOCIAL_PAUSE = 32;
