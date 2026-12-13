@@ -61,7 +61,7 @@ public final class SettlementDialog {
     public static void open(ServerPlayer player, String commandRoot, MarkerView view, BlockPoint anchor, List<PolityMember> members,
             Map<UUID, PopulationStatus> population, String settlementName, String polityName, int requestedPage,
             Optional<BlockPoint> constructionStock, Optional<BlockPoint> selectedBarrel, Optional<BuilderStatus> builder,
-            Optional<Cuboid> trail, Optional<Cuboid> grove, Optional<Cuboid> workshop, boolean markedBench, boolean markedStone) {
+            Optional<Cuboid> trail, Optional<Cuboid> grove, Optional<Cuboid> workshop, boolean markedBench, boolean markedStone, Optional<Cuboid> quarrySelection) {
         var settlement = view.settlement();
         var local = population.getOrDefault(settlement.id(), PopulationStatus.EMPTY);
         var title = Component.translatable(KEY + (settlement.id().equals(view.polity()) ? "capital_title" : "dependent_title"));
@@ -136,6 +136,8 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value() + " route"));
         String buildCommand = "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value();
+        quarrySelection.ifPresent(area ->
+                actions.add(action("shelter_supply_quarry", buildCommand + " supply_quarry " + trailArgument(area))));
         if (builder.isPresent()) {
             var status = builder.orElseThrow();
             if (!status.approvalPending()) {

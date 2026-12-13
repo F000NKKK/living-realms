@@ -172,7 +172,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -410,6 +410,14 @@ public final class MinecraftRealmZones {
     private SingleFlight<ScaffoldRepairSave> scaffoldRepairSaves;
     private ScaffoldRepair scaffoldRepair;
     private static final long SCAFFOLD_SAVE_BYTES = 96L * 1024 * 1024;
+    record WorldBudgets(MemoryBudget ordinary, MemoryBudget scaffoldProof) {
+        static WorldBudgets create(long ordinaryBytes) {
+            var parent = new MemoryBudget(Math.addExact(ordinaryBytes, SCAFFOLD_SAVE_BYTES));
+            return new WorldBudgets(parent.child(ordinaryBytes), parent.child(SCAFFOLD_SAVE_BYTES));
+        }
+    }
+
+    private MemoryBudget scaffoldSaveBudget;
     // One ordinary private construction worker can hold this runtime at a time.
     // It never adopts a job from records left on disk.
     private static final long TRAIL_TIMEOUT_TICKS = 1000;
@@ -457,7 +465,7 @@ public final class MinecraftRealmZones {
 
     private record StarterWorkshopOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint stock, BlockPoint target, BlockPoint berth, BlockPoint stance, UUID worker,
-            WorkshopStock materials, long expires, MemoryReservation memory) {}
+            WorkshopStock materials, long expires, MemoryReservation memory, UUID supplyOrder) {}
 
     private static final long WOOD_SWING_TICKS = 14;
     private static final long WOOD_SETTLE_TICKS = 36;
@@ -492,6 +500,9 @@ public final class MinecraftRealmZones {
     private int trailOrdinal;
     private long trailStrikeAt;
 
+    private record StarterReserveOrder(HeldShelter finished, StarterSupplyQuarry quarry, int reserve, long expires) {}
+    private StarterReserveOrder starterReserve;
+    private long nextStarterReserveCheck;
     private StarterBuild build;
     private SingleFlight<BuildIoResult> buildWrites;
     private SingleFlight<BuildRetreatResult> buildRetreats;
@@ -502,6 +513,9 @@ public final class MinecraftRealmZones {
         final ConstructionSupplyDemand.Scope supplyScope;
         Option<ConstructionSupplyDemand> supply = none();
         long nextSupplyCheck;
+        boolean supplyStockObserved;
+        long nextQuarryCheck;
+        StarterSupplyQuarry quarry;
         final MinecraftStarterApproval.SavedSelection selection;
         final java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> scaffold;
         final List<RealmScaffoldClaim.Installation> claims;
@@ -647,11 +661,12 @@ public final class MinecraftRealmZones {
             dimensions.put(dimension(level), new Cuboid(new BlockPoint(-WORLD_LIMIT, minY, -WORLD_LIMIT),
                     new BlockPoint(WORLD_LIMIT, maxY, WORLD_LIMIT)));
         }
-        var worldBudget = new MemoryBudget(WORLD_PRIMITIVE_MEMORY_BYTES
+        var budgets = WorldBudgets.create(WORLD_PRIMITIVE_MEMORY_BYTES
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                 + SETTLEMENT_CHECKPOINT_BYTES + WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES
                 + WorldSpatialCitizenSession.runtimeCheckpointMemoryBytes() + CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES
                 + VanillaRailRouteSearch.SCRATCH_BYTES);
+        var worldBudget = budgets.ordinary();
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
             throw new IllegalStateException("Cannot initialize Living Realms UI admission: "
@@ -720,6 +735,7 @@ public final class MinecraftRealmZones {
             buildRetreats = new SingleFlight<>();
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
+            scaffoldSaveBudget = budgets.scaffoldProof();
             activeServer = server;
             started = true;
             if ("true".equalsIgnoreCase(System.getenv(MinecraftBlockTaxonomyAudit.ENABLE_ENV))) {
@@ -768,6 +784,7 @@ public final class MinecraftRealmZones {
             tickWoodHaul();
             tickStarterCraft();
             tickStarterWorkshop();
+            tickStarterSupply();
             tickMentorship();
             tickCitizenProjection(server);
             tickDemography(server);
@@ -897,6 +914,7 @@ public final class MinecraftRealmZones {
             scaffoldRepairSaves = null;
             scaffoldRepair = null;
             intentReservation = null;
+            starterReserve = null;
             if (buildWrites != null) {
                 try {
                     buildWrites.await();
@@ -947,6 +965,7 @@ public final class MinecraftRealmZones {
             citizenArrivalFacing.clear();
             activeServer = null;
             activeWorldBudget = null;
+            scaffoldSaveBudget = null;
             session = null;
             settlements = null;
             citizens = null;
@@ -1068,6 +1087,10 @@ public final class MinecraftRealmZones {
                                                 .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
                                                                 StarterShelterCheck.STARTER_CRAFT))))
+                                        .then(Commands.literal("supply_quarry")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context,
+                                                                StarterShelterCheck.SUPPLY_QUARRY))))
                                         .then(Commands.literal("starter_workshop")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
@@ -3483,7 +3506,10 @@ public final class MinecraftRealmZones {
                         : java.util.Optional.empty(), builder,
                 selectionBounds(player).filter(TrailStrip::validSelection).toOptional(),
                 selectionBounds(player).filter(bounds -> !StarterWoodSearch.roots(bounds).isEmpty()).toOptional(),
-                workshop, markedBench, markedStone);
+                workshop, markedBench, markedStone, selectionBounds(player)
+                        .filter(area -> held != null && held.player() == player
+                                && held.phase() == BuilderPhase.BUILDING_HOME
+                                && supplyQuarryAllowed(held.job(), area)).toOptional());
     }
 
     /** Owner actions for shelter readiness and staging; none grants placement authority. */
@@ -3500,6 +3526,12 @@ public final class MinecraftRealmZones {
         return withOwnedFoundingMarker(player, (settlement, anchor) -> {
             if (!id.equals(settlement.id()) || revision != settlement.revision().value()) {
                 return settlementFeedback(player, "marker_access_denied");
+            }
+            if (check == StarterShelterCheck.SUPPLY_QUARRY) {
+                var selected = selectionBounds(player).filter(bounds ->
+                        SettlementDialog.trailArgument(bounds).equals(StringArgumentType.getString(context, TRAIL_SELECTION)));
+                return selected.match(bounds -> assignSupplyQuarry(player, settlement, bounds),
+                        () -> settlementFeedback(player, "shelter_supply_quarry_invalid"));
             }
             if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHome(player, settlement);
             if (check == StarterShelterCheck.STARTER_CRAFT) {
@@ -4042,7 +4074,8 @@ public final class MinecraftRealmZones {
         var rows = citizens.positionedCitizens(settlement.id());
         if (rows.stream().noneMatch(row -> job.worker().equals(row.identity().citizen())
                 && row.rest().isSomeAnd(rest -> rest.equals(new CitizenPosition.Rest(held.destination(), 0))))) return;
-        var reserved = activeWorldBudget.reserve(held.confirmed().isPresent() ? SCAFFOLD_SAVE_BYTES : APPROVAL_IO_BUDGET);
+        var reserved = held.confirmed().isPresent() ? scaffoldSaveBudget.reserve(SCAFFOLD_SAVE_BYTES)
+                : activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         boolean accepted = false;
         try {
@@ -4179,7 +4212,7 @@ public final class MinecraftRealmZones {
             markScaffoldUnavailable(held);
             return;
         }
-        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        var reserved = scaffoldSaveBudget.reserve(SCAFFOLD_SAVE_BYTES);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         var lease = admitted.value();
         var applying = held.in(BuilderPhase.APPLYING_SCAFFOLD);
@@ -4292,7 +4325,7 @@ public final class MinecraftRealmZones {
         var chunks = List.of(ShelterPlacementSaveCoverage.chunkAt(dimension, target));
         var queue = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
         if (queue == null || !(level.getChunkSource().chunkScanner() instanceof IOWorker terrain)) return true;
-        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        var reserved = scaffoldSaveBudget.reserve(SCAFFOLD_SAVE_BYTES);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return true;
         var lease = admitted.value();
         boolean submitted = false;
@@ -4459,22 +4492,117 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private static boolean supplyQuarryAllowed(MinecraftShelterStaging job, Cuboid area) {
+        return StarterSupplyQuarry.allows(area, job.settlement().territory(), job.plan().bounds(),
+                job.stock(), job.marker(), job.refuge())
+                && job.schedule().install().stream().noneMatch(step -> StarterSupplyQuarry.touchesColumn(area, step.point())
+                        || StarterSupplyQuarry.touchesColumn(area, step.stance()));
+    }
+
+    private int assignSupplyQuarry(ServerPlayer player, SettlementRegistry.Settlement settlement, Cuboid area) {
+        var held = stagedShelters.get(settlement.id());
+        var run = build;
+        if (held == null || held.phase() != BuilderPhase.BUILDING_HOME || held.player() != player
+                || run == null || !run.job.equals(held.job().token()) || !privateScaffoldOwner(player)
+                || !currentShelterJob(held, activeServer) || !supplyQuarryAllowed(held.job(), area)) {
+            return settlementFeedback(player, "shelter_supply_quarry_invalid");
+        }
+        if (starterWorkshop != null && run.job.equals(starterWorkshop.supplyOrder())) {
+            return settlementFeedback(player, "busy");
+        }
+        run.quarry = new StarterSupplyQuarry(area);
+        run.nextQuarryCheck = uiTick;
+        return settlementFeedback(player, "shelter_supply_quarry_set");
+    }
+
+    private static boolean supplyRockClear(ServerPlayer owner, BlockPoint point) {
+        return owner.level().getEntities((net.minecraft.world.entity.Entity) null, new net.minecraft.world.phys.AABB(
+                new BlockPos(point.x(), point.y(), point.z())).expandTowards(0, 1.0, 0),
+                entity -> entity instanceof net.minecraft.world.entity.LivingEntity && entity.isAlive()).isEmpty();
+    }
+
+    private void tickStarterSupply() {
+        var run = build;
+        if (starterWorkshop != null || lastCitizenPathTick == uiTick || settlements.isDirty() || citizens.isDirty()) return;
+        if (run == null || run.quarry == null || run.ordinal >= run.count) {
+            tickStarterReserve();
+            return;
+        }
+        if (uiTick < run.nextQuarryCheck) return;
+        var held = stagedShelters.get(run.supplyScope.settlement());
+        if (held == null || held.phase() != BuilderPhase.BUILDING_HOME || !held.job().token().equals(run.job)
+                || !currentShelterJob(held, activeServer) || !privateScaffoldOwner(held.player())) return;
+        run.nextQuarryCheck = uiTick + 20;
+        refreshStarterSupply(held, run, true);
+        if (!run.supplyStockObserved || !run.supply.isSomeAnd(plan -> plan.dispatch() > 0) || run.ordinal >= run.count) return;
+        dispatchSupplyStone(held, run.quarry);
+    }
+
+    private boolean starterReserveCurrent(StarterReserveOrder reserve) {
+        if (reserve == null || uiTick >= reserve.expires()) return false;
+        var held = reserve.finished();
+        var job = held.job();
+        var settlement = job.settlement();
+        var owner = held.player();
+        return privateScaffoldOwner(owner) && owner.mayBuild() && !owner.isSpectator()
+                && settlement.dimension().equals(dimension(owner.level()))
+                && settlement.territory().contains(new BlockPoint(owner.blockPosition().getX(),
+                        owner.blockPosition().getY(), owner.blockPosition().getZ()))
+                && settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
+                && foundingMarkerAvailable(owner, job.marker(), job.capital())
+                && constructionStocks.andThen(stock -> stock.source(settlement)).isSomeAnd(job.stock()::equals);
+    }
+
+    /** Finish a previously requested buffer after the builder is released. */
+    private void tickStarterReserve() {
+        var reserve = starterReserve;
+        if (reserve == null || uiTick < nextStarterReserveCheck) return;
+        nextStarterReserveCheck = uiTick + 20;
+        if (!starterReserveCurrent(reserve)) {
+            starterReserve = null;
+            return;
+        }
+        var held = reserve.finished();
+        var job = held.job();
+        var remaining = inspectStarterStock(held.player(), job.settlement(), job.stock(),
+                held.selection().orElseThrow().approval().requirements()).toOptional().orElse(null);
+        if (remaining == null) return;
+        if (remaining.available() >= reserve.reserve()) starterReserve = null;
+        else dispatchSupplyStone(held, reserve.quarry());
+    }
+
+    private void dispatchSupplyStone(HeldShelter held, StarterSupplyQuarry quarry) {
+        var job = held.job();
+        var target = quarry.next(point -> {
+            var rock = MinecraftStarterStone.visibleRock(held.player(), job.settlement().territory(), job.stock(), point);
+            if (rock == null || !supplyRockClear(held.player(), point)) return false;
+            var drop = MinecraftStarterStone.dropFor(rock);
+            if (drop == null) return false;
+            var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(drop);
+            return StarterShelterBlueprint.MATERIAL.namespace().equals(id.getNamespace())
+                    && StarterShelterBlueprint.MATERIAL.path().equals(id.getPath());
+        });
+        if (target != null) {
+            startStarterWorkshop(held.player(), job.settlement(), job.marker(), target, WorkshopTask.MINE_STONE, job.token());
+        }
+    }
+
     /** One current settlement demand per live order; refresh from the authorized stock, not failed attempts. */
-    private void refreshStarterSupply(HeldShelter held, StarterBuild run) {
-        if (uiTick < run.nextSupplyCheck || run.ordinal >= run.count) return;
+    private void refreshStarterSupply(HeldShelter held, StarterBuild run, boolean fresh) {
+        if ((!fresh && uiTick < run.nextSupplyCheck) || run.ordinal >= run.count) return;
         run.nextSupplyCheck = uiTick + 20;
         var job = held.job();
         var available = inspectStarterStock(held.player(), job.settlement(), job.stock(),
                 run.selection.approval().requirements()).map(PlacementMaterialAvailability.Line::available);
-        // No mining assignments are issued from this view yet. The future dispatcher will deduct
-        // admitted but undelivered jobs for this scope, not every nearby batch of stone.
-        ConstructionSupplyDemand.reconcile(run.supplyScope, run.count - run.ordinal, available, 0, run.supply)
+        run.supplyStockObserved = available.isSome();
+        int inTransit = starterWorkshop != null && run.job.equals(starterWorkshop.supplyOrder()) ? 1 : 0;
+        ConstructionSupplyDemand.reconcile(run.supplyScope, run.count - run.ordinal, available, inTransit, run.supply)
                 .ok().inspect(current -> run.supply = some(current));
     }
 
     private void tickStarterBuild(HeldShelter held) {
         var run = build;
-        refreshStarterSupply(held, run);
+        refreshStarterSupply(held, run, false);
         boolean returning = run.ordinal == run.count;
         var job = held.job();
         var player = held.player();
@@ -4755,6 +4883,11 @@ public final class MinecraftRealmZones {
         // Consume ownership before awarding experience.
         var job = held.job();
         if (finishStarterBuild(held, terminal)) {
+            if (run.quarry != null && run.supply.isSomeAnd(plan -> plan.buffer() > 0)) {
+                starterReserve = new StarterReserveOrder(terminal, run.quarry,
+                        run.supply.toOptional().orElseThrow().buffer(), uiTick + SHELTER_WAIT_TICKS);
+                nextStarterReserveCheck = uiTick;
+            }
             awardCompletedWork(job.settlement().id(), job.worker(), CitizenWorkExperience.SHELTER, run.count);
             settlementFeedback(held.player(), "shelter_home_done", run.count);
         }
@@ -4786,7 +4919,7 @@ public final class MinecraftRealmZones {
             recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
             return;
         }
-        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        var reserved = scaffoldSaveBudget.reserve(SCAFFOLD_SAVE_BYTES);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         var selected = run.selection;
         var installed = run.scaffold.orElseThrow();
@@ -4870,7 +5003,7 @@ public final class MinecraftRealmZones {
         var level = held.player().level();
         var flush = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
         if (!(level.getChunkSource().chunkScanner() instanceof IOWorker scanner) || flush == null) return false;
-        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        var reserved = scaffoldSaveBudget.reserve(SCAFFOLD_SAVE_BYTES);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return false;
         var sync = shelterApprovalSync;
         var selection = run.selection;
@@ -5649,22 +5782,27 @@ public final class MinecraftRealmZones {
 
     private int startStarterWorkshop(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint selected, WorkshopTask task) {
+        return startStarterWorkshop(player, settlement, marker, selected, task, null);
+    }
+
+    private int startStarterWorkshop(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, BlockPoint selected, WorkshopTask task, UUID supplyOrder) {
         if (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
                 || wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null
                 || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
-            return settlementFeedback(player, "workshop_unavailable");
+            return workshopFeedback(player, supplyOrder, "workshop_unavailable");
         }
         boolean install = task == WorkshopTask.INSTALL;
         if (install && selected.y() >= (long) player.level().getMinY() + player.level().getHeight() - 1) {
-            return settlementFeedback(player, "workshop_select");
+            return workshopFeedback(player, supplyOrder, "workshop_select");
         }
         var target = install ? new BlockPoint(selected.x(), selected.y() + 1, selected.z()) : selected;
         var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
-        if (stock == null) return settlementFeedback(player, "craft_stock");
+        if (stock == null) return workshopFeedback(player, supplyOrder, "craft_stock");
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = survey.barrel(stock);
-        if (barrel == null) return settlementFeedback(player, "craft_stock");
+        if (barrel == null) return workshopFeedback(player, supplyOrder, "craft_stock");
 
         var markedRock = task == WorkshopTask.MINE_STONE
                 ? MinecraftStarterStone.visibleRock(player, settlement.territory(), stock, target) : null;
@@ -5674,9 +5812,9 @@ public final class MinecraftRealmZones {
             case MINE_STONE -> MinecraftStarterWoodSurvey.dropsEnabled(player)
                     && markedRock != null;
         };
-        if (!validSite) return settlementFeedback(player, workshopMessage(task, "select"));
+        if (!validSite) return workshopFeedback(player, supplyOrder, workshopMessage(task, "select"));
         var memory = activeWorldBudget.reserve(install ? CRAFT_RETAINED_BYTES : WORKSHOP_TOOL_BYTES);
-        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return workshopFeedback(player, supplyOrder, "busy");
         try {
 
             Option<WorkshopStock> materials = switch (task) {
@@ -5690,7 +5828,7 @@ public final class MinecraftRealmZones {
                 case MINE_STONE -> MinecraftStarterStone.reserve(barrel, markedRock)
                         .map(StoneMaterials::new);
             };
-            if (materials.isNone()) return settlementFeedback(player, install ? "workshop_missing" : workshopMessage(task, "material"));
+            if (materials.isNone()) return workshopFeedback(player, supplyOrder, install ? "workshop_missing" : workshopMessage(task, "material"));
             var residents = citizens.positionedCitizens(settlement.id());
             lastCitizenPathTick = uiTick;
             int attempts = 0;
@@ -5715,23 +5853,28 @@ public final class MinecraftRealmZones {
                     for (var face : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                         var stance = new BlockPoint(target.x() + face.getStepX(), target.y(), target.z() + face.getStepZ());
                         if (!survey.safeBerth(stance) || occupied.contains(stance)) continue;
-                        if (++attempts > MAX_WOOD_ROUTE_CHECKS) return settlementFeedback(player, "workshop_route");
+                        if (++attempts > MAX_WOOD_ROUTE_CHECKS) return workshopFeedback(player, supplyOrder, "workshop_route");
                         if (findWoodTravel(player, settlement, berth, stance, occupied).isErr()
                                 || findWoodTravel(player, settlement, stance, berth, occupied).isErr()
                                 || enqueueCitizenRoute(player, settlement, marker, chosen.citizen(), chosen.route(), false) == 0) continue;
                         starterWorkshop = new StarterWorkshopOrder(player, settlement, marker, stock, target, berth, stance,
-                                chosen.citizen(), materials.toOptional().orElseThrow(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value());
+                                chosen.citizen(), materials.toOptional().orElseThrow(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), supplyOrder);
                         workshopPhase = WorkshopPhase.TO_STOCK;
                         workshopPlaceAt = 0;
                         workshopStoneSwings = 0;
-                        return settlementFeedback(player, workshopMessage(task, "started"));
+                        if (supplyOrder == null) settlementFeedback(player, workshopMessage(task, "started"));
+                        return 1;
                     }
                 }
             }
-            return settlementFeedback(player, "workshop_route");
+            return workshopFeedback(player, supplyOrder, "workshop_route");
         } finally {
             if (starterWorkshop == null) admitted.value().close();
         }
+    }
+
+    private int workshopFeedback(ServerPlayer player, UUID supplyOrder, String message) {
+        return supplyOrder == null ? settlementFeedback(player, message) : 0;
     }
 
     /** The logical path alone cannot prove a native swept move out of the selected resident's pose. */
@@ -5746,6 +5889,15 @@ public final class MinecraftRealmZones {
     private void tickStarterWorkshop() {
         var job = starterWorkshop;
         if (job == null) return;
+        if (job.supplyOrder() != null && workshopPhase != WorkshopPhase.RETURNING) {
+            boolean current = build != null && job.supplyOrder().equals(build.job) && build.quarry != null;
+            boolean reserve = starterReserveCurrent(starterReserve)
+                    && job.supplyOrder().equals(starterReserve.finished().job().token());
+            if (!current && !reserve) {
+                finishStarterWorkshop(job, false);
+                return;
+            }
+        }
         var player = job.owner();
         var settlement = job.settlement();
         var pos = player.blockPosition();
@@ -5891,7 +6043,8 @@ public final class MinecraftRealmZones {
             }
             // Retain the worker before the foreign block and tool callbacks.
             workshopStoneCarrier = worker;
-            mined = MinecraftStarterStone.mine(job.owner(), job.settlement().territory(),
+            mined = (job.supplyOrder() == null || supplyRockClear(job.owner(), job.target()))
+                    && MinecraftStarterStone.mine(job.owner(), job.settlement().territory(),
                     job.stock(), target, barrel, stone.order(), worker);
         } catch (RuntimeException error) {
             LOGGER.warn("Cannot confirm starter stone mining at {}", target, error);
@@ -5942,7 +6095,7 @@ public final class MinecraftRealmZones {
             if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
             }
-            if (currentUiPlayer(job.owner())) {
+            if (job.supplyOrder() == null && currentUiPlayer(job.owner())) {
                 var task = switch (job.materials()) {
                     case WorkbenchMaterial ignored -> WorkshopTask.INSTALL;
                     case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
