@@ -23,6 +23,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterExpansion;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementDevelopment;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
+import io.github.f000nkkk.livingrealms.platform.runtime.DiagnosticRateLimit;
 import net.minecraft.server.permissions.Permissions;
 import java.io.IOException;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
@@ -130,6 +131,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdleRoam;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdleSchedule;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
@@ -625,7 +627,8 @@ public final class MinecraftRealmZones {
     private static final long APPROVAL_IO_BUDGET = 160_000;
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt, MinecraftHomes.Home home) {}
+            BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt, MinecraftHomes.Home home,
+            boolean notifyOwner) {}
 
     /** Bounded transient motion with a corridor lease; owner thread only. */
     private record ActiveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement,
@@ -636,6 +639,7 @@ public final class MinecraftRealmZones {
     private RealmOverlayRenderer overlay;
     private ZoneAutosave autosave;
     private final ServerDebugConfig debug;
+    private final DiagnosticRateLimit diagnostics = new DiagnosticRateLimit();
     // The launcher opts in only when it can account for every loaded protection participant.
     private final boolean privateScaffoldMutationSupported;
 
@@ -860,7 +864,9 @@ public final class MinecraftRealmZones {
             });
             overlay.tick(server, this);
             if (autosave.tick(checkpoint) instanceof Err(var failure)) {
-                LOGGER.error("Living Realms world checkpoint failed; unsaved changes remain dirty: {}", failure);
+                if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
+                    LOGGER.error("Living Realms world checkpoint failed; unsaved changes remain dirty: {}", failure);
+                }
             }
         }
     }
@@ -2045,11 +2051,8 @@ public final class MinecraftRealmZones {
         }
         interruptIdleStep(citizen);
         stopCitizenRestVisual(player, citizen);
-        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home));
-        if (debug.messages()) {
-            player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
-                    citizen.toString(), task.goal().toString()));
-        } else if (notifyOwner) {
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner));
+        if (notifyOwner) {
             settlementFeedback(player, "walk_started_normal");
         }
         return 1;
@@ -2132,7 +2135,9 @@ public final class MinecraftRealmZones {
         int experience = work.experience(units);
         if (experience == 0) return;
         if (citizens.awardWork(settlement, citizen, work.trade(), experience) instanceof Err(var failure)) {
-            LOGGER.warn("Cannot record {} experience for resident {}: {}", work, citizen, failure);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.EXPERIENCE)) {
+                LOGGER.warn("Cannot record {} experience for resident {}: {}", work, citizen, failure);
+            }
         } else if (citizens.isDirty()) {
             requestSave();
         }
@@ -2360,7 +2365,7 @@ public final class MinecraftRealmZones {
                         settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
                                 waiting.refuge().y(), waiting.refuge().z());
                     }
-                } else if (route.home() == null && !publicWorksCitizen(route.citizen())) {
+                } else if (route.notifyOwner() && route.home() == null && !publicWorksCitizen(route.citizen())) {
                     player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
                             + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
                 }
@@ -2373,7 +2378,7 @@ public final class MinecraftRealmZones {
             var ownerPos = player.blockPosition();
             if (!route.settlement().territory().contains(new BlockPoint(ownerPos.getX(), ownerPos.getY(), ownerPos.getZ()))) {
                 activeCitizenRoutes.remove(route.citizen(), route);
-                settlementFeedback(player, "walk_stopped");
+                if (route.notifyOwner()) settlementFeedback(player, "walk_stopped");
                 continue;
             }
             // Never silently retarget a route to an index that has changed.
@@ -2383,7 +2388,7 @@ public final class MinecraftRealmZones {
                             && row.position().isSomeAnd(route.task().expected()::equals)).findFirst();
             if (state.isEmpty()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
-                settlementFeedback(player, "walk_stopped");
+                if (route.notifyOwner()) settlementFeedback(player, "walk_stopped");
                 continue;
             }
             // A serviced route goes to the tail even when its motion is deferred.
@@ -2422,11 +2427,12 @@ public final class MinecraftRealmZones {
                             route.task().goal(), occupied, construction);
             if (result.isErr()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
-                if (route.home() == null) settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
+                if (route.notifyOwner()) settlementFeedback(player, "route_rejected",
+                        result.err().toOptional().orElseThrow().toString());
                 continue;
             }
             if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                    route.task().expected(), result.ok().toOptional().orElseThrow()) == 0) {
+                    route.task().expected(), result.ok().toOptional().orElseThrow(), false) == 0) {
                 activeCitizenRoutes.remove(route.citizen(), route);
             }
         }
@@ -2480,8 +2486,13 @@ public final class MinecraftRealmZones {
     private int moveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition.State state,
             BlockPoint start, CitizenPathSearch.Route route) {
+        return moveCitizenStep(player, settlement, anchor, state, start, route, true);
+    }
+
+    private int moveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            CitizenPosition.State state, BlockPoint start, CitizenPathSearch.Route route, boolean notifyOwner) {
         if (route.distance() == 0) {
-            return settlementFeedback(player, "step_arrived");
+            return notifyOwner ? settlementFeedback(player, "step_arrived") : 0;
         }
         var citizen = state.identity().citizen();
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
@@ -2489,8 +2500,8 @@ public final class MinecraftRealmZones {
         var planned = start.x() == next.x() && start.z() == next.z()
                 ? adapter.scaffoldMotion(state.rest().toOptional().orElseThrow(), next)
                 : CitizenStepMotion.between(start, next).ok();
-        return planned.match(motion -> startCitizenMotion(player, settlement, anchor, citizen, adapter, motion),
-                () -> settlementFeedback(player, "step_blocked"));
+        return planned.match(motion -> startCitizenMotion(player, settlement, anchor, citizen, adapter, motion,
+                false, notifyOwner), () -> notifyOwner ? settlementFeedback(player, "step_blocked") : 0);
     }
 
     private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
@@ -2500,22 +2511,26 @@ public final class MinecraftRealmZones {
 
     private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion, boolean idle) {
+        return startCitizenMotion(player, settlement, anchor, citizen, adapter, motion, idle, !idle);
+    }
+
+    private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion, boolean idle, boolean notifyOwner) {
         if (studySeatBlocked(settlement.dimension(), citizen, motion.end())) {
-            return idle ? 0 : settlementFeedback(player, "dispatch_reserved");
+            return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
         }
         var projection = adapter.movable(citizen, settlement.id(), motion, 0);
         if (projection == null) {
-            return idle ? 0 : settlementFeedback(player, "step_blocked");
+            return notifyOwner ? settlementFeedback(player, "step_blocked") : 0;
         }
         var reservation = citizenMotionReservations.acquire(citizen, settlement.dimension(), motion);
         if (reservation.isErr()) {
-            return idle ? 0 : settlementFeedback(player, "step_reserved", reservation.err().toOptional().orElseThrow().toString());
+            return notifyOwner ? settlementFeedback(player, "step_reserved",
+                    reservation.err().toOptional().orElseThrow().toString()) : 0;
         }
         activeCitizenSteps.put(citizen, new ActiveCitizenStep(player, settlement, anchor, citizen,
                 projection, motion, 0, reservation.ok().toOptional().orElseThrow(), idle));
         projection.beginStepVisual(motion);
-        if (!idle && debug.messages()) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_started",
-                citizen.toString(), motion.end().toString()));
         return 1;
     }
 
@@ -2571,15 +2586,15 @@ public final class MinecraftRealmZones {
             }
             if (sample.arrived()) {
                 citizenArrivalFacing.remember(active.citizen(), active.settlement().id(), active.motion().end(), yaw);
-                if (!active.idle() && debug.messages()) player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "step_done",
-                        active.citizen().toString(), active.motion().end().toString()));
             } else {
                 activeCitizenSteps.put(active.citizen(), new ActiveCitizenStep(player, active.settlement(), active.anchor(),
                         active.citizen(), projection, active.motion(), nextTick, active.lease(), active.idle()));
                 renewed = true;
             }
         } catch (RuntimeException failure) {
-            LOGGER.error("Cannot advance Living Realms citizen step {}", active.citizen(), failure);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.STEP)) {
+                LOGGER.error("Cannot advance Living Realms citizen step {}", active.citizen(), failure);
+            }
         } finally {
             if (!renewed) {
                 citizenMotionReservations.release(active.lease());
@@ -2590,9 +2605,9 @@ public final class MinecraftRealmZones {
                 // The normal projection pass reconciles a failed native
                 // publication without destroying the living entity.
             } else if (!renewed) {
-                activeCitizenRoutes.remove(active.citizen());
+                var interrupted = activeCitizenRoutes.remove(active.citizen());
                 settleInterruptedCitizen(server, active);
-                if (!active.idle() && currentUiPlayer(active.player())) {
+                if (!active.idle() && (interrupted == null || interrupted.notifyOwner()) && currentUiPlayer(active.player())) {
                     settlementFeedback(active.player(), "step_interrupted");
                 }
             }
@@ -2607,7 +2622,8 @@ public final class MinecraftRealmZones {
         var advanced = route.task().advance(active.motion());
         if (advanced.isOk()) {
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
-                    route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt(), route.home()));
+                    route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt(), route.home(),
+                    route.notifyOwner()));
         }
     }
 
@@ -3564,7 +3580,9 @@ public final class MinecraftRealmZones {
         for (var lesson : completed) {
             if (citizens.teachSkill(lesson.settlement().id(), lesson.mentor(), lesson.learner(), lesson.trade())
                     instanceof Err(var failure)) {
-                LOGGER.warn("Cannot record citizen lesson for {}: {}", lesson.learner(), failure);
+                if (diagnostics.allow(DiagnosticRateLimit.Source.LESSON)) {
+                    LOGGER.warn("Cannot record citizen lesson for {}: {}", lesson.learner(), failure);
+                }
             }
         }
         if (!completed.isEmpty() && citizens.isDirty()) requestSave();
@@ -4771,7 +4789,9 @@ public final class MinecraftRealmZones {
                             region -> selection.confirmInstall(region, version, request, verifying.confirmed(), sync)).join();
                     return new ScaffoldSaveResult(verifying, proof);
                 } catch (RuntimeException failure) {
-                    LOGGER.warn("Cannot confirm scaffold save, order {}", job.token(), failure);
+                    if (diagnostics.allow(DiagnosticRateLimit.Source.SCAFFOLD)) {
+                        LOGGER.warn("Cannot confirm scaffold save, order {}", job.token(), failure);
+                    }
                     return new ScaffoldSaveResult(verifying, none());
                 }
             });
@@ -4900,12 +4920,16 @@ public final class MinecraftRealmZones {
                     }).join();
                     return new ScaffoldRepairSave(repair, saved.isSome());
                 } catch (RuntimeException failure) {
-                    LOGGER.warn("Cannot confirm repaired scaffold, order {}", repair.order(), failure);
+                    if (diagnostics.allow(DiagnosticRateLimit.Source.SCAFFOLD)) {
+                        LOGGER.warn("Cannot confirm repaired scaffold, order {}", repair.order(), failure);
+                    }
                     return new ScaffoldRepairSave(repair, false);
                 }
             });
         } catch (RuntimeException failure) {
-            LOGGER.warn("Could not restore a needed scaffold, order {}", job.token(), failure);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SCAFFOLD)) {
+                LOGGER.warn("Could not restore a needed scaffold, order {}", job.token(), failure);
+            }
         } finally {
             if (!submitted) lease.close();
         }
@@ -5270,7 +5294,9 @@ public final class MinecraftRealmZones {
                             try (snapshot) {
                                 return new BuildRetreatResult(jobId, ordinal, snapshot.solve());
                             } catch (RuntimeException failure) {
-                                LOGGER.warn("Detached retreat search refused for house {}", jobId, failure);
+                                if (diagnostics.allow(DiagnosticRateLimit.Source.RETREAT)) {
+                                    LOGGER.warn("Detached retreat search refused for house {}", jobId, failure);
+                                }
                                 return new BuildRetreatResult(jobId, ordinal, List.of());
                             }
                         });
@@ -5569,7 +5595,9 @@ public final class MinecraftRealmZones {
                             region -> selection.confirmCleanup(region, version, pending, sync)).join();
                     return new StarterCleanupConfirmation(token, original, verified);
                 } catch (RuntimeException failure) {
-                    LOGGER.warn("Selected starter scaffold cleanup stopped, order {}", token, failure);
+                    if (diagnostics.allow(DiagnosticRateLimit.Source.CLEANUP)) {
+                        LOGGER.warn("Selected starter scaffold cleanup stopped, order {}", token, failure);
+                    }
                     return pending == null ? new StarterCleanupPreparation(token, original, none())
                             : new StarterCleanupConfirmation(token, original, none());
                 }
@@ -6019,7 +6047,9 @@ public final class MinecraftRealmZones {
                 settlementFeedback(player, "wood_felled", felled, work.logCount());
             }
         } catch (RuntimeException failure) {
-            LOGGER.warn("Starter timber harvest interrupted at {}", work.root(), failure);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) {
+                LOGGER.warn("Starter timber harvest interrupted at {}", work.root(), failure);
+            }
         } finally {
             if (woodHaul == null) finishWoodWork(job, felled);
         }
@@ -6138,7 +6168,9 @@ public final class MinecraftRealmZones {
             try {
                 haul.stored += survey.deposit(work.stock(), haul.berth, worker.workCargo());
             } catch (RuntimeException failure) {
-                LOGGER.warn("Cannot confirm timber transfer at {}", work.stock(), failure);
+                if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) {
+                    LOGGER.warn("Cannot confirm timber transfer at {}", work.stock(), failure);
+                }
             }
             if (worker.workCargo().getItem(0).isEmpty()) {
                 haul.carrier = null;
@@ -6589,7 +6621,9 @@ public final class MinecraftRealmZones {
                         && MinecraftStarterStone.deposit(barrel, worker.workCargo(), material.order().drop());
             };
         } catch (RuntimeException error) {
-            LOGGER.warn("Cannot confirm starter workshop task at {}", job.target(), error);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) {
+                LOGGER.warn("Cannot confirm starter workshop task at {}", job.target(), error);
+            }
         } finally {
             finishStarterWorkshop(job, placed);
         }
@@ -6661,7 +6695,9 @@ public final class MinecraftRealmZones {
                     && MinecraftStarterStone.mine(job.owner(), job.settlement().territory(),
                     job.stock(), target, barrel, stone.order(), worker);
         } catch (RuntimeException error) {
-            LOGGER.warn("Cannot confirm starter stone mining at {}", target, error);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) {
+                LOGGER.warn("Cannot confirm starter stone mining at {}", target, error);
+            }
             finishStarterWorkshop(job, false);
             return;
         }
@@ -6762,7 +6798,9 @@ public final class MinecraftRealmZones {
         try {
             crafted = barrel != null && MinecraftStarterCraft.apply(player.level(), barrel, job.plan());
         } catch (RuntimeException failure) {
-            LOGGER.warn("Cannot confirm starter crafting at {}", job.stock(), failure);
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) {
+                LOGGER.warn("Cannot confirm starter crafting at {}", job.stock(), failure);
+            }
         } finally {
             finishStarterCraft(job, crafted);
         }

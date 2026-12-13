@@ -11,7 +11,10 @@ instance for singleplayer), then restart Minecraft or the server.
   Existing ownership and world checks still apply. Example: `/realm diagnostics navigation route 0`.
   No in-game command can enable this setting.
 - `debug.messages=true` enables detailed startup, host and world-session
-  information. Errors and player-facing gameplay feedback are not suppressed.
+  information, not per-step or per-leg tracing for automatic work. Explicit
+  command outcomes and important failures remain visible. In either mode, the
+  first error in each recurring runtime category is logged immediately and
+  repeats are limited to one entry per minute per category.
 
 Diagnostic groups: `settlement` (inspect or recover an existing crew), `navigation`
 (inspect or test routes), `stock` (inspect or manage diagnostic registrations),
