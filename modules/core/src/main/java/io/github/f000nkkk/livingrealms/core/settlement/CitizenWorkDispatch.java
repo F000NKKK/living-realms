@@ -26,13 +26,14 @@ public final class CitizenWorkDispatch {
 
     public record Assignment(UUID citizen, CitizenRouteTask route) {}
 
-    private record Candidate(UUID citizen, BlockPoint start, long cost, long distance, int experience) {}
+    private record Candidate(UUID citizen, BlockPoint start, long cost, long distance, int experience, boolean certified) {}
 
-    // A master gets at most four blocks of preference. A tied cost
-    // favors shorter travel, then relevant experience, then stable UUID.
+    // Skill rank gives at most four blocks of preference; a relevant certificate adds one.
+    // Ties prefer shorter travel, relevant experience, certification, then stable UUID.
     private static final Comparator<Candidate> PREFERENCE = Comparator.comparingLong(Candidate::cost)
             .thenComparingLong(Candidate::distance)
             .thenComparing(Comparator.comparingInt(Candidate::experience).reversed())
+            .thenComparing(Comparator.comparing(Candidate::certified).reversed())
             .thenComparing(Candidate::citizen);
 
     private CitizenWorkDispatch() {}
@@ -99,7 +100,10 @@ public final class CitizenWorkDispatch {
             var skills = state.skills().unwrapOr(CitizenSkills.EMPTY);
             int experience = trade.map(skills::experience).unwrapOr(0);
             int bonus = trade.map(value -> skills.rank(value).ordinal()).unwrapOr(0);
-            var candidate = new Candidate(id, point, distance - bonus, distance, experience);
+            boolean certified = trade.isSomeAnd(value -> experience >= CitizenEducation.CERTIFICATE_XP
+                    && state.education().isSomeAnd(evidence -> evidence.qualification(value,
+                            state.life().toOptional().orElseThrow(), day) == CitizenEducation.Qualification.CERTIFIED));
+            var candidate = new Candidate(id, point, distance - bonus - (certified ? 1 : 0), distance, experience, certified);
             if (best == null || PREFERENCE.compare(candidate, best) < 0) best = candidate;
         }
         if (landingWorker != null) return ok(new Assignment(landingWorker, CitizenRouteTask.start(goal, goal)));
