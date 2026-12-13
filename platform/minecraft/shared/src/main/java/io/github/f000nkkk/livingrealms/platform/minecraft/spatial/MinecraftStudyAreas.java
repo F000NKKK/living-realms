@@ -37,7 +37,7 @@ final class MinecraftStudyAreas extends SavedData {
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "study_areas");
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos anchor,
-            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher, Optional<List<UUID>> roster) {
+            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher, Optional<List<UUID>> roster, boolean autoEnroll) {
         Entry {
             roster = roster.map(List::copyOf);
         }
@@ -84,7 +84,8 @@ final class MinecraftStudyAreas extends SavedData {
             BlockPos.CODEC.fieldOf("max").forGetter(Entry::max),
             POLICY.optionalFieldOf("policy", CitizenSchoolPolicy.DEFAULT).forGetter(Entry::policy),
             UUIDUtil.CODEC.optionalFieldOf("teacher").forGetter(Entry::teacher),
-            UUIDUtil.CODEC.listOf(0, ROSTER_CAPACITY).optionalFieldOf("roster").forGetter(Entry::roster)
+            UUIDUtil.CODEC.listOf(0, ROSTER_CAPACITY).optionalFieldOf("roster").forGetter(Entry::roster),
+            Codec.BOOL.optionalFieldOf("auto_enroll", false).forGetter(Entry::autoEnroll)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftStudyAreas> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -100,6 +101,7 @@ final class MinecraftStudyAreas extends SavedData {
         var teachers = new java.util.HashSet<UUID>();
         var pupils = new java.util.HashSet<UUID>();
         for (var entry : saved) {
+            if (entry.autoEnroll() && entry.roster().isEmpty()) return DataResult.error(() -> "Managed enrollment requires a roster");
             if (entry.teacher().isPresent() && !teachers.add(entry.teacher().get())) {
                 return DataResult.error(() -> "Duplicate assigned school teacher");
             }
@@ -145,7 +147,8 @@ final class MinecraftStudyAreas extends SavedData {
         var assignment = new Entry(settlement.id(), settlement.founder(),
                 Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy,
                 previous != null && previous.matches(settlement, anchor) ? previous.teacher() : Optional.empty(),
-                previous != null && previous.matches(settlement, anchor) ? previous.roster() : Optional.empty());
+                previous != null && previous.matches(settlement, anchor) ? previous.roster() : Optional.empty(),
+                previous != null && previous.matches(settlement, anchor) && previous.autoEnroll());
         if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
@@ -159,7 +162,7 @@ final class MinecraftStudyAreas extends SavedData {
         if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
         if (previous.policy().equals(policy)) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher(), previous.roster()));
+                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher(), previous.roster(), previous.autoEnroll()));
         return Change.ASSIGNED;
     }
 
@@ -173,7 +176,7 @@ final class MinecraftStudyAreas extends SavedData {
                         || entry.roster().orElse(List.of()).contains(teacher.get()))) return Change.REFUSED;
         if (previous.teacher().equals(teacher)) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher, previous.roster()));
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher, previous.roster(), previous.autoEnroll()));
         return Change.ASSIGNED;
     }
 
@@ -192,19 +195,38 @@ final class MinecraftStudyAreas extends SavedData {
         } else if (!roster.remove(pupil)) {
             return Change.SAME;
         }
-        return replaceRoster(previous, Optional.of(roster));
+        return replaceRoster(previous, Optional.of(roster), previous.autoEnroll());
     }
 
     Change automaticRoster(Settlement settlement, BlockPoint anchor) {
         var previous = entries.get(settlement.id());
         if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
-        return replaceRoster(previous, Optional.empty());
+        return replaceRoster(previous, Optional.empty(), false);
     }
 
-    private Change replaceRoster(Entry previous, Optional<List<UUID>> roster) {
-        if (previous.roster().equals(roster)) return Change.SAME;
+    Change managedRoster(Settlement settlement, BlockPoint anchor, boolean enabled) {
+        var previous = entries.get(settlement.id());
+        if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
+        var roster = enabled ? Optional.of(previous.roster().orElse(List.of())) : previous.roster();
+        return replaceRoster(previous, roster, enabled);
+    }
+
+    /** Bounded snapshot of immutable saved designations. */
+    List<Entry> snapshot() {
+        return List.copyOf(entries.values());
+    }
+
+    /** Only remove residents the host has positively classified as no longer eligible. */
+    boolean pruneRoster(Entry expected, java.util.function.Predicate<UUID> remove) {
+        if (entries.get(expected.settlement()) != expected || expected.roster().isEmpty()) return false;
+        var retained = expected.roster().get().stream().filter(id -> !remove.test(id)).toList();
+        return replaceRoster(expected, Optional.of(retained), expected.autoEnroll()) == Change.ASSIGNED;
+    }
+
+    private Change replaceRoster(Entry previous, Optional<List<UUID>> roster, boolean autoEnroll) {
+        if (previous.roster().equals(roster) && previous.autoEnroll() == autoEnroll) return Change.SAME;
         entries.put(previous.settlement(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), previous.policy(), previous.teacher(), roster));
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), previous.teacher(), roster, autoEnroll));
         return Change.ASSIGNED;
     }
 
