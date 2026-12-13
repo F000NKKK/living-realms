@@ -140,6 +140,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkExperience;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkRate;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMentorship;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenHomeRest;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSchoolPolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenEducation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStudyTravel;
@@ -623,7 +624,7 @@ public final class MinecraftRealmZones {
     private static final long APPROVAL_IO_BUDGET = 160_000;
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
-            BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt) {}
+            BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt, MinecraftHomes.Home home) {}
 
     /** Bounded transient motion with a corridor lease; owner thread only. */
     private record ActiveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement,
@@ -2025,6 +2026,11 @@ public final class MinecraftRealmZones {
 
     private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner) {
+        return enqueueCitizenRoute(player, settlement, anchor, citizen, task, notifyOwner, null);
+    }
+
+    private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner, MinecraftHomes.Home home) {
         if (studySeatBlocked(settlement.dimension(), citizen, task.goal())) {
             return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
         }
@@ -2035,7 +2041,7 @@ public final class MinecraftRealmZones {
             }
         }
         interruptIdleStep(citizen);
-        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick));
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home));
         if (debug.messages()) {
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
                     citizen.toString(), task.goal().toString()));
@@ -2309,6 +2315,10 @@ public final class MinecraftRealmZones {
             if (activeCitizenSteps.containsKey(route.citizen())) {
                 continue;
             }
+            if (route.home() != null && !CitizenHomeRest.night(uiTick)) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                continue;
+            }
             if (route.task().arrived() || route.task().exhausted()) {
                 var held = stagedShelters.get(route.settlement().id());
                 if (route.task().arrived() && held != null && held.phase().holdsWorker()
@@ -2346,7 +2356,7 @@ public final class MinecraftRealmZones {
                         settlementFeedback(player, "shelter_stage_arrived", waiting.refuge().x(),
                                 waiting.refuge().y(), waiting.refuge().z());
                     }
-                } else if (!publicWorksCitizen(route.citizen())) {
+                } else if (route.home() == null && !publicWorksCitizen(route.citizen())) {
                     player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE
                             + (route.task().arrived() ? "walk_arrived" : "walk_stopped")));
                 }
@@ -2376,6 +2386,13 @@ public final class MinecraftRealmZones {
             activeCitizenRoutes.remove(route.citizen(), route);
             activeCitizenRoutes.put(route.citizen(), route);
             lastCitizenPathTick = uiTick;
+            if (route.home() != null && (!(completedHomes instanceof Some<MinecraftHomes>(var homes))
+                    || !homes.current(route.settlement(), route.anchor()).contains(route.home())
+                    || !settlements.markerAt(route.settlement().dimension(), route.anchor()).isSomeAnd(route.settlement()::equals)
+                    || MinecraftDemographicSupplyReader.homeBeds(player, route.home()).orElse(0) == 0)) {
+                activeCitizenRoutes.remove(route.citizen(), route);
+                continue;
+            }
             var held = stagedShelters.get(route.settlement().id());
             boolean construction = held != null
                     && (held.phase() == BuilderPhase.BUILDING_HOME || held.phase() == BuilderPhase.APPROACHING)
@@ -2400,7 +2417,7 @@ public final class MinecraftRealmZones {
                             route.task().goal(), occupied, construction);
             if (result.isErr()) {
                 activeCitizenRoutes.remove(route.citizen(), route);
-                settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
+                if (route.home() == null) settlementFeedback(player, "route_rejected", result.err().toOptional().orElseThrow().toString());
                 continue;
             }
             if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
@@ -2585,7 +2602,7 @@ public final class MinecraftRealmZones {
         var advanced = route.task().advance(active.motion());
         if (advanced.isOk()) {
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
-                    route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt()));
+                    route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt(), route.home()));
         }
     }
 
@@ -3584,9 +3601,11 @@ public final class MinecraftRealmZones {
         lastCitizenPathTick = uiTick;
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
         var start = state.position().toOptional().orElseThrow();
-        var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), citizen, start);
+        var residents = citizens.positionedCitizens(settlement.id());
+        var occupied = occupiedRouteCells(residents, citizen, start);
         addStudySeats(settlement.dimension(), citizen, occupied);
         var path = new MinecraftCitizenPathProbe(player.level(), player, occupied);
+        if (CitizenHomeRest.night(uiTick) && offerHomeRest(player, settlement, anchor, citizen, start, residents, occupied, path)) return;
         CitizenIdleRoam.choose(citizen, uiTick / CITIZEN_PROJECTION_INTERVAL_TICKS, anchor, start, settlement.territory(),
                 point -> !citizenMotionReservations.covers(settlement.dimension(), point)
                         && activeCitizenRoutes.values().stream().noneMatch(route ->
@@ -3595,6 +3614,51 @@ public final class MinecraftRealmZones {
                         && path.read(start, point) == CitizenPathSearch.Edge.PASSABLE)
                 .inspect(goal -> CitizenStepMotion.between(start, goal).inspect(motion ->
                         startCitizenMotion(player, settlement, anchor, citizen, adapter, motion, true)));
+    }
+
+    /** Reuse one existing idle turn and one path search. No new resident scheduler or permanent bed claim. */
+    private boolean offerHomeRest(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            UUID citizen, BlockPoint start, List<CitizenPosition.State> residents, Set<BlockPoint> occupied,
+            MinecraftCitizenPathProbe path) {
+        if (!(completedHomes instanceof Some<MinecraftHomes>(var registry))) return false;
+        var nearby = registry.current(settlement, anchor).stream()
+                .filter(home -> !CitizenHomeRest.goals(home.bedLayer(), start).isEmpty())
+                .sorted(java.util.Comparator.comparingLong((MinecraftHomes.Home home) -> {
+                    var p = home.bedLayer().min();
+                    return Math.abs((long) p.x() + 1 - start.x()) + Math.abs((long) p.z() + 1 - start.z());
+                }).thenComparingInt(home -> home.origin().getX()).thenComparingInt(home -> home.origin().getZ()))
+                .limit(CitizenHomeRest.MAX_HOME_CHECKS).toList();
+        var goals = new java.util.HashMap<BlockPoint, MinecraftHomes.Home>();
+        for (var home : nearby) {
+            var layer = home.bedLayer();
+            int beds = MinecraftDemographicSupplyReader.homeBeds(player, home).orElse(0);
+            if (beds == 0) continue;
+            if (layer.contains(start)) return true;
+            var users = new HashSet<UUID>();
+            for (var row : residents) {
+                if (row.position().isSomeAnd(layer::contains)) users.add(row.identity().citizen());
+            }
+            for (var route : activeCitizenRoutes.values()) {
+                if (route.settlement().dimension().equals(settlement.dimension()) && layer.contains(route.task().goal())) {
+                    users.add(route.citizen());
+                }
+            }
+            if (!CitizenHomeRest.hasRoom(beds, users.size())) continue;
+            for (var point : CitizenHomeRest.goals(layer, start)) {
+                if (!occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
+                        && activeCitizenRoutes.values().stream().noneMatch(route ->
+                                route.settlement().dimension().equals(settlement.dimension()) && route.task().goal().equals(point))
+                        && path.standing(point) == CitizenPathSearch.Edge.PASSABLE) goals.put(point, home);
+            }
+        }
+        if (goals.isEmpty() || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return false;
+        var result = CitizenPathSearch.findAny(settlement.territory(), start, goals.keySet(), activeWorldBudget, path);
+        if (result.ok() instanceof Some<CitizenPathSearch.GoalRoute>(var reached)
+                && reached.route().distance() > 0 && reached.route().distance() <= CitizenRouteTask.MAX_STEPS) {
+            enqueueCitizenRoute(player, settlement, anchor, citizen, CitizenRouteTask.start(start, reached.goal()),
+                    false, goals.get(reached.goal()));
+        }
+        return true; // A failed home search spends this idle turn; no second search.
     }
 
     private void recoverCitizenRest(WorldSpatialCitizenSession.ProjectionCandidate candidate,
