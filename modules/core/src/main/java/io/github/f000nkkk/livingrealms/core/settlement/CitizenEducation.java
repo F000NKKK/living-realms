@@ -66,6 +66,18 @@ public record CitizenEducation(long packed) {
         return taughtExperience(trade) >= CERTIFICATE_XP;
     }
 
+    public enum Qualification { NONE, STUDYING, READY, INCOMPLETE, CERTIFIED }
+
+    /** A derived credential, available only after adulthood and supported by
+     * actual taught experience. No mutable diploma or additional XP is minted. */
+    public Qualification qualification(CitizenSkills.Trade trade, CitizenLifeProfile life, long day) {
+        int xp = taughtExperience(trade);
+        boolean graduated = graduationAge(life, day);
+        if (xp == 0) return Qualification.NONE;
+        if (certified(trade)) return graduated ? Qualification.CERTIFIED : Qualification.READY;
+        return graduated ? Qualification.INCOMPLETE : Qualification.STUDYING;
+    }
+
     /** Prefer the strongest evidenced subject, with stable field order on ties. */
     public Option<CitizenSkills.Trade> strongestSubject() {
         CitizenSkills.Trade best = null;
