@@ -174,7 +174,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -343,6 +343,7 @@ public final class MinecraftRealmZones {
     private static final long SHELTER_BUILD_TICKS = 6000;
     private static final long SHELTER_BUILD_RETRY_TICKS = 10;
     private final Map<UUID, HeldShelter> stagedShelters = new LinkedHashMap<>();
+    private final Set<UUID> automaticShelterApprovals = new HashSet<>();
 
     private record HeldShelter(ServerPlayer player, MinecraftShelterStaging job,
             MemoryReservation memory, BuilderPhase phase, long retryAt,
@@ -978,6 +979,7 @@ public final class MinecraftRealmZones {
             shelterApprovalSync = null;
             stagedShelters.values().forEach(HeldShelter::closeMemory);
             stagedShelters.clear();
+            automaticShelterApprovals.clear();
             citizenArrivalFacing.clear();
             activeServer = null;
             activeWorldBudget = null;
@@ -1079,6 +1081,8 @@ public final class MinecraftRealmZones {
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.ROUTE)))
                                         .then(Commands.literal("stage")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.STAGE_BUILDER)))
+                                        .then(Commands.literal("build")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.BUILD_HOME)))
                                         .then(Commands.literal("stage_cancel")
                                                 .then(Commands.argument("stage_token", StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
@@ -2121,6 +2125,15 @@ public final class MinecraftRealmZones {
             if (!live || !stillAssigned) {
                 releaseShelterStaging(held, server);
                 if (currentUiPlayer(player)) settlementFeedback(player, "shelter_stage_released");
+            } else if (held.phase() == BuilderPhase.UNAPPROVED
+                    && job.phase() == MinecraftShelterStaging.Phase.WAITING
+                    && automaticShelterApprovals.contains(job.token())
+                    && !approvalPending(job) && !shelterApprovals.isOccupied()
+                    && !settlements.isDirty() && !citizens.isDirty()) {
+                // Consume only the explicit one-click build request, not a generic staging action.
+                // The ordinary approval path still rechecks the exact site, stock and worker.
+                automaticShelterApprovals.remove(job.token());
+                if (privateScaffoldOwner(player)) approveStagedShelter(player, job.settlement(), held);
             } else if (held.phase() == BuilderPhase.SAVED && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
                 if (job.firstScaffoldStance().isEmpty()) {
@@ -2203,6 +2216,7 @@ public final class MinecraftRealmZones {
 
     private void releaseShelterStaging(HeldShelter held, MinecraftServer server) {
         if (!stagedShelters.remove(held.job().settlement().id(), held)) return;
+        automaticShelterApprovals.remove(held.job().token());
         if (build != null && build.job.equals(held.job().token())) {
             setBuilderProp(held, false);
             build.releaseRetreatScan();
@@ -3699,7 +3713,10 @@ public final class MinecraftRealmZones {
                 settlementFeedback(player, "shelter_stage_released");
                 return 1;
             }
-            if (check == StarterShelterCheck.STAGE_BUILDER && held != null) {
+            if (check == StarterShelterCheck.BUILD_HOME && !privateScaffoldOwner(player)) {
+                return settlementFeedback(player, "unavailable");
+            }
+            if ((check == StarterShelterCheck.STAGE_BUILDER || check == StarterShelterCheck.BUILD_HOME) && held != null) {
                 return settlementFeedback(player, "shelter_stage_already");
             }
             if (check == StarterShelterCheck.BARREL) return previewStarterStock(player, settlement);
@@ -3724,8 +3741,14 @@ public final class MinecraftRealmZones {
             if (level != floor.min().y() || level != floor.max().y()) {
                 settlementFeedback(player, "shelter_floor_level", level);
             }
-            if (check == StarterShelterCheck.ROUTE || check == StarterShelterCheck.STAGE_BUILDER) {
-                return checkShelterAccess(player, settlement, anchor, plan, check == StarterShelterCheck.STAGE_BUILDER);
+            if (check == StarterShelterCheck.ROUTE || check == StarterShelterCheck.STAGE_BUILDER
+                    || check == StarterShelterCheck.BUILD_HOME) {
+                int result = checkShelterAccess(player, settlement, anchor, plan, check != StarterShelterCheck.ROUTE);
+                if (result == 1 && check == StarterShelterCheck.BUILD_HOME) {
+                    var staged = stagedShelters.get(settlement.id());
+                    if (staged != null && staged.player() == player) automaticShelterApprovals.add(staged.job().token());
+                }
+                return result;
             }
             if (!showPersonalShelterSupplies(player, plan)) {
                 settlementFeedback(player, "shelter_ready", StarterShelterBlueprint.solidCount(plan));
@@ -4099,6 +4122,7 @@ public final class MinecraftRealmZones {
                 }
             });
             if (!accepted) return settlementFeedback(player, "busy");
+            automaticShelterApprovals.remove(job.token());
             pendingShelterApproval = new ApprovalWork(approval, admitted.value());
             settlementFeedback(player, "shelter_approval_pending");
             return 1;
