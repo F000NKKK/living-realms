@@ -37,8 +37,51 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
                 Math.floorDiv(pos.getZ(), CHUNK_BLOCKS));
     }
 
+    /** Count only intact, ground-level beds within a completed house whose shell
+     * is still present. Unknown or unauthorized terrain never grants capacity. */
+    static java.util.OptionalInt homeBeds(ServerPlayer owner, MinecraftHomes.Home home) {
+        var bounds = home.bounds();
+        var shell = new MinecraftDemographicSupplyReader(owner, bounds);
+        var plan = io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan.create(bounds.min(),
+                io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint.SIDE,
+                io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint.SIDE,
+                io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint.WALL_HEIGHT,
+                bounds).ok().toOptional().orElseThrow();
+        for (int i = 0; i < plan.cellCount(); i++) {
+            var role = plan.roleAt(i);
+            if (role == io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan.Role.CLEARANCE) continue;
+            var p = plan.positionAt(i);
+            var pos = new BlockPos(p.x(), p.y(), p.z());
+            var chunk = shell.loadedAuthorized(pos);
+            if (chunk == null) return java.util.OptionalInt.empty();
+            var state = chunk.getBlockState(pos);
+            if (role == io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan.Role.ENTRANCE) {
+                if (!state.isAir()) return java.util.OptionalInt.of(0);
+            } else if (!state.is(Blocks.COBBLESTONE)) return java.util.OptionalInt.of(0);
+        }
+        var layer = home.bedLayer();
+        var reader = new MinecraftDemographicSupplyReader(owner, layer);
+        int beds = 0;
+        for (long z = layer.min().z(); z <= layer.max().z(); z++) {
+            for (long x = layer.min().x(); x <= layer.max().x(); x++) {
+                var cell = reader.readBed(new BlockPoint((int) x, layer.min().y(), (int) z));
+                if (!cell.verified()) return java.util.OptionalInt.empty();
+                beds += cell.beds();
+            }
+        }
+        return java.util.OptionalInt.of(beds);
+    }
+
+    private DemographicSupplySurvey.Cell readBed(BlockPoint point) {
+        return read(point, true);
+    }
+
     @Override
     public DemographicSupplySurvey.Cell read(BlockPoint point) {
+        return read(point, false);
+    }
+
+    private DemographicSupplySurvey.Cell read(BlockPoint point, boolean bedsOnly) {
         var pos = new BlockPos(point.x(), point.y(), point.z());
         var chunk = loadedAuthorized(pos);
         if (chunk == null) return DemographicSupplySurvey.Cell.UNAVAILABLE;
@@ -54,7 +97,7 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
                     || other.getValue(BedBlock.FACING) != facing) return DemographicSupplySurvey.Cell.UNAVAILABLE;
             return new DemographicSupplySurvey.Cell(true, 0, 1);
         }
-        if (state.getBlock() != Blocks.CHEST && state.getBlock() != Blocks.BARREL) {
+        if (bedsOnly || (state.getBlock() != Blocks.CHEST && state.getBlock() != Blocks.BARREL)) {
             return DemographicSupplySurvey.Cell.EMPTY;
         }
         var entity = chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK);
