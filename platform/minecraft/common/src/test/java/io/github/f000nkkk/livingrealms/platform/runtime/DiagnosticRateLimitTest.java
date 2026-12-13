@@ -45,4 +45,12 @@ class DiagnosticRateLimitTest {
             assertEquals(1, admitted);
         }
     }
+
+    @Test
+    void publicClockEntryAdmitsFirstWarningForEverySource() {
+        var quota = new DiagnosticRateLimit();
+        for (var source : DiagnosticRateLimit.Source.values()) {
+            assertTrue(quota.allow(source));
+        }
+    }
 }
