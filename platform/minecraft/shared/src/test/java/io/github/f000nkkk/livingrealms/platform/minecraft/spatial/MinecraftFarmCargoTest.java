@@ -74,7 +74,8 @@ final class MinecraftFarmCargoTest {
                 Items.PUMPKIN_SEEDS, Items.MELON_SEEDS, Items.SUGAR_CANE};
         var blocks = new net.minecraft.world.level.block.Block[]{net.minecraft.world.level.block.Blocks.WHEAT,
                 net.minecraft.world.level.block.Blocks.CARROTS, net.minecraft.world.level.block.Blocks.POTATOES,
-                net.minecraft.world.level.block.Blocks.BEETROOTS};
+                net.minecraft.world.level.block.Blocks.BEETROOTS, net.minecraft.world.level.block.Blocks.PUMPKIN_STEM,
+                net.minecraft.world.level.block.Blocks.MELON_STEM, net.minecraft.world.level.block.Blocks.SUGAR_CANE};
         assertEquals(seeds.length, crops.length);
         for (int i = 0; i < crops.length; i++) {
             assertSame(seeds[i], MinecraftFarmCrops.seed(crops[i]));
