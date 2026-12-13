@@ -169,7 +169,8 @@ public final class SettlementDialog {
     }
 
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
-            SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable) {
+            SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
+            boolean supplyAllowed, Optional<Cuboid> supplySelection) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
         body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
@@ -181,6 +182,10 @@ public final class SettlementDialog {
         if (food.verified()) body.add(line("development_food_progress", food.units(), food.targetUnits(), food.missingUnits()));
         else body.add(line("development_food_unknown"));
         body.add(line("development_food_" + food.next().name().toLowerCase(java.util.Locale.ROOT)));
+        if (!supplyAllowed) body.add(line("development_food_permission"));
+        else if (supplySelection.isEmpty() && food.next() != SettlementDevelopment.FoodNext.READY) {
+            body.add(line("development_food_select"));
+        }
         if (housing.next() == SettlementDevelopment.Next.HOUSING_READY && food.next() == SettlementDevelopment.FoodNext.READY) {
             body.add(line("development_growth_ready"));
         }
@@ -195,9 +200,8 @@ public final class SettlementDialog {
                 || housing.next() == SettlementDevelopment.Next.FURNISH_OR_EXPAND) {
             actions.add(action("shelter_suggest", command + " suggest"));
         }
-        if (food.next() == SettlementDevelopment.FoodNext.REGISTER || food.next() == SettlementDevelopment.FoodNext.VERIFY) {
-            actions.add(action("development_food_register_action", command + " food_register"));
-        }
+        if (supplyAllowed) supplySelection.ifPresent(bounds ->
+                actions.add(action("development_food_register_action", command + " food_register " + trailArgument(bounds))));
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
