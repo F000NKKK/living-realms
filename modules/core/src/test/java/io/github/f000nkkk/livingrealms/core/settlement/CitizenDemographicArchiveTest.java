@@ -106,9 +106,9 @@ final class CitizenDemographicArchiveTest {
         CitizenArchiveFile.save(path, List.of(plain));
         byte[] current = Files.readAllBytes(path);
         int skillFlag = HEADER_BYTES + IDENTITY_BYTES + 4;
-        byte[] legacy = new byte[current.length - 1];
+        byte[] legacy = new byte[current.length - 2];
         System.arraycopy(current, 0, legacy, 0, skillFlag);
-        System.arraycopy(current, skillFlag + 1, legacy, skillFlag, current.length - skillFlag - 1);
+        System.arraycopy(current, skillFlag + 2, legacy, skillFlag, current.length - skillFlag - 2);
         ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 7);
         rewriteChecksum(legacy);
         Files.write(path, legacy);
@@ -124,6 +124,50 @@ final class CitizenDemographicArchiveTest {
         ByteBuffer.wrap(invalid).putLong(packedOffset, -1L);
         rewriteChecksum(invalid);
         Files.write(path, invalid);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+    }
+
+    @Test
+    void educationRoundTripAndLegacySkillsRemainWithoutEvidence() throws IOException {
+        var path = directory.resolve("education.lrct");
+        var plain = row(MOTHER, HOME);
+        var trade = CitizenSkills.Trade.FARMER;
+        var evidence = CitizenEducation.EMPTY.recordLesson(trade, 5);
+        var learned = CitizenSkills.EMPTY.gain(trade, 5);
+        var trained = new CitizenPosition.State(plain.identity(), plain.position(), plain.genome(),
+                plain.life(), plain.lineage(), 0, some(learned), some(evidence));
+        CitizenArchiveFile.save(path, List.of(trained));
+        assertEquals(List.of(trained), CitizenArchiveFile.load(path));
+        var catalog = CitizenDemographicStorageTest.catalog(CitizenPosition.SCHEMA, CitizenLifeStorage.SCHEMA,
+                CitizenSkillStorage.SCHEMA, CitizenEducationStorage.SCHEMA);
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(ARENA_BYTES);
+            try (var settlements = CitizenDemographicStorageTest.settlements();
+                 var restored = CitizenArchiveFile.restore(List.of(trained), settlements, budget, backend,
+                         ARENA_BYTES, 32, catalog).ok().toOptional().orElseThrow()) {
+                assertEquals(List.of(trained), new CitizenPosition(restored, catalog).snapshot().ok().toOptional().orElseThrow());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+        byte[] current = Files.readAllBytes(path);
+        int educationFlag = HEADER_BYTES + IDENTITY_BYTES + 4 + 1 + Long.BYTES;
+        byte[] legacy = new byte[current.length - 1 - Long.BYTES];
+        System.arraycopy(current, 0, legacy, 0, educationFlag);
+        System.arraycopy(current, educationFlag + 1 + Long.BYTES, legacy, educationFlag,
+                current.length - educationFlag - 1 - Long.BYTES);
+        ByteBuffer.wrap(legacy).putInt(Integer.BYTES, 8);
+        rewriteChecksum(legacy);
+        Files.write(path, legacy);
+        assertEquals(List.of(new CitizenPosition.State(plain.identity(), plain.position(), plain.genome(),
+                plain.life(), plain.lineage(), 0, some(learned))), CitizenArchiveFile.load(path));
+        current[educationFlag] = 2;
+        rewriteChecksum(current);
+        Files.write(path, current);
+        assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
+        current[educationFlag] = 1;
+        ByteBuffer.wrap(current).putLong(educationFlag + 1, -1L);
+        rewriteChecksum(current);
+        Files.write(path, current);
         assertThrows(IOException.class, () -> CitizenArchiveFile.load(path));
     }
 
