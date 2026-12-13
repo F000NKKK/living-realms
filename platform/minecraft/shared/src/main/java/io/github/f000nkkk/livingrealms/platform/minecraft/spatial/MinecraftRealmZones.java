@@ -1157,7 +1157,8 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("farm_collect")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_COLLECT)))
                                         .then(Commands.literal("farm_plant")
-                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_PLANT)))
+                                                .then(Commands.argument("farm_crop", StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_PLANT))))
                                         .then(Commands.literal("farm_harvest")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_HARVEST)))
                                         .then(Commands.literal("farm_register")
@@ -3978,8 +3979,11 @@ public final class MinecraftRealmZones {
                 return registerSupplyAt(player, settlement, anchor);
             }
             if (check == StarterShelterCheck.FARM_COLLECT) return startFarmCollection(player, settlement, anchor);
-            if (check == StarterShelterCheck.FARM_HARVEST || check == StarterShelterCheck.FARM_PLANT) {
-                return startFarmOrder(player, settlement, anchor, check == StarterShelterCheck.FARM_PLANT);
+            if (check == StarterShelterCheck.FARM_HARVEST) return startFarmOrder(player, settlement, anchor, null);
+            if (check == StarterShelterCheck.FARM_PLANT) {
+                var crop = StarterFarm.Crop.fromId(StringArgumentType.getString(context, "farm_crop"));
+                return crop.isPresent() ? startFarmOrder(player, settlement, anchor, crop.orElseThrow())
+                        : settlementFeedback(player, "farm_crop_unknown");
             }
             if (check == StarterShelterCheck.FARM_REGISTER) {
                 if (!selectionBounds(player).isSomeAnd(bounds -> SettlementDialog.trailArgument(bounds)
@@ -4088,7 +4092,8 @@ public final class MinecraftRealmZones {
     }
 
     /** Explicit player request; no additional periodic world scan or saved quest state. */
-    private int startFarmOrder(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor, boolean plant) {
+    private int startFarmOrder(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor, StarterFarm.Crop crop) {
+        boolean plant = crop != null;
         if (!privateScaffoldOwner(player) || (!plant && !MinecraftStarterWoodSurvey.dropsEnabled(player))
                 || farmOrder != null || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
@@ -4101,7 +4106,7 @@ public final class MinecraftRealmZones {
         if (offers.isEmpty()) return settlementFeedback(player, plant ? "farm_no_empty" : "farm_no_crop");
         var stock = plant ? constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null) : null;
         var seedSlot = stock == null ? null : MinecraftStarterSeeding.reserve(
-                new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock)).orElse(null);
+                new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock), crop).orElse(null);
         if (plant && seedSlot == null) return settlementFeedback(player, "farm_seed_missing");
         var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
         if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
