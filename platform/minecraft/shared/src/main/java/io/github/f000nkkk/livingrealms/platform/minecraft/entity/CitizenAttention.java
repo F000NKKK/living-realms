@@ -1,11 +1,15 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 
 /** Transient presentation cue replicated as one value; does not move the logical citizen. */
-public record CitizenAttention(boolean hit, float yaw, float pitch, float look, float recoil) {
+public record CitizenAttention(boolean hit, float yaw, float pitch, float look, float recoil,
+        float greetingArm, float greetingNod) {
     private static final long PRESENT = Long.MIN_VALUE;
     private static final long HIT = 1L << 62;
+    private static final long GREETING = 1L << 61;
+    private static final long RESPONSE = 1L << 60;
     private static final int HIT_TICKS = 10;
     private static final int SOUND_TICKS = 22;
+    private static final int GREETING_TICKS = 28;
     private static final int ANGLE_SCALE = 128;
 
     static long encode(long tick, boolean hit, float yaw, float pitch) {
@@ -15,10 +19,22 @@ public record CitizenAttention(boolean hit, float yaw, float pitch, float look, 
                 | Integer.toUnsignedLong((int) tick);
     }
 
+    static long encodeGreeting(long tick, boolean response, float yaw, float pitch) {
+        return encode(tick, false, yaw, pitch) | GREETING | (response ? RESPONSE : 0L);
+    }
+
+    static boolean greetingCue(long cue) {
+        return (cue & GREETING) != 0;
+    }
+
+    private static int duration(long cue) {
+        return (cue & HIT) != 0 ? HIT_TICKS : greetingCue(cue) ? GREETING_TICKS : SOUND_TICKS;
+    }
+
     static boolean active(long cue, long tick) {
         if ((cue & PRESENT) == 0) return false;
         int age = (int) tick - (int) cue;
-        return age >= 0 && age < ((cue & HIT) != 0 ? HIT_TICKS : SOUND_TICKS);
+        return age >= 0 && age < duration(cue);
     }
 
     static boolean hitActive(long cue, long tick) {
@@ -29,13 +45,20 @@ public record CitizenAttention(boolean hit, float yaw, float pitch, float look, 
         if (!active(cue, tick)) return null;
         float age = (int) tick - (int) cue + Math.clamp(partialTick, 0F, 1F);
         boolean hit = (cue & HIT) != 0;
-        int duration = hit ? HIT_TICKS : SOUND_TICKS;
+        int duration = duration(cue);
         float look = smooth(age / 3F) * smooth((duration - age) / 8F);
         // A fast contact, then a soft recovery. The physical collision and
         // route stay in their authoritative positions.
         float recoil = hit ? smooth(age / 1.5F) * smooth((HIT_TICKS - age) / 8.5F) : 0;
+        // A small raised hand from the initiator and a delayed nod from the
+        // responder. Existing sound and hit cues never acquire social motion.
+        boolean greeting = !hit && greetingCue(cue);
+        float arm = greeting && (cue & RESPONSE) == 0
+                ? smooth((age - 2F) / 5F) * smooth((21F - age) / 7F) : 0F;
+        float nod = greeting && (cue & RESPONSE) != 0
+                ? smooth((age - 6F) / 5F) * smooth((23F - age) / 7F) : 0F;
         return new CitizenAttention(hit, (short) (cue >>> 32) / (float) ANGLE_SCALE,
-                (byte) (cue >>> 48), look, recoil);
+                (byte) (cue >>> 48), look, recoil, arm, nod);
     }
 
     public float relativeYaw(float bodyYaw) {
