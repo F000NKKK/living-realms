@@ -2628,7 +2628,7 @@ public final class MinecraftRealmZones {
                 player.sendSystemMessage(Component.literal("Study area storage is unavailable."));
                 return 0;
             }
-            switch (registry.assign(value, anchor, region)) {
+            switch (registry.register(value, anchor, region)) {
                 case REFUSED -> {
                     player.sendSystemMessage(Component.literal("Study area capacity or location refused."));
                     return 0;
@@ -2636,8 +2636,11 @@ public final class MinecraftRealmZones {
                 case ASSIGNED -> registry.queueSave(activeServer);
                 case SAME -> { }
             }
-            player.sendSystemMessage(Component.literal("Study area designated for world saving; "
-                    + region.volume() + " blocks. Both public lesson participants must be inside."));
+            var school = registry.entry(value.id()).toOptional().orElseThrow();
+            player.sendSystemMessage(Component.literal("School registered: " + region.volume()
+                    + " blocks; " + schoolPolicyStatus(school.policy())
+                    + (school.autoStaff() ? "; automatic staffing" : "")
+                    + ". " + schoolRosterStatus(school)));
             return 1;
         });
     }
