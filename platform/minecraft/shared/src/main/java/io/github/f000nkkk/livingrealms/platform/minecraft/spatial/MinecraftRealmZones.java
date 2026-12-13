@@ -3612,7 +3612,8 @@ public final class MinecraftRealmZones {
         // remains possible until a pupil-driven attendance route is offered.
         if (schoolDuty(citizen) && studyAreas instanceof Some<MinecraftStudyAreas>(var registry)
                 && registry.entry(settlement.id()).isSomeAnd(area -> state.position().isSomeAnd(area.bounds()::contains))) return;
-        projection.deferIdleRoamUntil(uiTick + CitizenIdleRoam.pause(citizen, uiTick));
+        var stage = projection.hasAppearance() ? projection.visualStage() : CitizenLifeProfile.Stage.ADULT;
+        projection.deferIdleRoamUntil(uiTick + CitizenIdleRoam.pause(citizen, uiTick, stage));
         if (CitizenIdleRoam.socialTurn(citizen, uiTick) && !schoolDuty(citizen)
                 && offerIdleGreeting(player, settlement, projection)) return;
         lastCitizenPathTick = uiTick;
@@ -3643,7 +3644,10 @@ public final class MinecraftRealmZones {
                 initiator.getBoundingBox().inflate(CitizenIdleRoam.SOCIAL_RADIUS),
                 entity -> entity != initiator && entity.isAlive() && entity.belongsToProjection(settlement.id()),
                 nearby, CitizenIdleRoam.SOCIAL_CANDIDATES);
-        nearby.sort(java.util.Comparator.comparingDouble((CitizenEntity entity) -> lessonDistanceSquared(initiator, entity))
+        var stage = initiator.hasAppearance() ? initiator.visualStage() : CitizenLifeProfile.Stage.ADULT;
+        nearby.sort(java.util.Comparator.comparingInt((CitizenEntity entity) ->
+                        entity.hasAppearance() && CitizenIdleRoam.playPeers(stage, entity.visualStage()) ? 0 : 1)
+                .thenComparingDouble(entity -> lessonDistanceSquared(initiator, entity))
                 .thenComparing(CitizenEntity::getUUID));
         for (var other : nearby) {
             UUID id = other.getUUID();
@@ -3652,8 +3656,9 @@ public final class MinecraftRealmZones {
                     || !initiator.hasLineOfSight(other) || !other.hasLineOfSight(initiator)) continue;
             var rest = citizens.rest(id).toOptional().orElse(null);
             if (rest == null || rest.offset() != 0 || !availableLessonParticipant(player, settlement, id, rest, other)) continue;
-            initiator.greet(other, false);
-            other.greet(initiator, true);
+            boolean play = other.hasAppearance() && CitizenIdleRoam.playPeers(stage, other.visualStage());
+            initiator.greet(other, false, play);
+            other.greet(initiator, true, play);
             other.deferIdleRoamUntil(uiTick + CitizenIdleRoam.SOCIAL_PAUSE);
             return true;
         }
