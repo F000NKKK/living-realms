@@ -212,6 +212,35 @@ final class MinecraftStudyAreasTest {
     }
 
     @Test
+    void newSchoolWorksWithAutomaticDefaultsWithoutOverwritingExistingSettings() {
+        var registry = new MinecraftStudyAreas();
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.register(HOME, ANCHOR, AREA));
+        var school = registry.entry(ID).toOptional().orElseThrow();
+        assertTrue(school.autoStaff());
+        assertTrue(school.teacher().isEmpty());
+        assertTrue(school.roster().isEmpty());
+        assertFalse(school.autoEnroll());
+        assertEquals(MinecraftStudyAreas.PLAYABLE_DEFAULT, school.policy());
+        assertFalse(school.policy().openAt(999));
+        assertTrue(school.policy().openAt(1000));
+        assertFalse(school.policy().openAt(9000));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.register(HOME, ANCHOR, AREA));
+        assertSame(school, registry.entry(ID).toOptional().orElseThrow());
+        var custom = new CitizenSchoolPolicy("miner", 100, 200);
+        registry.configure(HOME, ANCHOR, custom);
+        registry.assignTeacher(HOME, ANCHOR, java.util.Optional.empty());
+        var configured = registry.entry(ID).toOptional().orElseThrow();
+        assertFalse(configured.autoStaff());
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.register(HOME, ANCHOR, AREA));
+        assertSame(configured, registry.entry(ID).toOptional().orElseThrow());
+        assertEquals(custom, configured.policy());
+        var legacy = new MinecraftStudyAreas();
+        legacy.assign(HOME, ANCHOR, AREA);
+        assertEquals(MinecraftStudyAreas.Change.SAME, legacy.register(HOME, ANCHOR, AREA));
+        assertFalse(legacy.entry(ID).toOptional().orElseThrow().autoStaff());
+    }
+
+    @Test
     void managedStaffingPreservesTeacherAndRespectsDutyHours() {
         var registry = new MinecraftStudyAreas();
         var teacher = new UUID(0, 80);
