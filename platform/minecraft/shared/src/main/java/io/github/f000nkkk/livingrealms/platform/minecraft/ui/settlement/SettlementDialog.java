@@ -215,6 +215,9 @@ public final class SettlementDialog {
                 actions.add(action("development_food_register_action", command + " food_register " + trailArgument(bounds))));
         if (supplyAllowed) farmSelection.ifPresent(bounds ->
                 actions.add(action("farm_register", command + " farm_register " + trailArgument(bounds))));
+        if (constructionAvailable && farm.filter(survey -> survey.founded() && survey.mature() > 0).isPresent()) {
+            actions.add(action("farm_harvest", command + " farm_harvest"));
+        }
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
