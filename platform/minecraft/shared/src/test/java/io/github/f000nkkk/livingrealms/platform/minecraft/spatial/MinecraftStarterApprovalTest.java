@@ -161,6 +161,44 @@ final class MinecraftStarterApprovalTest {
     }
 
     @Test
+    void paidIntentCanBeSupersededWithoutRewritingOrReplayingItsDebit(@TempDir Path world)
+            throws IOException {
+        var approved = fixture(false);
+        var stage = approved.stage();
+        var settlement = stage.settlement();
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        var selected = approved.publish(world, sync).orElseThrow();
+        int index = stage.schedule().permanent().getFirst().cellIndex();
+        var cell = approved.requirements().plan().cellAt(index);
+        var material = StarterShelterBlueprint.MATERIAL;
+        var intent = new ShelterPlacementIntent(stage.token(), settlement.id(), stage.worker(),
+                settlement.revision(), index, settlement.dimension(), cell.point(),
+                new NamespacedId("minecraft", "air"), material, stage.stock(), 0, material, 64, 1);
+        var paid = selected.directory().resolve("placement-0.lrpi");
+        var observed = selected.directory().resolve("placement-0.observed.lrpi");
+        var noScaffolds = java.util.Optional.<MinecraftStarterApproval.ConfirmedScaffold>empty();
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalSupersededPlacement(
+                selected, noScaffolds, 0, intent, sync));
+        assertFalse(Files.exists(observed));
+        MinecraftStarterApproval.journalPlacement(selected, noScaffolds, 0, intent, sync);
+        var original = Files.readAllBytes(paid);
+        var wrongSlot = new ShelterPlacementIntent(stage.token(), settlement.id(), stage.worker(),
+                settlement.revision(), index, settlement.dimension(), cell.point(),
+                new NamespacedId("minecraft", "air"), material, stage.stock(), 1, material, 64, 1);
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalSupersededPlacement(
+                selected, noScaffolds, 0, wrongSlot, sync));
+        assertFalse(Files.exists(observed));
+
+        MinecraftStarterApproval.journalSupersededPlacement(selected, noScaffolds, 0, intent, sync);
+        ShelterPlacementJournal.verifyObservedPlacement(observed, ShelterPlacementJournal.loadPlan(selected.directory().resolve("starter.lrsp")),
+                selected.checkpointDigest(), 0, index);
+        assertThrows(IOException.class, () -> ShelterPlacementJournal.load(observed));
+        assertArrayEquals(original, Files.readAllBytes(paid));
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalSupersededPlacement(
+                selected, noScaffolds, 0, intent, sync));
+    }
+
+    @Test
     void journalsWallAndRoofOnlyAtTheirOwnSelectedOrdinals(@TempDir Path world) throws IOException {
         var approved = fixture(false);
         var stage = approved.stage();

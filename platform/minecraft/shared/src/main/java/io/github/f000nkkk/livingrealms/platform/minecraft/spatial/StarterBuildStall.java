@@ -30,6 +30,9 @@ final class StarterBuildStall {
 
         void saving() { move(Phase.IDLE, Phase.SAVING); }
 
+        /** Replace an unapplied live debit capability with a read-only observation. */
+        void superseding() { move(Phase.READY, Phase.SAVING); }
+
         void confirmed() { move(Phase.SAVING, Phase.READY); }
 
         void enter() { move(Phase.READY, Phase.APPLYING); }

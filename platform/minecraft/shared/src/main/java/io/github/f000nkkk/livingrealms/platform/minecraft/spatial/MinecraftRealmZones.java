@@ -520,7 +520,17 @@ public final class MinecraftRealmZones {
     }
     private record BuildRequest(UUID job, int ordinal, BlockPoint stance,
             ShelterWorkReservations.PendingStep step, java.util.Optional<ShelterPlacementIntent> intent,
-            List<BlockPoint> retreatWitness) {}
+            List<BlockPoint> retreatWitness, java.util.Optional<ShelterPlacementIntent> superseded) {
+        BuildRequest(UUID job, int ordinal, BlockPoint stance, ShelterWorkReservations.PendingStep step,
+                java.util.Optional<ShelterPlacementIntent> intent, List<BlockPoint> retreatWitness) {
+            this(job, ordinal, stance, step, intent, retreatWitness, java.util.Optional.empty());
+        }
+
+        BuildRequest observeInsteadOfDebit(List<BlockPoint> witness) {
+            return new BuildRequest(job, ordinal, stance, step, java.util.Optional.empty(), witness,
+                    java.util.Optional.of(intent.orElseThrow()));
+        }
+    }
     private record BuildWrite(BuildRequest request, java.util.Optional<IOException> failure) {}
     private MemoryReservation intentReservation;
     private ApprovalWork pendingShelterApproval;
@@ -4283,7 +4293,10 @@ public final class MinecraftRealmZones {
         try {
             accepted = buildWrites.submit(() -> {
                 try {
-                    if (request.intent().isPresent()) {
+                    if (request.superseded().isPresent()) {
+                        MinecraftStarterApproval.journalSupersededPlacement(selected, scaffold, request.ordinal(),
+                                request.superseded().orElseThrow(), sync);
+                    } else if (request.intent().isPresent()) {
                         MinecraftStarterApproval.journalPlacement(selected, scaffold, request.ordinal(), request.intent().orElseThrow(), sync);
                     } else {
                         MinecraftStarterApproval.journalExistingBlock(selected, scaffold, request.ordinal(), request.step().step().index(), sync);
@@ -4296,7 +4309,8 @@ public final class MinecraftRealmZones {
             if (accepted) {
                 buildWriteReservation = admitted.value();
                 run.pending = request;
-                run.writeGate.saving();
+                if (request.superseded().isPresent()) run.writeGate.superseding();
+                else run.writeGate.saving();
             }
         } finally {
             if (!accepted) admitted.value().close();
@@ -4421,9 +4435,21 @@ public final class MinecraftRealmZones {
             if (!alternative.isEmpty()) witness = alternative;
         }
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);
+        var existing = probe.inspectPrefixCell(settlement.dimension(), step.cell());
+        if (existing == io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH
+                && request.intent().isPresent()) {
+            // The debit has not started: READY is also restored only after
+            // a guaranteed pre-write NO_EFFECT. Keep the paid record inert.
+            if (!run.writeGate.ready() || !probe.canRetreat(job.worker(), settlement.id(), request.stance(),
+                    step.cell().point(), retreat)) {
+                recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+                return;
+            }
+            submitStarterBuildWrite(run, request.observeInsteadOfDebit(witness));
+            return;
+        }
         if (request.intent().isEmpty()) {
-            if (probe.inspectPrefixCell(settlement.dimension(), step.cell())
-                    != io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH
+            if (existing != io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH
                     || !probe.canRetreat(job.worker(), settlement.id(), request.stance(), step.cell().point(), retreat)) {
                 recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
                 return;

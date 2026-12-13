@@ -264,14 +264,7 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
     /** Recheck the live-selected approval and write one exact permanent step before effects. */
     static ShelterPlacementIntent journalPlacement(SavedSelection selection, java.util.Optional<ConfirmedScaffold> scaffold,
             int ordinal, ShelterPlacementIntent intent, DirectorySync sync) throws IOException {
-        var stage = selection.approval().stage();
-        var plan = selection.approval().savedPlan();
-        if (ordinal < 0 || ordinal >= stage.schedule().permanent().size()
-                || stage.schedule().permanent().get(ordinal).cellIndex() != intent.cellIndex()
-                || plan.requirements().plan().cellAt(intent.cellIndex()).block().isNone()
-                || !stage.stock().equals(intent.source()) || !plan.matches(intent)) {
-            throw new IOException("Permanent shelter step does not match the selected order");
-        }
+        validatePaidPlacement(selection, ordinal, intent);
         selection.verifyPermanentHandoff(scaffold);
         var directory = selection.directory();
         var file = directory.resolve("placement-" + ordinal + ".lrpi");
@@ -282,7 +275,39 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         return loaded;
     }
 
-    /** Same exclusive ordinal file as placement; an earlier debit intent cannot be adopted. */
+    private static void validatePaidPlacement(SavedSelection selection, int ordinal, ShelterPlacementIntent intent)
+            throws IOException {
+        var stage = selection.approval().stage();
+        var plan = selection.approval().savedPlan();
+        if (ordinal < 0 || ordinal >= stage.schedule().permanent().size()
+                || stage.schedule().permanent().get(ordinal).cellIndex() != intent.cellIndex()
+                || plan.requirements().plan().cellAt(intent.cellIndex()).block().isNone()
+                || !stage.stock().equals(intent.source()) || !plan.matches(intent)) {
+            throw new IOException("Permanent shelter step does not match the selected order");
+        }
+    }
+
+    /** The caller must exclusively hold the ready, unapplied live debit.
+     * Preserve its original record; this companion authorizes observation
+     * only, and neither record is replayed on startup. */
+    static void journalSupersededPlacement(SavedSelection selection, java.util.Optional<ConfirmedScaffold> scaffold,
+            int ordinal, ShelterPlacementIntent original, DirectorySync sync) throws IOException {
+        validatePaidPlacement(selection, ordinal, original);
+        selection.verifyPermanentHandoff(scaffold);
+        var directory = selection.directory();
+        var paid = directory.resolve("placement-" + ordinal + ".lrpi");
+        var observed = directory.resolve("placement-" + ordinal + ".observed.lrpi");
+        if (!ShelterPlacementJournal.load(paid).equals(original)) throw new IOException("Unapplied debit changed");
+        var plan = selection.approval().savedPlan();
+        var identity = selection.checkpointDigest();
+        ShelterPlacementJournal.saveObservedPlacement(observed, plan, identity, ordinal, original.cellIndex());
+        force(sync, directory);
+        selection.verifyPermanentHandoff(scaffold);
+        if (!ShelterPlacementJournal.load(paid).equals(original)) throw new IOException("Unapplied debit changed");
+        ShelterPlacementJournal.verifyObservedPlacement(observed, plan, identity, ordinal, original.cellIndex());
+    }
+
+    /** Same exclusive ordinal slot for an observation made before any paid intent. */
     static void journalExistingBlock(SavedSelection selection, java.util.Optional<ConfirmedScaffold> scaffold,
             int ordinal, int index, DirectorySync sync) throws IOException {
         var schedule = selection.approval().stage().schedule().permanent();

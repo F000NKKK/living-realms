@@ -65,6 +65,24 @@ class StarterBuildStallTest {
         assertTrue(stall.exhausted());
     }
     @Test
+    void canSupersedeOnlyAReadyDebitAndNeverAnUncertainWrite() {
+        var gate = new StarterBuildStall.WriteGate();
+        assertThrows(IllegalStateException.class, gate::superseding);
+        gate.saving();
+        assertThrows(IllegalStateException.class, gate::superseding);
+        gate.confirmed();
+        gate.enter();
+        assertThrows(IllegalStateException.class, gate::superseding);
+        gate.outcome(NativeOutcome.NO_EFFECT);
+        gate.superseding();
+        assertFalse(gate.ready());
+        gate.confirmed();
+        gate.enter();
+        gate.outcome(NativeOutcome.UNCERTAIN);
+        assertThrows(IllegalStateException.class, gate::superseding);
+    }
+
+    @Test
     void blockedIntermediateWaypointFallsBackToTheActualRefuge() {
         var start = new BlockPoint(1, 64, 1);
         var blocked = new BlockPoint(2, 64, 1);
