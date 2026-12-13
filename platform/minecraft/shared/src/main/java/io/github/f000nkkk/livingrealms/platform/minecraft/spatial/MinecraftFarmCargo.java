@@ -30,7 +30,8 @@ final class MinecraftFarmCargo {
     private static boolean eligible(ItemEntity item, MinecraftStarterWoodSurvey survey, Cuboid field) {
         var p = item.blockPosition();
         return item.isAlive() && !item.isPassenger() && item.getOwner() == null && item.onGround()
-                && field.contains(new BlockPoint(p.getX(), p.getY(), p.getZ()))
+                && p.getY() >= (long) field.min().y() - 1 && p.getY() <= field.max().y()
+                && field.contains(new BlockPoint(p.getX(), field.min().y(), p.getZ()))
                 && ordinary(item.getItem()) && survey.allowedItem(item);
     }
 
