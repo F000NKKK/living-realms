@@ -183,7 +183,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, RATION_ENABLE, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, BREAD_CRAFT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, RATION_ENABLE, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, FARM_AUTO_MENU, FARM_AUTO_SET, FARM_AUTO_STOP, BREAD_CRAFT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -511,6 +511,10 @@ public final class MinecraftRealmZones {
     private long farmStrikeAt;
     private boolean farmFetchingSeed;
     private CitizenEntity farmCarrier;
+    private static final long FARM_AUTO_INTERVAL = 100;
+    private int farmAutoPhase;
+    private boolean farmAutoDispatch;
+    private boolean farmAutoJob;
     private StarterCraftOrder starterCraft;
     private long craftFinishedAt;
     private StarterWorkshopOrder starterWorkshop;
@@ -844,6 +848,7 @@ public final class MinecraftRealmZones {
             tickStarterCraft();
             tickStarterWorkshop();
             tickFarmOrder();
+            tickFarmMaintenance(server);
             tickStarterSupply();
             tickStarterToolFollowup();
             tickMentorship();
@@ -1035,6 +1040,9 @@ public final class MinecraftRealmZones {
             }
             farmStrikeAt = 0;
             farmFetchingSeed = false;
+            farmAutoPhase = 0;
+            farmAutoDispatch = false;
+            farmAutoJob = false;
             if (starterWorkshop != null) {
                 clearStoneEffects(starterWorkshop);
                 starterWorkshop.memory().close();
@@ -1161,6 +1169,15 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("ration_enable")
                                                 .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.RATION_ENABLE))))
+                                        .then(Commands.literal("farm_auto")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_AUTO_MENU)))
+                                        .then(Commands.literal("farm_auto_stop")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_AUTO_STOP)))
+                                        .then(Commands.literal("farm_auto_set")
+                                                .then(Commands.argument("farm_crop", StringArgumentType.word())
+                                                        .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                                .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
+                                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_AUTO_SET))))))
                                         .then(Commands.literal("farm_collect")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_COLLECT)))
                                         .then(Commands.literal("farm_plant")
@@ -4036,6 +4053,14 @@ public final class MinecraftRealmZones {
             }
             if (check == StarterShelterCheck.RATION_ENABLE) return enableFoodRations(player, settlement, anchor,
                     StringArgumentType.getString(context, STOCK_SOURCE));
+            if (check == StarterShelterCheck.FARM_AUTO_MENU) return farmMaintenanceMenu(player, settlement, anchor);
+            if (check == StarterShelterCheck.FARM_AUTO_STOP) return configureFarmMaintenance(player, settlement, anchor, null, null, null);
+            if (check == StarterShelterCheck.FARM_AUTO_SET) {
+                var crop = StarterFarm.Crop.fromId(StringArgumentType.getString(context, "farm_crop"));
+                return crop.isEmpty() ? settlementFeedback(player, "farm_crop_unknown")
+                        : configureFarmMaintenance(player, settlement, anchor, crop.orElseThrow(),
+                                StringArgumentType.getString(context, TRAIL_SELECTION), StringArgumentType.getString(context, STOCK_SOURCE));
+            }
             if (check == StarterShelterCheck.FARM_COLLECT) return startFarmCollection(player, settlement, anchor);
             if (check == StarterShelterCheck.FARM_HARVEST) return startFarmOrder(player, settlement, anchor, null);
             if (check == StarterShelterCheck.FARM_PLANT) {
@@ -4149,25 +4174,110 @@ public final class MinecraftRealmZones {
         });
     }
 
-    /** Explicit player request; no additional periodic world scan or saved quest state. */
+    private int farmMaintenanceMenu(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
+        var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
+        if (!privateScaffoldOwner(player) || field == null || !field.matches(settlement, anchor))
+            return settlementFeedback(player, "farm_selection");
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional()
+                .filter(point -> MinecraftStarterWorkshop.sameChunk(point, field.bounds().min())
+                        && MinecraftStarterWorkshop.sameChunk(point, field.bounds().max())
+                        && new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(point) != null);
+        SettlementDialog.farmMaintenance(player, COMMAND, settlement.id(), settlement.revision().value(),
+                field.bounds(), stock, field.maintenance().flatMap(policy -> StarterFarm.Crop.fromId(policy.crop())));
+        return 1;
+    }
+
+    private int configureFarmMaintenance(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            StarterFarm.Crop crop, String expectedField, String expectedStock) {
+        if (!privateScaffoldOwner(player) || !(farmRegions instanceof Some<MinecraftFarmRegions>(var registry)))
+            return settlementFeedback(player, "farm_work_unavailable");
+        var field = registry.get(settlement.id());
+        if (field == null || !field.matches(settlement, anchor)) return settlementFeedback(player, "farm_selection");
+        if (crop == null) {
+            if (!registry.configure(settlement, anchor, java.util.Optional.empty())) return settlementFeedback(player, "farm_selection");
+            registry.queueSave(activeServer);
+            if (farmAutoJob && farmOrder != null && farmOrder.settlement().id().equals(settlement.id())) finishFarmOrder(farmOrder, false);
+            return farmMaintenanceMenu(player, settlement, anchor);
+        }
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+        if (stock == null || !SettlementDialog.stockArgument(stock).equals(expectedStock)
+                || !SettlementDialog.trailArgument(field.bounds()).equals(expectedField)
+                || new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) == null)
+            return settlementFeedback(player, "farm_auto_stock");
+        var observed = MinecraftDemographicSupplyReader.farm(player, field.bounds(), settlement.territory());
+        if (observed.status() == StarterFarm.Status.UNKNOWN || observed.status() == StarterFarm.Status.INVALID)
+            return settlementFeedback(player, "farm_selection");
+        var policy = new MinecraftFarmRegions.Maintenance(crop.id(), new BlockPos(stock.x(), stock.y(), stock.z()));
+        if (!registry.configure(settlement, anchor, java.util.Optional.of(policy))) return settlementFeedback(player, "farm_auto_stock");
+        registry.queueSave(activeServer);
+        if (farmAutoJob && farmOrder != null && farmOrder.settlement().id().equals(settlement.id())) finishFarmOrder(farmOrder, false);
+        farmAutoPhase = 0;
+        return farmMaintenanceMenu(player, settlement, anchor);
+    }
+
+    /** One candidate phase per interval, only for the owner's current settlement. */
+    private void tickFarmMaintenance(MinecraftServer server) {
+        if (uiTick % FARM_AUTO_INTERVAL != 0 || farmOrder != null || citizens == null || settlements == null
+                || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
+                || server.getPlayerList().getPlayers().size() != 1
+                || !(farmRegions instanceof Some<MinecraftFarmRegions>(var registry))) return;
+        var player = server.getPlayerList().getPlayers().getFirst();
+        if (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()) return;
+        var pos = player.blockPosition();
+        var settlement = settlements.at(dimension(player.level()), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                .filter(value -> value.founder().equals(player.getUUID())).toOptional().orElse(null);
+        if (settlement == null) return;
+        var field = registry.get(settlement.id());
+        if (field == null || !field.matches(settlement, field.anchor()) || field.maintenance().isEmpty()
+                || !foundingMarkerAvailable(player, field.anchor(), field.capital())) return;
+        var policy = field.maintenance().orElseThrow();
+        if (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(policy.source()::equals)) return;
+        var barrel = new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(policy.source());
+        if (barrel == null) return;
+        var crop = StarterFarm.Crop.fromId(policy.crop()).orElse(null);
+        if (crop == null) return;
+        int phase = farmAutoPhase;
+        farmAutoPhase = (farmAutoPhase + 1) % 3;
+        farmAutoDispatch = true;
+        try {
+            switch (phase) {
+                case 0 -> startFarmCollection(player, settlement, field.anchor());
+                case 1 -> startFarmOrder(player, settlement, field.anchor(), crop);
+                case 2 -> {
+                    int empty = 0;
+                    for (int i = 0; i < barrel.getContainerSize(); i++) if (barrel.getItem(i).isEmpty()) empty++;
+                    if (empty >= 3) startFarmOrder(player, settlement, field.anchor(), null);
+                }
+                default -> throw new IllegalStateException("Invalid farm phase");
+            }
+        } finally {
+            farmAutoDispatch = false;
+            farmAutoJob = farmOrder != null;
+        }
+    }
+
+    private int farmFeedback(ServerPlayer player, String suffix, Object... args) {
+        return farmAutoDispatch || farmAutoJob ? 0 : settlementFeedback(player, suffix, args);
+    }
+
     private int startFarmOrder(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor, StarterFarm.Crop crop) {
         boolean plant = crop != null;
         if (!privateScaffoldOwner(player) || (!plant && !MinecraftStarterWoodSurvey.dropsEnabled(player))
                 || farmOrder != null || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
-            return settlementFeedback(player, "farm_work_unavailable");
+            return farmFeedback(player, "farm_work_unavailable");
         }
         var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
-        if (field == null || !field.matches(settlement, anchor)) return settlementFeedback(player, "farm_selection");
+        if (field == null || !field.matches(settlement, anchor)) return farmFeedback(player, "farm_selection");
         var offers = plant ? MinecraftDemographicSupplyReader.plantingOffers(player, field.bounds(), settlement.territory(), crop)
                 : MinecraftDemographicSupplyReader.farmOffers(player, field.bounds(), settlement.territory());
-        if (offers.isEmpty()) return settlementFeedback(player, plant ? "farm_no_empty" : "farm_no_crop");
+        if (offers.isEmpty()) return farmFeedback(player, plant ? "farm_no_empty" : "farm_no_crop");
         var stock = plant ? constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null) : null;
         var seedSlot = stock == null ? null : MinecraftStarterSeeding.reserve(
                 new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock), crop).orElse(null);
-        if (plant && seedSlot == null) return settlementFeedback(player, "farm_seed_missing");
+        if (plant && seedSlot == null) return farmFeedback(player, "farm_seed_missing");
         var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
-        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return farmFeedback(player, "busy");
         try {
             var residents = citizens.positionedCitizens(settlement.id());
             var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
@@ -4185,7 +4295,7 @@ public final class MinecraftRealmZones {
                     }
                 } else stops.add(work.stance());
                 for (var stop : stops) {
-                    if (++attempts > MAX_WOOD_ROUTE_CHECKS) return settlementFeedback(player, "farm_work_route");
+                    if (++attempts > MAX_WOOD_ROUTE_CHECKS) return farmFeedback(player, "farm_work_route");
                     var choice = CitizenWorkDispatch.inspectLandingForTrade(settlement.id(), settlement.territory(),
                             stop, citizens.day(), residents, worker -> busyForWork(worker)
                                     || activeCitizenSteps.containsKey(worker)
@@ -4209,11 +4319,11 @@ public final class MinecraftRealmZones {
                             uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), plant ? new FarmSeed(stock, stop, seedSlot) : null, null);
                     farmStrikeAt = 0;
                     farmFetchingSeed = plant;
-                    settlementFeedback(player, plant ? "farm_plant_started" : "farm_work_started");
+                    farmFeedback(player, plant ? "farm_plant_started" : "farm_work_started");
                     return 1;
                 }
             }
-            return settlementFeedback(player, "farm_work_route");
+            return farmFeedback(player, "farm_work_route");
         } finally {
             if (farmOrder == null) admitted.value().close();
         }
@@ -4230,17 +4340,17 @@ public final class MinecraftRealmZones {
     private int startFarmCollection(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
         if (!privateScaffoldOwner(player) || farmOrder != null || citizens.isDirty() || settlements.isDirty()
                 || lastCitizenPathTick == uiTick || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) {
-            return settlementFeedback(player, "farm_work_unavailable");
+            return farmFeedback(player, "farm_work_unavailable");
         }
         var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
-        if (field == null || !field.matches(settlement, anchor)) return settlementFeedback(player, "farm_selection");
+        if (field == null || !field.matches(settlement, anchor)) return farmFeedback(player, "farm_selection");
         var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = stock == null ? null : survey.barrel(stock);
-        if (barrel == null) return settlementFeedback(player, "farm_collect_stock");
+        if (barrel == null) return farmFeedback(player, "farm_collect_stock");
         var offers = MinecraftDemographicSupplyReader.collectionOffers(player, field.bounds(), settlement.territory());
         var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
-        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return farmFeedback(player, "busy");
         try {
             var residents = citizens.positionedCitizens(settlement.id());
             int attempts = 0;
@@ -4277,9 +4387,9 @@ public final class MinecraftRealmZones {
                 farmCarrier = null;
                 farmStrikeAt = 0;
                 farmFetchingSeed = false;
-                return settlementFeedback(player, "farm_collect_started");
+                return farmFeedback(player, "farm_collect_started");
             }
-            return settlementFeedback(player, "farm_collect_none");
+            return farmFeedback(player, "farm_collect_none");
         } finally {
             if (farmOrder == null) admitted.value().close();
         }
@@ -4300,6 +4410,12 @@ public final class MinecraftRealmZones {
                 || !job.field().equals(field) || !foundingMarkerAvailable(player, job.marker(), job.field().capital())
                 || !(player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
                 || worker.level() != player.level() || !worker.isAlive() || !worker.belongsToProjection(settlement.id())) {
+            finishFarmOrder(job, false);
+            return;
+        }
+        if (farmAutoJob && (field.maintenance().isEmpty()
+                || !constructionStocks.andThen(stocks -> stocks.source(settlement))
+                        .isSomeAnd(field.maintenance().orElseThrow().source()::equals))) {
             finishFarmOrder(job, false);
             return;
         }
@@ -4433,6 +4549,8 @@ public final class MinecraftRealmZones {
         farmOrder = null;
         farmStrikeAt = 0;
         farmFetchingSeed = false;
+        boolean automatic = farmAutoJob;
+        farmAutoJob = false;
         try {
             var route = activeCitizenRoutes.get(job.worker());
             if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
@@ -4442,7 +4560,7 @@ public final class MinecraftRealmZones {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
             }
             releaseFarmCargo(job);
-            if (currentUiPlayer(job.owner())) settlementFeedback(job.owner(), job.delivery() != null
+            if (!automatic && currentUiPlayer(job.owner())) settlementFeedback(job.owner(), job.delivery() != null
                     ? (harvested ? "farm_collect_done" : "farm_collect_stopped")
                     : harvested ? (job.seed() == null ? "farm_work_done" : "farm_plant_done") : "farm_work_stopped");
         } finally {
