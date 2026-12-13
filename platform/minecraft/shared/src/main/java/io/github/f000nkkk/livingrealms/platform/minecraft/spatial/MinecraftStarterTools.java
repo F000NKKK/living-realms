@@ -102,7 +102,7 @@ final class MinecraftStarterTools {
         return some(new Plan(tier, List.copyOf(changed)));
     }
 
-    private static boolean take(NonNullList<ItemStack> slots, Item ingredient, int amount) {
+    static boolean take(NonNullList<ItemStack> slots, Item ingredient, int amount) {
         int owed = amount;
         // Prefer consuming whole small stacks so their slots can hold results.
         for (int priority = 1; priority <= amount + 1 && owed > 0; priority++) {
@@ -118,7 +118,7 @@ final class MinecraftStarterTools {
         return owed == 0;
     }
 
-    private static boolean store(NonNullList<ItemStack> slots, ItemStack output) {
+    static boolean store(NonNullList<ItemStack> slots, ItemStack output) {
         int remaining = output.getCount();
         for (int i = 0; remaining > 0 && i < slots.size(); i++) {
             var present = slots.get(i);
