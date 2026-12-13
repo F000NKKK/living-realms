@@ -39,8 +39,13 @@ final class MinecraftStarterTools {
     /** Automatic bootstrap spends two logs only when at least two will remain.
      * Any usable ordinary stone-mining tool already satisfies the demand. */
     static boolean needsStarterPickaxe(Container stock) {
-        if (stock == null || MinecraftWorkTools.forBlock(stock,
-                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isSome()) return false;
+        return stock != null && needsStarterPickaxe(stock, MinecraftWorkTools.forBlock(stock,
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isSome());
+    }
+
+    /** Separate the stock demand rule from the native, registry-backed tool classification. */
+    static boolean needsStarterPickaxe(Container stock, boolean suitableTool) {
+        if (stock == null || suitableTool) return false;
         int logs = 0;
         for (int i = 0; i < stock.getContainerSize(); i++) {
             var stack = stock.getItem(i);
