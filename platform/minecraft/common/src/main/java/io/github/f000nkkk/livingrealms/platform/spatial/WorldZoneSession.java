@@ -22,6 +22,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.ZoneMutationError;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryError;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -55,7 +56,7 @@ public final class WorldZoneSession implements AutoCloseable {
     public static WorldZoneSession open(Path path, Map<NamespacedId, Cuboid> dimensions,
             Map<NamespacedId, ZoneType> types, int capacity, long maxVolume) throws IOException {
         return open(path, dimensions, types, capacity, maxVolume,
-                new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(capacity)));
+                ProcessMemoryBudget.child(SpatialZoneRegistry.indexMemoryBytes(capacity)));
     }
 
     /** Shares logical storage accounting with other world-owned subsystems. */

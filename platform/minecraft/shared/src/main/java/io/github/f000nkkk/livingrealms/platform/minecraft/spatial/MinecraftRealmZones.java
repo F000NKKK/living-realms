@@ -78,6 +78,7 @@ import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Ok;
@@ -413,7 +414,10 @@ public final class MinecraftRealmZones {
     private static final long SCAFFOLD_SAVE_BYTES = 96L * 1024 * 1024;
     record WorldBudgets(MemoryBudget ordinary, MemoryBudget scaffoldProof) {
         static WorldBudgets create(long ordinaryBytes) {
-            var parent = new MemoryBudget(Math.addExact(ordinaryBytes, SCAFFOLD_SAVE_BYTES));
+            return partition(ordinaryBytes, ProcessMemoryBudget.child(Math.addExact(ordinaryBytes, SCAFFOLD_SAVE_BYTES)));
+        }
+
+        static WorldBudgets partition(long ordinaryBytes, MemoryBudget parent) {
             return new WorldBudgets(parent.child(ordinaryBytes), parent.child(SCAFFOLD_SAVE_BYTES));
         }
     }
@@ -4736,7 +4740,7 @@ public final class MinecraftRealmZones {
         var room = activeWorldBudget.child(SHELTER_PREVIEW_BUDGET);
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true);
         var witness = run.retreatSnapshot == null && run.retreatResult == null
-                ? probe.directRetreat(job.worker(), settlement.id(), stance, step.cell().point(), retreat)
+                ? probe.scaffoldRetreat(job.worker(), settlement.id(), stance, step.cell().point(), retreat, run.claims)
                 : List.<BlockPoint>of();
         if (witness.isEmpty()) {
             if (run.retreatResult != null) {
@@ -5199,8 +5203,8 @@ public final class MinecraftRealmZones {
         if (run.editReported) {
             // Only after a refusal, try a different corridor. apply() always
             // performs the final native check, so do not scan the same path twice.
-            var alternative = probe.directRetreat(job.worker(), settlement.id(), request.stance(), step.cell().point(),
-                    new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true));
+            var alternative = probe.scaffoldRetreat(job.worker(), settlement.id(), request.stance(), step.cell().point(),
+                    new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true), run.claims);
             if (!alternative.isEmpty()) witness = alternative;
         }
         var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);

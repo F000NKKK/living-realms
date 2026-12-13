@@ -14,6 +14,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.Properties;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import io.github.f000nkkk.livingrealms.platform.ui.UiError;
@@ -29,7 +30,7 @@ public final class UiPropertiesStore {
     private static final String TEMP_SUFFIX = ".tmp";
     public static final int MAX_CONFIG_BYTES = 16 * 1024;
     private static final int READ_CAPACITY = MAX_CONFIG_BYTES + 1;
-    private static final MemoryBudget READ_BUDGET = new MemoryBudget(READ_CAPACITY);
+    private static final MemoryBudget READ_BUDGET = ProcessMemoryBudget.child(READ_CAPACITY);
 
     private UiPropertiesStore() {}
 

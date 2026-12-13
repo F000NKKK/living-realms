@@ -17,7 +17,7 @@ import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
-import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 
 /** Shared server-thread lifecycle for all three loaders; no Minecraft types in common. */
 public final class ServerSimulationLifecycle {
@@ -42,7 +42,7 @@ public final class ServerSimulationLifecycle {
     private boolean stopping;
 
     public ServerSimulationLifecycle() {
-        this(() -> SimulationSession.open(new MemoryBudget(MEMORY_BYTES), MemoryBackend.HEAP,
+        this(() -> SimulationSession.open(ProcessMemoryBudget.child(MEMORY_BYTES), MemoryBackend.HEAP,
                 DIRECTORY_BYTES, PARTITIONS, JOBS, WORKERS, QUEUE_CAPACITY), STOP_TIMEOUT_SECONDS);
     }
 

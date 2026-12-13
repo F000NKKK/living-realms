@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuFrameUpload;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.buffers.GpuBuffer;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudgetSnapshot;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyGpuDeviceBuffer;
@@ -27,7 +28,7 @@ final class MinecraftSurveyDeviceBuffer {
     private static final String LABEL = "Living Realms survey instances";
     private static final long NON_BLOCKING = 0L;
     // A replacement owner cannot hide an uncertain generation behind a fresh budget.
-    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget((long) SurveyGpuDeviceBuffer.CAPACITY_BYTES + SurveyGpuStaging.FRAME_BYTES);
+    private static final MemoryBudget CLIENT_BUDGET = ProcessMemoryBudget.child((long) SurveyGpuDeviceBuffer.CAPACITY_BYTES + SurveyGpuStaging.FRAME_BYTES);
     private static final MemoryBudget DEVICE_BUDGET = CLIENT_BUDGET.child(SurveyGpuDeviceBuffer.CAPACITY_BYTES);
     private static final MemoryBudget STAGING_BUDGET = CLIENT_BUDGET.child(SurveyGpuStaging.FRAME_BYTES);
 

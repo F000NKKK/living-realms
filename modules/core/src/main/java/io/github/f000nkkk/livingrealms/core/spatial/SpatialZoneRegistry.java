@@ -14,6 +14,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Err;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
@@ -106,7 +107,7 @@ public final class SpatialZoneRegistry implements AutoCloseable {
             Map<NamespacedId, Cuboid> dimensions, Map<NamespacedId, ZoneType> types,
             int capacity, long maxVolume) {
         return restore(archive, dimensions, types, capacity, maxVolume,
-                new MemoryBudget(indexMemoryBytes(capacity)));
+                ProcessMemoryBudget.child(indexMemoryBytes(capacity)));
     }
 
     public static Result<SpatialZoneRegistry, ZoneMutationError> restore(ZoneArchive archive,

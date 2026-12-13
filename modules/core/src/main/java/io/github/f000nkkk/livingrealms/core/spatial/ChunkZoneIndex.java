@@ -9,6 +9,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.foundation.identity.HashMix;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 /** Derived owner-local broad phase. The registry remains the source of truth. */
@@ -78,7 +79,7 @@ final class ChunkZoneIndex implements AutoCloseable {
     private record Storage(SpatialQueryScratch scratch, SpatialMemberships memberships, int capacity) {}
 
     ChunkZoneIndex(int capacity) {
-        this(allocateStorage(capacity, new MemoryBudget(SpatialZoneRegistry.indexMemoryBytes(capacity)))
+        this(allocateStorage(capacity, ProcessMemoryBudget.child(SpatialZoneRegistry.indexMemoryBytes(capacity)))
                 .unwrapOrElse(error -> { throw new IllegalArgumentException("Invalid trusted spatial index capacity"); }));
     }
 

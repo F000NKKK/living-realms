@@ -5,6 +5,7 @@ import java.util.function.ToIntFunction;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryReservation;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyFrameMailbox;
 import io.github.f000nkkk.livingrealms.platform.spatial.SurveyRenderInstances;
@@ -19,7 +20,7 @@ final class MinecraftSurveySnapshots {
     static final boolean ENABLED = ExperimentalFeatures.surveyGpuEnabled();
     private static final int WORDS = SampleArchiveCodec.MAX_BLOCKS * SurveyRenderInstances.INTS_PER_INSTANCE;
     private static final long SCRATCH_BYTES = (long) WORDS * Integer.BYTES;
-    private static final MemoryBudget BUDGET = new MemoryBudget(SCRATCH_BYTES + SurveyFrameMailbox.PAYLOAD_BYTES);
+    private static final MemoryBudget BUDGET = ProcessMemoryBudget.child(SCRATCH_BYTES + SurveyFrameMailbox.PAYLOAD_BYTES);
     private record Storage(MemoryReservation scratchCharge, int[] scratch, SurveyFrameMailbox mailbox) {}
 
     private static volatile Storage storage;

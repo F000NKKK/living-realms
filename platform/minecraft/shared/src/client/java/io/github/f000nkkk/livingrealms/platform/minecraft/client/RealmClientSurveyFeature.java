@@ -5,7 +5,7 @@ import java.util.UUID;
 import io.github.f000nkkk.livingrealms.core.knowledge.SampleArchiveCodec;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
-import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.client.ui.wand.WandClientUi;
 import io.github.f000nkkk.livingrealms.platform.spatial.ClientSurveyDownload;
@@ -25,7 +25,7 @@ final class RealmClientSurveyFeature {
     private final SurveyViewWindow viewWindow = new SurveyViewWindow();
 
     private final RealmClientSurveyChannel channel;
-    private final ClientSurveyDownload download = new ClientSurveyDownload(new MemoryBudget(CLIENT_BYTES));
+    private final ClientSurveyDownload download = new ClientSurveyDownload(ProcessMemoryBudget.child(CLIENT_BYTES));
     private record Project(UUID surveyId, Cuboid bounds) {}
 
     private Option<Project> project = none();

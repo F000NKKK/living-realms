@@ -15,6 +15,7 @@ import io.github.f000nkkk.livingrealms.foundation.logging.LogEvent;
 import io.github.f000nkkk.livingrealms.foundation.logging.LogLevel;
 import io.github.f000nkkk.livingrealms.foundation.logging.Logger;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.platform.logging.Slf4jLoggerFactory;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropOptions;
 import io.github.f000nkkk.livingrealms.platform.ui.render.UiBackdropPlan;
@@ -46,7 +47,7 @@ public final class MinecraftBackdropFrame implements AutoCloseable {
     private static final Logger LOGGER = new Slf4jLoggerFactory().get(CATEGORY);
 
     // A replacement renderer does not get a fresh allowance while old GPU work is uncertain.
-    private static final MemoryBudget CLIENT_BUDGET = new MemoryBudget(UiBackdropPlan.MAX_BYTES);
+    private static final MemoryBudget CLIENT_BUDGET = ProcessMemoryBudget.child(UiBackdropPlan.MAX_BYTES);
     private final MemoryBudget budget = CLIENT_BUDGET.child(UiBackdropPlan.MAX_BYTES);
     private final UiBackdropResourceGate resourceGate = new UiBackdropResourceGate();
     private MinecraftBackdropCapture capture;

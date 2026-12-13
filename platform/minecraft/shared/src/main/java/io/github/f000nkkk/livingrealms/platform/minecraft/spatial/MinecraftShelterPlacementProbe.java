@@ -473,6 +473,30 @@ final class MinecraftShelterPlacementProbe {
         return proof;
     }
 
+    /** A bounded mixed-height escape along actual planned scaffold columns. */
+    List<BlockPoint> scaffoldRetreat(UUID worker, UUID settlement, BlockPoint standing, BlockPoint placing,
+            Retreat retreat, List<RealmScaffoldClaim.Installation> installed) {
+        if (standing.y() == retreat.refuge().y()) return directRetreat(worker, settlement, standing, placing, retreat);
+        var edges = retreatEdges(worker, some(settlement), standing, placing, retreat).toOptional();
+        if (edges.isEmpty() || edges.orElseThrow().shaft().isNone()) return List.of();
+        var refuge = retreat.refuge();
+        var candidates = new java.util.LinkedHashSet<BlockPoint>();
+        candidates.add(standing);
+        for (var claim : installed) {
+            var column = claim.position();
+            candidates.add(new BlockPoint(column.getX(), standing.y(), column.getZ()));
+        }
+        for (var column : candidates) {
+            for (int axis = 0; axis < 2; axis++) {
+                var witness = ScaffoldRetreatCorridor.via(standing, column, refuge, axis == 0);
+                if (witness.isEmpty()) continue;
+                var verified = new Retreat(refuge, retreat.occupied(), retreat.budget(), true, witness);
+                if (verifyRetreatWitness(standing, placing, verified, edges.orElseThrow())) return verified.witness();
+            }
+        }
+        return List.of();
+    }
+
     boolean captureRetreat(io.github.f000nkkk.livingrealms.core.settlement.ConstructionRetreatSnapshot capture,
             UUID worker, UUID settlement, BlockPoint placing, Retreat retreat) {
         if (!(level.getEntityInAnyDimension(worker) instanceof CitizenEntity citizen) || !citizen.isAlive()

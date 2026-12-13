@@ -13,6 +13,7 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import io.github.f000nkkk.livingrealms.foundation.memory.ProcessMemoryBudget;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.err;
@@ -26,7 +27,7 @@ public record ServerDebugConfig(boolean commands, boolean messages) {
 
     static final int MAX_BYTES = 4096;
     private static final int CAPACITY = MAX_BYTES + 1;
-    private static final MemoryBudget READ_BUDGET = new MemoryBudget(CAPACITY);
+    private static final MemoryBudget READ_BUDGET = ProcessMemoryBudget.child(CAPACITY);
     private static final String COMMANDS_KEY = "debug.commands";
     private static final String MESSAGES_KEY = "debug.messages";
     private static final String TEMPLATE = """
