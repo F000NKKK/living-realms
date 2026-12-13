@@ -29,6 +29,22 @@ final class MinecraftStarterBread {
                 CraftingInput.of(3, 1, List.of(wheat, wheat.copy(), wheat.copy())), Items.BREAD, 1);
     }
 
+    /** Count only ordinary edible bread in the assigned stock, not virtual production. */
+    static long stockCount(Container stock) {
+        if (stock == null) return 0;
+        long count = 0;
+        for (int i = 0; i < stock.getContainerSize(); i++) {
+            var stack = stock.getItem(i);
+            if (stack.is(Items.BREAD) && !stack.isEmpty() && stack.getComponentsPatch().isEmpty()
+                    && stack.getCount() <= stack.getMaxStackSize()) count += stack.getCount();
+        }
+        return count;
+    }
+
+    static boolean needsRestock(Container stock, int target) {
+        return stock != null && (target == 16 || target == 32 || target == 64) && stockCount(stock) < target;
+    }
+
     static Optional<Plan> plan(Container stock, ItemStack output) {
         if (stock == null || !output.is(Items.BREAD) || output.getCount() != 1
                 || !output.getComponentsPatch().isEmpty()) return Optional.empty();
