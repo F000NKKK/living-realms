@@ -33,6 +33,18 @@ final class MinecraftVanillaHomeScaffoldsTest {
     }
 
     @Test
+    void onlyLoadedOrdinaryOrCaveAirWithoutAnEntityCountsAsCleared() {
+        for (var clear : List.of(Blocks.AIR, Blocks.CAVE_AIR)) {
+            assertTrue(MinecraftShelterPlacementProbe.clearedScaffoldCell(clear.defaultBlockState(), () -> false));
+            assertFalse(MinecraftShelterPlacementProbe.clearedScaffoldCell(clear.defaultBlockState(), () -> true));
+        }
+        for (var other : List.of(Blocks.VOID_AIR, Blocks.WATER, Blocks.STONE, Blocks.SCAFFOLDING)) {
+            assertFalse(MinecraftShelterPlacementProbe.clearedScaffoldCell(other.defaultBlockState(),
+                    () -> fail("non-air must never use the missing-support exception")));
+        }
+    }
+
+    @Test
     void towerMustBeDryAnchoredAndClearAboveTheDeck() {
         var anchor = new BlockPos(BASE.x(), BASE.y() - 1, BASE.z());
         var floor = MinecraftVanillaHomeScaffolds.dryTower(BASE, DECK, TERRITORY, pos -> pos.equals(anchor)

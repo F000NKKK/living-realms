@@ -659,15 +659,33 @@ final class MinecraftShelterPlacementProbe {
     }
 
     boolean matchesAnchoredInstallations(List<RealmScaffoldClaim.Installation> claims) {
+        return matchesInstallations(claims, false);
+    }
+
+    /** At the verified refuge, an already removed support is no longer needed. */
+    boolean matchesCompletionScaffolds(List<RealmScaffoldClaim.Installation> claims) {
+        return matchesInstallations(claims, true);
+    }
+
+    private boolean matchesInstallations(List<RealmScaffoldClaim.Installation> claims, boolean allowCleared) {
         if (claims.isEmpty()) return true;
         var support = new MinecraftScaffoldSupport(this::loadedScaffoldState);
         for (var claim : claims) {
             var pos = claim.position();
-            var state = loadedScaffoldState(pos);
-            if (state == null || !support.confirmed(pos.getX(), pos.getY(), pos.getZ(), state)
+            var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+            var chunk = permitted(point) ? loaded(point) : null;
+            if (chunk == null) return false;
+            var state = chunk.getBlockState(pos);
+            if (allowCleared && clearedScaffoldCell(state,
+                    () -> chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK) != null)) continue;
+            if (!support.confirmed(pos.getX(), pos.getY(), pos.getZ(), state)
                     || RealmScaffoldClaim.observed(level, pos).filter(claim::equals).isEmpty()) return false;
         }
         return true;
+    }
+
+    static boolean clearedScaffoldCell(BlockState state, java.util.function.BooleanSupplier hasBlockEntity) {
+        return (state.is(Blocks.AIR) || state.is(Blocks.CAVE_AIR)) && !hasBlockEntity.getAsBoolean();
     }
 
     private BlockState loadedScaffoldState(BlockPos pos) {

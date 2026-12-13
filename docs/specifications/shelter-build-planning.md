@@ -314,3 +314,10 @@ owner-thread check still passes. It records that the house was complete at
 verification time, not that supports can now be broken without rechecking.
 An existing or uncertain record does not authorize replay; no support is
 removed automatically at this stage.
+
+While placing permanent blocks the builder still needs all the selected
+anchored supports. Once the full house is placed and the builder has reached
+the refuge, a loaded, permitted air cell at a former support location does
+not prevent completion. An occupied, wet, foreign or unavailable location
+still cannot stand in for a removed support. This observation does not
+advance the scaffold removal cursor or remove anything from the world.

@@ -4206,7 +4206,7 @@ public final class MinecraftRealmZones {
             return;
         }
         if (returning) {
-            if (!buildPrefixStillPlaced(held, run) || !starterClearanceStillOpen(held, run)) {
+            if (!completedStarterSite(held, run)) {
                 recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
                 return;
             }
@@ -4372,16 +4372,16 @@ public final class MinecraftRealmZones {
         return true;
     }
 
-    /** A house is not complete if a later terrain edit has filled its entrance or interior. */
-    private boolean starterClearanceStillOpen(HeldShelter held, StarterBuild run) {
+    /** Check the permanent footprint at the refuge, including its deliberate air cells. */
+    private boolean completedStarterSite(HeldShelter held, StarterBuild run) {
         var job = held.job();
         var settlement = job.settlement();
         var plan = run.selection.approval().requirements().plan();
         var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), settlement.territory(),
                 step -> false, source -> false);
+        if (!probe.matchesCompletionScaffolds(run.claims)) return false;
         for (int i = 0; i < plan.cellCount(); i++) {
-            var cell = plan.cellAt(i);
-            if (cell.block().isNone() && probe.inspectPrefixCell(settlement.dimension(), cell)
+            if (probe.inspectPrefixCell(settlement.dimension(), plan.cellAt(i))
                     != io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal.PrefixObservation.MATCH) {
                 return false;
             }
@@ -4469,8 +4469,7 @@ public final class MinecraftRealmZones {
             return;
         }
         if (run.scaffold.filter(selected -> selected == proof.installation()).isEmpty()
-                || !workerAtShelterPoint(held, stage.refuge()) || !buildPrefixStillPlaced(held, run)
-                || !starterClearanceStillOpen(held, run)) {
+                || !workerAtShelterPoint(held, stage.refuge()) || !completedStarterSite(held, run)) {
             // The archive is evidence of an earlier observation. Do not retry
             // that exclusive publication or use it to authorize demolition.
             stopStarterBuild(held);
