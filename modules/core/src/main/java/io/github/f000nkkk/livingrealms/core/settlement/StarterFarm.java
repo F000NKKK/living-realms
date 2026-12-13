@@ -14,7 +14,7 @@ public final class StarterFarm {
 
     /** Crops sharing the ordinary farmland/crop-block lifecycle. */
     public enum Crop {
-        WHEAT, CARROT, POTATO, BEETROOT;
+        WHEAT, CARROT, POTATO, BEETROOT, PUMPKIN, MELON, SUGAR_CANE;
         public String id() { return name().toLowerCase(java.util.Locale.ROOT); }
         public static java.util.Optional<Crop> fromId(String id) {
             for (var crop : values()) if (crop.id().equals(id)) return java.util.Optional.of(crop);
@@ -22,7 +22,7 @@ public final class StarterFarm {
         }
     }
 
-    public enum Cell { UNKNOWN, INVALID, EMPTY, GROWING, MATURE }
+    public enum Cell { UNKNOWN, INVALID, EMPTY, CANE_EMPTY, FRUIT_SPACE, GROWING, MATURE, FRUIT }
     public enum Status { UNKNOWN, INVALID, NEED_SEEDING, READY }
 
     public record Survey(Status status, int cells, int planted, int mature) {
@@ -50,7 +50,7 @@ public final class StarterFarm {
                 if (cell == Cell.INVALID) return new Survey(Status.INVALID, 0, 0, 0);
                 cells++;
                 if (cell == Cell.GROWING || cell == Cell.MATURE) planted++;
-                if (cell == Cell.MATURE) mature++;
+                if (cell == Cell.MATURE || cell == Cell.FRUIT) mature++;
             }
         }
         return new Survey(planted >= MIN_CELLS ? Status.READY : Status.NEED_SEEDING, cells, planted, mature);
@@ -61,18 +61,31 @@ public final class StarterFarm {
     /** Only perimeter crops accessible from outside the field; never route across planted soil. */
     public static java.util.List<Work> harvestOffers(Cuboid field, Cuboid territory,
             Function<BlockPoint, Cell> reader) {
-        return offers(field, territory, reader, Cell.MATURE, true);
+        return offers(field, territory, reader, cell -> cell == Cell.MATURE || cell == Cell.FRUIT, true);
     }
 
     /** Existing registered fields can be restored even when all crops have been harvested.
      * The caller must independently verify the persisted owner designation. */
     public static java.util.List<Work> plantingOffers(Cuboid field, Cuboid territory,
             Function<BlockPoint, Cell> reader) {
-        return offers(field, territory, reader, Cell.EMPTY, false);
+        return offers(field, territory, reader, cell -> cell == Cell.EMPTY, false);
+    }
+
+    public static java.util.List<Work> plantingOffers(Cuboid field, Cuboid territory,
+            Function<BlockPoint, Cell> reader, Crop crop) {
+        requireNonNull(crop);
+        return offers(field, territory, reader,
+                cell -> cell == (crop == Crop.SUGAR_CANE ? Cell.CANE_EMPTY : Cell.EMPTY), false);
+    }
+
+    /** Perennial crops leave the base planted, so collection cannot depend on empty cells. */
+    public static java.util.List<Work> collectionOffers(Cuboid field, Cuboid territory,
+            Function<BlockPoint, Cell> reader) {
+        return offers(field, territory, reader, cell -> true, false);
     }
 
     private static java.util.List<Work> offers(Cuboid field, Cuboid territory,
-            Function<BlockPoint, Cell> reader, Cell target, boolean requireSeeded) {
+            Function<BlockPoint, Cell> reader, java.util.function.Predicate<Cell> target, boolean requireSeeded) {
         var survey = survey(field, territory, reader);
         if (survey.status() == Status.UNKNOWN || survey.status() == Status.INVALID
                 || (requireSeeded && !survey.founded())) return java.util.List.of();
@@ -80,7 +93,7 @@ public final class StarterFarm {
         for (long z = field.min().z(); z <= field.max().z(); z++) {
             for (long x = field.min().x(); x <= field.max().x(); x++) {
                 var crop = new BlockPoint((int) x, field.min().y(), (int) z);
-                if (reader.apply(crop) != target) continue;
+                if (!target.test(reader.apply(crop))) continue;
                 for (var delta : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
                     long sx = x + delta[0], sz = z + delta[1];
                     if (sx < territory.min().x() || sx > territory.max().x()
