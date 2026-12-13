@@ -228,7 +228,7 @@ public final class SettlementDialog {
         }
         if (constructionAvailable && farm.filter(survey ->
                 (survey.status() == StarterFarm.Status.READY || survey.status() == StarterFarm.Status.NEED_SEEDING)
-                && survey.planted() < survey.cells()).isPresent()) {
+                ).isPresent()) {
             actions.add(action("farm_collect", command + " farm_collect"));
         }
         if (constructionAvailable) breadBench.ifPresent(bounds ->
