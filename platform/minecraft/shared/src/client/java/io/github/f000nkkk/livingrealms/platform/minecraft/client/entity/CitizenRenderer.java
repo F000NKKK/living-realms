@@ -19,6 +19,7 @@ import io.github.f000nkkk.livingrealms.platform.minecraft.entity.CitizenEntity;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenClothedBuild;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenHairSilhouette;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenBlink;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenRestPose;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenEyeLight;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenElbowMotion;
 import io.github.f000nkkk.livingrealms.platform.render.CitizenGait;
@@ -134,6 +135,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private float leftElbow;
         private float rightElbow;
         private Vec3 recoilOffset = Vec3.ZERO;
+        private CitizenRestPose rest = CitizenRestPose.AWAKE;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -235,6 +237,17 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         }
         var attention = state.deathTime == 0 ? entity.visualAttention(partialTicks) : null;
         applyWalking(entity, state, partialTicks, identityHash, attention);
+        state.rest = entity.visualRest(partialTicks, state.deathTime == 0 && state.hasPose(Pose.STANDING)
+                && !state.isPassenger && !state.isInWater && !state.isUsingItem && !entity.isSwinging()
+                && state.walkAnimationSpeed < .08F && attention == null);
+        if (state.rest.weight() > 0) {
+            float weight = state.rest.weight();
+            state.yRot *= 1F - weight;
+            state.xRot += (state.rest.headPitch() - state.xRot) * weight;
+            state.eyes = CitizenIdleGaze.Eyes.CENTER;
+            if (weight >= .75F) state.blink = CitizenBlink.CLOSED;
+            else if (weight >= .25F) state.blink = CitizenBlink.HALF;
+        }
         state.recoilOffset = Vec3.ZERO;
         if (attention != null && attention.recoil() > 0 && !state.isPassenger) {
             double yaw = Math.toRadians(attention.yaw());
@@ -493,6 +506,10 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             Joint.apply(rightKnee, state.rightKnee);
             Joint.apply(leftElbow, state.leftElbow);
             Joint.apply(rightElbow, state.rightElbow);
+            if (state.rest.weight() > 0 && state.rehearsal == null) {
+                rightArm.zRot += state.rest.armBreath();
+                leftArm.zRot -= state.rest.armBreath();
+            }
             if (state.rehearsal != null) {
                 var pose = state.rehearsal;
                 positionForRehearsal(head, pose);
