@@ -25,6 +25,48 @@ final class CitizenAttentionTest {
     }
 
     @Test
+    void greetingAndReplyUseDifferentSmoothGesturesWithoutChangingAngles() {
+        long tick = 0xffffffF8L;
+        long greeting = encodeGreeting(tick, false, -179.5F, -24F);
+        long reply = encodeGreeting(tick, true, 120F, 30F);
+        assertTrue(greetingCue(greeting));
+        assertTrue(greetingCue(reply));
+        assertFalse(hitActive(greeting, tick + 10));
+        assertFalse(hitActive(reply, tick + 10));
+        assertNull(sample(greeting, tick - 1, 0));
+        assertEquals(0F, sample(greeting, tick, 0).greetingArm());
+        assertEquals(0F, sample(reply, tick + 5, 0).greetingNod());
+        var wave = sample(greeting, tick + 10, .5F);
+        assertEquals(-179.5F, wave.yaw());
+        assertEquals(-24F, wave.pitch());
+        assertEquals(1F, wave.greetingArm());
+        assertEquals(0F, wave.greetingNod());
+        assertEquals(0F, wave.recoil());
+        var nod = sample(reply, tick + 12, 0);
+        assertEquals(120F, nod.yaw());
+        assertEquals(30F, nod.pitch());
+        assertEquals(0F, nod.greetingArm());
+        assertEquals(1F, nod.greetingNod());
+        assertTrue(sample(greeting, tick + 18, 0).greetingArm() < 1F);
+        assertEquals(0F, sample(greeting, tick + 22, 0).greetingArm());
+        assertEquals(0F, sample(reply, tick + 24, 0).greetingNod());
+        assertNull(sample(greeting, tick + 28, 0));
+        assertNull(sample(reply, tick + 28, 0));
+    }
+
+    @Test
+    void ordinaryAttentionNeverProducesSocialGestures() {
+        for (boolean hit : new boolean[]{true, false}) {
+            long cue = encode(100, hit, 30F, -12F);
+            assertFalse(greetingCue(cue));
+            var pose = sample(cue, 107, .5F);
+            assertEquals(0F, pose.greetingArm());
+            assertEquals(0F, pose.greetingNod());
+            assertEquals(hit, pose.hit());
+        }
+    }
+
+    @Test
     void hitIsQuickAndExpiresAcrossTheWireClockWrap() {
         long tick = 0xffffffffL;
         var packed = encode(tick, true, -12.5F, -24);
