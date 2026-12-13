@@ -43,7 +43,15 @@ final class CitizenPathSearchTest {
         assertEquals(CitizenPathSearch.Failure.OUTSIDE_WINDOW, CitizenPathSearch.findPreferred(TERRITORY, START,
                 Set.of(), Set.of(family), memory, level).err().toOptional().orElseThrow());
         assertEquals(CitizenPathSearch.Failure.MEMORY_REFUSED, CitizenPathSearch.findPreferred(TERRITORY, START,
-                Set.of(near, family), Set.of(family), new MemoryBudget(0), level).err().toOptional().orElseThrow());
+                Set.of(near, family), Set.of(family), new MemoryBudget(CitizenPathSearch.SCRATCH_BYTES - 1), level)
+                .err().toOptional().orElseThrow());
+        assertEquals(near, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(near, family),
+                Set.of(family), memory, (from, to) -> to.equals(near) || to.equals(START)
+                        ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
+                .ok().toOptional().orElseThrow().goal());
+        assertEquals(CitizenPathSearch.Failure.NO_PATH, CitizenPathSearch.findPreferred(TERRITORY, START,
+                Set.of(near, family), Set.of(family), memory, (from, to) -> CitizenPathSearch.Edge.BLOCKED)
+                .err().toOptional().orElseThrow());
         assertEquals(0, memory.reservedBytes());
     }
 
