@@ -86,12 +86,13 @@ public final class CitizenIdleRoam {
         requireNonNull(walkable);
         if (!territory.contains(feet) || !near(home, feet.x(), feet.z())) return none();
 
-        // A fixed-turn parity can lock a four-citizen rotation in one direction.
-        long salt = citizen.getMostSignificantBits() ^ citizen.getLeastSignificantBits()
-                ^ (turn * 0x9E3779B97F4A7C15L);
-        int start = (int) (salt >>> 62);
+        // Independently vary the initial direction and the fallback rotation.
+        // Obstacles should not make every resident turn the same way.
+        int order = sample(citizen, turn ^ 0xE7037ED1A0B428DBL, 8);
+        int start = order & 3;
+        int stride = (order & 4) == 0 ? 1 : -1;
         for (int attempt = 0; attempt < DX.length; attempt++) {
-            int direction = (start + attempt) & 3;
+            int direction = (start + attempt * stride) & 3;
             long x = (long) feet.x() + DX[direction];
             long z = (long) feet.z() + DZ[direction];
             if (x < territory.min().x() || x > territory.max().x()
