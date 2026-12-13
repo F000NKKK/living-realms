@@ -2126,13 +2126,10 @@ public final class MinecraftRealmZones {
                 releaseShelterStaging(held, server);
                 if (currentUiPlayer(player)) settlementFeedback(player, "shelter_stage_released");
             } else if (held.phase() == BuilderPhase.UNAPPROVED
-                    && job.phase() == MinecraftShelterStaging.Phase.WAITING
-                    && automaticShelterApprovals.contains(job.token())
                     && !approvalPending(job) && !shelterApprovals.isOccupied()
-                    && !settlements.isDirty() && !citizens.isDirty()) {
-                // Consume only the explicit one-click build request, not a generic staging action.
+                    && !settlements.isDirty() && !citizens.isDirty()
+                    && job.consumeAutomaticApproval(automaticShelterApprovals, uiTick)) {
                 // The ordinary approval path still rechecks the exact site, stock and worker.
-                automaticShelterApprovals.remove(job.token());
                 if (privateScaffoldOwner(player)) approveStagedShelter(player, job.settlement(), held);
             } else if (held.phase() == BuilderPhase.SAVED && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
