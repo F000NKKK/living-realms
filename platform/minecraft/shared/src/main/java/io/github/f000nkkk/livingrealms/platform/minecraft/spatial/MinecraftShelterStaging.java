@@ -24,8 +24,8 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
         boolean holdsWorker() {
             return switch (this) {
                 case UNAPPROVED, SAVED, APPROACHING, AT_SCAFFOLD, SAVING_INTENT, INTENT_SAVED,
-                        APPLYING_SCAFFOLD, VERIFYING_SCAFFOLD, BUILDING_HOME -> true;
-                case INTENT_FAILED, SCAFFOLDS_CONFIRMED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE,
+                        APPLYING_SCAFFOLD, VERIFYING_SCAFFOLD, SCAFFOLDS_CONFIRMED, BUILDING_HOME -> true;
+                case INTENT_FAILED, MUTATION_STOPPED, SCAFFOLD_UNAVAILABLE,
                         HOME_COMPLETE, HOME_STOPPED -> false;
             };
         }

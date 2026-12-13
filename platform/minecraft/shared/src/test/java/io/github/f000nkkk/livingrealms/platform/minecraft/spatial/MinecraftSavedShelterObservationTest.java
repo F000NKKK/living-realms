@@ -99,6 +99,13 @@ final class MinecraftSavedShelterObservationTest {
         var witness = selected.confirmInstall(directory, VERSION, first, original, DirectorySync::forceNio)
                 .toOptional().orElseThrow();
         assertEquals(1, witness.installed());
+        assertThrows(IOException.class, () -> selected.verifyPermanentHandoff(java.util.Optional.of(witness)));
+        var schedule = approval.stage().schedule().permanent();
+        var firstStep = schedule.getFirst().cellIndex();
+        var firstStepFile = selected.directory().resolve("placement-0.lrpi");
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected,
+                java.util.Optional.of(witness), 0, firstStep, DirectorySync::forceNio));
+        assertFalse(Files.exists(firstStepFile));
         var firstReceipt = selected.directory().resolve("first-scaffold-confirmed.lrsr");
         var receiptBytes = Files.readAllBytes(firstReceipt);
         var nextJournal = selected.directory().resolve("scaffold-1.lrsf");
@@ -130,6 +137,18 @@ final class MinecraftSavedShelterObservationTest {
         var done = selected.confirmInstall(directory, VERSION, second, java.util.Optional.of(witness),
                 DirectorySync::forceNio).toOptional().orElseThrow();
         assertEquals(2, done.installed());
+        selected.verifyPermanentHandoff(java.util.Optional.of(done));
+        MinecraftStarterApproval.journalExistingBlock(selected, java.util.Optional.of(done), 0,
+                firstStep, DirectorySync::forceNio);
+        assertTrue(Files.exists(firstStepFile));
+        assertEquals(List.of(firstToken, secondToken), done.claims().stream().map(RealmScaffoldClaim.Installation::token).toList());
+        assertThrows(IOException.class, () -> selected.verifyPermanentHandoff(java.util.Optional.empty()));
+        var finalReceipt = selected.directory().resolve("scaffold-1-confirmed.lrsr");
+        Files.writeString(finalReceipt, "edited receipt");
+        assertThrows(IOException.class, () -> selected.verifyPermanentHandoff(java.util.Optional.of(done)));
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected,
+                java.util.Optional.of(done), 1, schedule.get(1).cellIndex(), DirectorySync::forceNio));
+        assertFalse(Files.exists(selected.directory().resolve("placement-1.lrpi")));
         assertTrue(Files.exists(selected.directory().resolve("scaffold-1-confirmed.lrsr")));
         assertArrayEquals(receiptBytes, Files.readAllBytes(firstReceipt));
         assertArrayEquals(firstBytes, Files.readAllBytes(firstJournal));

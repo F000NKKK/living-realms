@@ -14,6 +14,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.AtomicFile;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffoldClaim;
 
 import static java.util.Objects.requireNonNull;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
@@ -116,6 +117,13 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         }
 
         int installed() { return request.permit().expectedSuccessor().progress().installed(); }
+
+        java.util.List<RealmScaffoldClaim.Installation> claims() {
+            var claims = new java.util.ArrayList<>(request.installed());
+            claims.add(MinecraftSavedShelterObservation.permitClaim(request.permit()));
+            return java.util.List.copyOf(claims);
+        }
+
     }
 
     /** Exact selection retained by the live approval owner, never rediscovered from a directory. */
@@ -153,6 +161,27 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
         private Path evidenceFile(int ordinal, String suffix) {
             return directory.resolve((ordinal == 0 ? "first-scaffold" : "scaffold-" + ordinal)
                     + "-confirmed." + suffix);
+        }
+
+        /** The live worker may start permanent placement only from the final saved support. */
+        void verifyPermanentHandoff(java.util.Optional<ConfirmedScaffold> selected) throws IOException {
+            verify();
+            int required = approval.stage().schedule().install().size();
+            if (required == 0 && selected.isEmpty()) return;
+            var proof = selected.orElseThrow(() -> new IOException("Scaffold setup is not confirmed"));
+            var request = proof.request();
+            var plan = approval.savedPlan();
+            var territory = approval.stage().settlement().territory();
+            if (required == 0 || proof.installed() != required
+                    || !scaffolds.orElseThrow().order().identity().equals(request.order().identity())) {
+                throw new IOException("Scaffold setup does not match approved construction");
+            }
+            int last = required - 1;
+            var before = last == 0 ? checkpointFile() : evidenceFile(last - 1, "lrsc");
+            ShelterPlacementJournal.verifyScaffoldInstall(intentFile(last), before, plan, territory,
+                    proof.beforeDigest(), request.permit());
+            ShelterPlacementJournal.loadScaffoldReceipt(evidenceFile(last, "lrsr"), evidenceFile(last, "lrsc"),
+                    plan, territory, request.permit(), proof.successorDigest());
         }
 
         Option<ConfirmedScaffold> confirmInstall(Path regions, int dataVersion,
@@ -233,8 +262,8 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
     }
 
     /** Recheck the live-selected approval and write one exact permanent step before effects. */
-    static ShelterPlacementIntent journalPlacement(SavedSelection selection, int ordinal, ShelterPlacementIntent intent,
-            DirectorySync sync) throws IOException {
+    static ShelterPlacementIntent journalPlacement(SavedSelection selection, java.util.Optional<ConfirmedScaffold> scaffold,
+            int ordinal, ShelterPlacementIntent intent, DirectorySync sync) throws IOException {
         var stage = selection.approval().stage();
         var plan = selection.approval().savedPlan();
         if (ordinal < 0 || ordinal >= stage.schedule().permanent().size()
@@ -243,7 +272,7 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
                 || !stage.stock().equals(intent.source()) || !plan.matches(intent)) {
             throw new IOException("Permanent shelter step does not match the selected order");
         }
-        selection.verify();
+        selection.verifyPermanentHandoff(scaffold);
         var directory = selection.directory();
         var file = directory.resolve("placement-" + ordinal + ".lrpi");
         ShelterPlacementJournal.save(file, intent);
@@ -254,20 +283,20 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
     }
 
     /** Same exclusive ordinal file as placement; an earlier debit intent cannot be adopted. */
-    static void journalExistingBlock(SavedSelection selection, int ordinal, int index, DirectorySync sync)
-            throws IOException {
+    static void journalExistingBlock(SavedSelection selection, java.util.Optional<ConfirmedScaffold> scaffold,
+            int ordinal, int index, DirectorySync sync) throws IOException {
         var schedule = selection.approval().stage().schedule().permanent();
         if (ordinal < 0 || ordinal >= schedule.size() || schedule.get(ordinal).cellIndex() != index) {
             throw new IOException("Observed block differs from the selected shelter step");
         }
-        selection.verify();
+        selection.verifyPermanentHandoff(scaffold);
         var directory = selection.directory();
         var file = directory.resolve("placement-" + ordinal + ".lrpi");
         var plan = selection.approval().savedPlan();
         var identity = selection.checkpointDigest();
         ShelterPlacementJournal.saveObservedPlacement(file, plan, identity, ordinal, index);
         force(sync, directory);
-        selection.verify();
+        selection.verifyPermanentHandoff(scaffold);
         ShelterPlacementJournal.verifyObservedPlacement(file, plan, identity, ordinal, index);
     }
 

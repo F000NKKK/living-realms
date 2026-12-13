@@ -380,7 +380,7 @@ final class MinecraftSavedShelterObservation {
         }
     }
 
-    private static RealmScaffoldClaim.Installation permitClaim(
+    static RealmScaffoldClaim.Installation permitClaim(
             ShelterPlacementJournal.ScaffoldInstallPermit permit) {
         var point = permit.target();
         return new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(),

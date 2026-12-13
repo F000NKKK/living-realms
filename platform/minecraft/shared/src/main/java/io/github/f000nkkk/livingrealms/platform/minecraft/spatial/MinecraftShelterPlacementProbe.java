@@ -591,7 +591,7 @@ final class MinecraftShelterPlacementProbe {
                 || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
                 || !order.refuge().equals(retreat.refuge())
                 || !request.permit().matches(order, request.before(), request.prepared(), territory)
-                || !heldInstall.test(request) || !matchesAnchoredInstallations(request)) {
+                || !heldInstall.test(request) || !matchesAnchoredInstallations(request.installed())) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         var pending = order.pendingInstallation(request.before(), request.prepared());
@@ -658,14 +658,16 @@ final class MinecraftShelterPlacementProbe {
         return retreat.construction() ? retreat : new Retreat(retreat.refuge(), retreat.occupied(), retreat.budget(), true, retreat.witness());
     }
 
-    private boolean matchesAnchoredInstallations(ScaffoldInstall request) {
-        if (request.installed().isEmpty()) return true;
+    boolean matchesAnchoredInstallations(List<RealmScaffoldClaim.Installation> claims) {
+        if (claims.isEmpty()) return true;
         var support = new MinecraftScaffoldSupport(this::loadedScaffoldState);
-        return request.matchesInstalled(pos -> {
+        for (var claim : claims) {
+            var pos = claim.position();
             var state = loadedScaffoldState(pos);
-            return state != null && support.confirmed(pos.getX(), pos.getY(), pos.getZ(), state)
-                    ? RealmScaffoldClaim.observed(level, pos) : java.util.Optional.empty();
-        });
+            if (state == null || !support.confirmed(pos.getX(), pos.getY(), pos.getZ(), state)
+                    || RealmScaffoldClaim.observed(level, pos).filter(claim::equals).isEmpty()) return false;
+        }
+        return true;
     }
 
     private BlockState loadedScaffoldState(BlockPos pos) {

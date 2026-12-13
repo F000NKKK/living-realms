@@ -70,14 +70,14 @@ final class MinecraftStarterApprovalTest {
         var expected = approved.stage().schedule().permanent().getFirst().cellIndex();
         var path = selected.directory().resolve("placement-0.lrpi");
         var other = approved.stage().schedule().permanent().get(1).cellIndex();
-        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected, 0, other,
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected, java.util.Optional.empty(), 0, other,
                 directory -> DirectorySync.Outcome.FORCED));
         assertFalse(Files.exists(path));
-        MinecraftStarterApproval.journalExistingBlock(selected, 0, expected, directory -> DirectorySync.Outcome.FORCED);
+        MinecraftStarterApproval.journalExistingBlock(selected, java.util.Optional.empty(), 0, expected, directory -> DirectorySync.Outcome.FORCED);
         var bytes = Files.readAllBytes(path);
         ShelterPlacementJournal.verifyObservedPlacement(path, ShelterPlacementJournal.loadPlan(selected.directory().resolve("starter.lrsp")),
                 selected.checkpointDigest(), 0, expected);
-        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected, 0, expected,
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalExistingBlock(selected, java.util.Optional.empty(), 0, expected,
                 directory -> DirectorySync.Outcome.FORCED));
         assertThrows(IOException.class, () -> ShelterPlacementJournal.load(path));
         assertArrayEquals(bytes, Files.readAllBytes(path));
@@ -150,12 +150,12 @@ final class MinecraftStarterApprovalTest {
                 settlement.revision(), index, settlement.dimension(), cell.point(),
                 new NamespacedId("minecraft", "air"), material, stage.stock(), 0, material, 64, 1);
         var file = selected.directory().resolve("placement-0.lrpi");
-        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, 1, intent, sync));
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, java.util.Optional.empty(), 1, intent, sync));
         assertFalse(Files.exists(file));
         assertFalse(Files.exists(selected.directory().resolve("placement-1.lrpi")));
-        assertEquals(intent, MinecraftStarterApproval.journalPlacement(selected, 0, intent, sync));
+        assertEquals(intent, MinecraftStarterApproval.journalPlacement(selected, java.util.Optional.empty(), 0, intent, sync));
         var bytes = Files.readAllBytes(file);
-        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, 0, intent, sync));
+        assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, java.util.Optional.empty(), 0, intent, sync));
         assertArrayEquals(bytes, Files.readAllBytes(file));
         assertEquals(63, ShelterPlacementJournal.load(file).afterCount());
     }
@@ -178,8 +178,8 @@ final class MinecraftStarterApprovalTest {
             var intent = new ShelterPlacementIntent(stage.token(), settlement.id(), stage.worker(),
                     settlement.revision(), placement.cellIndex(), settlement.dimension(), cell.point(),
                     new NamespacedId("minecraft", "air"), material, stage.stock(), 0, material, 3, 1);
-            assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, 0, intent, sync));
-            assertEquals(intent, MinecraftStarterApproval.journalPlacement(selected, ordinal, intent, sync));
+            assertThrows(IOException.class, () -> MinecraftStarterApproval.journalPlacement(selected, java.util.Optional.empty(), 0, intent, sync));
+            assertEquals(intent, MinecraftStarterApproval.journalPlacement(selected, java.util.Optional.empty(), ordinal, intent, sync));
             assertEquals(intent, ShelterPlacementJournal.load(selected.directory().resolve("placement-" + ordinal + ".lrpi")));
         }
     }

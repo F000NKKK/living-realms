@@ -480,6 +480,8 @@ public final class MinecraftRealmZones {
     private static final class StarterBuild {
         final UUID job;
         final MinecraftStarterApproval.SavedSelection selection;
+        final java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> scaffold;
+        final List<RealmScaffoldClaim.Installation> claims;
         final int count;
         final long expires;
         final StarterBuildStall stall = new StarterBuildStall();
@@ -506,8 +508,11 @@ public final class MinecraftRealmZones {
             retreatResult = null;
         }
 
-        StarterBuild(MinecraftStarterApproval.SavedSelection selection, int count, long expires) {
+        StarterBuild(MinecraftStarterApproval.SavedSelection selection,
+                java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> scaffold, int count, long expires) {
             this.selection = selection;
+            this.scaffold = scaffold;
+            this.claims = scaffold.map(MinecraftStarterApproval.ConfirmedScaffold::claims).orElseGet(List::of);
             this.job = selection.approval().stage().token();
             this.count = count;
             this.expires = expires;
@@ -2013,6 +2018,10 @@ public final class MinecraftRealmZones {
                 stagedShelters.put(job.settlement().id(), attempt);
                 applyScaffoldStep(attempt);
 
+            } else if (held.phase() == BuilderPhase.SCAFFOLDS_CONFIRMED && build == null && !buildWrites.isOccupied()
+                    && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
+                if (privateScaffoldOwner(player)) beginStarterBuild(held);
+                else markScaffoldUnavailable(held);
             } else if (building && uiTick >= build.retryAt && privateScaffoldOwner(player)
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
                 tickStarterBuild(held);
@@ -4023,19 +4032,32 @@ public final class MinecraftRealmZones {
         });
     }
 
-    /** Follow the approved flat route exactly, including its roof-before-wall ordering. */
+    /** Follow the saved order, using only confirmed anchored scaffolds as temporary footing. */
     private void beginStarterBuild(HeldShelter held) {
         var job = held.job();
         var selection = held.selection().orElseThrow();
         var approved = selection.approval().requirements().plan();
-        if (!privateScaffoldOwner(held.player()) || !job.schedule().install().isEmpty()) return;
-        var placements = job.schedule().permanent();
-        if (placements.size() != StarterShelterBlueprint.solidCount(job.plan()) || placements.stream().anyMatch(placement ->
-                placement.stance().y() != job.refuge().y() || approved.cellAt(placement.cellIndex()).block().isNone())) {
+        if (!privateScaffoldOwner(held.player())) return;
+        var scaffold = held.confirmed();
+        int required = job.schedule().install().size();
+        if (scaffold.map(MinecraftStarterApproval.ConfirmedScaffold::installed).orElse(0) != required
+                || (required != 0 && held.phase() != BuilderPhase.SCAFFOLDS_CONFIRMED)) {
             stopStarterBuild(held);
             return;
         }
-        build = new StarterBuild(selection, placements.size(), uiTick + SHELTER_BUILD_TICKS);
+        var placements = job.schedule().permanent();
+        if (placements.size() != StarterShelterBlueprint.solidCount(job.plan()) || placements.stream().anyMatch(placement ->
+                (required == 0 && placement.stance().y() != job.refuge().y())
+                        || approved.cellAt(placement.cellIndex()).block().isNone())) {
+            stopStarterBuild(held);
+            return;
+        }
+        var pending = new StarterBuild(selection, scaffold, placements.size(), uiTick + SHELTER_BUILD_TICKS);
+        if (!buildPrefixStillPlaced(held, pending)) {
+            stopStarterBuild(held);
+            return;
+        }
+        build = pending;
         setBuilderProp(held, true);
         stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.BUILDING_HOME));
         settlementFeedback(held.player(), "shelter_home_started");
@@ -4251,15 +4273,16 @@ public final class MinecraftRealmZones {
         var reserved = activeWorldBudget.reserve(APPROVAL_IO_BUDGET);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         var selected = run.selection;
+        var scaffold = run.scaffold;
         var sync = shelterApprovalSync;
         boolean accepted = false;
         try {
             accepted = buildWrites.submit(() -> {
                 try {
                     if (request.intent().isPresent()) {
-                        MinecraftStarterApproval.journalPlacement(selected, request.ordinal(), request.intent().orElseThrow(), sync);
+                        MinecraftStarterApproval.journalPlacement(selected, scaffold, request.ordinal(), request.intent().orElseThrow(), sync);
                     } else {
-                        MinecraftStarterApproval.journalExistingBlock(selected, request.ordinal(), request.step().step().index(), sync);
+                        MinecraftStarterApproval.journalExistingBlock(selected, scaffold, request.ordinal(), request.step().step().index(), sync);
                     }
                     return new BuildWrite(request, java.util.Optional.empty());
                 } catch (IOException | RuntimeException failure) {
@@ -4303,6 +4326,7 @@ public final class MinecraftRealmZones {
         var approved = run.selection.approval().requirements().plan();
         var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), settlement.territory(),
                 step -> false, source -> false);
+        if (!probe.matchesAnchoredInstallations(run.claims)) return false;
         for (int ordinal = 0; ordinal < run.ordinal; ordinal++) {
             var cell = approved.cellAt(job.schedule().permanent().get(ordinal).cellIndex());
             if (probe.inspectPrefixCell(settlement.dimension(), cell)
