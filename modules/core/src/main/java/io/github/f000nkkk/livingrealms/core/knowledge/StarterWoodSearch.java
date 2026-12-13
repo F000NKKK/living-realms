@@ -46,6 +46,13 @@ public final class StarterWoodSearch {
         }
     }
 
+    /** Demand for another complete tree, based only on observed physical stock. */
+    public static boolean needsRestock(Stock stock, int targetLogs) {
+        requireNonNull(stock);
+        if (targetLogs <= 0) throw new IllegalArgumentException("Nonpositive wood target");
+        return stock.logsOnHand() < targetLogs && stock.freeLogSpace() >= MIN_TRUNK;
+    }
+
     public record Work(BlockPoint root, int logCount, BlockPoint stance, BlockPoint stock) {}
 
     private record Inspection(Evidence evidence, int logs, BlockPoint stance) {}
