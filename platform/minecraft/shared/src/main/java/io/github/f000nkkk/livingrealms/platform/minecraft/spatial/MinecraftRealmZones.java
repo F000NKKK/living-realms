@@ -21,6 +21,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirement
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSitePlanning;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterExpansion;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementDevelopment;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
 import net.minecraft.server.permissions.Permissions;
 import java.io.IOException;
@@ -179,7 +180,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -1116,6 +1117,8 @@ public final class MinecraftRealmZones {
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.BUILD_HOME)))
                                         .then(Commands.literal("suggest")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.SUGGEST_SITE)))
+                                        .then(Commands.literal("development")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.DEVELOPMENT)))
                                         .then(Commands.literal("stage_cancel")
                                                 .then(Commands.argument("stage_token", StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
@@ -3887,6 +3890,7 @@ public final class MinecraftRealmZones {
                 return selected.match(bounds -> assignSupplyQuarry(player, settlement, bounds),
                         () -> settlementFeedback(player, "shelter_supply_quarry_invalid"));
             }
+            if (check == StarterShelterCheck.DEVELOPMENT) return showDevelopment(player, settlement, anchor);
             if (check == StarterShelterCheck.SUGGEST_SITE) return suggestShelterExpansion(player, settlement, anchor);
             if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHome(player, settlement);
             if (check == StarterShelterCheck.STARTER_CRAFT) {
@@ -3981,6 +3985,26 @@ public final class MinecraftRealmZones {
             }
             return 1;
         });
+    }
+
+    /** Explicit player request; no additional periodic world scan or saved quest state. */
+    private int showDevelopment(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
+        if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
+        lastShelterRouteCheck = uiTick;
+        var local = citizens.placementBySettlement().getOrDefault(settlement.id(),
+                io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.PopulationStatus.EMPTY);
+        var homes = observedHomes(player, settlement, anchor, null);
+        var held = stagedShelters.get(settlement.id());
+        boolean active = held != null && held.phase() != BuilderPhase.HOME_COMPLETE
+                && held.phase() != BuilderPhase.HOME_STOPPED
+                && held.phase() != BuilderPhase.SCAFFOLD_UNAVAILABLE
+                && held.phase() != BuilderPhase.INTENT_FAILED && held.phase() != BuilderPhase.MUTATION_STOPPED;
+        var housing = new SettlementDevelopment.Housing(local.total(), local.waiting(),
+                citizens.pendingBirthsFor(settlement.id()), homes.homes(), homes.additionalBeds(), homes.unknown(),
+                constructionStocks.andThen(stock -> stock.source(settlement)).isSome(), active);
+        SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
+                privateScaffoldOwner(player));
+        return 1;
     }
 
     /** Nearby advice only: do not replace the wand selection or spend any construction material. */
