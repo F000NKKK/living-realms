@@ -3113,8 +3113,8 @@ public final class MinecraftRealmZones {
             var barrel = new MinecraftStarterWoodSurvey(owner, value.territory()).barrel(receipt.point());
             if (barrel == null) continue;
             if (population == null) population = citizens.populationBySettlement();
-            var plan = MinecraftDailyFood.plan(barrel, population.getOrDefault(value.id(), 0));
             try {
+                var plan = MinecraftDailyFood.plan(barrel, population.getOrDefault(value.id(), 0));
                 if (!MinecraftDailyFood.apply(barrel, plan)) continue;
                 ledger.record(receipt, day, plan.demand(), plan.consumed());
                 ledger.queueSave(server);
