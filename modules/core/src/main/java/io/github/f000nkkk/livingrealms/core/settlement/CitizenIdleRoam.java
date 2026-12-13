@@ -34,6 +34,22 @@ public final class CitizenIdleRoam {
         return MIN_PAUSE + sample(citizen, attemptTick ^ PAUSE_SALT, MAX_PAUSE - MIN_PAUSE + 1);
     }
 
+    public static final int SOCIAL_RADIUS = 3;
+    public static final int SOCIAL_CANDIDATES = 6;
+    public static final int SOCIAL_PAUSE = 32;
+
+    /** Occasional daytime greetings, independent of movement direction and pause. */
+    public static boolean socialTurn(UUID citizen, long attemptTick) {
+        requireNonNull(citizen);
+        return attemptTick >= 0 && !CitizenHomeRest.night(attemptTick)
+                && sample(citizen, attemptTick ^ 0xA0761D6478BD642FL, 4) == 0;
+    }
+
+    /** Nearby greetings do not require a movement route. */
+    public static boolean socialDistance(double squared) {
+        return Double.isFinite(squared) && squared >= 1 && squared <= SOCIAL_RADIUS * SOCIAL_RADIUS;
+    }
+
     private static int sample(UUID citizen, long turn, int span) {
         long mixed = citizen.getMostSignificantBits() ^ Long.rotateLeft(citizen.getLeastSignificantBits(), 29)
                 ^ turn * 0x9E3779B97F4A7C15L;
