@@ -40,6 +40,8 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenGenomeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineageStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkillStorage;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenEducation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenEducationStorage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPartitionPool;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPopulation;
@@ -156,7 +158,7 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         requireNonNull(config);
         var builder = new ComponentTypeRegistry.Builder();
         for (var schema : List.of(CitizenPopulation.SCHEMA, CitizenPosition.SCHEMA, CitizenGenomeStorage.SCHEMA,
-                CitizenLifeStorage.SCHEMA, CitizenLineageStorage.SCHEMA, CitizenSkillStorage.SCHEMA)) {
+                CitizenLifeStorage.SCHEMA, CitizenLineageStorage.SCHEMA, CitizenSkillStorage.SCHEMA, CitizenEducationStorage.SCHEMA)) {
             builder.register(schema).ok().toOptional().orElseThrow();
         }
         var catalog = builder.build(Revision.INITIAL);
@@ -369,6 +371,12 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 new CitizenSkillStorage(store(ref), catalog).profile(ref).unwrapOr(CitizenSkills.EMPTY));
     }
 
+    /** Direct educational evidence; legacy citizens start without recorded credits. */
+    public Option<CitizenEducation> education(UUID citizen) {
+        return referenceFor(citizen).map(ref -> new CitizenEducationStorage(store(ref), catalog)
+                .profile(ref).unwrapOr(CitizenEducation.EMPTY));
+    }
+
     /** Trusted owner-thread award, after a completed work unit has been certified exactly once. */
     public Result<CitizenSkills, CitizenSkillStorage.Failure> awardWork(UUID settlement, UUID citizen,
             CitizenSkills.Trade trade, int amount) {
@@ -420,11 +428,11 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         var learnerRef = referenceFor(learner).toOptional().orElseThrow();
         var storage = new CitizenSkillStorage(store(learnerRef), catalog);
         var before = storage.profile(learnerRef);
-        if (before.isNone()) {
+        if (before.isNone() || new CitizenEducationStorage(store(learnerRef), catalog).profile(learnerRef).isNone()) {
             releaseDemographicSnapshot();
             releaseProjectionOrder();
         }
-        return storage.learn(learnerRef, trade, life.toOptional().orElseThrow(), knowledge, day()).map(updated -> {
+        return storage.learnWithEducation(learnerRef, trade, life.toOptional().orElseThrow(), knowledge, day()).map(updated -> {
             if (!before.unwrapOr(CitizenSkills.EMPTY).equals(updated)) markDirty();
             return updated;
         });
@@ -992,7 +1000,8 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 new CitizenLifeStorage(storage, catalog).profile(ref),
                 new CitizenLineageStorage(storage, catalog).lineage(ref),
                 rest.map(CitizenPosition.Rest::offset).unwrapOr(0),
-                new CitizenSkillStorage(storage, catalog).profile(ref));
+                new CitizenSkillStorage(storage, catalog).profile(ref),
+                new CitizenEducationStorage(storage, catalog).profile(ref));
     }
 
     /**
