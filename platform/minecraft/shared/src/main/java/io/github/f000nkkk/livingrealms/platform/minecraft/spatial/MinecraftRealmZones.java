@@ -2041,6 +2041,7 @@ public final class MinecraftRealmZones {
             }
         }
         interruptIdleStep(citizen);
+        stopCitizenRestVisual(player, citizen);
         activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home));
         if (debug.messages()) {
             player.sendSystemMessage(Component.translatable(SETTLEMENT_MESSAGE + "walk_started",
@@ -3258,12 +3259,18 @@ public final class MinecraftRealmZones {
                 && lesson.area().bounds().contains(lesson.learnerRest().point());
     }
 
+    private static void stopCitizenRestVisual(ServerPlayer owner, UUID id) {
+        if (owner.level().getEntityInAnyDimension(id) instanceof CitizenEntity entity) entity.stopRestVisual();
+    }
+
     private void admitLesson(ActiveLesson lesson) {
         if (classroomLesson(lesson) && (!lesson.area().policy().openAt(uiTick)
                 || !lesson.area().policy().allows(lesson.trade()) || !lesson.area().allowsTeacher(lesson.mentor())
                 || !lesson.area().allowsLearner(lesson.learner()))) return;
         if (!lessons.admit(new CitizenLessonSchedule.Lesson<>(lesson.settlement().id(), lesson.mentor(),
                 lesson.learner(), lesson.finishes(), lesson))) return;
+        stopCitizenRestVisual(lesson.owner(), lesson.mentor());
+        stopCitizenRestVisual(lesson.owner(), lesson.learner());
         // Only a new lesson inside a registered classroom can recruit additional
         // students. No mid-session joins or travel reservations share a mentor.
         var area = lesson.area();
@@ -3298,7 +3305,10 @@ public final class MinecraftRealmZones {
                     id, standing, lesson.trade(), lesson.day(), lesson.finishes(), area);
             if (!lessonCurrent(member)) continue;
             if (lessons.admitGroupMember(new CitizenLessonSchedule.Lesson<>(settlement.id(), lesson.mentor(),
-                    id, lesson.finishes(), member), lesson.learner(), lesson, CLASS_LEARNER_CAPACITY)) enrolled++;
+                    id, lesson.finishes(), member), lesson.learner(), lesson, CLASS_LEARNER_CAPACITY)) {
+                learner.stopRestVisual();
+                enrolled++;
+            }
         }
     }
 
@@ -3608,7 +3618,8 @@ public final class MinecraftRealmZones {
         var occupied = occupiedRouteCells(residents, citizen, start);
         addStudySeats(settlement.dimension(), citizen, occupied);
         var path = new MinecraftCitizenPathProbe(player.level(), player, occupied);
-        if (CitizenHomeRest.night(uiTick) && offerHomeRest(player, settlement, anchor, citizen, start, residents, occupied, path)) return;
+        if (CitizenHomeRest.night(uiTick) && offerHomeRest(player, settlement, anchor, projection, start, residents, occupied, path)) return;
+        projection.stopRestVisual();
         CitizenIdleRoam.choose(citizen, uiTick / CITIZEN_PROJECTION_INTERVAL_TICKS, anchor, start, settlement.territory(),
                 point -> !citizenMotionReservations.covers(settlement.dimension(), point)
                         && activeCitizenRoutes.values().stream().noneMatch(route ->
@@ -3647,8 +3658,9 @@ public final class MinecraftRealmZones {
 
     /** Reuse one existing idle turn and one path search. No new resident scheduler or permanent bed claim. */
     private boolean offerHomeRest(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
-            UUID citizen, BlockPoint start, List<CitizenPosition.State> residents, Set<BlockPoint> occupied,
+            CitizenEntity projection, BlockPoint start, List<CitizenPosition.State> residents, Set<BlockPoint> occupied,
             MinecraftCitizenPathProbe path) {
+        UUID citizen = projection.getUUID();
         if (!(completedHomes instanceof Some<MinecraftHomes>(var registry))) return false;
         var nearby = registry.current(settlement, anchor).stream()
                 .filter(home -> !CitizenHomeRest.goals(home.bedLayer(), start).isEmpty())
@@ -3664,7 +3676,10 @@ public final class MinecraftRealmZones {
             var layer = home.bedLayer();
             int beds = MinecraftDemographicSupplyReader.homeBeds(player, home).orElse(0);
             if (beds == 0) continue;
-            if (layer.contains(start)) return true;
+            if (layer.contains(start)) {
+                projection.beginRestVisual();
+                return true;
+            }
             var users = homeUserIds(settlement, layer, residents, citizen);
             if (!CitizenHomeRest.hasRoom(beds, users.size())) continue;
             boolean familyInside = users.stream().anyMatch(family::contains);
