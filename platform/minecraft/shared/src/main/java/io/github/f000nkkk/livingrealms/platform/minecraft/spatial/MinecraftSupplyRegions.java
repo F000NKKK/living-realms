@@ -85,6 +85,7 @@ final class MinecraftSupplyRegions extends SavedData {
     }
 
     Region get(UUID settlement) { return regions.get(settlement); }
+    List<Region> entries() { return List.copyOf(regions.values()); }
 
     private boolean overlaps(Region candidate) {
         return regions.values().stream().anyMatch(other -> !other.settlement().equals(candidate.settlement())
