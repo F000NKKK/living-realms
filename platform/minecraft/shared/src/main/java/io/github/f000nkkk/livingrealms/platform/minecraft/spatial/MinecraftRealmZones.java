@@ -3260,7 +3260,10 @@ public final class MinecraftRealmZones {
     }
 
     private static void stopCitizenRestVisual(ServerPlayer owner, UUID id) {
-        if (owner.level().getEntityInAnyDimension(id) instanceof CitizenEntity entity) entity.stopRestVisual();
+        if (owner.level().getEntityInAnyDimension(id) instanceof CitizenEntity entity) {
+            entity.stopRestVisual();
+            entity.stopGreetingVisual();
+        }
     }
 
     private void admitLesson(ActiveLesson lesson) {
@@ -3307,6 +3310,7 @@ public final class MinecraftRealmZones {
             if (lessons.admitGroupMember(new CitizenLessonSchedule.Lesson<>(settlement.id(), lesson.mentor(),
                     id, lesson.finishes(), member), lesson.learner(), lesson, CLASS_LEARNER_CAPACITY)) {
                 learner.stopRestVisual();
+                learner.stopGreetingVisual();
                 enrolled++;
             }
         }
@@ -3648,8 +3652,8 @@ public final class MinecraftRealmZones {
                     || !initiator.hasLineOfSight(other) || !other.hasLineOfSight(initiator)) continue;
             var rest = citizens.rest(id).toOptional().orElse(null);
             if (rest == null || rest.offset() != 0 || !availableLessonParticipant(player, settlement, id, rest, other)) continue;
-            initiator.greet(other);
-            other.greet(initiator);
+            initiator.greet(other, false);
+            other.greet(initiator, true);
             other.deferIdleRoamUntil(uiTick + CitizenIdleRoam.SOCIAL_PAUSE);
             return true;
         }
