@@ -13,6 +13,40 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class StarterBuildStallTest {
     @Test
+    void blockedWallStanceSelectsAnAlternativeForTheSameUncommittedBlock() {
+        var route = new StarterBuildStall.PlacementApproach();
+        var target = new BlockPoint(4, 91, 6);
+        var authored = new BlockPoint(4, 92, 4);
+        var from = new BlockPoint(6, 91, 4);
+        var alternate = new BlockPoint(3, 91, 5);
+        var lower = new BlockPoint(4, 90, 5);
+        assertEquals(authored, route.stance(authored));
+        route.reject(authored);
+        assertEquals(null, route.stance(authored));
+        assertEquals(alternate, route.choose(target, authored, from,
+                java.util.Set.of(authored, alternate, lower)::contains));
+        route.reject(alternate);
+        assertEquals(lower, route.choose(target, authored, from,
+                java.util.Set.of(authored, alternate, lower)::contains));
+        route.reject(lower);
+        assertEquals(null, route.choose(target, authored, from, _ -> false));
+        assertEquals(authored, route.choose(target, authored, from, authored::equals), "retry after terrain changed");
+        route.placed();
+        assertEquals(authored, route.stance(authored));
+    }
+
+    @Test
+    void alternateApproachPrefersTheResidentCurrentSafeStand() {
+        var route = new StarterBuildStall.PlacementApproach();
+        var target = new BlockPoint(4, 91, 6);
+        var authored = new BlockPoint(4, 92, 4);
+        var current = new BlockPoint(3, 91, 5);
+        route.reject(authored);
+        assertEquals(current, route.choose(target, authored, current, current::equals));
+        assertEquals(current, route.stance(authored));
+    }
+
+    @Test
     void repairApproachRotatesBetweenReachableStancesAndRechecksAfterTerrainChanges() {
         var route = new StarterBuildStall.RepairApproach();
         var missing = new BlockPoint(-16, 64, 15);

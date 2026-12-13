@@ -121,6 +121,45 @@ final class StarterBuildStall {
         }
     }
 
+    /** Select a fresh stance for the same uncommitted cell, including the current position when it works. */
+    static final class PlacementApproach {
+        private static final int MAX_REJECTED = 64;
+        private final RepairApproach alternatives = new RepairApproach();
+        private final java.util.Set<BlockPoint> rejected = new java.util.HashSet<>();
+        private boolean adapting;
+        private BlockPoint selected;
+
+        BlockPoint stance(BlockPoint authored) {
+            return adapting ? selected : authored;
+        }
+
+        BlockPoint choose(BlockPoint target, BlockPoint authored, BlockPoint start, Predicate<BlockPoint> usable) {
+            Predicate<BlockPoint> fresh = point -> !rejected.contains(point) && usable.test(point);
+            selected = fresh.test(start) ? start : alternatives.next(target, authored, start, fresh);
+            if (selected == null) {
+                // In a live world an obstructed route can reopen. Never treat
+                // exhausting one finite pass as cancelling the order.
+                rejected.clear();
+                alternatives.repaired();
+            }
+            return selected;
+        }
+
+        void reject(BlockPoint stance) {
+            adapting = true;
+            if (rejected.size() >= MAX_REJECTED) rejected.clear();
+            rejected.add(stance);
+            selected = null;
+        }
+
+        void placed() {
+            adapting = false;
+            selected = null;
+            rejected.clear();
+            alternatives.repaired();
+        }
+    }
+
     private int attempts;
 
     boolean exhausted() {

@@ -645,6 +645,15 @@ final class MinecraftShelterPlacementProbe {
         return placeClaimedScaffold(id.worker(), id.settlement(), from, point, claim, retreat);
     }
 
+    /** A candidate which reaches this same target without standing in the proposed solid. */
+    boolean canWorkFrom(BlockPoint from, BlockPoint target, UUID workerId, UUID settlement) {
+        return StarterBuildStall.RepairApproach.reach(from, target) && !obstructsRetreatCell(target, from)
+                && !(from.x() == target.x() && from.z() == target.z() && from.y() > target.y())
+                && level.getEntityInAnyDimension(workerId) instanceof CitizenEntity worker
+                && worker.level() == level && worker.isAlive() && worker.belongsToProjection(settlement)
+                && usableWorkStand(worker, from, new MinecraftCitizenSpawnProbe(level)) && scaffoldFaceAccess(from, target, true);
+    }
+
     /** Check an alternate stance without assuming the worker already stands there. */
     boolean canReachRepairFrom(BlockPoint from, BlockPoint target, UUID workerId, UUID settlement) {
         return StarterBuildStall.RepairApproach.reach(from, target)

@@ -539,6 +539,7 @@ public final class MinecraftRealmZones {
         boolean retreatSubmitted;
         List<BlockPoint> retreatResult;
         final StarterBuildStall.ReturnRoute exit = new StarterBuildStall.ReturnRoute();
+        final StarterBuildStall.PlacementApproach workApproach = new StarterBuildStall.PlacementApproach();
         final StarterBuildStall.RepairApproach repairApproach = new StarterBuildStall.RepairApproach();
         boolean walking;
         boolean repairTravel;
@@ -4578,9 +4579,9 @@ public final class MinecraftRealmZones {
         return true;
     }
 
-    private void retryWithoutRetreat(HeldShelter held, StarterBuild run) {
+    private static void retryWithoutRetreat(StarterBuild run, BlockPoint stance) {
         run.releaseRetreatScan();
-        recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
+        run.workApproach.reject(stance);
     }
 
     /** Use the current resident position and normal bounded navigation. Do not advance the construction cursor. */
@@ -4731,8 +4732,8 @@ public final class MinecraftRealmZones {
                     run.repairOnReturn = run.scaffold.isPresent();
                     if (run.repairOnReturn) return;
                 }
-                recordStarterObstruction(held, run, returning
-                        ? StarterBuildStall.Obstruction.RETREAT : StarterBuildStall.Obstruction.APPROACH);
+                if (returning) recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
+                else retryWithoutRetreat(run, run.stance);
             }
             return;
         }
@@ -4743,7 +4744,9 @@ public final class MinecraftRealmZones {
         if (buildWrites.isOccupied()) return;
         if (returning) setBuilderProp(held, false);
         run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
-        var stance = returning ? job.refuge() : job.schedule().permanent().get(run.ordinal).stance();
+        var placement = returning ? null : job.schedule().permanent().get(run.ordinal);
+        var authored = returning ? job.refuge() : placement.stance();
+        var stance = returning ? authored : run.workApproach.stance(authored);
         var rows = citizens.positionedCitizens(settlement.id());
         var worker = rows.stream().filter(row -> job.worker().equals(row.identity().citizen()))
                 .findFirst().orElse(null);
@@ -4764,6 +4767,14 @@ public final class MinecraftRealmZones {
         lastCitizenPathTick = uiTick;
         var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, start);
+        if (stance == null) {
+            var target = run.selection.approval().requirements().plan().cellAt(placement.cellIndex()).point();
+            var reach = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
+                    step -> false, source -> false);
+            stance = run.workApproach.choose(target, authored, start,
+                    point -> !occupied.contains(point) && reach.canWorkFrom(point, target, job.worker(), settlement.id()));
+            if (stance == null) return;
+        }
         if (!start.equals(stance)) {
             var destination = returning ? run.exit.destination(start, stance) : stance;
             var route = findCitizenRoute(player, settlement, job.marker(), worker, destination, occupied, true);
@@ -4779,8 +4790,8 @@ public final class MinecraftRealmZones {
                 run.stance = destination;
                 run.walking = true;
             } else {
-                recordStarterObstruction(held, run, returning
-                        ? StarterBuildStall.Obstruction.RETREAT : StarterBuildStall.Obstruction.APPROACH);
+                if (returning) recordStarterObstruction(held, run, StarterBuildStall.Obstruction.RETREAT);
+                else retryWithoutRetreat(run, stance);
             }
             return;
         }
@@ -4793,7 +4804,6 @@ public final class MinecraftRealmZones {
             else completeStarterBuild(held, run, held.in(BuilderPhase.HOME_COMPLETE));
             return;
         }
-        var placement = job.schedule().permanent().get(run.ordinal);
         var approved = run.selection.approval().requirements().plan();
         var step = new ShelterConstructionOrder.Step(job.token(), settlement.id(), job.worker(), settlement.revision(),
                 placement.cellIndex(), approved.cellAt(placement.cellIndex()));
@@ -4817,7 +4827,7 @@ public final class MinecraftRealmZones {
                 run.releaseRetreatScan();
                 if (witness.isEmpty() || !probe.canRetreat(job.worker(), settlement.id(), stance, step.cell().point(),
                         new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness))) {
-                    retryWithoutRetreat(held, run);
+                    retryWithoutRetreat(run, stance);
                     return;
                 }
             } else {
@@ -4828,7 +4838,7 @@ public final class MinecraftRealmZones {
                     }
                     var snapshot = run.retreatSnapshot;
                     if (snapshot == null || snapshot.expired()) {
-                        retryWithoutRetreat(held, run);
+                        retryWithoutRetreat(run, stance);
                         return;
                     }
                     if (probe.captureRetreat(snapshot, job.worker(), settlement.id(), step.cell().point(), retreat)
@@ -4876,7 +4886,7 @@ public final class MinecraftRealmZones {
                         recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
                     }
                 }
-                case WORKER, UNAVAILABLE -> recordStarterObstruction(held, run, StarterBuildStall.Obstruction.APPROACH);
+                case WORKER, UNAVAILABLE -> retryWithoutRetreat(run, stance);
                 default -> stopStarterBuild(held);
             }
             return;
@@ -5336,6 +5346,7 @@ public final class MinecraftRealmZones {
 
     private void completeStarterBuildStep(HeldShelter held, StarterBuild run, List<BlockPoint> witness) {
         run.pending = null;
+        run.workApproach.placed();
         run.ordinal++;
         run.editReported = false;
         run.storageReported = false;

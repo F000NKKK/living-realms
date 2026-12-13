@@ -96,6 +96,19 @@ def fixture():
 
 
 class ResourceTest(unittest.TestCase):
+    def test_fabric_client_bootstrap_is_not_registered_on_a_physical_server(self):
+        root = Path(__file__).resolve().parents[1]
+        manifest = json.loads((root / "platform/launchers/fabric/src/main/resources/fabric.mod.json").read_text())
+        entrypoints = manifest["entrypoints"]
+        self.assertTrue(all(".client." not in entry for entry in entrypoints["main"]))
+        self.assertTrue(all(".client." in entry for entry in entrypoints["client"]))
+        self.assertNotIn(MIXINS, manifest["mixins"])
+        self.assertIn({"config": MIXINS, "environment": "client"}, manifest["mixins"])
+        config = json.loads((root / "platform/minecraft/shared/src/main/resources" / MIXINS).read_text())
+        self.assertTrue(config["client"])
+        self.assertFalse(config.get("mixins"))
+        self.assertFalse(config.get("server"))
+
     def test_existing_skins_do_not_leave_two_mismatched_rear_texture_seams(self):
         root = (Path(__file__).resolve().parents[1] / "platform/minecraft/shared/src/main/resources"
                 / ASSETS / "textures/entity/citizen")
