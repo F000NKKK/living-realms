@@ -206,6 +206,7 @@
   "gui.livingrealms.settlement.shelter_scaffold_stance": "Builder is ready at the next scaffold position: %s, %s, %s.",
   "gui.livingrealms.settlement.shelter_scaffold_supports_saved": "Planned scaffold supports saved; last builder position: %s, %s, %s. The builder can now begin house placement.",
   "gui.livingrealms.settlement.shelter_scaffold_verifying": "Checking the saved scaffold section (builder at %s, %s, %s).",
+  "gui.livingrealms.settlement.shelter_build": "Build starter home",
   "gui.livingrealms.settlement.shelter_stage": "Send builder to site",
   "gui.livingrealms.settlement.shelter_stage_approve": "Approve and save plan",
   "gui.livingrealms.settlement.shelter_stage_cancel": "Release builder",
