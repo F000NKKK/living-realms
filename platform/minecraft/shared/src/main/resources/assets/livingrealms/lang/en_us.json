@@ -214,8 +214,8 @@
   "gui.livingrealms.settlement.farm_unregistered": "Your task: till soil, sow wheat, select the crop layer with the wand and register it here.",
   "gui.livingrealms.settlement.farm_unknown": "Field cannot be verified. Check loaded terrain and permissions.",
   "gui.livingrealms.settlement.farm_invalid": "The field is damaged or contains unsuitable soil or crops. Restore it.",
-  "gui.livingrealms.settlement.farm_need_seeding": "Restore at least four planted wheat crops.",
-  "gui.livingrealms.settlement.farm_ready": "Field foundation verified. Authorize one harvest when wheat is mature; collect the drops and replant manually.",
+  "gui.livingrealms.settlement.farm_need_seeding": "Restore at least four planted wheat crops. A registered field can be replanted using seeds in the construction barrel.",
+  "gui.livingrealms.settlement.farm_ready": "Field foundation verified. Order harvesting or replanting; collect natural drops manually.",
   "gui.livingrealms.settlement.farm_progress": "Planted crops: %s / %s; mature: %s.",
   "gui.livingrealms.settlement.farm_register": "Register selected wheat field",
   "message.livingrealms.realm.settlement_farm_selection": "Select a flat 4–32-cell crop layer within your settlement; owner permission and available registry capacity are required.",
@@ -583,6 +583,11 @@
   "message.livingrealms.realm.settlement_farm_no_crop": "No verified mature perimeter wheat is ready for work.",
   "message.livingrealms.realm.settlement_farm_work_route": "No available adult or safe route to the field edge.",
   "message.livingrealms.realm.settlement_farm_work_started": "A resident has been assigned to harvest one wheat plant.",
-  "message.livingrealms.realm.settlement_farm_work_done": "Wheat harvested. Collect the natural drops and replant the field.",
-  "message.livingrealms.realm.settlement_farm_work_stopped": "Harvest order stopped without confirmed completion."
+  "message.livingrealms.realm.settlement_farm_work_done": "Wheat harvested. Collect the natural drops; replant using the seed barrel.",
+  "message.livingrealms.realm.settlement_farm_work_stopped": "Harvest order stopped without confirmed completion.",
+  "gui.livingrealms.settlement.farm_plant": "Order replanting of one crop",
+  "message.livingrealms.realm.settlement_farm_no_empty": "No accessible empty farmland cell on the field edge.",
+  "message.livingrealms.realm.settlement_farm_seed_missing": "Place ordinary wheat seeds in the assigned construction barrel near the field (same chunk).",
+  "message.livingrealms.realm.settlement_farm_plant_started": "A farmer has been sent to the seed barrel and field.",
+  "message.livingrealms.realm.settlement_farm_plant_done": "Wheat planted; one seed consumed."
 }
