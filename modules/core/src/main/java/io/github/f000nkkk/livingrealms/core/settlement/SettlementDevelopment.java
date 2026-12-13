@@ -35,4 +35,30 @@ public final class SettlementDevelopment {
             return Next.BUILD_HOME;
         }
     }
+
+    public enum FoodNext { REGISTER, VERIFY, STOCKPILE, READY }
+
+    /** The same reserve as demographic conception, including one additional resident. */
+    public record Food(long targetPopulation, boolean registered, boolean verified, long units) {
+        public Food {
+            if (targetPopulation < 1 || units < 0 || (verified && !registered)) {
+                throw new IllegalArgumentException("Invalid food observation");
+            }
+            Math.multiplyExact(targetPopulation, (long) CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN
+                    * CitizenResourcePolicy.RESERVE_DAYS);
+        }
+
+        public long targetUnits() {
+            return targetPopulation * CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN
+                    * CitizenResourcePolicy.RESERVE_DAYS;
+        }
+
+        public long missingUnits() { return Math.max(0, targetUnits() - units); }
+
+        public FoodNext next() {
+            if (!registered) return FoodNext.REGISTER;
+            if (!verified) return FoodNext.VERIFY;
+            return missingUnits() == 0 ? FoodNext.READY : FoodNext.STOCKPILE;
+        }
+    }
 }
