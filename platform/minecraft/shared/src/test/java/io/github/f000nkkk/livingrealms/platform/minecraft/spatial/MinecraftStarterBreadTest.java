@@ -63,4 +63,20 @@ final class MinecraftStarterBreadTest {
         assertEquals(8, stock.getItem(0).getCount());
         assertEquals(63, stock.getItem(1).getCount());
     }
+
+    @Test
+    void reserveStopsAtSelectedTargetAndResumesAfterRealConsumption() {
+        var stock = new SimpleContainer(stack(Items.BREAD, 10), stack(Items.BREAD, 6),
+                stack(Items.WHEAT, 64));
+        assertEquals(16, MinecraftStarterBread.stockCount(stock));
+        assertFalse(MinecraftStarterBread.needsRestock(stock, 16));
+        assertTrue(MinecraftStarterBread.needsRestock(stock, 32));
+        assertTrue(MinecraftStarterBread.needsRestock(stock, 64));
+        assertFalse(MinecraftStarterBread.needsRestock(stock, 17));
+        assertFalse(MinecraftStarterBread.needsRestock(null, 16));
+        stock.getItem(1).shrink(1);
+        assertEquals(15, MinecraftStarterBread.stockCount(stock));
+        assertTrue(MinecraftStarterBread.needsRestock(stock, 16));
+        assertEquals(64, stock.getItem(2).getCount());
+    }
 }
