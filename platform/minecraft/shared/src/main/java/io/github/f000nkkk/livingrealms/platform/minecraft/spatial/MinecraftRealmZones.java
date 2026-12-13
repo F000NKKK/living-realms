@@ -2445,7 +2445,12 @@ public final class MinecraftRealmZones {
             if (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen())) {
                 occupied.add(starterWorkshop.target());
             }
-            var result = hauling
+            boolean farming = farmOrder != null && farmOrder.worker().equals(route.citizen());
+            if (farming) {
+                avoidBuilderOwner(occupied, player, route.task().expected());
+                blockFarmCells(occupied, farmOrder.field().bounds());
+            }
+            var result = hauling || farming
                     ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
                     : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
                             route.task().goal(), occupied, construction);
@@ -4091,6 +4096,8 @@ public final class MinecraftRealmZones {
                 var start = assigned.route().expected();
                 var occupied = occupiedRouteCells(residents, assigned.citizen(), start, CitizenPathSearch.CONSTRUCTION_RADIUS);
                 avoidBuilderOwner(occupied, player, start);
+                if (field.bounds().contains(start)) continue;
+                blockFarmCells(occupied, field.bounds());
                 var route = findWoodTravel(player, settlement, start, work.stance(), occupied);
                 if (route.isErr() || !workshopFirstStep(player, settlement, anchor, assigned.citizen(),
                         start, route.ok().toOptional().orElseThrow())) continue;
@@ -4106,6 +4113,14 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "farm_work_route");
         } finally {
             if (farmOrder == null) admitted.value().close();
+        }
+    }
+
+    private static void blockFarmCells(Set<BlockPoint> occupied, Cuboid field) {
+        for (long z = field.min().z(); z <= field.max().z(); z++) {
+            for (long x = field.min().x(); x <= field.max().x(); x++) {
+                occupied.add(new BlockPoint((int) x, field.min().y(), (int) z));
+            }
         }
     }
 
@@ -4152,6 +4167,8 @@ public final class MinecraftRealmZones {
         try {
             harvested = MinecraftDemographicSupplyReader.harvestCrop(player, job.field().bounds(),
                     settlement.territory(), job.work());
+        } catch (RuntimeException error) {
+            LOGGER.warn("Cannot confirm crop harvest at {}", job.work().crop(), error);
         } finally {
             finishFarmOrder(job, harvested);
         }
