@@ -40,6 +40,41 @@ final class CitizenHomeRestTest {
         assertTrue(CitizenHomeRest.goals(edge, new BlockPoint(Integer.MIN_VALUE, 64, 0)).isEmpty());
     }
 
+    private static CitizenPosition.State row(java.util.UUID settlement, java.util.UUID id, CitizenLineage lineage) {
+        return new CitizenPosition.State(new CitizenPopulation.Identity(id, settlement),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none(),
+                lineage == null ? io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none()
+                        : io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some(lineage));
+    }
+
+    @Test
+    void knownFamilyIncludesParentsChildrenSiblingsAndCoParents() {
+        var home = new java.util.UUID(0, 1);
+        var other = new java.util.UUID(0, 2);
+        var mother = new java.util.UUID(0, 3);
+        var father = new java.util.UUID(0, 4);
+        var child = new java.util.UUID(0, 5);
+        var sibling = new java.util.UUID(0, 6);
+        var stranger = new java.util.UUID(0, 7);
+        var partner = new java.util.UUID(0, 8);
+        var grandchild = new java.util.UUID(0, 9);
+        var foreignSibling = new java.util.UUID(0, 10);
+        var rows = java.util.List.of(row(home, mother, new CitizenLineage.Founder()),
+                row(home, father, null), row(home, child, new CitizenLineage.Parents(mother, father)),
+                row(home, sibling, new CitizenLineage.Parents(mother, stranger)),
+                row(home, stranger, null), row(home, partner, null),
+                row(home, grandchild, new CitizenLineage.Parents(child, partner)),
+                row(other, foreignSibling, new CitizenLineage.Parents(mother, father)));
+        assertEquals(java.util.Set.of(mother, father, sibling, partner, grandchild),
+                CitizenHomeRest.family(home, child, rows));
+        assertEquals(java.util.Set.of(child, sibling, father, stranger), CitizenHomeRest.family(home, mother, rows));
+        assertEquals(java.util.Set.of(grandchild, child), CitizenHomeRest.family(home, partner, rows));
+        assertTrue(CitizenHomeRest.family(home, foreignSibling, rows).isEmpty());
+        assertTrue(CitizenHomeRest.family(home, new java.util.UUID(0, 11), rows).isEmpty());
+    }
+
     @Test
     void bedsAreCapacityNotExtraStandingSpaces() {
         assertTrue(CitizenHomeRest.hasRoom(2, 0));
