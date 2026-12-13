@@ -6,11 +6,21 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 
 import static java.util.Objects.requireNonNull;
 
-/** One flat wheat bed, founded by the owner; no inventory or world mutation. */
+/** One flat crop bed, founded by the owner; no inventory or world mutation. */
 public final class StarterFarm {
     public static final int MIN_CELLS = 4;
     public static final int MAX_CELLS = 32;
     private StarterFarm() {}
+
+    /** Crops sharing the ordinary farmland/crop-block lifecycle. */
+    public enum Crop {
+        WHEAT, CARROT, POTATO, BEETROOT;
+        public String id() { return name().toLowerCase(java.util.Locale.ROOT); }
+        public static java.util.Optional<Crop> fromId(String id) {
+            for (var crop : values()) if (crop.id().equals(id)) return java.util.Optional.of(crop);
+            return java.util.Optional.empty();
+        }
+    }
 
     public enum Cell { UNKNOWN, INVALID, EMPTY, GROWING, MATURE }
     public enum Status { UNKNOWN, INVALID, NEED_SEEDING, READY }
