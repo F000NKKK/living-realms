@@ -464,6 +464,16 @@ final class MinecraftSavedShelterObservation {
                 == ShelterPlacementIntent.Recovery.APPLIED;
     }
 
+    static boolean forceRestoredScaffold(Path regions, int version, NamespacedId dimension,
+            RealmScaffoldClaim.Installation claim, DirectorySync sync) throws IOException {
+        var claims = List.of(claim);
+        if (!savedScaffoldPrefixMatches(regions, version, dimension, claims)) return false;
+        var pos = claim.position();
+        var chunk = ShelterPlacementSaveCoverage.chunkAt(dimension, new BlockPoint(pos.getX(), pos.getY(), pos.getZ()));
+        forceRegions(regions, Set.of(chunk), sync);
+        return savedScaffoldPrefixMatches(regions, version, dimension, claims);
+    }
+
     private static boolean isManagedScaffoldState(Tag state) {
         if (!(state instanceof CompoundTag tagged)
                 || !matchesId(tagged.getStringOr("id", ""), (LivingRealmsCore.MOD_ID + ":" + RealmScaffolding.PATH))) {

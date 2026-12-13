@@ -196,6 +196,11 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
             return directory.resolve(ordinal == 0 ? "first-scaffold.lrsf" : "scaffold-" + ordinal + ".lrsf");
         }
 
+        /** Failure before publication leaves the same ordinal eligible for a fresh terrain check. */
+        boolean installIntentUnused(int ordinal) {
+            return Files.notExists(intentFile(ordinal), LinkOption.NOFOLLOW_LINKS);
+        }
+
         private Path evidenceFile(int ordinal, String suffix) {
             return directory.resolve((ordinal == 0 ? "first-scaffold" : "scaffold-" + ordinal)
                     + "-confirmed." + suffix);
@@ -207,14 +212,21 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
             int required = approval.stage().schedule().install().size();
             if (required == 0 && selected.isEmpty()) return;
             var proof = selected.orElseThrow(() -> new IOException("Scaffold setup is not confirmed"));
+            if (proof.installed() != required) throw new IOException("Scaffold setup is incomplete");
+            verifyConfirmedScaffold(proof);
+        }
+
+        /** Revalidate a live confirmed prefix without requiring all later supports to exist. */
+        void verifyConfirmedScaffold(ConfirmedScaffold proof) throws IOException {
+            verify();
             var request = proof.request();
             var plan = approval.savedPlan();
             var territory = approval.stage().settlement().territory();
-            if (required == 0 || proof.installed() != required
+            if (proof.installed() < 1 || proof.installed() > approval.stage().schedule().install().size()
                     || !scaffolds.orElseThrow().order().identity().equals(request.order().identity())) {
                 throw new IOException("Scaffold setup does not match approved construction");
             }
-            int last = required - 1;
+            int last = proof.installed() - 1;
             var before = last == 0 ? checkpointFile() : evidenceFile(last - 1, "lrsc");
             ShelterPlacementJournal.verifyScaffoldInstall(intentFile(last), before, plan, territory,
                     proof.beforeDigest(), request.permit());

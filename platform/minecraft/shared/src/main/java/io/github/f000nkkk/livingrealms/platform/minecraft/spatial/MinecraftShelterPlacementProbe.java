@@ -601,16 +601,37 @@ final class MinecraftShelterPlacementProbe {
         var point = action.point();
         var target = position(point);
         var claim = new RealmScaffoldClaim.Installation(id.order(), request.permit().token(), target);
-        long distance = Math.abs((long) from.x() - point.x()) + Math.abs((long) from.y() - point.y())
-                + Math.abs((long) from.z() - point.z());
-        if (distance == 0 || distance > ShelterConstructionOrder.MAX_REACH
-                || !permitted(from) || !permitted(point) || !permitted(retreat.refuge())
-                || !(level.getEntityInAnyDimension(id.worker()) instanceof CitizenEntity worker)
-                || worker.level() != level || !worker.isAlive() || !worker.belongsToProjection(id.settlement())
+        return placeClaimedScaffold(id.worker(), id.settlement(), from, point, claim, retreat);
+    }
+
+    /** Rebuild an empty confirmed support, never claim a replacement placed by someone else. */
+    ShelterWorkReservations.NativeOutcome restoreConfirmedScaffold(MinecraftStarterApproval.ConfirmedScaffold proof,
+            int ordinal, BlockPoint from, Retreat retreat) {
+        var order = proof.request().order();
+        var id = order.identity();
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
+                || player.isSpectator() || !player.mayBuild() || !id.dimension().equals(MinecraftRealmZones.dimension(level))
+                || !order.refuge().equals(retreat.refuge()) || ordinal < 0 || ordinal >= proof.installed()) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        var claim = proof.claims().get(ordinal);
+        var pos = claim.position();
+        var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
+        if (!clearedScaffoldPosition(point)) return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        return placeClaimedScaffold(id.worker(), id.settlement(), from, point, claim, retreat);
+    }
+
+    private ShelterWorkReservations.NativeOutcome placeClaimedScaffold(UUID workerId, UUID settlement,
+            BlockPoint from, BlockPoint point, RealmScaffoldClaim.Installation claim, Retreat retreat) {
+        var target = claim.position();
+        if (!withinCleanupReach(from, point)
+                || !permitted(from) || !clearedScaffoldPosition(point) || !permitted(retreat.refuge())
+                || !(level.getEntityInAnyDimension(workerId) instanceof CitizenEntity worker)
+                || worker.level() != level || !worker.isAlive() || !worker.belongsToProjection(settlement)
                 || !MinecraftCitizenProjection.atFeet(worker, new Rest(from, 0).feet())
                 || !usableWorkStand(worker, from, new MinecraftCitizenSpawnProbe(level))
                 || !scaffoldFaceAccess(from, point)
-                || !canRetreat(id.worker(), id.settlement(), from, point, scaffoldRetreat(retreat))) {
+                || !canRetreat(workerId, settlement, from, point, scaffoldRetreat(retreat))) {
             return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
         }
         var chunk = loaded(point);

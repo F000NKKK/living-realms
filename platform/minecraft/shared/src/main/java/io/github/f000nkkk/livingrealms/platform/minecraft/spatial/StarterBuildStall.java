@@ -12,7 +12,6 @@ final class StarterBuildStall {
     enum Obstruction {
         APPROACH("shelter_home_no_approach"),
         RETREAT("shelter_home_no_retreat"),
-        MATERIAL("shelter_home_no_material"),
         STORAGE("shelter_home_storage_blocked"),
         WORLD_CHANGED("shelter_home_world_changed");
 

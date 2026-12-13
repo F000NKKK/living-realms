@@ -397,12 +397,16 @@ public final class MinecraftRealmZones {
             java.util.Optional<MinecraftStarterApproval.SavedSelection> selection) {}
     private record ScaffoldIntentResult(MinecraftShelterStaging stage,
             java.util.Optional<MinecraftShelterPlacementProbe.ScaffoldInstall> installation,
-            java.util.Optional<IOException> failure) {}
+            java.util.Optional<IOException> failure, boolean retryable) {}
     private SingleFlight<ApprovalResult> shelterApprovals;
     private SingleFlight<ScaffoldIntentResult> scaffoldIntents;
     private SingleFlight<ScaffoldSaveResult> scaffoldSaves;
     private record ScaffoldSaveResult(HeldShelter held,
             Option<MinecraftStarterApproval.ConfirmedScaffold> proof) {}
+    private record ScaffoldRepair(UUID order, RealmScaffoldClaim.Installation claim, int ordinal) {}
+    private record ScaffoldRepairSave(ScaffoldRepair repair, boolean confirmed) {}
+    private SingleFlight<ScaffoldRepairSave> scaffoldRepairSaves;
+    private ScaffoldRepair scaffoldRepair;
     private static final long SCAFFOLD_SAVE_BYTES = 96L * 1024 * 1024;
     // One ordinary private construction worker can hold this runtime at a time.
     // It never adopts a job from records left on disk.
@@ -511,6 +515,7 @@ public final class MinecraftRealmZones {
         boolean walking;
         boolean editReported;
         boolean storageReported;
+        boolean materialReported;
 
         void releaseRetreatScan() {
             if (retreatSnapshot != null) {
@@ -696,6 +701,7 @@ public final class MinecraftRealmZones {
             shelterApprovals = new SingleFlight<>();
             scaffoldIntents = new SingleFlight<>();
             scaffoldSaves = new SingleFlight<>();
+            scaffoldRepairSaves = new SingleFlight<>();
             buildWrites = new SingleFlight<>();
             buildRetreats = new SingleFlight<>();
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
@@ -738,6 +744,7 @@ public final class MinecraftRealmZones {
             tickShelterApproval();
             tickScaffoldIntent();
             tickScaffoldSave();
+            tickScaffoldRepairSave();
             tickBuildRetreat();
             tickBuildWrite();
             tickCitizenMotion(server);
@@ -871,6 +878,9 @@ public final class MinecraftRealmZones {
             scaffoldIntents = null;
             if (scaffoldSaves != null) scaffoldSaves.await();
             scaffoldSaves = null;
+            if (scaffoldRepairSaves != null) scaffoldRepairSaves.await();
+            scaffoldRepairSaves = null;
+            scaffoldRepair = null;
             intentReservation = null;
             if (buildWrites != null) {
                 try {
@@ -2039,6 +2049,7 @@ public final class MinecraftRealmZones {
                 }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
+                if (restoreStarterSupports(attempt, attempt.destination())) continue;
                 approachScaffold(attempt, attempt.nextScaffold().stance());
             } else if (held.phase() == BuilderPhase.AT_SCAFFOLD && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()
@@ -2049,6 +2060,7 @@ public final class MinecraftRealmZones {
                 }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
+                if (restoreStarterSupports(attempt, attempt.destination())) continue;
                 prepareScaffoldIntent(attempt);
             } else if (held.phase() == BuilderPhase.INTENT_SAVED && uiTick >= held.retryAt()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
@@ -2058,12 +2070,17 @@ public final class MinecraftRealmZones {
                 }
                 var attempt = held.retry(uiTick + 20);
                 stagedShelters.put(job.settlement().id(), attempt);
+                if (restoreStarterSupports(attempt, attempt.destination())) continue;
                 applyScaffoldStep(attempt);
 
             } else if (held.phase() == BuilderPhase.SCAFFOLDS_CONFIRMED && build == null && !buildWrites.isOccupied()
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
-                if (privateScaffoldOwner(player)) beginStarterBuild(held);
-                else markScaffoldUnavailable(held);
+                if (!privateScaffoldOwner(player)) markScaffoldUnavailable(held);
+                else if (uiTick >= held.retryAt()) {
+                    var attempt = held.retry(uiTick + 20);
+                    stagedShelters.put(job.settlement().id(), attempt);
+                    if (!restoreStarterSupports(attempt, attempt.destination())) beginStarterBuild(attempt);
+                }
             } else if (building && uiTick >= build.retryAt && privateScaffoldOwner(player)
                     && lastCitizenPathTick != uiTick && !settlements.isDirty() && !citizens.isDirty()) {
                 tickStarterBuild(held);
@@ -3973,10 +3990,11 @@ public final class MinecraftRealmZones {
                                                     : target.equals(point) ? ShelterScaffoldOrder.Observation.ABSENT
                                                     : ShelterScaffoldOrder.Observation.UNKNOWN, token, sync))
                                     .join().toOptional();
-                    return new ScaffoldIntentResult(job, planned, java.util.Optional.empty());
+                    return new ScaffoldIntentResult(job, planned, java.util.Optional.empty(),
+                            planned.isEmpty() && prior.isPresent() && selected.installIntentUnused(prior.orElseThrow().installed()));
                 } catch (IOException | RuntimeException failure) {
                     return new ScaffoldIntentResult(job, java.util.Optional.empty(),
-                            java.util.Optional.of(new IOException("Cannot verify scaffold intent", failure)));
+                            java.util.Optional.of(new IOException("Cannot verify scaffold intent", failure)), false);
                 }
             });
             if (accepted) {
@@ -4005,6 +4023,10 @@ public final class MinecraftRealmZones {
                 LOGGER.warn("Cannot confirm scaffold intent {}: {}", job.token(), result.failure().orElseThrow().toString());
             }
             if (held == null || !held.job().equals(job) || held.phase() != BuilderPhase.SAVING_INTENT) return;
+            if (result.retryable()) {
+                stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.AT_SCAFFOLD).retry(uiTick + 20));
+                return;
+            }
             if (result.installation().isEmpty()) {
                 stagedShelters.put(job.settlement().id(), held.in(BuilderPhase.INTENT_FAILED));
                 settlementFeedback(held.player(), "shelter_scaffold_intent_failed");
@@ -4076,6 +4098,11 @@ public final class MinecraftRealmZones {
             if (!stagedShelters.replace(settlement.id(), held, applying)) return;
             var applied = probe.applyScaffoldInstall(request, retreat, candidate -> candidate == request
                     && stagedShelters.get(settlement.id()) == applying && privateScaffoldOwner(player));
+            if (applied == ShelterWorkReservations.NativeOutcome.NO_EFFECT) {
+                // A changed target/route before any write does not consume the saved intent.
+                stagedShelters.replace(settlement.id(), applying, held);
+                return;
+            }
             if (applied != ShelterWorkReservations.NativeOutcome.APPLIED || !save.getAsBoolean()) return;
             var selection = held.selection().orElseThrow();
             var sync = shelterApprovalSync;
@@ -4106,13 +4133,7 @@ public final class MinecraftRealmZones {
             var job = held.job();
             if (stagedShelters.get(job.settlement().id()) != held) return;
             var player = held.player();
-            var permit = held.installation().orElseThrow().permit();
-            var point = permit.target();
-            var position = new BlockPos(point.x(), point.y(), point.z());
-            var expected = new RealmScaffoldClaim.Installation(permit.orderId(), permit.token(), position);
-            boolean durable = result.proof().isSome() && privateScaffoldOwner(player) && currentShelterJob(held, activeServer)
-                    && RealmScaffoldClaim.observed(player.level(), position).filter(expected::equals).isPresent()
-                    && held.installation().orElseThrow().matchesInstalled(pos -> RealmScaffoldClaim.observed(player.level(), pos));
+            boolean durable = result.proof().isSome() && privateScaffoldOwner(player) && currentShelterJob(held, activeServer);
             if (!durable) {
                 if (stagedShelters.replace(job.settlement().id(), held, held.in(BuilderPhase.MUTATION_STOPPED))) {
                     settlementFeedback(player, "shelter_scaffold_install_stopped");
@@ -4127,6 +4148,91 @@ public final class MinecraftRealmZones {
             if (stagedShelters.replace(job.settlement().id(), held, continued) && last) {
                 settlementFeedback(player, "shelter_scaffold_installed", proof.installed());
             }
+        });
+    }
+
+    /** Restore one previously confirmed section per I/O turn, without advancing the order or touching stock. */
+    private boolean restoreStarterSupports(HeldShelter held, BlockPoint from) {
+        var proof = held.confirmed().orElse(null);
+        if (proof == null) return false;
+        var job = held.job();
+        var settlement = job.settlement();
+        var level = held.player().level();
+        var probe = new MinecraftShelterPlacementProbe(level, held.player(), settlement.territory(),
+                step -> false, source -> false);
+        var claims = proof.claims();
+        if (scaffoldRepair != null && !scaffoldRepair.order().equals(job.token())) {
+            if (scaffoldRepairSaves.isOccupied()) return true;
+            scaffoldRepair = null;
+        }
+        int ordinal = scaffoldRepair == null ? 0 : scaffoldRepair.ordinal();
+        if (scaffoldRepair == null) {
+            // Recover from the first lost support, so dependent sections can regain footing.
+            while (ordinal < claims.size() && probe.matchesAnchoredInstallations(List.of(claims.get(ordinal)))) ordinal++;
+            if (ordinal == claims.size()) return false;
+        }
+        if (!privateScaffoldOwner(held.player()) || scaffoldRepairSaves.isOccupied() || scaffoldSaves.isOccupied()
+                || scaffoldIntents.isOccupied() || buildWrites.isOccupied()) return true;
+        var claim = claims.get(ordinal);
+        var position = claim.position();
+        var target = new BlockPoint(position.getX(), position.getY(), position.getZ());
+        var dimension = settlement.dimension();
+        var chunks = List.of(ShelterPlacementSaveCoverage.chunkAt(dimension, target));
+        var queue = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
+        if (queue == null || !(level.getChunkSource().chunkScanner() instanceof IOWorker terrain)) return true;
+        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return true;
+        var lease = admitted.value();
+        boolean submitted = false;
+        try {
+            if (!probe.matchesAnchoredInstallations(List.of(claim))) {
+                if (!probe.clearedScaffoldPosition(target)) return true;
+                var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), job.worker(), from);
+                avoidBuilderOwner(occupied, held.player(), from);
+                var retreat = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied,
+                        activeWorldBudget.child(SHELTER_PREVIEW_BUDGET));
+                lastCitizenPathTick = uiTick;
+                var repairingProbe = new MinecraftShelterPlacementProbe(level, held.player(), settlement.territory(),
+                        step -> false, source -> false, some(citizenProjectionAdapter(held.player(), settlement, job.marker())));
+                var outcome = repairingProbe.restoreConfirmedScaffold(proof, ordinal, from, retreat);
+                if (outcome != ShelterWorkReservations.NativeOutcome.APPLIED) return true;
+            }
+            // Keep the worker and exact cursor while the replacement is being saved.
+            // If save admission fails, retry observation, not the physical placement.
+            var repair = new ScaffoldRepair(job.token(), claim, ordinal);
+            boolean firstSave = scaffoldRepair == null;
+            scaffoldRepair = repair;
+            if (firstSave && level.getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
+                worker.animateWorkStroke();
+            }
+            if (!queue.getAsBoolean()) return true;
+            var selection = held.selection().orElseThrow();
+            var sync = shelterApprovalSync;
+            int version = SharedConstants.getCurrentVersion().dataVersion().version();
+            submitted = scaffoldRepairSaves.submit(() -> {
+                try (lease) {
+                    var saved = MinecraftStorageSaveLane.verifyChunks(terrain, dimension, chunks, regions -> {
+                        selection.verifyConfirmedScaffold(proof);
+                        return MinecraftSavedShelterObservation.forceRestoredScaffold(
+                                regions, version, dimension, claim, sync) ? some(Boolean.TRUE) : none();
+                    }).join();
+                    return new ScaffoldRepairSave(repair, saved.isSome());
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("Cannot confirm repaired scaffold, order {}", repair.order(), failure);
+                    return new ScaffoldRepairSave(repair, false);
+                }
+            });
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Could not restore a needed scaffold, order {}", job.token(), failure);
+        } finally {
+            if (!submitted) lease.close();
+        }
+        return true;
+    }
+
+    private void tickScaffoldRepairSave() {
+        scaffoldRepairSaves.poll().inspect(result -> {
+            if (scaffoldRepair == result.repair() && result.confirmed()) scaffoldRepair = null;
         });
     }
 
@@ -4253,6 +4359,10 @@ public final class MinecraftRealmZones {
             stopStarterBuild(held);
             return;
         }
+        if (!returning && restoreStarterSupports(held, start)) {
+            run.releaseRetreatScan();
+            return;
+        }
         lastCitizenPathTick = uiTick;
         var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, start);
@@ -4350,7 +4460,13 @@ public final class MinecraftRealmZones {
         var preparation = probe.prepare(pending, stance, job.stock());
         if (preparation.isErr()) {
             switch (preparation.err().toOptional().orElseThrow()) {
-                case STOCK -> recordStarterObstruction(held, run, StarterBuildStall.Obstruction.MATERIAL);
+                case STOCK -> {
+                    if (!run.materialReported) {
+                        run.materialReported = true;
+                        settlementFeedback(player, "shelter_home_waiting_for_material", run.ordinal, run.count);
+                    }
+                    run.retryAt = uiTick + 20;
+                }
                 case TARGET -> {
                     var proof = new MinecraftShelterPlacementProbe.Retreat(job.refuge(), occupied, room, true, witness);
                     if (!clearStarterObstruction(held, run, probe, step, stance, proof)) {
@@ -4716,6 +4832,7 @@ public final class MinecraftRealmZones {
             return;
         }
         run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
+        if (restoreStarterSupports(held, request.stance())) return;
         if (!workerAtShelterPoint(held, request.stance()) || !buildPrefixStillPlaced(held, run)) {
             recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
             return;
@@ -4800,6 +4917,7 @@ public final class MinecraftRealmZones {
         run.ordinal++;
         run.editReported = false;
         run.storageReported = false;
+        run.materialReported = false;
         if (run.ordinal == run.count) run.exit.planned(witness);
         run.stall.progressed();
         if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {

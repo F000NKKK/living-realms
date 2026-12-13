@@ -189,7 +189,16 @@ final class MinecraftSavedShelterObservationTest {
                 DirectorySync::forceNio).isNone());
         assertFalse(Files.exists(nextJournal));
 
+        var restoredClaim = witness.claims().getFirst();
+        assertFalse(MinecraftSavedShelterObservation.forceRestoredScaffold(
+                directory, VERSION, WORLD, restoredClaim, path -> {
+                    throw new AssertionError("A substituted section must not be forced as a repair");
+                }));
+        selected.verifyConfirmedScaffold(witness);
         write(0, 0, starterScaffoldChunk(state, list(own), a));
+        assertTrue(MinecraftSavedShelterObservation.forceRestoredScaffold(
+                directory, VERSION, WORLD, restoredClaim, DirectorySync::forceNio));
+        assertArrayEquals(receiptBytes, Files.readAllBytes(firstReceipt));
         var second = selected.publishFollowingInstall(directory, VERSION, witness, observations, secondToken,
                 DirectorySync::forceNio).toOptional().orElseThrow();
         assertEquals(b, second.permit().target());
