@@ -55,6 +55,29 @@ final class CitizenAttentionTest {
     }
 
     @Test
+    void childrenMirrorTwoPlayPulsesWithoutChangingDirectionOrHitState() {
+        long tick = 0xffffffF8L;
+        long first = encodePlay(tick, false, 90F, -15F);
+        long reply = encodePlay(tick, true, -90F, 15F);
+        assertTrue(greetingCue(first));
+        assertTrue(greetingCue(reply));
+        assertFalse(hitActive(first, tick + 5));
+        assertEquals(0F, sample(first, tick, 0).greetingArm());
+        assertEquals(1F, sample(first, tick + 5, 0).greetingArm());
+        assertEquals(0F, sample(reply, tick + 5, 0).greetingArm());
+        assertEquals(1F, sample(reply, tick + 10, 0).greetingArm());
+        assertEquals(0F, sample(first, tick + 12, 0).greetingArm());
+        var second = sample(first, tick + 17, 0);
+        assertEquals(1F, second.greetingArm());
+        assertEquals(.5F, second.greetingNod());
+        assertEquals(90F, second.yaw());
+        assertEquals(-15F, second.pitch());
+        assertEquals(0F, second.recoil());
+        assertEquals(1F, sample(reply, tick + 22, 0).greetingArm());
+        assertNull(sample(reply, tick + 28, 0));
+    }
+
+    @Test
     void ordinaryAttentionNeverProducesSocialGestures() {
         for (boolean hit : new boolean[]{true, false}) {
             long cue = encode(100, hit, 30F, -12F);
