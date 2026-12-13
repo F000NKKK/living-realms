@@ -183,7 +183,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, BREAD_CRAFT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -477,9 +477,10 @@ public final class MinecraftRealmZones {
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
             MinecraftStarterCraft.Plan plan, long expires, MemoryReservation memory) {}
 
-    private enum WorkshopTask { INSTALL, WOODEN_PICKAXE, STONE_PICKAXE, MINE_STONE }
+    private enum WorkshopTask { INSTALL, WOODEN_PICKAXE, STONE_PICKAXE, MINE_STONE, BREAD }
     private enum WorkshopPhase { TO_STOCK, TO_SITE, RETURNING }
-    private sealed interface WorkshopStock permits WorkbenchMaterial, PickaxeMaterials, StoneMaterials {}
+    private sealed interface WorkshopStock permits WorkbenchMaterial, PickaxeMaterials, StoneMaterials, BreadMaterials {}
+    private record BreadMaterials(MinecraftStarterBread.Plan plan) implements WorkshopStock {}
     private record StoneMaterials(MinecraftStarterStone.Order order) implements WorkshopStock {}
     private record WorkbenchMaterial(MinecraftStarterWorkshop.StockSlot slot) implements WorkshopStock {}
     private record PickaxeMaterials(MinecraftStarterTools.Plan plan) implements WorkshopStock {}
@@ -1150,6 +1151,9 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("food_register")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.FOOD_REGISTER))))
+                                        .then(Commands.literal("bread_craft")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.BREAD_CRAFT))))
                                         .then(Commands.literal("farm_collect")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_COLLECT)))
                                         .then(Commands.literal("farm_plant")
@@ -3991,12 +3995,14 @@ public final class MinecraftRealmZones {
                 return startStarterCraft(player, settlement, anchor, StringArgumentType.getString(context, STOCK_SOURCE));
             }
             if (check == StarterShelterCheck.STARTER_WORKSHOP || check == StarterShelterCheck.STARTER_PICKAXE
-                    || check == StarterShelterCheck.STARTER_STONE || check == StarterShelterCheck.STARTER_STONE_PICKAXE) {
+                    || check == StarterShelterCheck.STARTER_STONE || check == StarterShelterCheck.STARTER_STONE_PICKAXE
+                    || check == StarterShelterCheck.BREAD_CRAFT) {
                 var selected = selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max()));
                 var task = switch (check) {
                     case STARTER_WORKSHOP -> WorkshopTask.INSTALL;
                     case STARTER_STONE -> WorkshopTask.MINE_STONE;
                     case STARTER_STONE_PICKAXE -> WorkshopTask.STONE_PICKAXE;
+                    case BREAD_CRAFT -> WorkshopTask.BREAD;
                     default -> WorkshopTask.WOODEN_PICKAXE;
                 };
                 return selected.filter(bounds -> SettlementDialog.trailArgument(bounds)
@@ -4422,7 +4428,11 @@ public final class MinecraftRealmZones {
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
                 food, privateScaffoldOwner(player), supplyOwnerAllowed(player),
                 selectionBounds(player).filter(bounds -> DemographicSupplySurvey.eligible(bounds, settlement.territory())).toOptional(),
-                farm, selectionBounds(player).filter(bounds -> StarterFarm.eligible(bounds, settlement.territory())).toOptional());
+                farm, selectionBounds(player).filter(bounds -> StarterFarm.eligible(bounds, settlement.territory())).toOptional(),
+                selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max()))
+                        .filter(bounds -> constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(stock ->
+                            breadSupplyCurrent(settlement, anchor, stock) && MinecraftStarterWorkshop.installed(player,
+                                settlement.territory(), stock, bounds.min()))).toOptional());
         return 1;
     }
 
@@ -6780,6 +6790,7 @@ public final class MinecraftRealmZones {
             case WOODEN_PICKAXE -> "pickaxe_";
             case STONE_PICKAXE -> "stone_pickaxe_";
             case MINE_STONE -> "stone_order_";
+            case BREAD -> "bread_";
         } + reason;
     }
 
@@ -6811,13 +6822,19 @@ public final class MinecraftRealmZones {
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = survey.barrel(stock);
         if (barrel == null) return workshopFeedback(player, supplyOrder, "craft_stock");
+        if (task == WorkshopTask.BREAD) {
+            var supply = supplyRegion(settlement.id());
+            if (supply == null || !supply.matches(settlement, marker) || !supply.bounds().contains(stock)) {
+                return workshopFeedback(player, supplyOrder, "bread_supply");
+            }
+        }
         if (automaticTool && (task != WorkshopTask.WOODEN_PICKAXE || !MinecraftStarterTools.needsStarterPickaxe(barrel))) return 0;
 
         var markedRock = task == WorkshopTask.MINE_STONE
                 ? MinecraftStarterStone.visibleRock(player, settlement.territory(), stock, target) : null;
         var validSite = switch (task) {
             case INSTALL -> MinecraftStarterWorkshop.siteAvailable(player, settlement.territory(), stock, target);
-            case WOODEN_PICKAXE, STONE_PICKAXE -> MinecraftStarterWorkshop.installed(player, settlement.territory(), stock, target);
+            case WOODEN_PICKAXE, STONE_PICKAXE, BREAD -> MinecraftStarterWorkshop.installed(player, settlement.territory(), stock, target);
             case MINE_STONE -> MinecraftStarterWoodSurvey.dropsEnabled(player)
                     && markedRock != null;
         };
@@ -6834,6 +6851,9 @@ public final class MinecraftRealmZones {
                     yield MinecraftStarterTools.vanilla(player.level(), tier)
                             .andThen(output -> MinecraftStarterTools.plan(barrel, output, tier)).map(PickaxeMaterials::new);
                 }
+                case BREAD -> MinecraftStarterBread.vanilla(player.level())
+                        .flatMap(output -> MinecraftStarterBread.plan(barrel, output))
+                        .<Option<WorkshopStock>>map(plan -> some(new BreadMaterials(plan))).orElseGet(() -> none());
                 case MINE_STONE -> MinecraftStarterStone.reserve(barrel, markedRock)
                         .map(StoneMaterials::new);
             };
@@ -6880,6 +6900,11 @@ public final class MinecraftRealmZones {
         } finally {
             if (starterWorkshop == null) admitted.value().close();
         }
+    }
+
+    private boolean breadSupplyCurrent(SettlementRegistry.Settlement settlement, BlockPoint marker, BlockPoint stock) {
+        var supply = supplyRegion(settlement.id());
+        return supply != null && supply.matches(settlement, marker) && supply.bounds().contains(stock);
     }
 
     private int workshopFeedback(ServerPlayer player, UUID supplyOrder, String message) {
@@ -6939,6 +6964,9 @@ public final class MinecraftRealmZones {
             case PickaxeMaterials material -> MinecraftStarterTools.current(barrel, material.plan())
                     && (!job.automaticTool() || MinecraftStarterTools.needsStarterPickaxe(barrel))
                     && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
+            case BreadMaterials material -> breadSupplyCurrent(settlement, job.marker(), job.stock())
+                    && MinecraftStarterBread.current(barrel, material.plan())
+                    && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
             case StoneMaterials material -> workshopPhase == WorkshopPhase.RETURNING ? workshopStoneCarrier == worker
                     : MinecraftStarterWoodSurvey.dropsEnabled(player) && MinecraftStarterStone.current(barrel, material.order())
                     && material.order().target().equals(
@@ -6971,11 +6999,16 @@ public final class MinecraftRealmZones {
                 worker.showWorkItem(mined.order().pick().expected());
                 return;
             }
+            if (job.materials() instanceof BreadMaterials) {
+                worker.showWorkItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WHEAT));
+                return;
+            }
             worker.showWorkProp(switch (job.materials()) {
                 case WorkbenchMaterial ignored -> CitizenEntity.WorkProp.CRAFTING_TABLE;
                 case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
                         ? CitizenEntity.WorkProp.BUILD_BLOCK : CitizenEntity.WorkProp.OAK_PLANKS;
                 case StoneMaterials ignored -> throw new IllegalStateException("mining uses the selected stock item");
+                case BreadMaterials ignored -> throw new IllegalStateException("bread uses the selected ingredient");
             });
             return;
         }
@@ -7003,6 +7036,16 @@ public final class MinecraftRealmZones {
                     ? CitizenEntity.WorkProp.STONE_PICKAXE : CitizenEntity.WorkProp.WOODEN_PICKAXE);
             return;
         }
+        if (workshopPhase == WorkshopPhase.TO_SITE && job.materials() instanceof BreadMaterials) {
+            if (enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
+                    CitizenRouteTask.start(job.stance(), job.berth()), false) == 0) {
+                finishStarterWorkshop(job, false);
+                return;
+            }
+            workshopPhase = WorkshopPhase.RETURNING;
+            worker.showWorkItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BREAD));
+            return;
+        }
         starterWorkshop = null; // Spend the one attempt before invoking the native path.
         boolean placed = false;
         try {
@@ -7011,6 +7054,8 @@ public final class MinecraftRealmZones {
                         job.target(), barrel, material.slot());
                 case PickaxeMaterials material -> barrel != null
                         && MinecraftStarterTools.apply(player.level(), barrel, material.plan());
+                case BreadMaterials material -> barrel != null
+                        && MinecraftStarterBread.apply(player.level(), barrel, material.plan());
                 case StoneMaterials material -> workshopStoneCarrier == worker
                         && MinecraftStarterStone.deposit(barrel, worker.workCargo(), material.order().drop());
             };
@@ -7145,6 +7190,7 @@ public final class MinecraftRealmZones {
                     case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
                             ? WorkshopTask.STONE_PICKAXE : WorkshopTask.WOODEN_PICKAXE;
                     case StoneMaterials ignored -> WorkshopTask.MINE_STONE;
+                    case BreadMaterials ignored -> WorkshopTask.BREAD;
                 };
                 settlementFeedback(job.owner(), workshopMessage(task, placed ? "done" : "stopped"));
             }
