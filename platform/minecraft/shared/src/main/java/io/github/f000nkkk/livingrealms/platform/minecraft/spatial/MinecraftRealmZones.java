@@ -2389,7 +2389,8 @@ public final class MinecraftRealmZones {
             if (route.home() != null && (!(completedHomes instanceof Some<MinecraftHomes>(var homes))
                     || !homes.current(route.settlement(), route.anchor()).contains(route.home())
                     || !settlements.markerAt(route.settlement().dimension(), route.anchor()).isSomeAnd(route.settlement()::equals)
-                    || MinecraftDemographicSupplyReader.homeBeds(player, route.home()).orElse(0) == 0)) {
+                    || !CitizenHomeRest.hasRoom(MinecraftDemographicSupplyReader.homeBeds(player, route.home()).orElse(0),
+                            homeUsers(route.settlement(), route.home().bedLayer(), snapshot, route.citizen())))) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 continue;
             }
@@ -3634,16 +3635,7 @@ public final class MinecraftRealmZones {
             int beds = MinecraftDemographicSupplyReader.homeBeds(player, home).orElse(0);
             if (beds == 0) continue;
             if (layer.contains(start)) return true;
-            var users = new HashSet<UUID>();
-            for (var row : residents) {
-                if (row.position().isSomeAnd(layer::contains)) users.add(row.identity().citizen());
-            }
-            for (var route : activeCitizenRoutes.values()) {
-                if (route.settlement().dimension().equals(settlement.dimension()) && layer.contains(route.task().goal())) {
-                    users.add(route.citizen());
-                }
-            }
-            if (!CitizenHomeRest.hasRoom(beds, users.size())) continue;
+            if (!CitizenHomeRest.hasRoom(beds, homeUsers(settlement, layer, residents, citizen))) continue;
             for (var point : CitizenHomeRest.goals(layer, start)) {
                 if (!occupied.contains(point) && !citizenMotionReservations.covers(settlement.dimension(), point)
                         && activeCitizenRoutes.values().stream().noneMatch(route ->
@@ -3659,6 +3651,22 @@ public final class MinecraftRealmZones {
                     false, goals.get(reached.goal()));
         }
         return true; // A failed home search spends this idle turn; no second search.
+    }
+
+    /** Count each other resident once, including residents already walking to this interior. */
+    private int homeUsers(SettlementRegistry.Settlement settlement, Cuboid layer,
+            List<CitizenPosition.State> residents, UUID excluded) {
+        var users = new HashSet<UUID>();
+        for (var row : residents) {
+            if (!row.identity().citizen().equals(excluded) && row.position().isSomeAnd(layer::contains)) {
+                users.add(row.identity().citizen());
+            }
+        }
+        for (var route : activeCitizenRoutes.values()) {
+            if (!route.citizen().equals(excluded) && route.settlement().dimension().equals(settlement.dimension())
+                    && layer.contains(route.task().goal())) users.add(route.citizen());
+        }
+        return users.size();
     }
 
     private void recoverCitizenRest(WorldSpatialCitizenSession.ProjectionCandidate candidate,
