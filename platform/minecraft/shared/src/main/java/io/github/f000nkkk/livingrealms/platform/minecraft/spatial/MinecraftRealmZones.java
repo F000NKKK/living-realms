@@ -136,6 +136,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenWorkRate;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenMentorship;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSchoolPolicy;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenEducation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenStudyTravel;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLessonSchedule;
@@ -1174,7 +1175,11 @@ public final class MinecraftRealmZones {
                         .then(Commands.literal("auto_enrollment")
                                 .executes(context -> configureManagedEnrollment(context.getSource().getPlayerOrException(), true)))
                         .then(Commands.literal("manual_enrollment")
-                                .executes(context -> configureManagedEnrollment(context.getSource().getPlayerOrException(), false))))
+                                .executes(context -> configureManagedEnrollment(context.getSource().getPlayerOrException(), false)))
+                        .then(Commands.literal("profile")
+                                .then(Commands.argument("citizen_id", StringArgumentType.word())
+                                        .executes(context -> educationProfile(context.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(context, "citizen_id"))))))
                 .then(Commands.literal("rail").then(Commands.literal("survey")
                         .executes(context -> surveyRail(context.getSource().getPlayerOrException()))))
                 .then(Commands.literal("navigation")
@@ -2676,6 +2681,40 @@ public final class MinecraftRealmZones {
         });
     }
 
+    /** Read-only logical education report; does not require the resident to be projected. */
+    private int educationProfile(ServerPlayer player, String target) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            UUID id;
+            try {
+                id = UUID.fromString(target);
+            } catch (IllegalArgumentException invalid) {
+                player.sendSystemMessage(Component.literal("Use a citizen UUID."));
+                return 0;
+            }
+            if (!citizens.isResident(value.id(), id)) {
+                player.sendSystemMessage(Component.literal("No resident with that identity in this settlement."));
+                return 0;
+            }
+            var life = citizens.lifeProfile(id).toOptional();
+            if (life.isEmpty()) {
+                player.sendSystemMessage(Component.literal("Resident life profile unavailable."));
+                return 0;
+            }
+            var education = citizens.education(id).unwrapOr(CitizenEducation.EMPTY);
+            var skills = citizens.skills(id).unwrapOr(CitizenSkills.EMPTY);
+            player.sendSystemMessage(Component.literal("Education profile " + id + "; "
+                    + (education.graduationAge(life.get(), citizens.day()) ? "graduation age reached" : "not graduated")));
+            for (var trade : CitizenSkills.Trade.values()) {
+                player.sendSystemMessage(Component.literal(trade.name() + ": "
+                        + education.taughtExperience(trade) + " taught XP, "
+                        + education.completedLessons(trade) + " lessons, "
+                        + education.qualification(trade, life.get(), citizens.day()).name()
+                        + "; total XP " + skills.experience(trade) + ", rank " + skills.rank(trade).name()));
+            }
+            return 1;
+        });
+    }
+
     private int changeSchoolRoster(ServerPlayer player, String target, boolean add) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
             if (!ExperimentalFeatures.enabled() || !activeServer.getPlayerList().isOp(player.nameAndId())) return 0;
@@ -2738,7 +2777,7 @@ public final class MinecraftRealmZones {
     }
 
     /** At most 32 x 8 direct logical checks once per persisted simulation day.
-     * Unplaced residents and missing biological profiles are retained unless absence is authoritative.
+     * Unplaced residents are checked by identity; missing biological profiles alone never cause removal.
      */
     private void pruneSchoolRosters() {
         if (!ExperimentalFeatures.enabled() || schoolRosterPrunedDay == citizens.day()
@@ -2751,10 +2790,9 @@ public final class MinecraftRealmZones {
             var current = settlements.at(dimension, anchor).toOptional().orElse(null);
             if (current == null || !area.matches(current, anchor)) continue;
             changed |= registry.pruneRoster(area, id -> {
-                if (citizens.referenceFor(id).isNone()) return true;
-                if (citizens.lifeProfile(id).isSomeAnd(life ->
-                        !CitizenMentorship.learnerEligible(life, citizens.day()))) return true;
-                return citizens.rest(id).isSomeAnd(rest -> !citizens.matchesRest(area.settlement(), id, rest));
+                if (!citizens.isResident(area.settlement(), id)) return true;
+                return citizens.lifeProfile(id).isSomeAnd(life ->
+                        !CitizenMentorship.learnerEligible(life, citizens.day()));
             });
         }
         if (changed) registry.queueSave(activeServer);
