@@ -714,10 +714,15 @@ final class WorldSpatialCitizenSessionTest {
                             .ok().toOptional().orElseThrow());
                     for (int i = 0; i < 20; i++) assertTrue(session.teachSkill(HOME, mentor, learner, trade).isOk());
                     assertEquals(some(empty.gain(trade, 100)), session.skills(learner));
+                    var evidence = session.education(learner).toOptional().orElseThrow();
+                    assertEquals(100, evidence.taughtExperience(trade));
+                    assertTrue(evidence.certified(trade));
+                    assertEquals(0, session.education(mentor).toOptional().orElseThrow().taughtExperience(trade));
                     assertEquals(some(skilled), session.skills(mentor));
                     assertEquals(some(skilled), session.skills(elder));
                     assertTrue(session.checkpoint());
                     assertTrue(session.teachSkill(HOME, mentor, learner, trade).isOk());
+                    assertEquals(some(evidence), session.education(learner));
                     assertFalse(session.isDirty());
                     session.advanceDemography(42, 1, 0, id -> true);
                     assertTrue(session.teachSkill(HOME, mentor, child, trade).isOk());
@@ -728,6 +733,9 @@ final class WorldSpatialCitizenSessionTest {
                 }
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertEquals(some(empty.gain(trade, 120)), session.skills(learner));
+                    assertEquals(100, session.education(learner).toOptional().orElseThrow().taughtExperience(trade));
+                    assertTrue(session.education(learner).toOptional().orElseThrow().certified(trade));
+                    assertEquals(10, session.education(child).toOptional().orElseThrow().taughtExperience(trade));
                     assertEquals(some(empty.gain(trade, 10)), session.skills(child));
                     assertEquals(some(skilled), session.skills(mentor));
                     assertFalse(session.isDirty());
