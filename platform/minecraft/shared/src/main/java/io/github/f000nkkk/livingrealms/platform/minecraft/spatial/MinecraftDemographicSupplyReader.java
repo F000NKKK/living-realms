@@ -73,57 +73,144 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
         return java.util.OptionalInt.of(beds);
     }
 
-    /** Read actual tilled soil and wheat; never load chunks or change blocks. */
-    static StarterFarm.Survey farm(
-            ServerPlayer owner, Cuboid field, Cuboid territory) {
-        if (!StarterFarm.eligible(field, territory)) {
-            return new StarterFarm.Survey(
-                    StarterFarm.Status.INVALID, 0, 0, 0);
-        }
-        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
-        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
-        return StarterFarm.survey(field, territory, reader::farmCell);
+    /** Bounded halo for water, attached stems and upper cane segments; never force loads. */
+    private static MinecraftDemographicSupplyReader farmReader(ServerPlayer owner, Cuboid field, Cuboid territory) {
+        var min = field.min();
+        var max = field.max();
+        var bounds = new Cuboid(new BlockPoint((int) Math.max(territory.min().x(), (long) min.x() - 1),
+                min.y() - 1, (int) Math.max(territory.min().z(), (long) min.z() - 1)),
+                new BlockPoint((int) Math.min(territory.max().x(), (long) max.x() + 1),
+                        (int) Math.min(territory.max().y(), (long) max.y() + 3),
+                        (int) Math.min(territory.max().z(), (long) max.z() + 1)));
+        return new MinecraftDemographicSupplyReader(owner, bounds);
+    }
+
+    static StarterFarm.Survey farm(ServerPlayer owner, Cuboid field, Cuboid territory) {
+        if (!StarterFarm.eligible(field, territory)) return new StarterFarm.Survey(StarterFarm.Status.INVALID, 0, 0, 0);
+        var reader = farmReader(owner, field, territory);
+        return StarterFarm.survey(field, territory, point -> reader.farmCell(point, field));
     }
 
     static java.util.List<StarterFarm.Work> farmOffers(ServerPlayer owner, Cuboid field, Cuboid territory) {
         if (!StarterFarm.eligible(field, territory)) return java.util.List.of();
-        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
-        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
-        return StarterFarm.harvestOffers(field, territory, reader::farmCell);
+        var reader = farmReader(owner, field, territory);
+        return StarterFarm.harvestOffers(field, territory, point -> reader.farmCell(point, field));
     }
 
-    static java.util.List<StarterFarm.Work> plantingOffers(ServerPlayer owner, Cuboid field, Cuboid territory) {
+    static java.util.List<StarterFarm.Work> plantingOffers(ServerPlayer owner, Cuboid field, Cuboid territory,
+            StarterFarm.Crop crop) {
         if (!StarterFarm.eligible(field, territory)) return java.util.List.of();
-        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
-        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
-        return StarterFarm.plantingOffers(field, territory, reader::farmCell);
+        var reader = farmReader(owner, field, territory);
+        return StarterFarm.plantingOffers(field, territory, point -> reader.farmCell(point, field), crop);
+    }
+
+    static java.util.List<StarterFarm.Work> collectionOffers(ServerPlayer owner, Cuboid field, Cuboid territory) {
+        if (!StarterFarm.eligible(field, territory)) return java.util.List.of();
+        var reader = farmReader(owner, field, territory);
+        return StarterFarm.collectionOffers(field, territory, point -> reader.farmCell(point, field));
     }
 
     /** Caller owns a single-use work order, and must verify the live resident at its stance. */
     static boolean harvestCrop(ServerPlayer owner, Cuboid field, Cuboid territory, StarterFarm.Work work) {
-        if (!field.contains(work.crop()) || field.contains(work.stance())
-                || !territory.contains(work.stance()) || work.crop().y() != work.stance().y()
-                || Math.abs((long) work.crop().x() - work.stance().x())
-                    + Math.abs((long) work.crop().z() - work.stance().z()) != 1
-                || !MinecraftStarterWoodSurvey.dropsEnabled(owner)
-                || !StarterFarm.eligible(field, territory)) return false;
-        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
-        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
-        var survey = StarterFarm.survey(field, territory, reader::farmCell);
-        if (!survey.founded() || reader.farmCell(work.crop()) != StarterFarm.Cell.MATURE) return false;
+        if (!MinecraftStarterWoodSurvey.dropsEnabled(owner) || !StarterFarm.eligible(field, territory)) return false;
+        var reader = farmReader(owner, field, territory);
+        if (!StarterFarm.harvestOffers(field, territory, point -> reader.farmCell(point, field)).contains(work)) return false;
         var crop = work.crop();
-        return owner.level().destroyBlock(new BlockPos(crop.x(), crop.y(), crop.z()), true);
+        var pos = new BlockPos(crop.x(), crop.y(), crop.z());
+        var state = reader.farmState(pos);
+        if (state == null) return false;
+        if (state.is(Blocks.SUGAR_CANE)) {
+            var top = reader.caneTop(pos);
+            if (top == null || top.equals(pos)) return false;
+            pos = top;
+        }
+        // Harvest fruit, mature annual crops or the top cane segment, never its root.
+        return owner.level().destroyBlock(pos, true);
     }
 
-    private StarterFarm.Cell farmCell(BlockPoint point) {
-        var crop = new BlockPos(point.x(), point.y(), point.z());
-        var soil = crop.below();
-        var cropChunk = loadedAuthorized(crop);
-        var soilChunk = loadedAuthorized(soil);
-        if (cropChunk == null || soilChunk == null) return StarterFarm.Cell.UNKNOWN;
-        if (!soilChunk.getBlockState(soil).is(Blocks.FARMLAND)) return StarterFarm.Cell.INVALID;
-        var state = cropChunk.getBlockState(crop);
-        if (state.isAir()) return StarterFarm.Cell.EMPTY;
+    private net.minecraft.world.level.block.state.BlockState farmState(BlockPos pos) {
+        var chunk = loadedAuthorized(pos);
+        return chunk == null ? null : chunk.getBlockState(pos);
+    }
+
+    private static boolean caneSoil(net.minecraft.world.level.block.state.BlockState soil) {
+        return soil.is(net.minecraft.tags.BlockTags.DIRT) || soil.is(Blocks.SAND)
+                || soil.is(Blocks.RED_SAND) || soil.is(Blocks.MUD);
+    }
+
+    private StarterFarm.Cell caneGround(BlockPos soil) {
+        boolean unknown = false;
+        for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            var state = farmState(soil.relative(side));
+            if (state == null) unknown = true;
+            else if (state.getFluidState().is(net.minecraft.tags.FluidTags.WATER)) return StarterFarm.Cell.CANE_EMPTY;
+        }
+        return unknown ? StarterFarm.Cell.UNKNOWN : StarterFarm.Cell.INVALID;
+    }
+
+    /** Accept only an observed, bounded natural-height column, preserving its original base. */
+    private BlockPos caneTop(BlockPos base) {
+        for (int height = 1; height <= 3; height++) {
+            if ((long) base.getY() + height > Integer.MAX_VALUE) return null;
+            var above = base.above(height);
+            var state = farmState(above);
+            if (state == null) return null;
+            if (!state.is(Blocks.SUGAR_CANE)) return base.above(height - 1);
+        }
+        return null;
+    }
+
+    private boolean stemNear(BlockPos fruit, Cuboid field, boolean pumpkin, boolean attachedOnly) {
+        for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+            var neighbor = fruit.relative(side);
+            if (!field.contains(new BlockPoint(neighbor.getX(), neighbor.getY(), neighbor.getZ()))) continue;
+            var state = farmState(neighbor);
+            if (state == null) continue;
+            var stem = pumpkin ? Blocks.PUMPKIN_STEM : Blocks.MELON_STEM;
+            var attached = pumpkin ? Blocks.ATTACHED_PUMPKIN_STEM : Blocks.ATTACHED_MELON_STEM;
+            if (!attachedOnly && state.is(stem)) return true;
+            if (state.is(attached) && (!attachedOnly || state.getValue(
+                    net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING) == side.getOpposite())) return true;
+        }
+        return false;
+    }
+
+    private StarterFarm.Cell farmCell(BlockPoint point, Cuboid field) {
+        var pos = new BlockPos(point.x(), point.y(), point.z());
+        var soil = farmState(pos.below());
+        var state = farmState(pos);
+        if (soil == null || state == null) return StarterFarm.Cell.UNKNOWN;
+        boolean tilled = soil.is(Blocks.FARMLAND);
+        boolean dirt = soil.is(net.minecraft.tags.BlockTags.DIRT);
+        if (state.isAir()) {
+            if (tilled) return StarterFarm.Cell.EMPTY;
+            if (caneSoil(soil)) {
+                var ground = caneGround(pos.below());
+                if (ground == StarterFarm.Cell.CANE_EMPTY) return ground;
+                if (dirt && (stemNear(pos, field, true, false) || stemNear(pos, field, false, false))) {
+                    return StarterFarm.Cell.FRUIT_SPACE;
+                }
+                return ground;
+            }
+            return StarterFarm.Cell.INVALID;
+        }
+        if (state.is(Blocks.SUGAR_CANE)) {
+            if (!caneSoil(soil)) return StarterFarm.Cell.INVALID;
+            var ground = caneGround(pos.below());
+            if (ground != StarterFarm.Cell.CANE_EMPTY) return ground;
+            var top = caneTop(pos);
+            if (top == null) return StarterFarm.Cell.UNKNOWN;
+            return top.equals(pos) ? StarterFarm.Cell.GROWING : StarterFarm.Cell.MATURE;
+        }
+        if (state.is(Blocks.PUMPKIN) || state.is(Blocks.MELON)) {
+            return (tilled || dirt) && stemNear(pos, field, state.is(Blocks.PUMPKIN), true)
+                    ? StarterFarm.Cell.FRUIT : StarterFarm.Cell.INVALID;
+        }
+        if (!tilled) return StarterFarm.Cell.INVALID;
+        if (state.is(Blocks.PUMPKIN_STEM) || state.is(Blocks.MELON_STEM)
+                || state.is(Blocks.ATTACHED_PUMPKIN_STEM) || state.is(Blocks.ATTACHED_MELON_STEM)) {
+            return StarterFarm.Cell.GROWING;
+        }
         if (!MinecraftFarmCrops.supported(state.getBlock()) || !(state.getBlock() instanceof net.minecraft.world.level.block.CropBlock cropBlock)) {
             return StarterFarm.Cell.INVALID;
         }
