@@ -291,3 +291,18 @@ The detached relocation planner reserves a site outside the work area for the sa
 
 
 A per-slot relocation journal seals both exact addresses, item and component identity, approval revision, dimension, and bounded native item bytes. Publication uses a new file only, requires file and directory durability, and verifies readback against an independent SHA-256 identity. A partial write or failed durability remains unresolved and is never silently replaced. The native codec decodes only exact supported item data and rechecks the count and component digest. These are preparation and recovery primitives: no tick calls them yet, no logical transfer admission is activated, and no uncertain move is replayed.
+
+### Saved completion of a scaffolded starter home
+
+After the last permanent placement and the assigned resident's return to the
+refuge, the server checks the live footprint and current scaffold claims. It
+queues saves for the house's loaded terrain chunks only (at most four); it
+does not load missing terrain or synchronously wait on the tick. The existing
+construction I/O slot reauthenticates the selected approval and final scaffold
+receipt, then verifies every permanent and required-air cell on the native
+terrain save lane, before and after the region durability barrier. A missing
+chunk, missing roof block or blocked entrance cannot confirm completion. The
+owner applies the observation only to the same current order after checking
+the resident and live footprint again. This confirms house completion, not
+scaffold cleanup, crash replay or support removal. Flat orders that did not
+require temporary scaffolds retain their existing completion path.

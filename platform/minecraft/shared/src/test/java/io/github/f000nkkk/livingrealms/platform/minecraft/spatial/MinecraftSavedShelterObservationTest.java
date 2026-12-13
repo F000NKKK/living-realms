@@ -76,6 +76,68 @@ final class MinecraftSavedShelterObservationTest {
     @TempDir Path directory;
 
     @Test
+    void completedFootprintRequiresEverySavedChunkAndClearanceBeforeAndAfterForce() throws Exception {
+        var first = new BlockPoint(510, 64, 510);
+        var bounds = new Cuboid(first, new BlockPoint(514, 68, 514));
+        var blueprint = ShelterPlan.create(first, 5, 5, 3, bounds).ok().toOptional().orElseThrow();
+        var plan = io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint.materialize(blueprint)
+                .ok().toOptional().orElseThrow();
+        var chunks = MinecraftSavedShelterObservation.footprintChunks(WORLD, bounds);
+        assertEquals(Set.of(new ShelterPlacementSaveCoverage.Chunk(WORLD, 31, 31),
+                new ShelterPlacementSaveCoverage.Chunk(WORLD, 31, 32),
+                new ShelterPlacementSaveCoverage.Chunk(WORLD, 32, 31),
+                new ShelterPlacementSaveCoverage.Chunk(WORLD, 32, 32)), Set.copyOf(chunks));
+        var forced = new java.util.concurrent.atomic.AtomicInteger();
+        DirectorySync counted = path -> { forced.incrementAndGet(); return DirectorySync.forceNio(path); };
+        for (var address : chunks.subList(0, 3)) {
+            writeFootprintChunk(plan, address, null);
+        }
+        assertTrue(MinecraftSavedShelterObservation.forceStarterFootprint(
+                directory, VERSION, WORLD, bounds, plan, counted).isNone());
+        assertEquals(0, forced.get());
+        var last = chunks.getLast();
+        writeFootprintChunk(plan, last, null);
+        assertTrue(MinecraftSavedShelterObservation.forceStarterFootprint(
+                directory, VERSION, WORLD, bounds, plan, counted).isSome());
+        assertEquals(1, forced.get());
+
+        var interior = new BlockPoint(512, 65, 512);
+        assertTrue(MinecraftSavedShelterObservation.forceStarterFootprint(directory, VERSION, WORLD, bounds, plan,
+                path -> {
+                    writeFootprintChunk(plan, last, interior);
+                    return counted.force(path);
+                }).isNone());
+        assertEquals(2, forced.get());
+        assertTrue(MinecraftSavedShelterObservation.forceStarterFootprint(
+                directory, VERSION, WORLD, bounds, plan, counted).isNone());
+        assertEquals(2, forced.get());
+
+        var roof = new BlockPoint(512, 68, 512);
+        writeFootprintChunk(plan, last, roof);
+        assertTrue(MinecraftSavedShelterObservation.forceStarterFootprint(
+                directory, VERSION, WORLD, bounds, plan, counted).isNone());
+        assertEquals(2, forced.get());
+    }
+
+    private void writeFootprintChunk(MaterializedShelter plan, ShelterPlacementSaveCoverage.Chunk address,
+            BlockPoint inverted) throws IOException {
+        var root = chunk(address.x(), address.z(), StringTag.valueOf("air"), StringTag.valueOf("cobblestone"), list());
+        var states = root.getListOrEmpty("sections").getCompoundOrEmpty(0).getCompoundOrEmpty("block_states");
+        var data = new long[256];
+        for (int i = 0; i < plan.cellCount(); i++) {
+            var cell = plan.cellAt(i);
+            var point = cell.point();
+            if (!address.equals(ShelterPlacementSaveCoverage.chunkAt(WORLD, point))
+                    || (cell.block().isSome() == point.equals(inverted))) continue;
+            int index = Math.floorMod(point.x(), 16) + 16 * (Math.floorMod(point.z(), 16)
+                    + 16 * Math.floorMod(point.y(), 16));
+            data[index / 16] |= 1L << (4 * (index % 16));
+        }
+        states.putLongArray("data", data);
+        write(address.x(), address.z(), root);
+    }
+
+    @Test
     void selectedStarterBuildContinuesOnlyFromAnExactSavedSection() throws Exception {
         var world = Files.createDirectory(directory.resolve("world"));
         var approval = MinecraftStarterApprovalTest.fixtureSections(2);

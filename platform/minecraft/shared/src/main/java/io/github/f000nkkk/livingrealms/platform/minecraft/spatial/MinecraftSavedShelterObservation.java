@@ -26,6 +26,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJour
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
+import io.github.f000nkkk.livingrealms.foundation.types.Unit;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
@@ -347,6 +348,42 @@ final class MinecraftSavedShelterObservation {
         } catch (UnsupportedOperationException failure) {
             throw new IOException("Anvil region durability is unsupported", failure);
         }
+    }
+
+    /** Exact footprint, including empty entrance and interior. Keep only one decompressed chunk at a time. */
+    static List<ShelterPlacementSaveCoverage.Chunk> footprintChunks(NamespacedId dimension, Cuboid bounds) {
+        var min = bounds.min();
+        var max = bounds.max();
+        return java.util.stream.Stream.of(min, new BlockPoint(min.x(), min.y(), max.z()),
+                        new BlockPoint(max.x(), min.y(), min.z()), max)
+                .map(point -> ShelterPlacementSaveCoverage.chunkAt(dimension, point)).distinct().toList();
+    }
+
+    /** Caller owns the native save lane and has verified the bounded starter selection. */
+    static Option<Unit> forceStarterFootprint(Path directory, int version, NamespacedId dimension,
+            Cuboid bounds, MaterializedShelter plan, DirectorySync sync) throws IOException {
+        var chunks = footprintChunks(dimension, bounds);
+        if (!starterFootprintMatches(directory, version, dimension, chunks, plan)) return none();
+        forceRegions(directory, Set.copyOf(chunks), sync);
+        return starterFootprintMatches(directory, version, dimension, chunks, plan) ? some(Unit.INSTANCE) : none();
+    }
+
+    private static boolean starterFootprintMatches(Path directory, int version, NamespacedId dimension,
+            List<ShelterPlacementSaveCoverage.Chunk> chunks, MaterializedShelter plan) {
+        if (plan.cellCount() != io.github.f000nkkk.livingrealms.platform.spatial.StarterShelterBlueprint.reference().cellCount()) {
+            return false;
+        }
+        var reader = new ColdReader(directory, version, dimension);
+        int matched = 0;
+        for (var chunk : chunks) {
+            for (int i = 0; i < plan.cellCount(); i++) {
+                var cell = plan.cellAt(i);
+                if (!chunk.equals(ShelterPlacementSaveCoverage.chunkAt(dimension, cell.point()))) continue;
+                if (reader.prefix(dimension, cell) != ShelterPlacementJournal.PrefixObservation.MATCH) return false;
+                matched++;
+            }
+        }
+        return matched == plan.cellCount();
     }
 
     /**

@@ -473,7 +473,7 @@ public final class MinecraftRealmZones {
     private long trailStrikeAt;
 
     private StarterBuild build;
-    private SingleFlight<BuildWrite> buildWrites;
+    private SingleFlight<BuildIoResult> buildWrites;
     private SingleFlight<BuildRetreatResult> buildRetreats;
     private record BuildRetreatResult(UUID job, int ordinal, List<BlockPoint> witness) {}
     private MemoryReservation buildWriteReservation;
@@ -531,7 +531,10 @@ public final class MinecraftRealmZones {
                     java.util.Optional.of(intent.orElseThrow()));
         }
     }
-    private record BuildWrite(BuildRequest request, java.util.Optional<IOException> failure) {}
+    private sealed interface BuildIoResult permits BuildWrite, StarterCompletionWrite {}
+    private record BuildWrite(BuildRequest request, java.util.Optional<IOException> failure) implements BuildIoResult {}
+    private record StarterCompletionWrite(UUID job, boolean saved, java.util.Optional<IOException> failure)
+            implements BuildIoResult {}
     private MemoryReservation intentReservation;
     private ApprovalWork pendingShelterApproval;
     private DirectorySync shelterApprovalSync;
@@ -4189,12 +4192,8 @@ public final class MinecraftRealmZones {
                 recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
                 return;
             }
-            // Consume the held completion before recording experience. Only a
-            // verified full permanent build and safe return earns the award.
-            if (finishStarterBuild(held, BuilderPhase.HOME_COMPLETE)) {
-                awardCompletedWork(settlement.id(), job.worker(), CitizenWorkExperience.SHELTER, run.count);
-                settlementFeedback(player, "shelter_home_done", run.count);
-            }
+            if (run.scaffold.isPresent()) submitStarterCompletion(held, run);
+            else completeStarterBuild(held, run);
             return;
         }
         var placement = job.schedule().permanent().get(run.ordinal);
@@ -4382,19 +4381,100 @@ public final class MinecraftRealmZones {
         });
     }
 
+    private void completeStarterBuild(HeldShelter held, StarterBuild run) {
+        // Consume ownership before awarding experience.
+        var job = held.job();
+        if (finishStarterBuild(held, BuilderPhase.HOME_COMPLETE)) {
+            awardCompletedWork(job.settlement().id(), job.worker(), CitizenWorkExperience.SHELTER, run.count);
+            settlementFeedback(held.player(), "shelter_home_done", run.count);
+        }
+    }
+
+    /** Verify the exact house chunks off the game tick before completing a scaffolded order. */
+    private void submitStarterCompletion(HeldShelter held, StarterBuild run) {
+        var stage = held.job();
+        var dimension = stage.settlement().dimension();
+        var bounds = stage.plan().bounds();
+        var chunks = MinecraftSavedShelterObservation.footprintChunks(dimension, bounds);
+        var level = held.player().level();
+        var flush = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
+        if (!(level.getChunkSource().chunkScanner() instanceof IOWorker scanner) || flush == null) {
+            recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+            return;
+        }
+        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
+        var selected = run.selection;
+        var proofs = run.scaffold;
+        var sync = shelterApprovalSync;
+        var token = stage.token();
+        int version = SharedConstants.getCurrentVersion().dataVersion().version();
+        boolean accepted = false;
+        try {
+            if (!flush.getAsBoolean()) {
+                recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+                return;
+            }
+            accepted = buildWrites.submit(() -> {
+                try {
+                    selected.verifyPermanentHandoff(proofs);
+                    var plan = selected.approval().requirements().plan();
+                    boolean saved = MinecraftStorageSaveLane.verifyChunks(scanner, dimension, chunks, region ->
+                            MinecraftSavedShelterObservation.forceStarterFootprint(region, version, dimension, bounds, plan, sync))
+                            .join().isSome();
+                    return new StarterCompletionWrite(token, saved, java.util.Optional.empty());
+                } catch (IOException | RuntimeException failure) {
+                    return new StarterCompletionWrite(token, false, java.util.Optional.of(
+                            new IOException("Cannot verify completed starter footprint", failure)));
+                }
+            });
+            if (accepted) buildWriteReservation = admitted.value();
+        } finally {
+            if (!accepted) admitted.value().close();
+        }
+    }
+
+    private void confirmStarterCompletion(StarterCompletionWrite result) {
+        var run = build;
+        if (run == null || !run.job.equals(result.job()) || run.ordinal != run.count) return;
+        var stage = run.selection.approval().stage();
+        var held = stagedShelters.get(stage.settlement().id());
+        if (held == null || held.phase() != BuilderPhase.BUILDING_HOME || !held.job().equals(stage)) return;
+        if (!privateScaffoldOwner(held.player()) || !currentShelterJob(held, activeServer)) {
+            stopStarterBuild(held);
+            return;
+        }
+        if (result.failure().isPresent()) {
+            LOGGER.warn("Shelter completion verification stopped, order {}", run.job, result.failure().orElseThrow());
+            stopStarterBuild(held);
+            return;
+        }
+        if (!result.saved() || !workerAtShelterPoint(held, stage.refuge())
+                || !buildPrefixStillPlaced(held, run) || !starterClearanceStillOpen(held, run)) {
+            recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
+            return;
+        }
+        completeStarterBuild(held, run);
+    }
+
     private void tickBuildWrite() {
         buildWrites.poll().inspect(result -> {
             buildWriteReservation.close();
             buildWriteReservation = null;
             var run = build;
-            var request = result.request();
+            if (result instanceof StarterCompletionWrite completion) {
+                confirmStarterCompletion(completion);
+                return;
+            }
+            var written = (BuildWrite) result;
+            var request = written.request();
             if (run == null || run.pending != request || !run.job.equals(request.job())) return;
             var job = run.selection.approval().stage();
             var settlement = job.settlement();
             var held = stagedShelters.get(settlement.id());
             if (held == null || held.phase() != BuilderPhase.BUILDING_HOME || !held.job().equals(job)) return;
-            if (result.failure().isPresent()) {
-                result.failure().ifPresent(failure -> LOGGER.warn("Shelter placement journal stopped, order {}", job.token(), failure));
+            if (written.failure().isPresent()) {
+                written.failure().ifPresent(failure -> LOGGER.warn("Shelter placement journal stopped, order {}", job.token(), failure));
                 stopStarterBuild(held);
                 return;
             }
