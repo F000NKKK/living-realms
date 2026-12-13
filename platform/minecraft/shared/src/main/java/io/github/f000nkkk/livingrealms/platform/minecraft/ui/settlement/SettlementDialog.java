@@ -172,7 +172,7 @@ public final class SettlementDialog {
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
             SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
             boolean supplyAllowed, Optional<Cuboid> supplySelection, Optional<StarterFarm.Survey> farm,
-            Optional<Cuboid> farmSelection) {
+            Optional<Cuboid> farmSelection, Optional<Cuboid> breadBench) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
         body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
@@ -191,6 +191,7 @@ public final class SettlementDialog {
         if (housing.next() == SettlementDevelopment.Next.HOUSING_READY && food.next() == SettlementDevelopment.FoodNext.READY) {
             body.add(line("development_growth_ready"));
         }
+        body.add(line("bread_hint"));
         body.add(line("farm_objective", StarterFarm.MIN_CELLS, StarterFarm.MAX_CELLS));
         if (farm.isEmpty()) body.add(line("farm_unregistered"));
         else {
@@ -228,6 +229,8 @@ public final class SettlementDialog {
                 && survey.planted() < survey.cells()).isPresent()) {
             actions.add(action("farm_collect", command + " farm_collect"));
         }
+        if (constructionAvailable) breadBench.ifPresent(bounds ->
+                actions.add(action("bread_craft", command + " bread_craft " + trailArgument(bounds))));
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
