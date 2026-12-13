@@ -51,4 +51,35 @@ final class MinecraftFarmCargoTest {
         assertTrue(stock.getItem(0).is(Items.WHEAT_SEEDS));
         assertEquals(5, stock.getItem(0).getCount());
     }
+
+    @Test
+    void allSupportedCropProductsUseTheSameCargoAndStorageRules() {
+        for (var item : new Item[]{Items.WHEAT, Items.WHEAT_SEEDS, Items.CARROT, Items.POTATO,
+                Items.POISONOUS_POTATO, Items.BEETROOT, Items.BEETROOT_SEEDS}) {
+            var carrier = new SimpleContainer(stack(item, 3));
+            var stock = new SimpleContainer(stack(item, 61));
+            assertTrue(MinecraftFarmCargo.ordinary(carrier.getItem(0)));
+            assertTrue(MinecraftFarmCargo.room(stock, carrier.getItem(0)));
+            assertEquals(3, MinecraftWorkCargo.deposit(carrier, stock));
+            assertTrue(carrier.getItem(0).isEmpty());
+            assertEquals(64, stock.getItem(0).getCount());
+        }
+    }
+
+    @Test
+    void nativeCropCatalogPreservesEachPlantingMaterial() {
+        var crops = io.github.f000nkkk.livingrealms.core.settlement.StarterFarm.Crop.values();
+        var seeds = new Item[]{Items.WHEAT_SEEDS, Items.CARROT, Items.POTATO, Items.BEETROOT_SEEDS};
+        var blocks = new net.minecraft.world.level.block.Block[]{net.minecraft.world.level.block.Blocks.WHEAT,
+                net.minecraft.world.level.block.Blocks.CARROTS, net.minecraft.world.level.block.Blocks.POTATOES,
+                net.minecraft.world.level.block.Blocks.BEETROOTS};
+        assertEquals(seeds.length, crops.length);
+        for (int i = 0; i < crops.length; i++) {
+            assertSame(seeds[i], MinecraftFarmCrops.seed(crops[i]));
+            assertSame(blocks[i], MinecraftFarmCrops.block(crops[i]));
+            assertTrue(MinecraftFarmCrops.supported(blocks[i]));
+        }
+        assertFalse(MinecraftFarmCrops.supported(net.minecraft.world.level.block.Blocks.MELON));
+        assertFalse(MinecraftFarmCrops.cargo(stack(Items.BREAD, 1)));
+    }
 }
