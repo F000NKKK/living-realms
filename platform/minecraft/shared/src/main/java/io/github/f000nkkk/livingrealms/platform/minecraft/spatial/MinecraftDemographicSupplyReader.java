@@ -124,10 +124,10 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
         if (!soilChunk.getBlockState(soil).is(Blocks.FARMLAND)) return StarterFarm.Cell.INVALID;
         var state = cropChunk.getBlockState(crop);
         if (state.isAir()) return StarterFarm.Cell.EMPTY;
-        if (!state.is(Blocks.WHEAT) || !(state.getBlock() instanceof net.minecraft.world.level.block.CropBlock wheat)) {
+        if (!MinecraftFarmCrops.supported(state.getBlock()) || !(state.getBlock() instanceof net.minecraft.world.level.block.CropBlock cropBlock)) {
             return StarterFarm.Cell.INVALID;
         }
-        return wheat.isMaxAge(state) ? StarterFarm.Cell.MATURE : StarterFarm.Cell.GROWING;
+        return cropBlock.isMaxAge(state) ? StarterFarm.Cell.MATURE : StarterFarm.Cell.GROWING;
     }
 
     private DemographicSupplySurvey.Cell readBed(BlockPoint point) {
