@@ -11,6 +11,8 @@ public final class CitizenGait {
     private static final float STRENGTH_PER_BLOCK_PER_TICK = 3.6F;
     private static final float EASE_PER_TICK = 0.15F;
 
+    private final double initialPhase;
+
     private boolean attached;
     private int tick;
     private double x;
@@ -21,6 +23,16 @@ public final class CitizenGait {
     private float strength;
 
     public record Pose(float position, float strength) {}
+
+    public CitizenGait() {
+        this(0);
+    }
+
+    /** An identity phase spreads footfalls without changing stride distance or speed. */
+    public CitizenGait(int identityHash) {
+        long phase = Integer.toUnsignedLong(Integer.rotateLeft(identityHash * 0x9E3779B9, 13));
+        initialPhase = phase * (PERIOD / 0x1.0p32);
+    }
 
     /** Eligibility for a read-only full-block support probe; not a positive grounded result. */
     public static boolean canSampleFlatProjectionSupport(boolean noAi, boolean noGravity, double feetY) {
@@ -64,7 +76,8 @@ public final class CitizenGait {
         this.tick = tick;
         this.x = x;
         this.z = z;
-        startPhase = advance = 0;
+        startPhase = initialPhase;
+        advance = 0;
         startStrength = strength = 0;
     }
 

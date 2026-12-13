@@ -125,6 +125,7 @@ import io.github.f000nkkk.livingrealms.platform.spatial.CitizenArrivalFacing;
 import io.github.f000nkkk.livingrealms.platform.spatial.CitizenStepFacing;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenSpawnSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdleRoam;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenIdleSchedule;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPathSearch;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenPosition;
@@ -281,6 +282,10 @@ public final class MinecraftRealmZones {
     private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
     private int citizenProjectionCursor;
+    private static final int IDLE_OFFER_CAPACITY = 4;
+    private CitizenIdleSchedule<PendingIdleStep> idleSteps;
+    private record PendingIdleStep(ServerPlayer player, WorldSpatialCitizenSession.ProjectionCandidate candidate,
+            BlockPoint anchor, boolean capital, CitizenEntity projection) {}
     private long schoolRosterPrunedDay = -1;
     private static final long LESSON_TICKS = 100;
     private static final int LESSON_NEARBY_LIMIT = 16;
@@ -717,6 +722,7 @@ public final class MinecraftRealmZones {
             citizenProjectionCursor = 0;
             schoolRosterPrunedDay = -1;
             lessons = new CitizenLessonSchedule<>(worldBudget, LESSON_CAPACITY, LESSONS_PER_SETTLEMENT);
+            idleSteps = new CitizenIdleSchedule<>(worldBudget, IDLE_OFFER_CAPACITY);
             studyVisits = new CitizenLessonSchedule<>(worldBudget, STUDY_VISIT_CAPACITY, STUDY_VISITS_PER_SETTLEMENT);
             lessonSearchesRemaining = 0;
             lastCitizenPathTick = -1;
@@ -802,6 +808,7 @@ public final class MinecraftRealmZones {
             tickStarterToolFollowup();
             tickMentorship();
             tickCitizenProjection(server);
+            tickIdleCitizenStep(server);
             tickDemography(server);
             tickStorageSurvey();
             uiPeers.retain((id, connection) -> {
@@ -896,6 +903,8 @@ public final class MinecraftRealmZones {
             pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
             schoolRosterPrunedDay = -1;
+            if (idleSteps != null) idleSteps.clear();
+            idleSteps = null;
             if (lessons != null) lessons.clear();
             lessons = null;
             if (studyVisits != null) studyVisits.clear();
@@ -3073,7 +3082,8 @@ public final class MinecraftRealmZones {
                             }
                             adapter.refreshAppearance(projection, value.id(), rest);
                             tryStartLesson(player, value, member.anchor(), candidate.state(), projection, rest);
-                            tryIdleCitizenStep(player, value, member.anchor(), candidate.state(), adapter);
+                            offerIdleCitizenStep(player, candidate, member.anchor(),
+                                    members.getFirst().id().equals(value.id()), projection);
                         }
                     } else {
                         var report = CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter)
@@ -3480,18 +3490,54 @@ public final class MinecraftRealmZones {
         if (!completed.isEmpty() && citizens.isDirty()) requestSave();
     }
 
-    /** At most one four-cell attempt per existing projection turn; real work owns the citizen first. */
-    private void tryIdleCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
-            CitizenPosition.State state, MinecraftCitizenProjection adapter) {
+    /** Keep the existing one-row projection rate, but do not start walking on the projection beat. */
+    private void offerIdleCitizenStep(ServerPlayer player, WorldSpatialCitizenSession.ProjectionCandidate candidate,
+            BlockPoint anchor, boolean capital, CitizenEntity projection) {
+        if (!canRoamNow(candidate.state(), projection)) return;
+        var citizen = projection.getUUID();
+        long turn = uiTick / CITIZEN_PROJECTION_INTERVAL_TICKS;
+        var startsAt = uiTick + CitizenIdleRoam.startDelay(citizen, turn);
+        idleSteps.offer(citizen, startsAt, new PendingIdleStep(player, candidate, anchor, capital, projection));
+    }
+
+    private boolean canRoamNow(CitizenPosition.State state, CitizenEntity projection) {
         var citizen = state.identity().citizen();
-        if (!ExperimentalFeatures.enabled() || activeCitizenSteps.containsKey(citizen)
-                || (lessons != null && lessons.busy(citizen)) || visitingSchool(citizen)
-                || busyOutsideLesson(citizen) || lastCitizenPathTick == uiTick
-                || state.restOffset() != 0) return;
+        return ExperimentalFeatures.enabled() && state.restOffset() == 0 && projection.idleRoamReady(uiTick)
+                && !activeCitizenSteps.containsKey(citizen) && (lessons == null || !lessons.busy(citizen))
+                && !visitingSchool(citizen) && !busyOutsideLesson(citizen);
+    }
+
+    /** No scans before the due tick. Recheck actual authority, body and route after the pause. */
+    private void tickIdleCitizenStep(MinecraftServer server) {
+        var offer = idleSteps.poll(uiTick, server == activeServer && !settlements.isDirty()
+                && !citizens.isDirty() && lastCitizenPathTick != uiTick).toOptional().orElse(null);
+        if (offer == null) return;
+        var player = offer.player();
+        var candidate = offer.candidate();
+        var settlement = candidate.settlement();
+        var state = candidate.state();
+        var projection = offer.projection();
+        if (server != activeServer || settlements.isDirty() || citizens.isDirty()
+                || lastCitizenPathTick == uiTick || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
+                || !dimension(player.level()).equals(settlement.dimension())
+                || !settlements.markerAt(settlement.dimension(), offer.anchor()).isSomeAnd(settlement::equals)
+                || !foundingMarkerAvailable(player, offer.anchor(), offer.capital())
+                || !citizens.projectionLocationCurrent(candidate)
+                || !projection.isAlive() || projection.level() != player.level()
+                || !projection.belongsToProjection(settlement.id())
+                || !state.rest().isSomeAnd(rest -> MinecraftCitizenProjection.atFeet(projection, rest.feet()))
+                || !canRoamNow(state, projection)) return;
+        var ownerPosition = player.blockPosition();
+        if (!settlement.territory().contains(new BlockPoint(ownerPosition.getX(), ownerPosition.getY(), ownerPosition.getZ()))) return;
+        var anchor = offer.anchor();
+        var citizen = state.identity().citizen();
         // A teacher at school stays available. Outside, ordinary local roaming
         // remains possible until a pupil-driven attendance route is offered.
         if (schoolDuty(citizen) && studyAreas instanceof Some<MinecraftStudyAreas>(var registry)
                 && registry.entry(settlement.id()).isSomeAnd(area -> state.position().isSomeAnd(area.bounds()::contains))) return;
+        projection.deferIdleRoamUntil(uiTick + CitizenIdleRoam.pause(citizen, uiTick));
+        lastCitizenPathTick = uiTick;
+        var adapter = citizenProjectionAdapter(player, settlement, anchor);
         var start = state.position().toOptional().orElseThrow();
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), citizen, start);
         addStudySeats(settlement.dimension(), citizen, occupied);

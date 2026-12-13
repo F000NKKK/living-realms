@@ -41,7 +41,6 @@ final class ShelterBuildPlanTest {
         public List<BlockPoint> reachableStands(BlockPoint refuge, MaterializedShelter.Cell cell,
                 ShelterBuildPlan.Overlay before) {
             approaches++;
-            assertEquals(REFUGE, refuge);
             assertFalse(before.placedAt(cell.point()));
             return List.of(stand(cell.point()));
         }
@@ -53,6 +52,35 @@ final class ShelterBuildPlanTest {
 
     private static BlockPoint stand(BlockPoint point) {
         return new BlockPoint(point.x(), point.y(), point.z() + 1);
+    }
+
+    @Test
+    void continuingApproachStartsWhereTheWorkerLastPlacedAndKeepsTheSameRefuge() {
+        var model = blueprint();
+        var initial = new BlockPoint(14, 64, 10);
+        var starts = new ArrayList<BlockPoint>();
+        var escapes = new ArrayList<BlockPoint>();
+        var checks = new Checks() {
+            @Override
+            public List<BlockPoint> reachableStands(BlockPoint from, MaterializedShelter.Cell cell,
+                    ShelterBuildPlan.Overlay before) {
+                starts.add(from);
+                return super.reachableStands(from, cell, before);
+            }
+
+            @Override
+            public boolean canReturn(BlockPoint stand, BlockPoint refuge, ShelterBuildPlan.Overlay after) {
+                escapes.add(refuge);
+                return true;
+            }
+        };
+        var order = ShelterBuildPlan.search(model, initial, REFUGE, 512,
+                new MemoryBudget(ShelterBuildPlan.SCRATCH_BYTES), checks, cell -> 0).ok().toOptional().orElseThrow();
+        assertEquals(96, order.size());
+        assertEquals(initial, starts.getFirst());
+        for (int i = 1; i < order.size(); i++) assertEquals(order.get(i - 1).stance(), starts.get(i));
+        assertEquals(order.size(), escapes.size());
+        assertTrue(escapes.stream().allMatch(REFUGE::equals));
     }
 
     @Test

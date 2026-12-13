@@ -123,4 +123,22 @@ final class CitizenGaitTest {
         assertFalse(CitizenGait.canSampleFlatProjectionSupport(true, true, -59.5));
         assertFalse(CitizenGait.canSampleFlatProjectionSupport(true, true, Double.NaN));
     }
+    @Test
+    void sameMotionRetainsSeparateResidentFootfallPhases() {
+        var left = new CitizenGait(1);
+        var right = new CitizenGait(2);
+        var replacement = new CitizenGait(1);
+        float a = left.sample(0, 0, 0, true, 1, 0).position();
+        float b = right.sample(0, 0, 0, true, 1, 0).position();
+        assertNotEquals(a, b);
+        assertEquals(a, replacement.sample(0, 0, 0, true, 1, 0).position());
+        for (int tick = 1; tick <= 20; tick++) {
+            var m = left.sample(tick, tick * .1, 0, true, 1, 1);
+            var n = right.sample(tick, tick * .1, 0, true, 1, 1);
+            assertEquals(m.strength(), n.strength());
+            assertEquals((b - a + PERIOD) % PERIOD, (n.position() - m.position() + PERIOD) % PERIOD, 1e-5);
+        }
+        assertEquals(new CitizenGait.Pose(a, 0), left.sample(25, 30, 0, true, 1, 1));
+    }
+
 }

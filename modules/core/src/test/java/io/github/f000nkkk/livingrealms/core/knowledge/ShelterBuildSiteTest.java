@@ -310,6 +310,67 @@ final class ShelterBuildSiteTest {
     }
 
     @Test
+    void comparesCompletePlansByMovesAndStartsPermanentWorkFromTheLastSupport() {
+        var site = new Cuboid(new BlockPoint(6, 62, 6), new BlockPoint(14, 70, 14));
+        var refuge = new BlockPoint(6, 64, 10);
+        var model = model();
+        ShelterBuildSite.Reader flat = point -> point.y() <= 63 ? SOLID_SUPPORT : OPEN;
+        var schedule = ShelterBuildSite.planWithScaffolding(model, site, refuge, 512,
+                new MemoryBudget(512_000), COBBLE::equals, flat, 4).ok().toOptional().orElseThrow();
+        assertEquals(96, schedule.permanent().size());
+        assertEquals(schedule.install().getLast().stance(), schedule.permanent().getFirst().stance());
+        var occupied = new HashSet<BlockPoint>();
+        var here = refuge;
+        int moves = 0;
+        for (var support : schedule.install()) {
+            moves += countMoves(site, occupied, here, support.stance());
+            occupied.add(support.point());
+            here = support.stance();
+            assertTrue(countMoves(site, occupied, here, refuge) >= 0);
+        }
+        for (var step : schedule.permanent()) {
+            moves += countMoves(site, occupied, here, step.stance());
+            occupied.add(model.cellAt(step.cellIndex()).point());
+            here = step.stance();
+            assertTrue(countMoves(site, occupied, here, refuge) >= 0);
+        }
+        moves += countMoves(site, occupied, here, refuge);
+        assertTrue(moves <= 170, "the baseline needed 340 transitions including return; got " + moves);
+    }
+
+    private static int countMoves(Cuboid site, Set<BlockPoint> occupied, BlockPoint start, BlockPoint goal) {
+        var queue = new ArrayDeque<BlockPoint>();
+        var distance = new java.util.HashMap<BlockPoint, Integer>();
+        assertTrue(walkable(site, occupied, start));
+        assertTrue(walkable(site, occupied, goal));
+        queue.add(start);
+        distance.put(start, 0);
+        while (!queue.isEmpty()) {
+            var from = queue.removeFirst();
+            int moves = distance.get(from);
+            if (from.equals(goal)) return moves;
+            for (var side : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    var to = new BlockPoint(from.x() + side[0], from.y() + dy, from.z() + side[1]);
+                    if (distance.containsKey(to) || !walkable(site, occupied, to)) continue;
+                    var lower = dy < 0 ? to : from;
+                    if (dy != 0 && occupied.contains(new BlockPoint(lower.x(), lower.y() + 2, lower.z()))) continue;
+                    distance.put(to, moves + 1);
+                    queue.addLast(to);
+                }
+            }
+        }
+        throw new AssertionError("No route between " + start + " and " + goal);
+    }
+
+    private static boolean walkable(Cuboid site, Set<BlockPoint> occupied, BlockPoint point) {
+        if (!site.contains(point) || point.y() <= 63 || point.y() >= site.max().y() || occupied.contains(point)) return false;
+        int x = point.x(), y = point.y(), z = point.z();
+        return !occupied.contains(new BlockPoint(x, y + 1, z))
+                && (y == 64 || occupied.contains(new BlockPoint(x, y - 1, z)));
+    }
+
+    @Test
     void rejectsInvalidTemporaryAllowanceAndUnapprovedExplicitSupports() {
         var model = model();
         var budget = new MemoryBudget(512_000);

@@ -56,14 +56,15 @@ public final class ShelterBuildPlan {
 
     /**
      * Trusted read-only checks on one detached, authorized terrain and worker snapshot.
-     * Each placement is planned from the refuge and returns to it. Do not fetch
-     * uncached live chunks or retain scratch state. Unknown paths must not be approved.
+     * Each new approach begins at the preceding work stance; the refuge remains
+     * reachable after each placement but is not a mandatory trip between cells.
+     * Do not fetch live chunks or retain mutable host state. Unknown paths are not approved.
      */
     public interface Checks {
         boolean clear(BlockPoint cell);
 
-        /** Deterministically ordered candidate stands with verified approach, support and placement permission. */
-        List<BlockPoint> reachableStands(BlockPoint refuge, MaterializedShelter.Cell cell, Overlay before);
+        /** Candidate stances ordered by verified approach cost from the current worker position. */
+        List<BlockPoint> reachableStands(BlockPoint from, MaterializedShelter.Cell cell, Overlay before);
 
         /** Confirm the return with the new solid cell already present in the virtual terrain. */
         boolean canReturn(BlockPoint stance, BlockPoint refuge, Overlay after);
@@ -78,7 +79,13 @@ public final class ShelterBuildPlan {
 
     static Result<List<Placement>, Failure> search(MaterializedShelter blueprint, BlockPoint refuge,
             int attemptLimit, MemoryBudget budget, Checks checks, ToIntFunction<MaterializedShelter.Cell> priority) {
+        return search(blueprint, refuge, refuge, attemptLimit, budget, checks, priority);
+    }
+
+    static Result<List<Placement>, Failure> search(MaterializedShelter blueprint, BlockPoint start, BlockPoint refuge,
+            int attemptLimit, MemoryBudget budget, Checks checks, ToIntFunction<MaterializedShelter.Cell> priority) {
         requireNonNull(blueprint);
+        requireNonNull(start);
         requireNonNull(refuge);
         requireNonNull(budget);
         requireNonNull(checks);
@@ -91,7 +98,7 @@ public final class ShelterBuildPlan {
         if (admission.isErr()) return err(Failure.MEMORY_REFUSED);
         var scratch = admission.ok().toOptional().orElseThrow();
         try {
-            return find(blueprint, IndexWindow.of(blueprint.bounds(), blueprint.bounds()), refuge, attemptLimit, checks, priority);
+            return find(blueprint, IndexWindow.of(blueprint.bounds(), blueprint.bounds()), start, refuge, attemptLimit, checks, priority);
         } finally {
             scratch.close();
         }
@@ -119,7 +126,7 @@ public final class ShelterBuildPlan {
         var admission = budget.reserve(bytes);
         if (admission.isErr()) return err(Failure.MEMORY_REFUSED);
         try (var scratch = admission.ok().toOptional().orElseThrow()) {
-            return find(blueprint, window, refuge, attemptLimit, checks, cell -> 0)
+            return find(blueprint, window, refuge, refuge, attemptLimit, checks, cell -> 0)
                     .map(order -> new Section(cube, refuge, order));
         }
     }
@@ -171,8 +178,8 @@ public final class ShelterBuildPlan {
         }
     }
 
-    private static Result<List<Placement>, Failure> find(MaterializedShelter blueprint, IndexWindow window, BlockPoint refuge,
-            int attemptLimit, Checks checks, ToIntFunction<MaterializedShelter.Cell> priority) {
+    private static Result<List<Placement>, Failure> find(MaterializedShelter blueprint, IndexWindow window,
+            BlockPoint start, BlockPoint refuge, int attemptLimit, Checks checks, ToIntFunction<MaterializedShelter.Cell> priority) {
         var solids = new ArrayList<Integer>();
         var indexed = new HashMap<BlockPoint, Integer>();
         for (int ordinal = 0; ordinal < window.count(); ordinal++) {
@@ -208,7 +215,8 @@ public final class ShelterBuildPlan {
             attempts++;
             var cell = blueprint.cellAt(index);
             var before = new Overlay(indices, placed);
-            var candidates = checks.reachableStands(refuge, cell, before);
+            var worker = order.isEmpty() ? start : order.getLast().stance();
+            var candidates = checks.reachableStands(worker, cell, before);
             if (candidates == null || candidates.size() > MAX_STANDS_PER_CELL) return err(Failure.INVALID_INPUT);
             if (candidates.isEmpty()) continue;
             placed.set(index);

@@ -130,6 +130,16 @@ public final class CitizenEntity extends PathfinderMob {
         Option<CitizenFamilySnapshot> read(ServerPlayer visitor, UUID settlement, UUID citizen);
     }
     private long nextSoundTick;
+    private long idleRoamAfter;
+
+    /** Only low-priority roaming waits. A damage cue is still published immediately. */
+    public boolean idleRoamReady(long serverTick) {
+        return serverTick >= idleRoamAfter && !CitizenAttention.hitActive(entityData.get(ATTENTION), level().getGameTime());
+    }
+
+    public void deferIdleRoamUntil(long serverTick) {
+        idleRoamAfter = serverTick;
+    }
     private final DynamicGameEventListener<NearbySounds> nearbySounds =
             new DynamicGameEventListener<>(new NearbySounds());
 

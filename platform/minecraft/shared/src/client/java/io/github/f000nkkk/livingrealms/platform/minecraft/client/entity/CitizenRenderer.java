@@ -87,11 +87,15 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
     private WeakReference<Level> pupilWorld = new WeakReference<>(null);
 
     private static final class GaitState {
-        private final CitizenGait stride = new CitizenGait();
+        private final CitizenGait stride;
         private final LongHairMotion hairMotion = new LongHairMotion();
         private final CitizenGarmentMotion garmentMotion = new CitizenGarmentMotion();
         private int floorTick = Integer.MIN_VALUE;
         private boolean supported;
+
+        GaitState(int identityHash) {
+            stride = new CitizenGait(identityHash);
+        }
 
         boolean grounded(CitizenEntity entity) {
             if (entity.onGround()) return true;
@@ -292,7 +296,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         }
         boolean standing = state.hasPose(Pose.STANDING) && !state.isPassenger && !state.isInWater;
         boolean walkPose = standing && !state.isVisuallySwimming && !state.isFallFlying && !state.isUsingItem;
-        var clock = gait.computeIfAbsent(entity, ignored -> new GaitState());
+        var clock = gait.computeIfAbsent(entity, ignored -> new GaitState(identityHash));
         boolean grounded = walkPose && clock.grounded(entity);
         var stride = clock.stride.sample(
                 entity.tickCount, entity.getX(), entity.getZ(), grounded, state.shape.legLength(), partialTicks);

@@ -14,10 +14,33 @@ import static java.util.Objects.requireNonNull;
 /** One local idle step, not a task, path search or persistent home assignment. */
 public final class CitizenIdleRoam {
     public static final int HOME_RADIUS = 12;
+    private static final int MIN_START_DELAY = 1;
+    public static final int MAX_START_DELAY = 36;
+    static final int MIN_PAUSE = 46;
+    static final int MAX_PAUSE = 118;
+    private static final long PAUSE_SALT = 0xD6E8FEB86659FD93L;
     private static final int[] DX = {1, 0, -1, 0};
     private static final int[] DZ = {0, 1, 0, -1};
 
     private CitizenIdleRoam() {}
+
+    /** Positive phase offset inside the bounded projection turn, not a world query. */
+    public static int startDelay(UUID citizen, long projectionTurn) {
+        return MIN_START_DELAY + sample(citizen, projectionTurn, MAX_START_DELAY - MIN_START_DELAY + 1);
+    }
+
+    /** Individual rest after a local roam attempt. Uses a different stream from start phase. */
+    public static int pause(UUID citizen, long attemptTick) {
+        return MIN_PAUSE + sample(citizen, attemptTick ^ PAUSE_SALT, MAX_PAUSE - MIN_PAUSE + 1);
+    }
+
+    private static int sample(UUID citizen, long turn, int span) {
+        long mixed = citizen.getMostSignificantBits() ^ Long.rotateLeft(citizen.getLeastSignificantBits(), 29)
+                ^ turn * 0x9E3779B97F4A7C15L;
+        mixed = (mixed ^ mixed >>> 30) * 0xBF58476D1CE4E5B9L;
+        mixed = (mixed ^ mixed >>> 27) * 0x94D049BB133111EBL;
+        return (int) Long.remainderUnsigned(mixed ^ mixed >>> 31, span);
+    }
 
     public static Option<BlockPoint> choose(UUID citizen, long turn, BlockPoint home, BlockPoint feet,
             Cuboid territory, Predicate<BlockPoint> walkable) {

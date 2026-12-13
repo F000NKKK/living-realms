@@ -66,4 +66,28 @@ final class CitizenIdleRoamTest {
         assertEquals(Set.of(new BlockPoint(Integer.MAX_VALUE - 1, 64, Integer.MAX_VALUE),
                 new BlockPoint(Integer.MAX_VALUE, 64, Integer.MAX_VALUE - 1)), Set.copyOf(tried));
     }
+    @Test
+    void residentsUseVariedBoundedStartPhasesAndRestTimes() {
+        var delays = new java.util.HashSet<Integer>();
+        var pauses = new java.util.HashSet<Integer>();
+        for (int i = 0; i < 128; i++) {
+            var resident = new UUID(72L, i);
+            int delay = CitizenIdleRoam.startDelay(resident, 200);
+            int pause = CitizenIdleRoam.pause(resident, 4000);
+            assertTrue(delay >= 1 && delay <= CitizenIdleRoam.MAX_START_DELAY);
+            assertTrue(pause >= CitizenIdleRoam.MIN_PAUSE && pause <= CitizenIdleRoam.MAX_PAUSE);
+            assertEquals(delay, CitizenIdleRoam.startDelay(resident, 200));
+            assertEquals(pause, CitizenIdleRoam.pause(resident, 4000));
+            delays.add(delay);
+            pauses.add(pause);
+        }
+        assertTrue(delays.size() >= 12);
+        assertTrue(pauses.size() >= 35);
+        var resident = new UUID(72L, 15);
+        assertTrue(java.util.stream.LongStream.range(200, 220)
+                .map(turn -> CitizenIdleRoam.startDelay(resident, turn)).distinct().count() > 5);
+        assertTrue(java.util.stream.LongStream.range(100, 120)
+                .map(tick -> CitizenIdleRoam.pause(resident, tick)).distinct().count() > 5);
+    }
+
 }
