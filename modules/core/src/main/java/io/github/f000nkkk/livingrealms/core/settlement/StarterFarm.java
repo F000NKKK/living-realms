@@ -51,12 +51,26 @@ public final class StarterFarm {
     /** Only perimeter crops accessible from outside the field; never route across planted soil. */
     public static java.util.List<Work> harvestOffers(Cuboid field, Cuboid territory,
             Function<BlockPoint, Cell> reader) {
-        if (!survey(field, territory, reader).founded()) return java.util.List.of();
+        return offers(field, territory, reader, Cell.MATURE, true);
+    }
+
+    /** Existing registered fields can be restored even when all crops have been harvested.
+     * The caller must independently verify the persisted owner designation. */
+    public static java.util.List<Work> plantingOffers(Cuboid field, Cuboid territory,
+            Function<BlockPoint, Cell> reader) {
+        return offers(field, territory, reader, Cell.EMPTY, false);
+    }
+
+    private static java.util.List<Work> offers(Cuboid field, Cuboid territory,
+            Function<BlockPoint, Cell> reader, Cell target, boolean requireSeeded) {
+        var survey = survey(field, territory, reader);
+        if (survey.status() == Status.UNKNOWN || survey.status() == Status.INVALID
+                || (requireSeeded && !survey.founded())) return java.util.List.of();
         var result = new java.util.ArrayList<Work>();
         for (long z = field.min().z(); z <= field.max().z(); z++) {
             for (long x = field.min().x(); x <= field.max().x(); x++) {
                 var crop = new BlockPoint((int) x, field.min().y(), (int) z);
-                if (reader.apply(crop) != Cell.MATURE) continue;
+                if (reader.apply(crop) != target) continue;
                 for (var delta : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
                     long sx = x + delta[0], sz = z + delta[1];
                     if (sx < territory.min().x() || sx > territory.max().x()
