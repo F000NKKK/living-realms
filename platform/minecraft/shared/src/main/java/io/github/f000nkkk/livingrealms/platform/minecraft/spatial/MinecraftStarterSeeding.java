@@ -43,7 +43,7 @@ final class MinecraftStarterSeeding {
         var world = owner.level();
         if (!world.getServer().isSameThread() || owner.isSpectator() || !owner.mayBuild()
                 || !MinecraftStarterWorkshop.sameChunk(stock, work.crop())
-                || !MinecraftDemographicSupplyReader.plantingOffers(owner, field, territory).contains(work)) return false;
+                || !MinecraftDemographicSupplyReader.plantingOffers(owner, field, territory, slot.crop()).contains(work)) return false;
         var barrel = new MinecraftStarterWoodSurvey(owner, territory).barrel(stock);
         if (!current(barrel, slot)) return false;
         var stack = barrel.getItem(slot.index());
