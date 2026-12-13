@@ -183,7 +183,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, BREAD_CRAFT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, RATION_ENABLE, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, BREAD_CRAFT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -285,6 +285,7 @@ public final class MinecraftRealmZones {
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private Option<MinecraftSupplyRegions> supplyRegions = none();
+    private Option<MinecraftFoodRations> foodRations = none();
     private Option<MinecraftFarmRegions> farmRegions = none();
     private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
@@ -727,6 +728,8 @@ public final class MinecraftRealmZones {
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
             constructionStocks = MinecraftConstructionStocks.open(server);
             supplyRegions = MinecraftSupplyRegions.open(server);
+            foodRations = MinecraftFoodRations.open(server);
+            if (foodRations.isNone()) LOGGER.error("Cannot restore food ration receipts; food debit is disabled.");
             farmRegions = MinecraftFarmRegions.open(server);
             if (farmRegions.isNone()) LOGGER.error("Cannot restore farm regions; farm designation is unavailable.");
             if (supplyRegions.isNone()) LOGGER.error("Cannot restore supply regions; demographic supply is unavailable.");
@@ -936,6 +939,7 @@ public final class MinecraftRealmZones {
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions = none();
+            foodRations = none();
             farmRegions = none();
             studyAreas = none();
             completedHomes = none();
@@ -1154,6 +1158,9 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("bread_craft")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.BREAD_CRAFT))))
+                                        .then(Commands.literal("ration_enable")
+                                                .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.RATION_ENABLE))))
                                         .then(Commands.literal("farm_collect")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_COLLECT)))
                                         .then(Commands.literal("farm_plant")
@@ -2744,7 +2751,9 @@ public final class MinecraftRealmZones {
             return;
         }
         long seed = server.overworld().getSeed();
-        citizens.simulateDay(seed, Math.incrementExact(citizens.day()),
+        long nextDay = Math.incrementExact(citizens.day());
+        tickDailyFood(server, nextDay);
+        citizens.simulateDay(seed, nextDay,
                 DEMOGRAPHY_EVENT_BUDGET, DEMOGRAPHY_PAIR_BUDGET,
                 this::demographicResources, (mother, father) -> true); // Family exclusivity is enforced by the session.
     }
@@ -3066,6 +3075,53 @@ public final class MinecraftRealmZones {
                 || (activeServer.isSingleplayer() && !activeServer.isDedicatedServer()
                     && !activeServer.isPublished()
                     && activeServer.isSingleplayerOwner(new net.minecraft.server.players.NameAndId(player.getGameProfile()))));
+    }
+
+    private int enableFoodRations(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, String expected) {
+        if (!privateScaffoldOwner(player) || !(foodRations instanceof Some<MinecraftFoodRations>(var registry))) {
+            return settlementFeedback(player, "ration_unavailable");
+        }
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement))
+                .filter(point -> SettlementDialog.stockArgument(point).equals(expected)).toOptional().orElse(null);
+        if (stock == null || !breadSupplyCurrent(settlement, anchor, stock)
+                || new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) == null
+                || !registry.enable(settlement, stock)) return settlementFeedback(player, "ration_stock");
+        registry.queueSave(activeServer);
+        settlementFeedback(player, "ration_enabled");
+        return 1;
+    }
+
+    /** At most eight designated supply regions per demographic day, one population snapshot. */
+    private void tickDailyFood(MinecraftServer server, long day) {
+        if (!(foodRations instanceof Some<MinecraftFoodRations>(var ledger))
+                || !(supplyRegions instanceof Some<MinecraftSupplyRegions>(var regions))) return;
+        Map<UUID, Integer> population = null;
+        for (var region : regions.entries()) {
+            var receipt = ledger.get(region.settlement());
+            if (!ledger.due(receipt, day)) continue;
+            var owner = server.getPlayerList().getPlayer(region.founder());
+            if (owner == null || !privateScaffoldOwner(owner) || owner.isSpectator() || !owner.mayBuild()
+                    || !dimension(owner.level()).toString().equals(region.dimension().toString())
+                    || !foundingMarkerAvailable(owner, region.anchor(), region.capital())) continue;
+            var current = settlements.markerAt(dimension(owner.level()), region.anchor());
+            if (!(current instanceof Some<SettlementRegistry.Settlement>(var value))
+                    || !region.matches(value, region.anchor())
+                    || !receipt.matches(value, receipt.point())
+                    || !region.bounds().contains(receipt.point())
+                    || !constructionStocks.andThen(stocks -> stocks.source(value)).isSomeAnd(receipt.point()::equals)) continue;
+            var barrel = new MinecraftStarterWoodSurvey(owner, value.territory()).barrel(receipt.point());
+            if (barrel == null) continue;
+            if (population == null) population = citizens.populationBySettlement();
+            var plan = MinecraftDailyFood.plan(barrel, population.getOrDefault(value.id(), 0));
+            try {
+                if (!MinecraftDailyFood.apply(barrel, plan)) continue;
+                ledger.record(receipt, day, plan.demand(), plan.consumed());
+                ledger.queueSave(server);
+            } catch (RuntimeException error) {
+                if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm daily food debit", error);
+            }
+        }
     }
 
     private int registerSupply(ServerPlayer player) {
@@ -3978,6 +4034,8 @@ public final class MinecraftRealmZones {
                 }
                 return registerSupplyAt(player, settlement, anchor);
             }
+            if (check == StarterShelterCheck.RATION_ENABLE) return enableFoodRations(player, settlement, anchor,
+                    StringArgumentType.getString(context, STOCK_SOURCE));
             if (check == StarterShelterCheck.FARM_COLLECT) return startFarmCollection(player, settlement, anchor);
             if (check == StarterShelterCheck.FARM_HARVEST) return startFarmOrder(player, settlement, anchor, null);
             if (check == StarterShelterCheck.FARM_PLANT) {
@@ -4430,6 +4488,11 @@ public final class MinecraftRealmZones {
         var farm = farmRegions.toOptional().map(registry -> registry.get(settlement.id()))
                 .filter(region -> region.matches(settlement, anchor))
                 .map(region -> MinecraftDemographicSupplyReader.farm(player, region.bounds(), settlement.territory()));
+        var rationStock = constructionStocks.andThen(stocks -> stocks.source(settlement))
+                .filter(stock -> breadSupplyCurrent(settlement, anchor, stock)
+                        && new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) != null).toOptional();
+        var ration = foodRations.toOptional().map(registry -> registry.get(settlement.id()))
+                .filter(receipt -> rationStock.filter(stock -> receipt.matches(settlement, stock)).isPresent());
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
                 food, privateScaffoldOwner(player), supplyOwnerAllowed(player),
                 selectionBounds(player).filter(bounds -> DemographicSupplySurvey.eligible(bounds, settlement.territory())).toOptional(),
@@ -4437,7 +4500,11 @@ public final class MinecraftRealmZones {
                 selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max()))
                         .filter(bounds -> constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(stock ->
                             breadSupplyCurrent(settlement, anchor, stock) && MinecraftStarterWorkshop.installed(player,
-                                settlement.territory(), stock, bounds.min()))).toOptional());
+                                settlement.territory(), stock, bounds.min()))).toOptional(),
+                rationStock, ration.isPresent(), MinecraftDailyFood.demand((int) local.total()),
+                ration.map(MinecraftFoodRations.Receipt::day).orElse(-1L),
+                ration.map(MinecraftFoodRations.Receipt::demand).orElse(0L),
+                ration.map(MinecraftFoodRations.Receipt::consumed).orElse(0));
         return 1;
     }
 
