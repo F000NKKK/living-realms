@@ -22,6 +22,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSitePlanning;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterExpansion;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementDevelopment;
+import io.github.f000nkkk.livingrealms.core.settlement.StarterFarm;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
 import io.github.f000nkkk.livingrealms.platform.runtime.DiagnosticRateLimit;
 import net.minecraft.server.permissions.Permissions;
@@ -182,7 +183,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, FARM_REGISTER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -284,6 +285,7 @@ public final class MinecraftRealmZones {
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private Option<MinecraftSupplyRegions> supplyRegions = none();
+    private Option<MinecraftFarmRegions> farmRegions = none();
     private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
     private int citizenProjectionCursor;
@@ -715,6 +717,8 @@ public final class MinecraftRealmZones {
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
             constructionStocks = MinecraftConstructionStocks.open(server);
             supplyRegions = MinecraftSupplyRegions.open(server);
+            farmRegions = MinecraftFarmRegions.open(server);
+            if (farmRegions.isNone()) LOGGER.error("Cannot restore farm regions; farm designation is unavailable.");
             if (supplyRegions.isNone()) LOGGER.error("Cannot restore supply regions; demographic supply is unavailable.");
             studyAreas = MinecraftStudyAreas.open(server);
             completedHomes = MinecraftHomes.open(server);
@@ -921,6 +925,7 @@ public final class MinecraftRealmZones {
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions = none();
+            farmRegions = none();
             studyAreas = none();
             completedHomes = none();
             constructionStocks = none();
@@ -1128,6 +1133,9 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("food_register")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.FOOD_REGISTER))))
+                                        .then(Commands.literal("farm_register")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.FARM_REGISTER))))
                                         .then(Commands.literal("stage_cancel")
                                                 .then(Commands.argument("stage_token", StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
@@ -3934,6 +3942,13 @@ public final class MinecraftRealmZones {
                 }
                 return registerSupplyAt(player, settlement, anchor);
             }
+            if (check == StarterShelterCheck.FARM_REGISTER) {
+                if (!selectionBounds(player).isSomeAnd(bounds -> SettlementDialog.trailArgument(bounds)
+                        .equals(StringArgumentType.getString(context, TRAIL_SELECTION)))) {
+                    return settlementFeedback(player, "development_food_selection_changed");
+                }
+                return registerFarmAt(player, settlement, anchor);
+            }
             if (check == StarterShelterCheck.DEVELOPMENT) return showDevelopment(player, settlement, anchor);
             if (check == StarterShelterCheck.SUGGEST_SITE) return suggestShelterExpansion(player, settlement, anchor);
             if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHome(player, settlement);
@@ -4032,6 +4047,24 @@ public final class MinecraftRealmZones {
     }
 
     /** Explicit player request; no additional periodic world scan or saved quest state. */
+    private int registerFarmAt(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
+        if (!supplyOwnerAllowed(player) || !RealmWandItem.holdingWand(player)
+                || !(farmRegions instanceof Some<MinecraftFarmRegions>(var registry))
+                || !(selectionBounds(player) instanceof Some<Cuboid>(var field))
+                || !StarterFarm.eligible(field, settlement.territory())) {
+            return settlementFeedback(player, "farm_selection");
+        }
+        if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
+        lastShelterRouteCheck = uiTick;
+        var survey = MinecraftDemographicSupplyReader.farm(player, field, settlement.territory());
+        if (!survey.founded()) return settlementFeedback(player, "farm_" + survey.status().name().toLowerCase(java.util.Locale.ROOT));
+        boolean capital = settlements.ownedPolityMembers(player.getUUID()).getFirst().id().equals(settlement.id());
+        if (!registry.assign(settlement, anchor, capital, field)) return settlementFeedback(player, "farm_selection");
+        registry.queueSave(activeServer);
+        settlementFeedback(player, "farm_registered", survey.planted(), survey.cells());
+        return 1;
+    }
+
     private int showDevelopment(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
         if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
         lastShelterRouteCheck = uiTick;
@@ -4049,9 +4082,13 @@ public final class MinecraftRealmZones {
         var registered = supplyRegion(settlement.id());
         var food = new SettlementDevelopment.Food(housing.targetBeds(), registered != null && registered.matches(settlement, anchor),
                 supply.verified(), supply.foodUnits());
+        var farm = farmRegions.toOptional().map(registry -> registry.get(settlement.id()))
+                .filter(region -> region.matches(settlement, anchor))
+                .map(region -> MinecraftDemographicSupplyReader.farm(player, region.bounds(), settlement.territory()));
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
                 food, privateScaffoldOwner(player), supplyOwnerAllowed(player),
-                selectionBounds(player).filter(bounds -> DemographicSupplySurvey.eligible(bounds, settlement.territory())).toOptional());
+                selectionBounds(player).filter(bounds -> DemographicSupplySurvey.eligible(bounds, settlement.territory())).toOptional(),
+                farm, selectionBounds(player).filter(bounds -> StarterFarm.eligible(bounds, settlement.territory())).toOptional());
         return 1;
     }
 
