@@ -92,4 +92,16 @@ final class StarterFarmTest {
         assertTrue(StarterFarm.plantingOffers(square, TERRITORY, p ->
                 p.equals(square.min()) ? StarterFarm.Cell.UNKNOWN : StarterFarm.Cell.EMPTY).isEmpty());
     }
+
+    @Test
+    void acceptsOnlyExplicitSupportedCropIdentifiers() {
+        for (var crop : StarterFarm.Crop.values()) {
+            assertEquals(crop, StarterFarm.Crop.fromId(crop.id()).orElseThrow());
+        }
+        assertTrue(StarterFarm.Crop.fromId("melon").isEmpty());
+        assertTrue(StarterFarm.Crop.fromId("CARROT").isEmpty());
+        assertTrue(StarterFarm.Crop.fromId("").isEmpty());
+        assertEquals(java.util.List.of("wheat", "carrot", "potato", "beetroot"),
+                java.util.Arrays.stream(StarterFarm.Crop.values()).map(StarterFarm.Crop::id).toList());
+    }
 }
