@@ -3599,6 +3599,8 @@ public final class MinecraftRealmZones {
         if (schoolDuty(citizen) && studyAreas instanceof Some<MinecraftStudyAreas>(var registry)
                 && registry.entry(settlement.id()).isSomeAnd(area -> state.position().isSomeAnd(area.bounds()::contains))) return;
         projection.deferIdleRoamUntil(uiTick + CitizenIdleRoam.pause(citizen, uiTick));
+        if (CitizenIdleRoam.socialTurn(citizen, uiTick) && !schoolDuty(citizen)
+                && offerIdleGreeting(player, settlement, projection)) return;
         lastCitizenPathTick = uiTick;
         var adapter = citizenProjectionAdapter(player, settlement, anchor);
         var start = state.position().toOptional().orElseThrow();
@@ -3615,6 +3617,32 @@ public final class MinecraftRealmZones {
                         && path.read(start, point) == CitizenPathSearch.Edge.PASSABLE)
                 .inspect(goal -> CitizenStepMotion.between(start, goal).inspect(motion ->
                         startCitizenMotion(player, settlement, anchor, citizen, adapter, motion, true)));
+    }
+
+    /** A local visual greeting spends an idle turn but never reserves either worker.
+     * Work, teaching, danger and ordinary routes retain priority. */
+    private boolean offerIdleGreeting(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            CitizenEntity initiator) {
+        var nearby = new ArrayList<CitizenEntity>(CitizenIdleRoam.SOCIAL_CANDIDATES);
+        player.level().getEntities(net.minecraft.world.level.entity.EntityTypeTest.forClass(CitizenEntity.class),
+                initiator.getBoundingBox().inflate(CitizenIdleRoam.SOCIAL_RADIUS),
+                entity -> entity != initiator && entity.isAlive() && entity.belongsToProjection(settlement.id()),
+                nearby, CitizenIdleRoam.SOCIAL_CANDIDATES);
+        nearby.sort(java.util.Comparator.comparingDouble((CitizenEntity entity) -> lessonDistanceSquared(initiator, entity))
+                .thenComparing(CitizenEntity::getUUID));
+        for (var other : nearby) {
+            UUID id = other.getUUID();
+            if (!other.idleRoamReady(uiTick) || busyForWork(id)
+                    || !CitizenIdleRoam.socialDistance(lessonDistanceSquared(initiator, other))
+                    || !initiator.hasLineOfSight(other) || !other.hasLineOfSight(initiator)) continue;
+            var rest = citizens.rest(id).toOptional().orElse(null);
+            if (rest == null || rest.offset() != 0 || !availableLessonParticipant(player, settlement, id, rest, other)) continue;
+            initiator.greet(other);
+            other.greet(initiator);
+            other.deferIdleRoamUntil(uiTick + CitizenIdleRoam.SOCIAL_PAUSE);
+            return true;
+        }
+        return false;
     }
 
     /** Reuse one existing idle turn and one path search. No new resident scheduler or permanent bed claim. */
