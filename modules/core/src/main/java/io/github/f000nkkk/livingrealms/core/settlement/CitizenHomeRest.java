@@ -1,6 +1,9 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.UUID;
 import java.util.List;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -38,6 +41,38 @@ public final class CitizenHomeRest {
             }
         }
         return List.copyOf(result);
+    }
+
+    /** Close family inferred from known parent records of current residents.
+     * Unknown lineage never implies kinship. No separate household graph is retained. */
+    public static Set<UUID> family(UUID settlement, UUID citizen, List<CitizenPosition.State> residents) {
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        requireNonNull(residents);
+        var self = residents.stream().filter(row -> row.identity().settlement().equals(settlement)
+                && row.identity().citizen().equals(citizen)).findFirst().orElse(null);
+        if (self == null) return Set.of();
+        var parents = self.lineage().toOptional().orElse(null);
+        var result = new HashSet<UUID>();
+        if (parents instanceof CitizenLineage.Parents p) {
+            result.add(p.mother());
+            result.add(p.father());
+        }
+        for (var row : residents) {
+            if (!row.identity().settlement().equals(settlement) || row.identity().citizen().equals(citizen)) continue;
+            if (!(row.lineage().toOptional().orElse(null) instanceof CitizenLineage.Parents p)) continue;
+            if (p.mother().equals(citizen) || p.father().equals(citizen)) {
+                result.add(row.identity().citizen());
+                result.add(p.mother().equals(citizen) ? p.father() : p.mother());
+            }
+            if (parents instanceof CitizenLineage.Parents own
+                    && (own.mother().equals(p.mother()) || own.mother().equals(p.father())
+                        || own.father().equals(p.mother()) || own.father().equals(p.father()))) {
+                result.add(row.identity().citizen());
+            }
+        }
+        result.remove(citizen);
+        return Set.copyOf(result);
     }
 
     public static boolean hasRoom(int beds, int occupantsAndArrivals) {
