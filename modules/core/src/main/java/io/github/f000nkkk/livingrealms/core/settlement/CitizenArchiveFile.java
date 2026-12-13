@@ -35,12 +35,13 @@ import static java.util.Objects.requireNonNull;
 public final class CitizenArchiveFile {
 
     private static final int MAGIC = 0x4c524354; // LRCT
-    private static final int VERSION = 8;
+    private static final int VERSION = 9;
+    private static final int SKILLS_VERSION = 8;
     private static final int PRE_SKILLS_VERSION = 7;
     private static final int UNPLACED = 0;
     private static final int PLACED = 1;
 
-    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected, LineageRejected, SkillRejected {}
+    public sealed interface RestoreFailure permits MemoryRejected, CitizenRejected, PositionRejected, GenomeRejected, LifeRejected, LineageRejected, SkillRejected, EducationRejected {}
 
     public record MemoryRejected(MemoryError cause) implements RestoreFailure {}
 
@@ -55,6 +56,7 @@ public final class CitizenArchiveFile {
     public record LineageRejected(CitizenLineageStorage.Failure cause) implements RestoreFailure {}
 
     public record SkillRejected(CitizenSkillStorage.Failure cause) implements RestoreFailure {}
+    public record EducationRejected(CitizenEducationStorage.Failure cause) implements RestoreFailure {}
 
     private CitizenArchiveFile() {}
 
@@ -84,7 +86,7 @@ public final class CitizenArchiveFile {
             throw new IOException("Unknown citizen archive magic");
         }
         int version = data.readInt();
-        if (version != VERSION && version != PRE_SKILLS_VERSION) {
+        if (version != VERSION && version != SKILLS_VERSION && version != PRE_SKILLS_VERSION) {
             throw new IOException("Unsupported citizen archive version");
         }
         int count = data.readInt();
@@ -96,7 +98,8 @@ public final class CitizenArchiveFile {
             var genome = readGenome(data);
             values.add(new CitizenPosition.State(identity, position.map(CitizenPosition.Rest::point), genome,
                     readLife(data), readLineage(data), position.map(CitizenPosition.Rest::offset).unwrapOr(0),
-                    version == VERSION ? readSkills(data) : none()));
+                    version >= SKILLS_VERSION ? readSkills(data) : none(),
+                    version == VERSION ? readEducation(data) : none()));
         }
         long day = data.readLong();
         int birthCount = data.readInt();
@@ -150,6 +153,7 @@ public final class CitizenArchiveFile {
             writeLife(data, state.life());
             writeLineage(data, state.lineage());
             writeSkills(data, state.skills());
+            writeEducation(data, state.education());
         }
         data.writeLong(snapshot.day());
         data.writeInt(snapshot.births().size());
@@ -240,6 +244,10 @@ public final class CitizenArchiveFile {
         if (state.skills() instanceof Some<CitizenSkills>(var skills)) {
             var initialized = new CitizenSkillStorage(store, catalog).initialize(reference, skills);
             if (initialized instanceof Err(var failure)) return err(new SkillRejected(failure));
+        }
+        if (state.education() instanceof Some<CitizenEducation>(var evidence)) {
+            var initialized = new CitizenEducationStorage(store, catalog).initialize(reference, evidence);
+            if (initialized instanceof Err(var failure)) return err(new EducationRejected(failure));
         }
         return ok(true);
     }
@@ -379,6 +387,26 @@ public final class CitizenArchiveFile {
             } else {
                 data.writeByte(1);
             }
+        } else {
+            data.writeByte(0);
+        }
+    }
+
+    private static Option<CitizenEducation> readEducation(DataInputStream data) throws IOException {
+        int flag = data.readUnsignedByte();
+        if (flag == 0) return none();
+        if (flag != 1) throw new IOException("Invalid citizen education flag");
+        try {
+            return some(new CitizenEducation(data.readLong()));
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid citizen education payload", invalid);
+        }
+    }
+
+    private static void writeEducation(DataOutputStream data, Option<CitizenEducation> evidence) throws IOException {
+        if (evidence instanceof Some<CitizenEducation>(var value)) {
+            data.writeByte(1);
+            data.writeLong(value.packed());
         } else {
             data.writeByte(0);
         }
