@@ -43,7 +43,12 @@ public final class CitizenPosition {
 
     public record State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
             Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life,
-            Option<CitizenLineage> lineage, int restOffset, Option<CitizenSkills> skills) {
+            Option<CitizenLineage> lineage, int restOffset, Option<CitizenSkills> skills, Option<CitizenEducation> education) {
+        public State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
+                Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life,
+                Option<CitizenLineage> lineage, int restOffset, Option<CitizenSkills> skills) {
+            this(identity, position, genome, life, lineage, restOffset, skills, none());
+        }
         public State(CitizenPopulation.Identity identity, Option<BlockPoint> position,
                 Option<CitizenGenetics.Genome> genome, Option<CitizenLifeProfile> life,
                 Option<CitizenLineage> lineage, int restOffset) {
@@ -70,6 +75,7 @@ public final class CitizenPosition {
             requireNonNull(life);
             requireNonNull(lineage);
             requireNonNull(skills);
+            requireNonNull(education);
             checkRestOffset(restOffset);
             if (restOffset != 0 && position.isNone()) {
                 throw new IllegalArgumentException("Unplaced citizen cannot have a rest offset");
@@ -111,6 +117,7 @@ public final class CitizenPosition {
     private final Option<Integer> lifeComponent;
     private final Option<Integer> lineageComponent;
     private final Option<Integer> skillComponent;
+    private final Option<Integer> educationComponent;
 
     public CitizenPosition(EcsStorage storage, ComponentTypeRegistry catalog) {
         this.storage = requireNonNull(storage);
@@ -126,6 +133,7 @@ public final class CitizenPosition {
         lifeComponent = optionalComponent(catalog, CitizenLifeStorage.SCHEMA);
         lineageComponent = optionalComponent(catalog, CitizenLineageStorage.SCHEMA);
         skillComponent = optionalComponent(catalog, CitizenSkillStorage.SCHEMA);
+        educationComponent = optionalComponent(catalog, CitizenEducationStorage.SCHEMA);
     }
 
     private static Option<Integer> optionalComponent(ComponentTypeRegistry catalog, ComponentSchema schema) {
@@ -281,7 +289,7 @@ public final class CitizenPosition {
                 ? some(new BlockPoint(chunk.getInt(row, component, X),
                         chunk.getInt(row, component, Y), chunk.getInt(row, component, Z)))
                 : none(), snapshotGenome(chunk, row), snapshotLife(chunk, row), snapshotLineage(chunk, row),
-                placed ? chunk.getInt(row, component, REST_OFFSET) : 0, snapshotSkills(chunk, row));
+                placed ? chunk.getInt(row, component, REST_OFFSET) : 0, snapshotSkills(chunk, row), snapshotEducation(chunk, row));
     }
 
     private Option<CitizenGenetics.Genome> snapshotGenome(
@@ -305,6 +313,14 @@ public final class CitizenPosition {
             io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
         if (lineageComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
             return some(CitizenLineageStorage.capture(chunk, row, ordinal));
+        }
+        return none();
+    }
+
+    private Option<CitizenEducation> snapshotEducation(
+            io.github.f000nkkk.livingrealms.core.ecs.QueryChunk chunk, int row) {
+        if (educationComponent instanceof Some<Integer>(var ordinal) && chunk.signature().contains(ordinal)) {
+            return some(new CitizenEducation(chunk.getLong(row, ordinal, 0)));
         }
         return none();
     }
