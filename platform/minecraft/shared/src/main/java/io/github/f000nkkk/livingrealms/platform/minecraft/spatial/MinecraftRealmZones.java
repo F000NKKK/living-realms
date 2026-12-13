@@ -4101,7 +4101,7 @@ public final class MinecraftRealmZones {
         }
         var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
         if (field == null || !field.matches(settlement, anchor)) return settlementFeedback(player, "farm_selection");
-        var offers = plant ? MinecraftDemographicSupplyReader.plantingOffers(player, field.bounds(), settlement.territory())
+        var offers = plant ? MinecraftDemographicSupplyReader.plantingOffers(player, field.bounds(), settlement.territory(), crop)
                 : MinecraftDemographicSupplyReader.farmOffers(player, field.bounds(), settlement.territory());
         if (offers.isEmpty()) return settlementFeedback(player, plant ? "farm_no_empty" : "farm_no_crop");
         var stock = plant ? constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null) : null;
@@ -4180,7 +4180,7 @@ public final class MinecraftRealmZones {
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = stock == null ? null : survey.barrel(stock);
         if (barrel == null) return settlementFeedback(player, "farm_collect_stock");
-        var offers = MinecraftDemographicSupplyReader.plantingOffers(player, field.bounds(), settlement.territory());
+        var offers = MinecraftDemographicSupplyReader.collectionOffers(player, field.bounds(), settlement.territory());
         var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
         if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return settlementFeedback(player, "busy");
         try {
