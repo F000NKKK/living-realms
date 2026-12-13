@@ -10,23 +10,21 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 final class MinecraftStarterSeeding {
-    record SeedSlot(int index, ItemStack expected) {}
+    record SeedSlot(int index, ItemStack expected, StarterFarm.Crop crop) {}
     private MinecraftStarterSeeding() {}
 
-    static java.util.Optional<SeedSlot> reserve(BarrelBlockEntity barrel) {
+    static java.util.Optional<SeedSlot> reserve(BarrelBlockEntity barrel, StarterFarm.Crop crop) {
         if (barrel == null) return java.util.Optional.empty();
         for (int i = 0; i < barrel.getContainerSize(); i++) {
             var stack = barrel.getItem(i);
-            if (!stack.isEmpty() && stack.is(Items.WHEAT_SEEDS) && stack.getComponentsPatch().isEmpty()) {
-                return java.util.Optional.of(new SeedSlot(i, stack.copy()));
+            if (!stack.isEmpty() && stack.is(MinecraftFarmCrops.seed(crop)) && stack.getComponentsPatch().isEmpty()) {
+                return java.util.Optional.of(new SeedSlot(i, stack.copy(), crop));
             }
         }
         return java.util.Optional.empty();
@@ -34,7 +32,7 @@ final class MinecraftStarterSeeding {
 
     static boolean current(BarrelBlockEntity barrel, SeedSlot slot) {
         return barrel != null && slot.index() >= 0 && slot.index() < barrel.getContainerSize()
-                && slot.expected().is(Items.WHEAT_SEEDS) && !slot.expected().isEmpty()
+                && slot.expected().is(MinecraftFarmCrops.seed(slot.crop())) && !slot.expected().isEmpty()
                 && slot.expected().getComponentsPatch().isEmpty()
                 && ItemStack.matches(barrel.getItem(slot.index()), slot.expected());
     }
@@ -49,14 +47,14 @@ final class MinecraftStarterSeeding {
         var barrel = new MinecraftStarterWoodSurvey(owner, territory).barrel(stock);
         if (!current(barrel, slot)) return false;
         var stack = barrel.getItem(slot.index());
-        if (!(stack.getItem() instanceof BlockItem seed) || seed.getBlock() != Blocks.WHEAT) return false;
+        if (!(stack.getItem() instanceof BlockItem seed) || seed.getBlock() != MinecraftFarmCrops.block(slot.crop())) return false;
         var crop = work.crop();
         var target = new BlockPos(crop.x(), crop.y(), crop.z());
         var context = new SeedUse(world, stack, target);
         if (!context.getClickedPos().equals(target)) return false;
         var result = seed.place(context);
         barrel.setChanged();
-        return result.consumesAction() && world.getBlockState(target).is(Blocks.WHEAT)
+        return result.consumesAction() && world.getBlockState(target).is(MinecraftFarmCrops.block(slot.crop()))
                 && barrel.getItem(slot.index()).getCount() == slot.expected().getCount() - 1;
     }
 
