@@ -64,6 +64,13 @@ public final class StarterFarm {
         return offers(field, territory, reader, cell -> cell == Cell.MATURE || cell == Cell.FRUIT, true);
     }
 
+    /** A persisted field designation is the founding proof, not the current crop count.
+     * Allows harvesting the final three plants without needing to replenish seeds first. */
+    public static java.util.List<Work> registeredHarvestOffers(Cuboid field, Cuboid territory,
+            Function<BlockPoint, Cell> reader) {
+        return offers(field, territory, reader, cell -> cell == Cell.MATURE || cell == Cell.FRUIT, false);
+    }
+
     /** Existing registered fields can be restored even when all crops have been harvested.
      * The caller must independently verify the persisted owner designation. */
     public static java.util.List<Work> plantingOffers(Cuboid field, Cuboid territory,
