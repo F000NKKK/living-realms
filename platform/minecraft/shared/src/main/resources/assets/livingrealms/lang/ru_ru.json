@@ -215,7 +215,7 @@
   "gui.livingrealms.settlement.farm_unknown": "Поле не удалось проверить. Проверьте загрузку местности и права доступа.",
   "gui.livingrealms.settlement.farm_invalid": "Поле повреждено либо содержит неподходящую почву или растения. Восстановите его.",
   "gui.livingrealms.settlement.farm_need_seeding": "Восстановите минимум четыре посева пшеницы.",
-  "gui.livingrealms.settlement.farm_ready": "Основание поля подтверждено. Посев и сбор урожая пока выполняются вручную.",
+  "gui.livingrealms.settlement.farm_ready": "Основание поля подтверждено. Закажите сбор зрелой пшеницы; соберите выпавшие предметы и заново засейте поле вручную.",
   "gui.livingrealms.settlement.farm_progress": "Засеяно: %s из %s клеток; созрело: %s.",
   "gui.livingrealms.settlement.farm_register": "Зарегистрировать выделенное поле",
   "message.livingrealms.realm.settlement_farm_selection": "Выделите ровный слой из 4–32 клеток растений внутри поселения. Требуются права владельца и свободное место в реестре.",
@@ -580,5 +580,12 @@
   "zone_type.livingrealms.residential": "Жилая зона",
   "zone_type.livingrealms.roadway": "Дорога",
   "zone_type.livingrealms.sidewalk": "Тротуар",
-  "message.livingrealms.realm.settlement_development_food_foundation_empty": "Для основания снабжения положите хотя бы одну единицу еды в сундук или бочку внутри выделенной области."
+  "message.livingrealms.realm.settlement_development_food_foundation_empty": "Для основания снабжения положите хотя бы одну единицу еды в сундук или бочку внутри выделенной области.",
+  "gui.livingrealms.settlement.farm_harvest": "Поручить сбор одного растения пшеницы",
+  "message.livingrealms.realm.settlement_farm_work_unavailable": "Сбор урожая недоступен: выполняется другой заказ, сохранение или действуют ограничения окружения.",
+  "message.livingrealms.realm.settlement_farm_no_crop": "Нет подтверждённой зрелой пшеницы на краю поля.",
+  "message.livingrealms.realm.settlement_farm_work_route": "Нет свободного взрослого жителя или безопасного пути к краю поля.",
+  "message.livingrealms.realm.settlement_farm_work_started": "Жителю поручен сбор одного растения пшеницы.",
+  "message.livingrealms.realm.settlement_farm_work_done": "Пшеница собрана. Подберите выпавшие предметы и заново засейте поле.",
+  "message.livingrealms.realm.settlement_farm_work_stopped": "Заказ на сбор урожая остановлен без подтверждения выполнения."
 }
