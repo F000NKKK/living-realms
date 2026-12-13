@@ -47,6 +47,44 @@ final class CitizenEducationTest {
     }
 
     @Test
+    void jointLessonRefusesMemoryPressureWithoutPublishingEitherComponent() {
+        for (var backend : MemoryBackend.values()) {
+            var catalog = CitizenDemographicStorageTest.catalog(CitizenLifeStorage.SCHEMA,
+                    CitizenSkillStorage.SCHEMA, CitizenEducationStorage.SCHEMA);
+            var budget = new MemoryBudget(65536);
+            try (var settlements = CitizenDemographicStorageTest.settlements();
+                 var store = EcsStorage.openReclaimable(budget, backend, 4096, 8, catalog, 65536)
+                         .ok().toOptional().orElseThrow()) {
+                var population = new CitizenPopulation(store, catalog);
+                var lives = new CitizenLifeStorage(store, catalog);
+                var education = new CitizenEducationStorage(store, catalog);
+                var skills = new CitizenSkillStorage(store, catalog);
+                var ref = population.admit(settlements, FIRST, HOME).ok().toOptional().orElseThrow();
+                assertTrue(lives.initialize(ref, new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0)).isOk());
+                int day = CitizenLifeProfile.ADOLESCENT_AGE_DAYS;
+                var mentorLife = new CitizenLifeProfile(CitizenLifeProfile.Sex.MALE, -CitizenLifeProfile.ADULT_AGE_DAYS);
+                var mentorSkills = CitizenSkills.EMPTY.gain(BUILDER, 500);
+                var held = budget.reserve(budget.availableBytes()).ok().toOptional().orElseThrow();
+                try {
+                    assertTrue(skills.learnWithEducation(ref, BUILDER, mentorLife, mentorSkills, day).isErr());
+                    assertTrue(skills.profile(ref).isNone());
+                    assertTrue(education.profile(ref).isNone());
+                    assertTrue(population.identity(ref).isSome());
+                } finally {
+                    held.close();
+                }
+                assertEquals(CitizenSkills.EMPTY.gain(BUILDER, 5),
+                        skills.learnWithEducation(ref, BUILDER, mentorLife, mentorSkills, day).ok().toOptional().orElseThrow());
+                assertEquals(CitizenEducation.EMPTY.recordLesson(BUILDER, 5), education.profile(ref).toOptional().orElseThrow());
+                assertEquals(CitizenSkills.EMPTY.gain(BUILDER, 10),
+                        skills.learnWithEducation(ref, BUILDER, mentorLife, mentorSkills, day).ok().toOptional().orElseThrow());
+                assertEquals(2, education.profile(ref).toOptional().orElseThrow().completedLessons(BUILDER));
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void storageIsLazyAgeGatedAndIndependentOfWorkExperience() {
         assertEquals(8, CitizenEducationStorage.SCHEMA.rowBytes());
         for (var backend : MemoryBackend.values()) {
