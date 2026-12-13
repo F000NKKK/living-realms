@@ -34,6 +34,7 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 final class MinecraftStudyAreas extends SavedData {
     static final int CAPACITY = 32;
     static final int ROSTER_CAPACITY = 8;
+    static final CitizenSchoolPolicy PLAYABLE_DEFAULT = new CitizenSchoolPolicy("all", 1000, 9000);
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "study_areas");
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos anchor,
@@ -140,17 +141,27 @@ final class MinecraftStudyAreas extends SavedData {
     enum Change { ASSIGNED, SAME, REFUSED }
 
     Change assign(Settlement settlement, BlockPoint anchor, Cuboid area) {
+        return assign(settlement, anchor, area, false);
+    }
+
+    /** New player-facing registrations work without further setup; existing settings survive. */
+    Change register(Settlement settlement, BlockPoint anchor, Cuboid area) {
+        return assign(settlement, anchor, area, true);
+    }
+
+    private Change assign(Settlement settlement, BlockPoint anchor, Cuboid area, boolean playableDefaults) {
         if (!settlement.territory().contains(anchor)
                 || !CitizenMentorship.studyAreaEligible(area, settlement.territory())) return Change.REFUSED;
         var previous = entries.get(settlement.id());
-        var policy = previous != null && previous.matches(settlement, anchor)
-                ? previous.policy() : CitizenSchoolPolicy.DEFAULT;
+        boolean current = previous != null && previous.matches(settlement, anchor);
+        var policy = current ? previous.policy()
+                : playableDefaults ? PLAYABLE_DEFAULT : CitizenSchoolPolicy.DEFAULT;
         var assignment = new Entry(settlement.id(), settlement.founder(),
                 Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy,
-                previous != null && previous.matches(settlement, anchor) ? previous.teacher() : Optional.empty(),
-                previous != null && previous.matches(settlement, anchor) ? previous.roster() : Optional.empty(),
-                previous != null && previous.matches(settlement, anchor) && previous.autoEnroll(),
-                previous != null && previous.matches(settlement, anchor) && previous.autoStaff());
+                current ? previous.teacher() : Optional.empty(),
+                current ? previous.roster() : Optional.empty(),
+                current && previous.autoEnroll(),
+                current ? previous.autoStaff() : playableDefaults);
         if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
