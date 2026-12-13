@@ -234,7 +234,10 @@ public final class CitizenEntity extends PathfinderMob {
     /** Renderer cue only: no inventory, persistence or loot. */
     public void showWorkProp(WorkProp prop) {
         if (!(level() instanceof ServerLevel)) return;
-        if (prop != WorkProp.NONE) stopRestVisual();
+        if (prop != WorkProp.NONE) {
+            stopRestVisual();
+            stopGreetingVisual();
+        }
         if (prop != WorkProp.STOCK_ITEM && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
         entityData.set(WORK_PROP, prop.ordinal());
     }
@@ -279,13 +282,13 @@ public final class CitizenEntity extends PathfinderMob {
 
     /** A brief mutual glance, using the existing replicated attention animation.
      * Damage cues retain priority; no sound, inventory or logical position changes. */
-    public void greet(CitizenEntity other) {
+    public void greet(CitizenEntity other, boolean response) {
         if (!(level() instanceof ServerLevel) || other == this || other.level() != level()
                 || !isAlive() || !other.isAlive()) return;
         long tick = level().getGameTime();
         if (CitizenAttention.hitActive(entityData.get(ATTENTION), tick)) return;
         stopRestVisual();
-        attend(other.getEyePosition(), tick, false);
+        attend(other.getEyePosition(), tick, false, true, response);
         nextSoundTick = Math.max(nextSoundTick, tick + SOUND_HOLD_TICKS);
     }
 
@@ -293,11 +296,18 @@ public final class CitizenEntity extends PathfinderMob {
         if (!(level() instanceof ServerLevel) || !isAlive() || projectionSettlement == null
                 || workProp() != WorkProp.NONE
                 || CitizenAttention.hitActive(entityData.get(ATTENTION), level().getGameTime())) return;
+        stopGreetingVisual();
         entityData.set(REST_VISUAL, CitizenRestPose.cue(level().getGameTime()));
     }
 
     public void stopRestVisual() {
         if (level() instanceof ServerLevel) entityData.set(REST_VISUAL, 0L);
+    }
+
+    public void stopGreetingVisual() {
+        if (level() instanceof ServerLevel && CitizenAttention.greetingCue(entityData.get(ATTENTION))) {
+            entityData.set(ATTENTION, 0L);
+        }
     }
 
     public CitizenRestPose visualRest(float partialTick, boolean stationary) {
@@ -310,11 +320,16 @@ public final class CitizenEntity extends PathfinderMob {
     }
 
     private void attend(Vec3 point, long tick, boolean hit) {
+        attend(point, tick, hit, false, false);
+    }
+
+    private void attend(Vec3 point, long tick, boolean hit, boolean greeting, boolean response) {
         var offset = point.subtract(getEyePosition());
         double distance = offset.horizontalDistance();
         float yaw = distance < 1E-4 ? getYRot() : (float) Math.toDegrees(Math.atan2(-offset.x, offset.z));
         float pitch = (float) Math.toDegrees(Math.atan2(-offset.y, distance));
-        entityData.set(ATTENTION, CitizenAttention.encode(tick, hit, yaw, pitch));
+        entityData.set(ATTENTION, greeting ? CitizenAttention.encodeGreeting(tick, response, yaw, pitch)
+                : CitizenAttention.encode(tick, hit, yaw, pitch));
     }
 
     private final class NearbySounds implements GameEventListener {
@@ -393,6 +408,7 @@ public final class CitizenEntity extends PathfinderMob {
     /** Publish the visual reference frame of a motion after its corridor is reserved. */
     public void beginStepVisual(CitizenStepMotion motion) {
         stopRestVisual();
+        stopGreetingVisual();
         if (!motion.terrain()) {
             entityData.set(REHEARSAL, 0L);
             return;
