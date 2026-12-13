@@ -9,6 +9,7 @@ import java.util.Optional;
 import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.JsonOps;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementDevelopment;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerView;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -82,6 +83,7 @@ public final class SettlementDialog {
                     displayName(member.name()), member.dimension().toString(), member.anchor().x(), member.anchor().y(), member.anchor().z(),
                     population.getOrDefault(member.id(), PopulationStatus.EMPTY).total()));
         }
+        body.add(line("development_hint"));
         body.add(line("shelter_hint"));
         body.add(line("shelter_barrel_hint"));
         constructionStock.ifPresent(point -> body.add(line("shelter_stock_location", point.x(), point.y(), point.z())));
@@ -96,6 +98,8 @@ public final class SettlementDialog {
         body.add(line("snapshot"));
         var inputs = new ArrayList<Input>();
         var actions = new ArrayList<ActionButton>();
+        actions.add(action("development", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " development"));
         inputs.add(nameInput(SETTLEMENT_INPUT, settlementName));
         actions.add(renameButton(commandRoot, RENAME_SETTLEMENT, SETTLEMENT_INPUT, view, "save_settlement_name"));
         if (settlement.id().equals(view.polity())) {
@@ -160,6 +164,31 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value()));
         var common = new CommonDialogData(title, Optional.empty(), true, false, DialogAction.CLOSE,
                 List.copyOf(body), List.copyOf(inputs));
+        player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
+                Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
+    }
+
+    public static void development(ServerPlayer player, String root, UUID settlement, long revision,
+            SettlementDevelopment.Housing housing, boolean constructionAvailable) {
+        var body = new ArrayList<PlainMessage>();
+        body.add(line("development_objective"));
+        body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
+        body.add(line("development_beds", housing.verifiedBeds(), housing.targetBeds(), housing.missingBeds()));
+        body.add(line("development_homes", housing.homes(), housing.unknownHomes()));
+        body.add(line("development_" + housing.next().name().toLowerCase(java.util.Locale.ROOT)));
+        if (!constructionAvailable && housing.missingBeds() > 0) body.add(line("development_construction_unavailable"));
+        var common = new CommonDialogData(Component.translatable(KEY + "development"), Optional.empty(),
+                true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
+        var command = "/" + root + " " + PREVIEW_SHELTER + " " + settlement + " " + revision;
+        var actions = new ArrayList<ActionButton>();
+        if (housing.next() == SettlementDevelopment.Next.ASSIGN_STOCK) {
+            actions.add(action("shelter_barrel", command + " barrel"));
+        }
+        if (housing.next() == SettlementDevelopment.Next.BUILD_HOME
+                || housing.next() == SettlementDevelopment.Next.FURNISH_OR_EXPAND) {
+            actions.add(action("shelter_suggest", command + " suggest"));
+        }
+        actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
     }
