@@ -20,6 +20,34 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void familyPreferenceUsesOneSearchAndFallsBackToReachableOrdinaryGoal() {
+        var near = new BlockPoint(1, 64, 0);
+        var family = new BlockPoint(3, 64, 0);
+        var far = new BlockPoint(4, 64, 0);
+        var memory = memory();
+        CitizenPathSearch.Reader level = (from, to) -> from.y() == to.y()
+                ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        assertEquals(family, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(near, family),
+                Set.of(family), memory, level).ok().toOptional().orElseThrow().goal());
+        assertEquals(near, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(near, far),
+                Set.of(far), memory, level).ok().toOptional().orElseThrow().goal());
+        assertEquals(near, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(near, family),
+                Set.of(family), memory, (from, to) -> to.equals(family) ? CitizenPathSearch.Edge.UNAVAILABLE
+                        : level.read(from, to)).ok().toOptional().orElseThrow().goal());
+        assertEquals(near, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(near),
+                Set.of(family), memory, level).ok().toOptional().orElseThrow().goal());
+        assertEquals(START, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(START, family),
+                Set.of(family), memory, level).ok().toOptional().orElseThrow().goal());
+        assertEquals(START, CitizenPathSearch.findPreferred(TERRITORY, START, Set.of(START, family),
+                Set.of(START), memory, level).ok().toOptional().orElseThrow().goal());
+        assertEquals(CitizenPathSearch.Failure.OUTSIDE_WINDOW, CitizenPathSearch.findPreferred(TERRITORY, START,
+                Set.of(), Set.of(family), memory, level).err().toOptional().orElseThrow());
+        assertEquals(CitizenPathSearch.Failure.MEMORY_REFUSED, CitizenPathSearch.findPreferred(TERRITORY, START,
+                Set.of(near, family), Set.of(family), new MemoryBudget(0), level).err().toOptional().orElseThrow());
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void detachedSnapshotOnlyTouchesTerrainOnOwnerAndSolvesOnAnotherThread() throws Exception {
         var territory = new Cuboid(new BlockPoint(0, 62, 0), new BlockPoint(24, 67, 20));
         var origin = new BlockPoint(2, 64, 5);
