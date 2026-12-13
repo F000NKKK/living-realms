@@ -36,9 +36,11 @@ public final class CitizenSkillStorage {
     private final CitizenPopulation population;
     private final CitizenLifeStorage lives;
     private final int component;
+    private final ComponentTypeRegistry catalog;
 
     public CitizenSkillStorage(EcsStorage storage, ComponentTypeRegistry catalog) {
         this.storage = requireNonNull(storage);
+        this.catalog = requireNonNull(catalog);
         var type = requireNonNull(catalog).find(SCHEMA.id()).unwrapOrElse(() -> {
             throw new IllegalArgumentException("Citizen skill schema is not registered");
         });
@@ -94,6 +96,40 @@ public final class CitizenSkillStorage {
         var current = profile(reference).unwrapOr(CitizenSkills.EMPTY);
         int amount = CitizenMentorship.experience(mentorSkills, current, trade);
         return amount == 0 ? ok(current) : gain(reference, trade, amount);
+    }
+
+    /** Complete a certified lesson and record its evidence in the same owner-thread
+     * transaction. Both columns are admitted before either positive gain is published. */
+    public Result<CitizenSkills, Failure> learnWithEducation(EntityRef reference, CitizenSkills.Trade trade,
+            CitizenLifeProfile mentorLife, CitizenSkills mentorSkills, long day) {
+        requireNonNull(trade);
+        requireNonNull(mentorLife);
+        requireNonNull(mentorSkills);
+        if (day < 0) throw new IllegalArgumentException("Negative lesson day");
+        if (population.identity(reference).isNone()) return err(Admission.NOT_CITIZEN);
+        if (!lives.profile(reference).isSomeAnd(life -> CitizenMentorship.learnerEligible(life, day))) {
+            return err(Admission.NOT_ADOLESCENT);
+        }
+        if (!CitizenMentorship.mentorEligible(mentorLife, day)) return err(Admission.INVALID_MENTOR);
+        if (!CitizenMentorship.qualified(mentorSkills, trade)) return err(Admission.MENTOR_UNQUALIFIED);
+        var current = profile(reference).unwrapOr(CitizenSkills.EMPTY);
+        int amount = CitizenMentorship.experience(mentorSkills, current, trade);
+        if (amount == 0) return ok(current);
+        var education = new CitizenEducationStorage(storage, catalog);
+        var previous = education.profile(reference).unwrapOr(CitizenEducation.EMPTY);
+        if (previous.taughtExperience(trade) > current.experience(trade)
+                || previous.taughtExperience(trade) + amount > CitizenMentorship.LEARNING_CAP
+                || previous.completedLessons(trade) >= CitizenEducation.MAX_LESSONS_PER_TRADE) return err(Admission.CONFLICT);
+        var updatedEvidence = previous.recordLesson(trade, amount);
+        var updatedSkills = current.gain(trade, amount);
+        int educationComponent = catalog.find(CitizenEducationStorage.SCHEMA.id()).toOptional().orElseThrow().ordinal();
+        long handle = reference.handle();
+        return storage.ensureComponents(handle, CHUNK_ROWS, component, educationComponent)
+                .<Failure>mapErr(AllocationRejected::new).map(status -> {
+                    storage.setLong(handle, component, PACKED, updatedSkills.packed());
+                    storage.setLong(handle, educationComponent, 0, updatedEvidence.packed());
+                    return updatedSkills;
+                });
     }
 
     private Result<CitizenSkills, Failure> gain(EntityRef reference, CitizenSkills.Trade trade, int amount) {
