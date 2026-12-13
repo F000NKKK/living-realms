@@ -214,8 +214,8 @@
   "gui.livingrealms.settlement.farm_unregistered": "Ваша задача: вспахать землю, посадить пшеницу, выделить слой растений жезлом и зарегистрировать поле.",
   "gui.livingrealms.settlement.farm_unknown": "Поле не удалось проверить. Проверьте загрузку местности и права доступа.",
   "gui.livingrealms.settlement.farm_invalid": "Поле повреждено либо содержит неподходящую почву или растения. Восстановите его.",
-  "gui.livingrealms.settlement.farm_need_seeding": "Восстановите минимум четыре посева пшеницы.",
-  "gui.livingrealms.settlement.farm_ready": "Основание поля подтверждено. Закажите сбор зрелой пшеницы; соберите выпавшие предметы и заново засейте поле вручную.",
+  "gui.livingrealms.settlement.farm_need_seeding": "Восстановите минимум четыре посева. Зарегистрированное поле можно засеять семенами из строительной бочки.",
+  "gui.livingrealms.settlement.farm_ready": "Основание поля подтверждено. Поручите сбор урожая или посев; выпавшие предметы пока собираются вручную.",
   "gui.livingrealms.settlement.farm_progress": "Засеяно: %s из %s клеток; созрело: %s.",
   "gui.livingrealms.settlement.farm_register": "Зарегистрировать выделенное поле",
   "message.livingrealms.realm.settlement_farm_selection": "Выделите ровный слой из 4–32 клеток растений внутри поселения. Требуются права владельца и свободное место в реестре.",
@@ -583,6 +583,11 @@
   "message.livingrealms.realm.settlement_farm_no_crop": "Нет подтверждённой зрелой пшеницы на краю поля.",
   "message.livingrealms.realm.settlement_farm_work_route": "Нет свободного взрослого жителя или безопасного пути к краю поля.",
   "message.livingrealms.realm.settlement_farm_work_started": "Жителю поручен сбор одного растения пшеницы.",
-  "message.livingrealms.realm.settlement_farm_work_done": "Пшеница собрана. Подберите выпавшие предметы и заново засейте поле.",
-  "message.livingrealms.realm.settlement_farm_work_stopped": "Заказ на сбор урожая остановлен без подтверждения выполнения."
+  "message.livingrealms.realm.settlement_farm_work_done": "Пшеница собрана. Подберите выпавшие предметы; повторный посев использует семена из бочки.",
+  "message.livingrealms.realm.settlement_farm_work_stopped": "Заказ на сбор урожая остановлен без подтверждения выполнения.",
+  "gui.livingrealms.settlement.farm_plant": "Поручить посев одного растения",
+  "message.livingrealms.realm.settlement_farm_no_empty": "На краю поля нет доступной пустой клетки пашни.",
+  "message.livingrealms.realm.settlement_farm_seed_missing": "Положите обычные семена пшеницы в назначенную строительную бочку рядом с полем (в том же чанке).",
+  "message.livingrealms.realm.settlement_farm_plant_started": "Земледелец направлен к бочке с семенами и полю.",
+  "message.livingrealms.realm.settlement_farm_plant_done": "Пшеница посажена; израсходовано одно семя."
 }
