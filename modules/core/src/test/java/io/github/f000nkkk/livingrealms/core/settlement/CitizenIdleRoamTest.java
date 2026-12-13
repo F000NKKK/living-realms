@@ -17,6 +17,27 @@ final class CitizenIdleRoamTest {
     private static final Cuboid TERRITORY = new Cuboid(new BlockPoint(-32, 0, -32), new BlockPoint(32, 319, 32));
 
     @Test
+    void ageVariesOnlyDaytimeIdlePauseAndChildPeers() {
+        for (long tick = 0; tick < 1024; tick += 13) {
+            int ordinary = CitizenIdleRoam.pause(ID, tick);
+            assertEquals(ordinary * 2, CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.INFANT));
+            assertEquals(ordinary * 2 / 3, CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.CHILD));
+            assertEquals(ordinary * 5 / 6, CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.ADOLESCENT));
+            assertEquals(ordinary, CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.ADULT));
+            assertEquals(ordinary * 3 / 2, CitizenIdleRoam.pause(ID, tick, CitizenLifeProfile.Stage.ELDER));
+        }
+        long night = CitizenHomeRest.NIGHT_START;
+        for (var stage : CitizenLifeProfile.Stage.values()) {
+            assertEquals(CitizenIdleRoam.pause(ID, night), CitizenIdleRoam.pause(ID, night, stage));
+            for (var other : CitizenLifeProfile.Stage.values()) {
+                assertEquals(stage == CitizenLifeProfile.Stage.CHILD && other == CitizenLifeProfile.Stage.CHILD,
+                        CitizenIdleRoam.playPeers(stage, other));
+            }
+        }
+        assertThrows(NullPointerException.class, () -> CitizenIdleRoam.pause(ID, 0, null));
+    }
+
+    @Test
     void socialTurnsAreOccasionalDeterministicAndDaytimeOnly() {
         int count = 0;
         for (long tick = 0; tick < 1024; tick++) {
