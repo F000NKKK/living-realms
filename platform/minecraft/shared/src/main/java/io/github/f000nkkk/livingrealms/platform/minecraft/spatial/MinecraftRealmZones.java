@@ -2127,6 +2127,9 @@ public final class MinecraftRealmZones {
 
     /** Visual role follows an actual held work order, not a held item or a permanent profession. */
     private CitizenWardrobe.Occupation workOccupation(UUID settlement, UUID citizen) {
+        if (farmOrder != null && farmOrder.settlement().id().equals(settlement) && farmOrder.worker().equals(citizen)) {
+            return CitizenWardrobe.Occupation.FARMER;
+        }
         var held = stagedShelters.get(settlement);
         if (held != null && held.phase().holdsWorker() && held.job().worker().equals(citizen)) {
             return CitizenWardrobe.Occupation.BUILDER;
