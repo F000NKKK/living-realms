@@ -1999,7 +1999,29 @@ public final class MinecraftRealmZones {
     }
 
     private boolean busyForWork(UUID citizen) {
-        return (lessons != null && lessons.busy(citizen)) || visitingSchool(citizen) || busyOutsideLesson(citizen);
+        return (lessons != null && lessons.busy(citizen)) || visitingSchool(citizen)
+                || busyOutsideLesson(citizen) || schoolDuty(citizen);
+    }
+
+    /** Do not interrupt held orders: this only excludes new work proposals. */
+    private boolean schoolDuty(UUID citizen) {
+        if (!ExperimentalFeatures.enabled() || activeServer == null || citizens == null || settlements == null
+                || !(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return false;
+        var school = registry.dutySchool(citizen, uiTick).orElse(null);
+        if (school == null || !citizens.isResident(school.settlement(), citizen)
+                || !citizens.lifeProfile(citizen).isSomeAnd(life -> CitizenMentorship.mentorEligible(life, citizens.day()))
+                || !schoolTeacherQualified(school.policy(), citizens.skills(citizen).unwrapOr(CitizenSkills.EMPTY))) return false;
+        var dim = new NamespacedId(school.dimension().getNamespace(), school.dimension().getPath());
+        var anchor = new BlockPoint(school.anchor().getX(), school.anchor().getY(), school.anchor().getZ());
+        var settlement = settlements.at(dim, anchor).toOptional().orElse(null);
+        if (settlement == null || !school.matches(settlement, anchor)) return false;
+        var owner = activeServer.getPlayerList().getPlayer(school.founder());
+        if (owner == null || !currentUiPlayer(owner) || owner.isSpectator() || !owner.mayBuild()
+                || !dimension(owner.level()).equals(dim)) return false;
+        var pos = owner.blockPosition();
+        if (!settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))) return false;
+        var members = settlements.ownedPolityMembers(owner.getUUID());
+        return !members.isEmpty() && foundingMarkerAvailable(owner, anchor, members.getFirst().id().equals(settlement.id()));
     }
 
     private boolean visitingSchool(UUID citizen) {
@@ -2653,13 +2675,20 @@ public final class MinecraftRealmZones {
                 player.sendSystemMessage(Component.literal("Register a current owned study area first."));
                 return 0;
             }
+            if (target.equals("managed")) {
+                var change = registry.managedStaff(value, anchor);
+                if (change == MinecraftStudyAreas.Change.REFUSED) return 0;
+                if (change == MinecraftStudyAreas.Change.ASSIGNED) registry.queueSave(activeServer);
+                player.sendSystemMessage(Component.literal("Managed school staffing enabled."));
+                return 1;
+            }
             java.util.Optional<UUID> teacher = java.util.Optional.empty();
             if (!target.equals("auto")) {
                 UUID id;
                 try {
                     id = UUID.fromString(target);
                 } catch (IllegalArgumentException invalid) {
-                    player.sendSystemMessage(Component.literal("Use a citizen UUID or auto."));
+                    player.sendSystemMessage(Component.literal("Use a citizen UUID, auto or managed."));
                     return 0;
                 }
                 var resident = citizens.positionedCitizens(value.id()).stream()
@@ -2802,6 +2831,29 @@ public final class MinecraftRealmZones {
         if (changed) registry.queueSave(activeServer);
     }
 
+    /** Recruit the first available qualified resident in the bounded projection rotation.
+     * An unloaded but still qualified incumbent is not a vacancy. */
+    private void autoStaffSchool(SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            CitizenPosition.State state) {
+        if (!ExperimentalFeatures.enabled() || !(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return;
+        var area = registry.entry(settlement.id()).toOptional().orElse(null);
+        if (area == null || !area.matches(settlement, anchor) || !area.autoStaff()) return;
+        if (area.teacher().isPresent()) {
+            UUID incumbent = area.teacher().get();
+            if (citizens.isResident(settlement.id(), incumbent)
+                    && citizens.lifeProfile(incumbent).isSomeAnd(life -> CitizenMentorship.mentorEligible(life, citizens.day()))
+                    && schoolTeacherQualified(area.policy(), citizens.skills(incumbent).unwrapOr(CitizenSkills.EMPTY))) return;
+        }
+        UUID id = state.identity().citizen();
+        if (state.position().isNone() || !state.life().isSomeAnd(life -> CitizenMentorship.mentorEligible(life, citizens.day()))
+                || !schoolTeacherQualified(area.policy(), state.skills().unwrapOr(CitizenSkills.EMPTY))
+                || busyOutsideLesson(id) || lessons.busy(id) || visitingSchool(id)
+                || activeCitizenSteps.containsKey(id)
+                || lessons.snapshot().stream().anyMatch(lesson -> lesson.settlement().id().equals(settlement.id()))
+                || studyVisits.snapshot().stream().anyMatch(visit -> visit.offer.settlement().id().equals(settlement.id()))) return;
+        if (registry.recruitTeacher(area, id) == MinecraftStudyAreas.Change.ASSIGNED) registry.queueSave(activeServer);
+    }
+
     /** Reuse the bounded projection turn; never scan a whole population to fill a class. */
     private void autoEnrollSchoolPupil(SettlementRegistry.Settlement settlement, BlockPoint anchor,
             CitizenPosition.State state) {
@@ -2860,6 +2912,7 @@ public final class MinecraftRealmZones {
                             : "Study area: " + area.bounds().min() + " to " + area.bounds().max()
                                     + "; " + schoolPolicyStatus(area.policy())
                                     + "; teacher " + area.teacher().map(UUID::toString).orElse("automatic selection")
+                                    + (area.autoStaff() ? " (managed staffing)" : "")
                                     + "; " + schoolRosterStatus(area)
                                     + "; family lessons may take place outside."));
             return 1;
@@ -2980,6 +3033,7 @@ public final class MinecraftRealmZones {
                         placeWaitingCitizens(player, value.id(), member.anchor());
                         return; // Projection waits for the logical placement checkpoint.
                     }
+                    autoStaffSchool(value, member.anchor(), candidate.state());
                     autoEnrollSchoolPupil(value, member.anchor(), candidate.state());
                     var adapter = citizenProjectionAdapter(player, value, member.anchor());
                     var rest = candidate.state().rest().toOptional().orElseThrow();
@@ -3406,8 +3460,13 @@ public final class MinecraftRealmZones {
             CitizenPosition.State state, MinecraftCitizenProjection adapter) {
         var citizen = state.identity().citizen();
         if (!ExperimentalFeatures.enabled() || activeCitizenSteps.containsKey(citizen)
-                || busyForWork(citizen) || lastCitizenPathTick == uiTick
+                || (lessons != null && lessons.busy(citizen)) || visitingSchool(citizen)
+                || busyOutsideLesson(citizen) || lastCitizenPathTick == uiTick
                 || state.restOffset() != 0) return;
+        // A teacher at school stays available. Outside, ordinary local roaming
+        // remains possible until a pupil-driven attendance route is offered.
+        if (schoolDuty(citizen) && studyAreas instanceof Some<MinecraftStudyAreas>(var registry)
+                && registry.entry(settlement.id()).isSomeAnd(area -> state.position().isSomeAnd(area.bounds()::contains))) return;
         var start = state.position().toOptional().orElseThrow();
         var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), citizen, start);
         addStudySeats(settlement.dimension(), citizen, occupied);
