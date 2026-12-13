@@ -45,4 +45,26 @@ final class SettlementDevelopmentTest {
         assertThrows(IllegalArgumentException.class, () -> housing(4, 0, 0, 1, -1, 0, true, false));
         assertThrows(ArithmeticException.class, () -> housing(Long.MAX_VALUE, 0, 0, 0, 0, 0, false, false));
     }
+
+    @Test
+    void foodReadinessRequiresAnExplicitDesignationAndVerifiedReserve() {
+        var absent = new SettlementDevelopment.Food(5, false, false, 0);
+        assertEquals(105, absent.targetUnits());
+        assertEquals(SettlementDevelopment.FoodNext.REGISTER, absent.next());
+        assertEquals(SettlementDevelopment.FoodNext.VERIFY,
+                new SettlementDevelopment.Food(5, true, false, 1000).next());
+        var shortfall = new SettlementDevelopment.Food(5, true, true, 104);
+        assertEquals(1, shortfall.missingUnits());
+        assertEquals(SettlementDevelopment.FoodNext.STOCKPILE, shortfall.next());
+        var ready = new SettlementDevelopment.Food(5, true, true, 105);
+        assertEquals(SettlementDevelopment.FoodNext.READY, ready.next());
+        assertEquals(CitizenResourcePolicy.Decision.AVAILABLE,
+                CitizenResourcePolicy.conception(new CitizenResourcePolicy.Supply(true, 105, 5, 4, 0)));
+        assertEquals(CitizenResourcePolicy.Decision.NO_FOOD,
+                CitizenResourcePolicy.conception(new CitizenResourcePolicy.Supply(true, 104, 5, 4, 0)));
+        assertEquals(SettlementDevelopment.FoodNext.STOCKPILE,
+                new SettlementDevelopment.Food(6, true, true, 105).next());
+        assertThrows(IllegalArgumentException.class, () -> new SettlementDevelopment.Food(5, false, true, 105));
+        assertThrows(ArithmeticException.class, () -> new SettlementDevelopment.Food(Long.MAX_VALUE, true, true, 0));
+    }
 }
