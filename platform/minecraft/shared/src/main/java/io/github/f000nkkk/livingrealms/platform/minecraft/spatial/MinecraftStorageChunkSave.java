@@ -9,6 +9,7 @@ import java.util.stream.Stream;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementSaveCoverage;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterStorageTransferJournal;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.StorageChunkSaveInvoker;
 import net.minecraft.server.level.ServerLevel;
@@ -29,6 +30,13 @@ final class MinecraftStorageChunkSave {
     /** Resolve at most four existing chunks on the owner thread; never add tickets or load a chunk. */
     static BooleanSupplier prepare(ServerLevel level, ShelterStorageTransferJournal.Selection selection) {
         return prepare(level, selection.dimension(), chunks(selection));
+    }
+
+    /** Queue the live target before checking its archived emptiness. This
+     * resolves one loaded chunk only; it neither claims nor places a block. */
+    static boolean queueScaffoldObservation(ServerLevel level, NamespacedId expected, BlockPoint target) {
+        var save = prepare(level, expected, List.of(ShelterPlacementSaveCoverage.chunkAt(expected, target)));
+        return save != null && save.getAsBoolean();
     }
 
     /** Snapshot only exact loaded terrain chunks, for the matching native save lane. */

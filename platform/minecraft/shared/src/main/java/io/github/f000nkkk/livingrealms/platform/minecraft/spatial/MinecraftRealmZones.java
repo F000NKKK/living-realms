@@ -3863,8 +3863,13 @@ public final class MinecraftRealmZones {
             var savedPoints = prior.map(proof -> job.schedule().install().subList(0, proof.installed())
                     .stream().map(ShelterBuildSite.SupportAction::point).collect(java.util.stream.Collectors.toUnmodifiableSet()))
                     .orElseGet(Set::of);
-            var scanner = player.level().getChunkSource().chunkScanner();
-            if (prior.isPresent() && !(scanner instanceof IOWorker)) return;
+            var level = player.level();
+            var scanner = level.getChunkSource().chunkScanner();
+            // The target may be in a different, newly loaded or recently
+            // edited chunk. A save of the previous support does not cover it.
+            // If queuing fails no journal has started, so waiting is safe.
+            if (prior.isPresent() && (!(scanner instanceof IOWorker)
+                    || !MinecraftStorageChunkSave.queueScaffoldObservation(level, dimension, target))) return;
             var version = SharedConstants.getCurrentVersion().dataVersion().version();
             accepted = scaffoldIntents.submit(() -> {
                 try {
