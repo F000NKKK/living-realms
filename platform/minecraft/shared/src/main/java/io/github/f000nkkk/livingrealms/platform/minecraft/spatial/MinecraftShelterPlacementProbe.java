@@ -684,6 +684,66 @@ final class MinecraftShelterPlacementProbe {
         return true;
     }
 
+    /** Conservative first cleanup path: one dry support, outside the house, reachable from the refuge. */
+    boolean canRemoveIsolatedScaffold(RealmScaffoldClaim.Installation claim, Cuboid house, BlockPoint refuge,
+            UUID workerId, UUID settlement) {
+        var target = claim.position();
+        var point = new BlockPoint(target.getX(), target.getY(), target.getZ());
+        if (!ExperimentalFeatures.enabled() || !level.getServer().isSameThread() || player.level() != level
+                || player.isSpectator() || !player.mayBuild() || house.contains(point)
+                || (refuge.x() == point.x() && refuge.z() == point.z())
+                || !withinCleanupReach(refuge, point)
+                || !matchesAnchoredInstallations(List.of(claim))
+                || !(level.getEntityInAnyDimension(workerId) instanceof CitizenEntity worker)
+                || worker.level() != level || !worker.isAlive() || !worker.belongsToProjection(settlement)
+                || !MinecraftCitizenProjection.atFeet(worker, new Rest(refuge, 0).feet())
+                || !usableWorkStand(worker, refuge, new MinecraftCitizenSpawnProbe(level))
+                || !scaffoldFaceAccess(refuge, point, true)) return false;
+        // A deck or attachable neighbouring block may depend on this section.
+        // Air and inert full terrain on the sides cannot be supported by it.
+        for (var side : Direction.values()) {
+            if (side == Direction.DOWN) continue; // Anchored support already checked.
+            var neighbour = target.relative(side);
+            var p = new BlockPoint(neighbour.getX(), neighbour.getY(), neighbour.getZ());
+            if (!clearedScaffoldPosition(p) && (side == Direction.UP || !inertCleanupNeighbour(p))) return false;
+        }
+        var danger = new AABB(target).expandTowards(0, 1, 0);
+        return level.getEntities((Entity) null, danger, entity -> !entity.isRemoved()).isEmpty();
+    }
+
+    private boolean inertCleanupNeighbour(BlockPoint point) {
+        var chunk = permitted(point) ? loaded(point) : null;
+        if (chunk == null) return false;
+        var pos = position(point);
+        var state = chunk.getBlockState(pos);
+        var block = state.getBlock();
+        return BuiltInRegistries.BLOCK.getKey(block).getNamespace().equals("minecraft")
+                && state == block.defaultBlockState() && !block.hasDynamicShape()
+                && !(block instanceof net.minecraft.world.level.block.FallingBlock)
+                && !state.hasBlockEntity() && !state.isSignalSource() && !state.isRandomlyTicking()
+                && state.getFluidState().isEmpty() && state.isCollisionShapeFullBlock(EmptyBlockGetter.INSTANCE, pos);
+    }
+
+    static boolean withinCleanupReach(BlockPoint from, BlockPoint target) {
+        long distance = Math.abs((long) from.x() - target.x()) + Math.abs((long) from.y() - target.y())
+                + Math.abs((long) from.z() - target.z());
+        return distance > 0 && distance <= ShelterConstructionOrder.MAX_REACH;
+    }
+
+    /** Apply exactly the pending owner-selected native effect, with no drops or stock debit. */
+    ShelterWorkReservations.NativeOutcome removeIsolatedScaffold(MinecraftStarterApproval.PendingCleanup pending,
+            Cuboid house, BlockPoint refuge, UUID worker, UUID settlement) {
+        var claim = pending.claim();
+        if (!canRemoveIsolatedScaffold(claim, house, refuge, worker, settlement)) {
+            return ShelterWorkReservations.NativeOutcome.NO_EFFECT;
+        }
+        if (!level.setBlockAndUpdate(claim.position(), Blocks.AIR.defaultBlockState())) {
+            return ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+        }
+        return clearedScaffoldPosition(pending.target()) ? ShelterWorkReservations.NativeOutcome.APPLIED
+                : ShelterWorkReservations.NativeOutcome.UNCERTAIN;
+    }
+
     /** An absent owned support must be observed in loaded, locally permitted terrain. */
     boolean clearedScaffoldPosition(BlockPoint point) {
         var chunk = permitted(point) ? loaded(point) : null;
@@ -719,17 +779,21 @@ final class MinecraftShelterPlacementProbe {
 
     /** Face access within the bounded Manhattan reach, without loading terrain. */
     private boolean scaffoldFaceAccess(BlockPoint from, BlockPoint target) {
+        return scaffoldFaceAccess(from, target, false);
+    }
+
+    private boolean scaffoldFaceAccess(BlockPoint from, BlockPoint target, boolean occupiedTarget) {
         var chunk = permitted(from) ? loaded(from) : null;
-        if (chunk == null || !MinecraftCitizenSpawnProbe.isClear(chunk.getBlockState(position(from)).getBlock())) {
-            return false;
-        }
+        if (chunk == null) return false;
+        if (occupiedTarget && from.equals(target)) return true;
+        if (!MinecraftCitizenSpawnProbe.isClear(chunk.getBlockState(position(from)).getBlock())) return false;
         if (from.equals(target)) return true;
         int x = Integer.compare(target.x(), from.x());
         int y = Integer.compare(target.y(), from.y());
         int z = Integer.compare(target.z(), from.z());
-        return (x != 0 && scaffoldFaceAccess(new BlockPoint(from.x() + x, from.y(), from.z()), target))
-                || (y != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y() + y, from.z()), target))
-                || (z != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y(), from.z() + z), target));
+        return (x != 0 && scaffoldFaceAccess(new BlockPoint(from.x() + x, from.y(), from.z()), target, occupiedTarget))
+                || (y != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y() + y, from.z()), target, occupiedTarget))
+                || (z != 0 && scaffoldFaceAccess(new BlockPoint(from.x(), from.y(), from.z() + z), target, occupiedTarget));
     }
 
     enum TargetClearance { CLEAR, MATCHES, REFUSED, CANDIDATE, CLEARED, UNCERTAIN }

@@ -310,6 +310,16 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
+    void cleanupReachIsBoundedWithoutIntegerWraparound() {
+        var refuge = new BlockPoint(3, 64, 5);
+        assertTrue(MinecraftShelterPlacementProbe.withinCleanupReach(refuge, new BlockPoint(4, 63, 5)));
+        assertFalse(MinecraftShelterPlacementProbe.withinCleanupReach(refuge, refuge));
+        assertFalse(MinecraftShelterPlacementProbe.withinCleanupReach(refuge, new BlockPoint(6, 62, 5)));
+        assertFalse(MinecraftShelterPlacementProbe.withinCleanupReach(new BlockPoint(Integer.MIN_VALUE, 64, 5),
+                new BlockPoint(Integer.MAX_VALUE, 64, 5)));
+    }
+
+    @Test
     void selectedCleanupRefusesReplacementAndRequiresTheNativeEffect() throws Exception {
         var world = Files.createDirectory(directory.resolve("world"));
         var approval = MinecraftStarterApprovalTest.fixture(true);

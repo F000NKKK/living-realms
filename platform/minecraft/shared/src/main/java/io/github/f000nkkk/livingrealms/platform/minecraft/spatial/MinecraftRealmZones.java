@@ -545,10 +545,15 @@ public final class MinecraftRealmZones {
                     java.util.Optional.of(intent.orElseThrow()));
         }
     }
-    private sealed interface BuildIoResult permits BuildWrite, StarterCompletionWrite {}
+    private sealed interface BuildIoResult permits BuildWrite, StarterCompletionWrite,
+            StarterCleanupPreparation, StarterCleanupConfirmation {}
     private record BuildWrite(BuildRequest request, java.util.Optional<IOException> failure) implements BuildIoResult {}
     private record StarterCompletionWrite(UUID job, Option<MinecraftStarterApproval.CompletedScaffold> proof,
             java.util.Optional<IOException> failure) implements BuildIoResult {}
+    private record StarterCleanupPreparation(UUID job, MinecraftStarterApproval.CompletedScaffold original,
+            Option<MinecraftStarterApproval.PendingCleanup> pending) implements BuildIoResult {}
+    private record StarterCleanupConfirmation(UUID job, MinecraftStarterApproval.CompletedScaffold original,
+            Option<MinecraftStarterApproval.CompletedScaffold> confirmed) implements BuildIoResult {}
     private MemoryReservation intentReservation;
     private ApprovalWork pendingShelterApproval;
     private DirectorySync shelterApprovalSync;
@@ -4490,7 +4495,108 @@ public final class MinecraftRealmZones {
             stopStarterBuild(held);
             return;
         }
-        completeStarterBuild(held, run, held.completedWith(proof));
+        if (!prepareStarterCleanup(held, run, proof)) completeStarterBuild(held, run, held.completedWith(proof));
+    }
+
+    private boolean prepareStarterCleanup(HeldShelter held, StarterBuild run,
+            MinecraftStarterApproval.CompletedScaffold completion) {
+        var stage = held.job();
+        var claims = completion.installation().claims();
+        if (claims.size() != 1 || completion.checkpoint().progress().removed() != 0) return false;
+        var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), stage.settlement().territory(),
+                step -> false, source -> false);
+        var claim = claims.getFirst();
+        if (!probe.canRemoveIsolatedScaffold(claim, stage.plan().bounds(), stage.refuge(),
+                stage.worker(), stage.settlement().id())) return false;
+        var target = new BlockPoint(claim.position().getX(), claim.position().getY(), claim.position().getZ());
+        return submitStarterCleanup(held, run, target, completion, null);
+    }
+
+    /** Exactly the house and one approved support on the same limited native lane. */
+    private boolean submitStarterCleanup(HeldShelter held, StarterBuild run, BlockPoint target,
+            MinecraftStarterApproval.CompletedScaffold original, MinecraftStarterApproval.PendingCleanup pending) {
+        var stage = held.job();
+        var dimension = stage.settlement().dimension();
+        var chunks = new java.util.ArrayList<>(MinecraftSavedShelterObservation.footprintChunks(dimension, stage.plan().bounds()));
+        var support = ShelterPlacementSaveCoverage.chunkAt(dimension, target);
+        if (!chunks.contains(support)) chunks.add(support);
+        var level = held.player().level();
+        var flush = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
+        if (!(level.getChunkSource().chunkScanner() instanceof IOWorker scanner) || flush == null) return false;
+        var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
+        if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return false;
+        var sync = shelterApprovalSync;
+        var selection = run.selection;
+        var token = stage.token();
+        int version = SharedConstants.getCurrentVersion().dataVersion().version();
+        boolean accepted = false;
+        try {
+            accepted = flush.getAsBoolean() && buildWrites.submit(() -> {
+                try {
+                    if (pending == null) {
+                        var prepared = MinecraftStorageSaveLane.verifyChunks(scanner, dimension, chunks,
+                                region -> selection.prepareCleanup(region, version, original, sync)).join();
+                        return new StarterCleanupPreparation(token, original, prepared);
+                    }
+                    var verified = MinecraftStorageSaveLane.verifyChunks(scanner, dimension, chunks,
+                            region -> selection.confirmCleanup(region, version, pending, sync)).join();
+                    return new StarterCleanupConfirmation(token, original, verified);
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("Selected starter scaffold cleanup stopped, order {}", token, failure);
+                    return pending == null ? new StarterCleanupPreparation(token, original, none())
+                            : new StarterCleanupConfirmation(token, original, none());
+                }
+            });
+            if (accepted) buildWriteReservation = admitted.value();
+        } finally {
+            if (!accepted) admitted.value().close();
+        }
+        return accepted;
+    }
+
+    private HeldShelter cleanupOwner(UUID token, StarterBuild run,
+            MinecraftStarterApproval.CompletedScaffold original) {
+        if (run == null || !run.job.equals(token) || run.ordinal != run.count
+                || run.scaffold.filter(selected -> selected == original.installation()).isEmpty()) return null;
+        var stage = run.selection.approval().stage();
+        var held = stagedShelters.get(stage.settlement().id());
+        if (held == null || held.phase() != BuilderPhase.BUILDING_HOME || !held.job().equals(stage)) return null;
+        if (!privateScaffoldOwner(held.player()) || !currentShelterJob(held, activeServer)
+                || !workerAtShelterPoint(held, stage.refuge()) || !completedStarterSite(held, run)
+                || !clearedStarterSupportsStillMatch(held, original.checkpoint().progress().removed())) {
+            stopStarterBuild(held);
+            return null;
+        }
+        return held;
+    }
+
+    private void applyStarterCleanup(StarterCleanupPreparation result, StarterBuild run) {
+        var held = cleanupOwner(result.job(), run, result.original());
+        if (held == null) return;
+        var stage = held.job();
+        if (result.pending() instanceof Some<MinecraftStarterApproval.PendingCleanup>(var pending)) {
+            var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), stage.settlement().territory(),
+                    step -> false, source -> false);
+            var effect = probe.removeIsolatedScaffold(pending, stage.plan().bounds(), stage.refuge(),
+                    stage.worker(), stage.settlement().id());
+            if (effect == ShelterWorkReservations.NativeOutcome.APPLIED
+                    && submitStarterCleanup(held, run, pending.target(), result.original(), pending)) return;
+            if (effect == ShelterWorkReservations.NativeOutcome.UNCERTAIN || !completedStarterSite(held, run)) {
+                stopStarterBuild(held);
+                return;
+            }
+        }
+        // The house was finished even if a safe automatic cleanup was unavailable.
+        completeStarterBuild(held, run, held.completedWith(result.original()));
+    }
+
+    private void finishStarterCleanup(StarterCleanupConfirmation result, StarterBuild run) {
+        var held = cleanupOwner(result.job(), run, result.original());
+        if (held == null) return;
+        var completion = result.confirmed().filter(proof -> proof.installation() == result.original().installation()
+                && clearedStarterSupportsStillMatch(held, proof.checkpoint().progress().removed()))
+                .toOptional().orElse(result.original());
+        completeStarterBuild(held, run, held.completedWith(completion));
     }
 
     private static boolean clearedStarterSupportsStillMatch(HeldShelter held, int count) {
@@ -4512,6 +4618,14 @@ public final class MinecraftRealmZones {
             var run = build;
             if (result instanceof StarterCompletionWrite completion) {
                 confirmStarterCompletion(completion);
+                return;
+            }
+            if (result instanceof StarterCleanupPreparation cleanup) {
+                applyStarterCleanup(cleanup, run);
+                return;
+            }
+            if (result instanceof StarterCleanupConfirmation cleanup) {
+                finishStarterCleanup(cleanup, run);
                 return;
             }
             var written = (BuildWrite) result;
