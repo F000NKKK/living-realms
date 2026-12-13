@@ -472,7 +472,9 @@ public final class MinecraftRealmZones {
 
     private record StarterWorkshopOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint stock, BlockPoint target, BlockPoint berth, BlockPoint stance, UUID worker,
-            WorkshopStock materials, long expires, MemoryReservation memory, UUID supplyOrder) {}
+            WorkshopStock materials, long expires, MemoryReservation memory, UUID supplyOrder, boolean automaticTool) {}
+    private record StarterToolFollowup(ServerPlayer owner, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, BlockPoint stock, BlockPoint bench, long expires) {}
 
     private static final long WOOD_SWING_TICKS = 14;
     private static final long WOOD_SETTLE_TICKS = 36;
@@ -487,6 +489,7 @@ public final class MinecraftRealmZones {
     private StarterCraftOrder starterCraft;
     private long craftFinishedAt;
     private StarterWorkshopOrder starterWorkshop;
+    private StarterToolFollowup starterToolFollowup;
     private WorkshopPhase workshopPhase;
     private long workshopPlaceAt;
     private int workshopStoneSwings;
@@ -795,6 +798,7 @@ public final class MinecraftRealmZones {
             tickStarterCraft();
             tickStarterWorkshop();
             tickStarterSupply();
+            tickStarterToolFollowup();
             tickMentorship();
             tickCitizenProjection(server);
             tickDemography(server);
@@ -964,6 +968,7 @@ public final class MinecraftRealmZones {
                 starterCraft.memory().close();
                 starterCraft = null;
             }
+            starterToolFollowup = null;
             if (starterWorkshop != null) {
                 clearStoneEffects(starterWorkshop);
                 starterWorkshop.memory().close();
@@ -5938,6 +5943,11 @@ public final class MinecraftRealmZones {
 
     private int startStarterWorkshop(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint selected, WorkshopTask task, UUID supplyOrder) {
+        return startStarterWorkshop(player, settlement, marker, selected, task, supplyOrder, false);
+    }
+
+    private int startStarterWorkshop(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, BlockPoint selected, WorkshopTask task, UUID supplyOrder, boolean automaticTool) {
         if (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()
                 || wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null
                 || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
@@ -5954,6 +5964,7 @@ public final class MinecraftRealmZones {
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = survey.barrel(stock);
         if (barrel == null) return workshopFeedback(player, supplyOrder, "craft_stock");
+        if (automaticTool && (task != WorkshopTask.WOODEN_PICKAXE || !MinecraftStarterTools.needsStarterPickaxe(barrel))) return 0;
 
         var markedRock = task == WorkshopTask.MINE_STONE
                 ? MinecraftStarterStone.visibleRock(player, settlement.territory(), stock, target) : null;
@@ -6009,7 +6020,7 @@ public final class MinecraftRealmZones {
                                 || findWoodTravel(player, settlement, stance, berth, occupied).isErr()
                                 || enqueueCitizenRoute(player, settlement, marker, chosen.citizen(), chosen.route(), false) == 0) continue;
                         starterWorkshop = new StarterWorkshopOrder(player, settlement, marker, stock, target, berth, stance,
-                                chosen.citizen(), materials.toOptional().orElseThrow(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), supplyOrder);
+                                chosen.citizen(), materials.toOptional().orElseThrow(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), supplyOrder, automaticTool);
                         workshopPhase = WorkshopPhase.TO_STOCK;
                         workshopPlaceAt = 0;
                         workshopStoneSwings = 0;
@@ -6079,6 +6090,7 @@ public final class MinecraftRealmZones {
             case WorkbenchMaterial material -> MinecraftStarterWorkshop.stillInStock(barrel, material.slot())
                     && MinecraftStarterWorkshop.siteAvailable(player, settlement.territory(), job.stock(), job.target());
             case PickaxeMaterials material -> MinecraftStarterTools.current(barrel, material.plan())
+                    && (!job.automaticTool() || MinecraftStarterTools.needsStarterPickaxe(barrel))
                     && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
             case StoneMaterials material -> workshopPhase == WorkshopPhase.RETURNING ? workshopStoneCarrier == worker
                     : MinecraftStarterWoodSurvey.dropsEnabled(player) && MinecraftStarterStone.current(barrel, material.order())
@@ -6161,10 +6173,40 @@ public final class MinecraftRealmZones {
             finishStarterWorkshop(job, placed);
         }
         if (placed) {
+            if (job.materials() instanceof WorkbenchMaterial) {
+                starterToolFollowup = new StarterToolFollowup(player, settlement, job.marker(), job.stock(),
+                        job.target(), uiTick + 200);
+            }
             var work = job.materials() instanceof StoneMaterials
                     ? CitizenWorkExperience.STONE : CitizenWorkExperience.CRAFT;
             awardCompletedWork(settlement.id(), job.worker(), work, 1);
         }
+    }
+
+    /** A newly installed bench authorizes one tool preparation, not recurring inventory consumption. */
+    private void tickStarterToolFollowup() {
+        var request = starterToolFollowup;
+        if (request == null) return;
+        var owner = request.owner();
+        var settlement = request.settlement();
+        var pos = owner.blockPosition();
+        if (uiTick >= request.expires() || !privateScaffoldOwner(owner) || !owner.mayBuild() || owner.isSpectator()
+                || !dimension(owner.level()).equals(settlement.dimension())
+                || !settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                || !settlements.markerAt(settlement.dimension(), request.marker()).isSomeAnd(settlement::equals)
+                || !(foundingMarkerAvailable(owner, request.marker(), true) || foundingMarkerAvailable(owner, request.marker(), false))
+                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(request.stock()::equals)
+                || !MinecraftStarterWorkshop.installed(owner, settlement.territory(), request.stock(), request.bench())) {
+            starterToolFollowup = null;
+            return;
+        }
+        if (wood != null || woodHaul != null || starterCraft != null || starterWorkshop != null
+                || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return;
+        starterToolFollowup = null;
+        var barrel = new MinecraftStarterWoodSurvey(owner, settlement.territory()).barrel(request.stock());
+        if (!MinecraftStarterTools.needsStarterPickaxe(barrel)) return;
+        startStarterWorkshop(owner, settlement, request.marker(), request.bench(), WorkshopTask.WOODEN_PICKAXE, null, true);
     }
 
     private void tickWorkshopStone(StarterWorkshopOrder job, StoneMaterials stone, CitizenEntity worker,
