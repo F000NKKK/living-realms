@@ -63,4 +63,29 @@ final class MinecraftFarmRegionsTest {
         assertTrue(registry.clear(first.id()));
         assertTrue(registry.assign(settlement(99), MARKER, false, area(200)));
     }
+
+    @Test
+    void maintenanceRequiresOwnerFoundedFieldAndBoundStockAndPersistsUntilDisabled() {
+        var registry = new MinecraftFarmRegions();
+        var home = settlement(0);
+        var policy = new MinecraftFarmRegions.Maintenance("carrot", new net.minecraft.core.BlockPos(2, 64, 4));
+        var enabled = java.util.Optional.of(policy);
+        assertFalse(registry.configure(home, MARKER, enabled));
+        assertTrue(registry.assign(home, MARKER, true, area(4)));
+        assertTrue(registry.get(home.id()).maintenance().isEmpty());
+        assertFalse(registry.configure(home, new BlockPoint(1, 64, 0), enabled));
+        assertFalse(registry.configure(home, MARKER, java.util.Optional.of(
+                new MinecraftFarmRegions.Maintenance("unknown", policy.stock()))));
+        assertFalse(registry.configure(home, MARKER, java.util.Optional.of(
+                new MinecraftFarmRegions.Maintenance("carrot", new net.minecraft.core.BlockPos(20, 64, 4)))));
+        assertTrue(registry.configure(home, MARKER, enabled));
+        var encoded = MinecraftFarmRegions.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow();
+        var restored = MinecraftFarmRegions.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(enabled, restored.get(home.id()).maintenance());
+        assertTrue(restored.configure(home, MARKER, java.util.Optional.empty()));
+        assertTrue(restored.get(home.id()).maintenance().isEmpty());
+        assertTrue(restored.configure(home, MARKER, enabled));
+        assertTrue(restored.assign(home, MARKER, true, area(8)));
+        assertTrue(restored.get(home.id()).maintenance().isEmpty());
+    }
 }
