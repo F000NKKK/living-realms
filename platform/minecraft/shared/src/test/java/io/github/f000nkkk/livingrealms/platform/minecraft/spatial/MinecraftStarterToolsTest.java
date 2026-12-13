@@ -33,6 +33,23 @@ final class MinecraftStarterToolsTest {
     }
 
     @Test
+    void automaticToolDemandPreservesLogsAndSkipsExistingMiningTools() {
+        assertFalse(MinecraftStarterTools.needsStarterPickaxe(null));
+        var bin = new SimpleContainer(new ItemStack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY);
+        assertFalse(MinecraftStarterTools.needsStarterPickaxe(bin));
+        bin.setItem(1, new ItemStack(Items.OAK_LOG, 1));
+        assertTrue(MinecraftStarterTools.needsStarterPickaxe(bin));
+        bin.setItem(2, new ItemStack(Items.WOODEN_PICKAXE));
+        assertFalse(MinecraftStarterTools.needsStarterPickaxe(bin));
+        bin.setItem(2, new ItemStack(Items.STONE_PICKAXE));
+        assertFalse(MinecraftStarterTools.needsStarterPickaxe(bin));
+        bin.setItem(2, new ItemStack(Items.WOODEN_AXE));
+        assertTrue(MinecraftStarterTools.needsStarterPickaxe(bin));
+        assertEquals(3, bin.getItem(0).getCount());
+        assertEquals(1, bin.getItem(1).getCount());
+    }
+
+    @Test
     void firstPickaxeAndLeftoversArePreparedWithoutChangingTheBarrel() {
         var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
         var plan = MinecraftStarterTools.plan(bin, result(), MinecraftStarterTools.Tier.WOODEN).toOptional().orElseThrow();
