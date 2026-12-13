@@ -4318,12 +4318,14 @@ public final class MinecraftRealmZones {
                 finishFarmOrder(job, false);
                 return;
             }
+            boolean delivered = false;
             try {
                 MinecraftWorkCargo.deposit(worker.workCargo(), barrel);
-                finishFarmOrder(job, worker.workCargo().getItem(0).isEmpty());
+                delivered = worker.workCargo().getItem(0).isEmpty();
             } catch (RuntimeException error) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm crop delivery", error);
-                finishFarmOrder(job, false);
+            } finally {
+                finishFarmOrder(job, delivered);
             }
             return;
         }
@@ -4334,7 +4336,13 @@ public final class MinecraftRealmZones {
             return;
         }
         farmCarrier = worker;
-        if (!MinecraftFarmCargo.pickup(worker.workCargo(), item)) {
+        boolean picked = false;
+        try {
+            picked = MinecraftFarmCargo.pickup(worker.workCargo(), item);
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm crop pickup", error);
+        }
+        if (!picked || !net.minecraft.world.item.ItemStack.matches(worker.workCargo().getItem(0), delivery.drop().expected())) {
             finishFarmOrder(job, false);
             return;
         }
