@@ -45,4 +45,27 @@ public final class StarterFarm {
         }
         return new Survey(planted >= MIN_CELLS ? Status.READY : Status.NEED_SEEDING, cells, planted, mature);
     }
+
+    public record Work(BlockPoint crop, BlockPoint stance) {}
+
+    /** Only perimeter crops accessible from outside the field; never route across planted soil. */
+    public static java.util.List<Work> harvestOffers(Cuboid field, Cuboid territory,
+            Function<BlockPoint, Cell> reader) {
+        if (!survey(field, territory, reader).founded()) return java.util.List.of();
+        var result = new java.util.ArrayList<Work>();
+        for (long z = field.min().z(); z <= field.max().z(); z++) {
+            for (long x = field.min().x(); x <= field.max().x(); x++) {
+                var crop = new BlockPoint((int) x, field.min().y(), (int) z);
+                if (reader.apply(crop) != Cell.MATURE) continue;
+                for (var delta : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+                    long sx = x + delta[0], sz = z + delta[1];
+                    if (sx < territory.min().x() || sx > territory.max().x()
+                            || sz < territory.min().z() || sz > territory.max().z()) continue;
+                    var stance = new BlockPoint((int) sx, crop.y(), (int) sz);
+                    if (!field.contains(stance)) result.add(new Work(crop, stance));
+                }
+            }
+        }
+        return java.util.List.copyOf(result);
+    }
 }
