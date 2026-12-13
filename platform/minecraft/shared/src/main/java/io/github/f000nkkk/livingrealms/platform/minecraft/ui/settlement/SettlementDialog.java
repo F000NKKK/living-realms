@@ -134,6 +134,8 @@ public final class SettlementDialog {
                 + settlement.id() + " " + settlement.revision().value() + " vanilla_materials"));
         actions.add(action("shelter_route", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " route"));
+        actions.add(action("shelter_suggest", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
+                + settlement.id() + " " + settlement.revision().value() + " suggest"));
         String buildCommand = "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value();
         quarrySelection.ifPresent(area ->
