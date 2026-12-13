@@ -183,7 +183,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, RATION_ENABLE, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, FARM_AUTO_MENU, FARM_AUTO_SET, FARM_AUTO_STOP, BREAD_CRAFT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, RATION_ENABLE, FARM_REGISTER, FARM_HARVEST, FARM_PLANT, FARM_COLLECT, FARM_AUTO_MENU, FARM_AUTO_SET, FARM_AUTO_STOP, BREAD_CRAFT, BAKERY_SET, BAKERY_STOP, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -515,6 +515,8 @@ public final class MinecraftRealmZones {
     private int farmAutoPhase;
     private boolean farmAutoDispatch;
     private boolean farmAutoJob;
+    private boolean bakeryDispatch;
+    private MinecraftSupplyRegions.Bakery bakeryJob;
     private StarterCraftOrder starterCraft;
     private long craftFinishedAt;
     private StarterWorkshopOrder starterWorkshop;
@@ -849,6 +851,7 @@ public final class MinecraftRealmZones {
             tickStarterWorkshop();
             tickFarmOrder();
             tickFarmMaintenance(server);
+            tickBakery(server);
             tickStarterSupply();
             tickStarterToolFollowup();
             tickMentorship();
@@ -1043,6 +1046,8 @@ public final class MinecraftRealmZones {
             farmAutoPhase = 0;
             farmAutoDispatch = false;
             farmAutoJob = false;
+            bakeryDispatch = false;
+            bakeryJob = null;
             if (starterWorkshop != null) {
                 clearStoneEffects(starterWorkshop);
                 starterWorkshop.memory().close();
@@ -1163,6 +1168,13 @@ public final class MinecraftRealmZones {
                                         .then(Commands.literal("food_register")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.FOOD_REGISTER))))
+                                        .then(Commands.literal("bakery_stop")
+                                                .executes(context -> previewStarterShelter(context, StarterShelterCheck.BAKERY_STOP)))
+                                        .then(Commands.literal("bakery_set")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .then(Commands.argument(STOCK_SOURCE, StringArgumentType.word())
+                                                                .then(Commands.argument("bread_target", IntegerArgumentType.integer(16, 64))
+                                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.BAKERY_SET))))))
                                         .then(Commands.literal("bread_craft")
                                                 .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context, StarterShelterCheck.BREAD_CRAFT))))
@@ -4053,6 +4065,10 @@ public final class MinecraftRealmZones {
             }
             if (check == StarterShelterCheck.RATION_ENABLE) return enableFoodRations(player, settlement, anchor,
                     StringArgumentType.getString(context, STOCK_SOURCE));
+            if (check == StarterShelterCheck.BAKERY_STOP) return configureBakery(player, settlement, anchor, null, null, 0);
+            if (check == StarterShelterCheck.BAKERY_SET) return configureBakery(player, settlement, anchor,
+                    StringArgumentType.getString(context, TRAIL_SELECTION),
+                    StringArgumentType.getString(context, STOCK_SOURCE), IntegerArgumentType.getInteger(context, "bread_target"));
             if (check == StarterShelterCheck.FARM_AUTO_MENU) return farmMaintenanceMenu(player, settlement, anchor);
             if (check == StarterShelterCheck.FARM_AUTO_STOP) return configureFarmMaintenance(player, settlement, anchor, null, null, null);
             if (check == StarterShelterCheck.FARM_AUTO_SET) {
@@ -4626,7 +4642,8 @@ public final class MinecraftRealmZones {
                 rationStock, ration.isPresent(), MinecraftDailyFood.demand((int) local.total()),
                 ration.map(MinecraftFoodRations.Receipt::day).orElse(-1L),
                 ration.map(MinecraftFoodRations.Receipt::demand).orElse(0L),
-                ration.map(MinecraftFoodRations.Receipt::consumed).orElse(0));
+                ration.map(MinecraftFoodRations.Receipt::consumed).orElse(0),
+                registered == null ? 0 : registered.bakery().map(MinecraftSupplyRegions.Bakery::target).orElse(0));
         return 1;
     }
 
@@ -7085,7 +7102,7 @@ public final class MinecraftRealmZones {
                         workshopPhase = WorkshopPhase.TO_STOCK;
                         workshopPlaceAt = 0;
                         workshopStoneSwings = 0;
-                        if (supplyOrder == null) settlementFeedback(player, workshopMessage(task, "started"));
+                        if (supplyOrder == null && !bakeryDispatch) settlementFeedback(player, workshopMessage(task, "started"));
                         return 1;
                     }
                 }
@@ -7096,13 +7113,78 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private int configureBakery(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
+            String expectedBench, String expectedStock, int target) {
+        if (!privateScaffoldOwner(player) || !(supplyRegions instanceof Some<MinecraftSupplyRegions>(var registry)))
+            return settlementFeedback(player, "workshop_unavailable");
+        var region = registry.get(settlement.id());
+        if (region == null || !region.matches(settlement, marker)) return settlementFeedback(player, "bread_supply");
+        if (target == 0) {
+            if (!registry.configureBakery(settlement, marker, java.util.Optional.empty())) return settlementFeedback(player, "bread_supply");
+        } else {
+            var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+            var bench = selectionBounds(player).filter(bounds -> bounds.min().equals(bounds.max())
+                    && SettlementDialog.trailArgument(bounds).equals(expectedBench)).toOptional().orElse(null);
+            if (stock == null || bench == null || !SettlementDialog.stockArgument(stock).equals(expectedStock)
+                    || !region.bounds().contains(stock)
+                    || !MinecraftStarterWorkshop.installed(player, settlement.territory(), stock, bench.min()))
+                return settlementFeedback(player, "bread_select");
+            var policy = new MinecraftSupplyRegions.Bakery(new BlockPos(stock.x(), stock.y(), stock.z()),
+                    new BlockPos(bench.min().x(), bench.min().y(), bench.min().z()), target);
+            if (!registry.configureBakery(settlement, marker, java.util.Optional.of(policy)))
+                return settlementFeedback(player, "bakery_invalid");
+        }
+        registry.queueSave(activeServer);
+        if (bakeryJob != null && starterWorkshop != null && starterWorkshop.settlement().id().equals(settlement.id()))
+            finishStarterWorkshop(starterWorkshop, false);
+        return showDevelopment(player, settlement, marker);
+    }
+
+    /** Stagger bakery work away from the farm scheduler; no world scan or synthetic crafting. */
+    private void tickBakery(MinecraftServer server) {
+        if (uiTick % 100 != 50 || starterWorkshop != null || citizens == null || settlements == null
+                || citizens.isDirty() || settlements.isDirty() || lastCitizenPathTick == uiTick
+                || server.getPlayerList().getPlayers().size() != 1) return;
+        var player = server.getPlayerList().getPlayers().getFirst();
+        if (!privateScaffoldOwner(player) || !player.mayBuild() || player.isSpectator()) return;
+        var pos = player.blockPosition();
+        var settlement = settlements.at(dimension(player.level()), new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                .filter(value -> value.founder().equals(player.getUUID())).toOptional().orElse(null);
+        if (settlement == null) return;
+        var region = supplyRegion(settlement.id());
+        if (region == null || !region.matches(settlement, region.anchor()) || region.bakery().isEmpty()
+                || !foundingMarkerAvailable(player, region.anchor(), region.capital())) return;
+        var policy = region.bakery().orElseThrow();
+        if (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(policy.source()::equals)
+                || !MinecraftStarterWorkshop.installed(player, settlement.territory(), policy.source(), policy.workplace())) return;
+        var stock = new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(policy.source());
+        if (!MinecraftStarterBread.needsRestock(stock, policy.target())) return;
+        bakeryDispatch = true;
+        try {
+            startStarterWorkshop(player, settlement, region.anchor(), policy.workplace(), WorkshopTask.BREAD);
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot dispatch bakery work", error);
+        } finally {
+            bakeryDispatch = false;
+            bakeryJob = starterWorkshop != null ? policy : null;
+        }
+    }
+
+    private boolean bakeryCurrent(StarterWorkshopOrder job) {
+        if (bakeryJob == null) return true;
+        var region = supplyRegion(job.settlement().id());
+        return region != null && region.matches(job.settlement(), job.marker())
+                && region.bakery().filter(bakeryJob::equals).isPresent()
+                && bakeryJob.source().equals(job.stock()) && bakeryJob.workplace().equals(job.target());
+    }
+
     private boolean breadSupplyCurrent(SettlementRegistry.Settlement settlement, BlockPoint marker, BlockPoint stock) {
         var supply = supplyRegion(settlement.id());
         return supply != null && supply.matches(settlement, marker) && supply.bounds().contains(stock);
     }
 
     private int workshopFeedback(ServerPlayer player, UUID supplyOrder, String message) {
-        return supplyOrder == null ? settlementFeedback(player, message) : 0;
+        return supplyOrder == null && !bakeryDispatch ? settlementFeedback(player, message) : 0;
     }
 
     /** The logical path alone cannot prove a native swept move out of the selected resident's pose. */
@@ -7158,7 +7240,9 @@ public final class MinecraftRealmZones {
             case PickaxeMaterials material -> MinecraftStarterTools.current(barrel, material.plan())
                     && (!job.automaticTool() || MinecraftStarterTools.needsStarterPickaxe(barrel))
                     && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
-            case BreadMaterials material -> breadSupplyCurrent(settlement, job.marker(), job.stock())
+            case BreadMaterials material -> bakeryCurrent(job)
+                    && (bakeryJob == null || MinecraftStarterBread.needsRestock(barrel, bakeryJob.target()))
+                    && breadSupplyCurrent(settlement, job.marker(), job.stock())
                     && MinecraftStarterBread.current(barrel, material.plan())
                     && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
             case StoneMaterials material -> workshopPhase == WorkshopPhase.RETURNING ? workshopStoneCarrier == worker
@@ -7369,6 +7453,8 @@ public final class MinecraftRealmZones {
     private void finishStarterWorkshop(StarterWorkshopOrder job, boolean placed) {
         starterWorkshop = null;
         workshopPhase = null;
+        boolean automaticBakery = bakeryJob != null;
+        bakeryJob = null;
         try {
             clearStoneEffects(job);
             var route = activeCitizenRoutes.get(job.worker());
@@ -7378,7 +7464,7 @@ public final class MinecraftRealmZones {
             if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
             }
-            if (job.supplyOrder() == null && currentUiPlayer(job.owner())) {
+            if (!automaticBakery && job.supplyOrder() == null && currentUiPlayer(job.owner())) {
                 var task = switch (job.materials()) {
                     case WorkbenchMaterial ignored -> WorkshopTask.INSTALL;
                     case PickaxeMaterials material -> material.plan().tier() == MinecraftStarterTools.Tier.STONE
