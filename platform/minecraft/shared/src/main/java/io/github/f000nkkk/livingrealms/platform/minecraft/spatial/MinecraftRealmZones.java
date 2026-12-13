@@ -345,7 +345,15 @@ public final class MinecraftRealmZones {
             java.util.Optional<MinecraftStarterApproval.SavedSelection> selection,
             java.util.Optional<MinecraftShelterPlacementProbe.ScaffoldInstall> installation,
             java.util.Optional<MemoryReservation> approvalMemory,
-            java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> confirmed) {
+            java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> confirmed,
+            Option<MinecraftStarterApproval.CompletedScaffold> completed) {
+        HeldShelter(ServerPlayer player, MinecraftShelterStaging job, MemoryReservation memory, BuilderPhase phase,
+                long retryAt, java.util.Optional<MinecraftStarterApproval.SavedSelection> selection,
+                java.util.Optional<MinecraftShelterPlacementProbe.ScaffoldInstall> installation,
+                java.util.Optional<MemoryReservation> approvalMemory,
+                java.util.Optional<MinecraftStarterApproval.ConfirmedScaffold> confirmed) {
+            this(player, job, memory, phase, retryAt, selection, installation, approvalMemory, confirmed, none());
+        }
         HeldShelter(ServerPlayer player, MinecraftShelterStaging job, MemoryReservation memory, BuilderPhase phase) {
             this(player, job, memory, phase, 0, java.util.Optional.empty(), java.util.Optional.empty(),
                     java.util.Optional.empty(), java.util.Optional.empty());
@@ -365,10 +373,16 @@ public final class MinecraftRealmZones {
                     .orElse(0));
         }
         HeldShelter in(BuilderPhase next) {
-            return new HeldShelter(player, job, memory, next, 0, selection, installation, approvalMemory, confirmed);
+            return new HeldShelter(player, job, memory, next, 0, selection, installation, approvalMemory, confirmed,
+                    completed);
+        }
+        HeldShelter completedWith(MinecraftStarterApproval.CompletedScaffold proof) {
+            return new HeldShelter(player, job, memory, BuilderPhase.HOME_COMPLETE, 0, selection, installation,
+                    approvalMemory, confirmed, some(proof));
         }
         HeldShelter retry(long time) {
-            return new HeldShelter(player, job, memory, phase, time, selection, installation, approvalMemory, confirmed);
+            return new HeldShelter(player, job, memory, phase, time, selection, installation, approvalMemory, confirmed,
+                    completed);
         }
         void closeMemory() {
             try {
@@ -533,8 +547,8 @@ public final class MinecraftRealmZones {
     }
     private sealed interface BuildIoResult permits BuildWrite, StarterCompletionWrite {}
     private record BuildWrite(BuildRequest request, java.util.Optional<IOException> failure) implements BuildIoResult {}
-    private record StarterCompletionWrite(UUID job, boolean saved, java.util.Optional<IOException> failure)
-            implements BuildIoResult {}
+    private record StarterCompletionWrite(UUID job, Option<MinecraftStarterApproval.CompletedScaffold> proof,
+            java.util.Optional<IOException> failure) implements BuildIoResult {}
     private MemoryReservation intentReservation;
     private ApprovalWork pendingShelterApproval;
     private DirectorySync shelterApprovalSync;
@@ -4095,11 +4109,15 @@ public final class MinecraftRealmZones {
 
     /** Keep the terminal result inspectable, without keeping the builder occupied. */
     private boolean finishStarterBuild(HeldShelter held, BuilderPhase outcome) {
+        return finishStarterBuild(held, held.in(outcome));
+    }
+
+    private boolean finishStarterBuild(HeldShelter held, HeldShelter terminal) {
         if (stagedShelters.get(held.job().settlement().id()) != held) return false;
         setBuilderProp(held, false);
         if (build != null) build.releaseRetreatScan();
         build = null;
-        return stagedShelters.replace(held.job().settlement().id(), held, held.in(outcome));
+        return stagedShelters.replace(held.job().settlement().id(), held, terminal);
     }
 
     private void recordStarterObstruction(HeldShelter held, StarterBuild run, StarterBuildStall.Obstruction reason) {
@@ -4193,7 +4211,7 @@ public final class MinecraftRealmZones {
                 return;
             }
             if (run.scaffold.isPresent()) submitStarterCompletion(held, run);
-            else completeStarterBuild(held, run);
+            else completeStarterBuild(held, run, held.in(BuilderPhase.HOME_COMPLETE));
             return;
         }
         var placement = job.schedule().permanent().get(run.ordinal);
@@ -4381,10 +4399,10 @@ public final class MinecraftRealmZones {
         });
     }
 
-    private void completeStarterBuild(HeldShelter held, StarterBuild run) {
+    private void completeStarterBuild(HeldShelter held, StarterBuild run, HeldShelter terminal) {
         // Consume ownership before awarding experience.
         var job = held.job();
-        if (finishStarterBuild(held, BuilderPhase.HOME_COMPLETE)) {
+        if (finishStarterBuild(held, terminal)) {
             awardCompletedWork(job.settlement().id(), job.worker(), CitizenWorkExperience.SHELTER, run.count);
             settlementFeedback(held.player(), "shelter_home_done", run.count);
         }
@@ -4405,7 +4423,7 @@ public final class MinecraftRealmZones {
         var reserved = activeWorldBudget.reserve(SCAFFOLD_SAVE_BYTES);
         if (!(reserved instanceof Ok<MemoryReservation, ?> admitted)) return;
         var selected = run.selection;
-        var proofs = run.scaffold;
+        var installed = run.scaffold.orElseThrow();
         var sync = shelterApprovalSync;
         var token = stage.token();
         int version = SharedConstants.getCurrentVersion().dataVersion().version();
@@ -4417,14 +4435,11 @@ public final class MinecraftRealmZones {
             }
             accepted = buildWrites.submit(() -> {
                 try {
-                    selected.verifyPermanentHandoff(proofs);
-                    var plan = selected.approval().requirements().plan();
-                    boolean saved = MinecraftStorageSaveLane.verifyChunks(scanner, dimension, chunks, region ->
-                            MinecraftSavedShelterObservation.forceStarterFootprint(region, version, dimension, bounds, plan, sync))
-                            .join().isSome();
-                    return new StarterCompletionWrite(token, saved, java.util.Optional.empty());
-                } catch (IOException | RuntimeException failure) {
-                    return new StarterCompletionWrite(token, false, java.util.Optional.of(
+                    var proof = MinecraftStorageSaveLane.verifyChunks(scanner, dimension, chunks, region ->
+                            selected.publishCompletedScaffold(region, version, installed, sync)).join();
+                    return new StarterCompletionWrite(token, proof, java.util.Optional.empty());
+                } catch (RuntimeException failure) {
+                    return new StarterCompletionWrite(token, none(), java.util.Optional.of(
                             new IOException("Cannot verify completed starter footprint", failure)));
                 }
             });
@@ -4449,12 +4464,19 @@ public final class MinecraftRealmZones {
             stopStarterBuild(held);
             return;
         }
-        if (!result.saved() || !workerAtShelterPoint(held, stage.refuge())
-                || !buildPrefixStillPlaced(held, run) || !starterClearanceStillOpen(held, run)) {
+        if (!(result.proof() instanceof Some<MinecraftStarterApproval.CompletedScaffold>(var proof))) {
             recordStarterObstruction(held, run, StarterBuildStall.Obstruction.WORLD_CHANGED);
             return;
         }
-        completeStarterBuild(held, run);
+        if (run.scaffold.filter(selected -> selected == proof.installation()).isEmpty()
+                || !workerAtShelterPoint(held, stage.refuge()) || !buildPrefixStillPlaced(held, run)
+                || !starterClearanceStillOpen(held, run)) {
+            // The archive is evidence of an earlier observation. Do not retry
+            // that exclusive publication or use it to authorize demolition.
+            stopStarterBuild(held);
+            return;
+        }
+        completeStarterBuild(held, run, held.completedWith(proof));
     }
 
     private void tickBuildWrite() {

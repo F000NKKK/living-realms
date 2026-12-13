@@ -126,6 +126,10 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
 
     }
 
+    /** The permanent phase is archived; this is not permission to remove any support. */
+    record CompletedScaffold(ConfirmedScaffold installation, ShelterScaffoldOrder.Checkpoint checkpoint,
+            String digest) {}
+
     /** Exact selection retained by the live approval owner, never rediscovered from a directory. */
     record SavedSelection(MinecraftStarterApproval approval, Path directory, String checkpointDigest,
             java.util.Optional<ScaffoldSelection> scaffolds) {
@@ -182,6 +186,40 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
                     proof.beforeDigest(), request.permit());
             ShelterPlacementJournal.loadScaffoldReceipt(evidenceFile(last, "lrsr"), evidenceFile(last, "lrsc"),
                     plan, territory, request.permit(), proof.successorDigest());
+        }
+
+        /**
+         * Publish the exact completed permanent phase, leaving installation evidence intact.
+         * The caller owns the native terrain lane and must recheck the resident, footprint
+         * and claims on the owner thread before using this historical observation.
+         */
+        Option<CompletedScaffold> publishCompletedScaffold(Path regions, int version, ConfirmedScaffold installed,
+                DirectorySync sync) throws IOException {
+            verifyPermanentHandoff(java.util.Optional.of(installed));
+            var stage = approval.stage();
+            var settlement = stage.settlement();
+            var plan = approval.savedPlan();
+            var footprint = MinecraftSavedShelterObservation.forceStarterFootprint(regions, version,
+                    settlement.dimension(), stage.plan().bounds(), approval.requirements().plan(), sync);
+            if (footprint.isNone()) return none();
+            var order = installed.request().order();
+            var before = installed.request().permit().expectedSuccessor();
+            var claims = installed.claims();
+            var prepared = order.prepare(before, point -> claims.stream().anyMatch(claim ->
+                    claim.order().equals(stage.token()) && claim.position().getX() == point.x()
+                            && claim.position().getY() == point.y() && claim.position().getZ() == point.z())
+                    ? ShelterScaffoldOrder.Observation.OWNED : ShelterScaffoldOrder.Observation.UNKNOWN)
+                    .ok().toOptional().orElseThrow(() -> new IOException("Incomplete selected scaffold history"));
+            var after = order.confirm(before, prepared, ShelterScaffoldOrder.Confirmation.PERMANENT_VERIFIED)
+                    .ok().toOptional().orElseThrow(() -> new IOException("Cannot confirm selected house completion"));
+            var file = directory.resolve("permanent-complete.lrsc");
+            var snapshot = new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), after);
+            var digest = ShelterPlacementJournal.saveScaffold(file, plan, settlement.territory(), snapshot);
+            force(sync, directory);
+            if (!ShelterPlacementJournal.loadScaffold(file, plan, settlement.territory(), digest).equals(snapshot)) {
+                throw new IOException("Saved completion differs from the selected house");
+            }
+            return some(new CompletedScaffold(installed, after, digest));
         }
 
         Option<ConfirmedScaffold> confirmInstall(Path regions, int dataVersion,

@@ -306,3 +306,11 @@ owner applies the observation only to the same current order after checking
 the resident and live footprint again. This confirms house completion, not
 scaffold cleanup, crash replay or support removal. Flat orders that did not
 require temporary scaffolds retain their existing completion path.
+
+The resulting exact permanent-complete cursor is published separately from the
+installation checkpoint and selected by digest after directory synchronization
+and readback. The live order retains this selection only if the final
+owner-thread check still passes. It records that the house was complete at
+verification time, not that supports can now be broken without rechecking.
+An existing or uncertain record does not authorize replay; no support is
+removed automatically at this stage.

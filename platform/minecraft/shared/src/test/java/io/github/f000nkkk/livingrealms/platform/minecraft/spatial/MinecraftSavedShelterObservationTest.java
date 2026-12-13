@@ -216,6 +216,53 @@ final class MinecraftSavedShelterObservationTest {
         assertArrayEquals(firstBytes, Files.readAllBytes(firstJournal));
     }
 
+    @Test
+    void publishesCompletedScaffoldOnlyAfterExactSavedHouseAndFinalInstallation() throws Exception {
+        var world = Files.createDirectory(directory.resolve("world"));
+        var approval = MinecraftStarterApprovalTest.fixture(true);
+        var stage = approval.stage();
+        var selected = approval.publish(world, DirectorySync::forceNio).orElseThrow();
+        var token = new UUID(0, 912);
+        var first = selected.publishInstall(token, DirectorySync::forceNio);
+        var point = first.permit().target();
+        write(0, 0, starterScaffoldChunk(managedScaffoldState(), list(claimRow(point, stage.token(), token)), point));
+        var installed = selected.confirmInstall(directory, VERSION, first, java.util.Optional.empty(),
+                DirectorySync::forceNio).toOptional().orElseThrow();
+        var result = selected.directory().resolve("permanent-complete.lrsc");
+        assertTrue(selected.publishCompletedScaffold(directory, VERSION, installed, DirectorySync::forceNio).isNone());
+        assertFalse(Files.exists(result));
+        var receipt = selected.directory().resolve("first-scaffold-confirmed.lrsr");
+        byte[] before = Files.readAllBytes(receipt);
+        var plan = approval.requirements().plan();
+        var site = MinecraftSavedShelterObservation.footprintChunks(WORLD, plan.bounds()).getFirst();
+        writeFootprintChunk(plan, site, null);
+        Files.writeString(receipt, "edited receipt");
+        assertThrows(IOException.class, () -> selected.publishCompletedScaffold(
+                directory, VERSION, installed, DirectorySync::forceNio));
+        assertFalse(Files.exists(result));
+        Files.write(receipt, before);
+        var completed = selected.publishCompletedScaffold(directory, VERSION, installed, DirectorySync::forceNio)
+                .toOptional().orElseThrow();
+        var checkpoint = completed.checkpoint();
+        assertSame(installed, completed.installation());
+        assertEquals(new ShelterScaffoldOrder.Progress(1, true, 0), checkpoint.progress());
+        assertEquals(installed.request().permit().expectedSuccessor().serial() + 1, checkpoint.serial());
+        var savedPlan = new ShelterPlacementJournal.SavedPlan(stage.token(), stage.settlement().id(), stage.worker(),
+                stage.settlement().revision(), WORLD, approval.requirements());
+        assertEquals(checkpoint, ShelterPlacementJournal.loadScaffold(
+                result, savedPlan, stage.settlement().territory(), completed.digest()).checkpoint());
+        var order = installed.request().order();
+        assertEquals(ShelterScaffoldOrder.Kind.REMOVE,
+                order.prepare(checkpoint, _ -> ShelterScaffoldOrder.Observation.OWNED)
+                        .ok().toOptional().orElseThrow().decision().kind());
+        assertTrue(order.prepare(checkpoint, _ -> ShelterScaffoldOrder.Observation.FOREIGN).isErr());
+        byte[] archived = Files.readAllBytes(result);
+        assertThrows(IOException.class, () -> selected.publishCompletedScaffold(
+                directory, VERSION, installed, DirectorySync::forceNio));
+        assertArrayEquals(archived, Files.readAllBytes(result));
+        assertArrayEquals(before, Files.readAllBytes(receipt));
+    }
+
     private static CompoundTag starterScaffoldChunk(CompoundTag state, ListTag claims, BlockPoint... points) {
         var terrain = scaffoldChunk(state, claims, points);
         terrain.getListOrEmpty("sections").getCompoundOrEmpty(0)
