@@ -371,6 +371,14 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
                 new CitizenSkillStorage(store(ref), catalog).profile(ref).unwrapOr(CitizenSkills.EMPTY));
     }
 
+    /** Direct logical membership; includes unplaced residents and does not load native chunks. */
+    public boolean isResident(UUID settlement, UUID citizen) {
+        checkOpen();
+        requireNonNull(settlement);
+        requireNonNull(citizen);
+        return active.pool().identity(citizen).isSomeAnd(identity -> settlement.equals(identity.settlement()));
+    }
+
     /** Direct educational evidence; legacy citizens start without recorded credits. */
     public Option<CitizenEducation> education(UUID citizen) {
         return referenceFor(citizen).map(ref -> new CitizenEducationStorage(store(ref), catalog)
