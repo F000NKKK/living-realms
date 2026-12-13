@@ -243,7 +243,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         if (state.rest.weight() > 0) {
             float weight = state.rest.weight();
             state.yRot *= 1F - weight;
-            state.xRot += (state.rest.headPitch() - state.xRot) * weight;
+            state.xRot = state.xRot * (1F - weight) + state.rest.headPitch();
             state.eyes = CitizenIdleGaze.Eyes.CENTER;
             if (weight >= .75F) state.blink = CitizenBlink.CLOSED;
             else if (weight >= .25F) state.blink = CitizenBlink.HALF;
