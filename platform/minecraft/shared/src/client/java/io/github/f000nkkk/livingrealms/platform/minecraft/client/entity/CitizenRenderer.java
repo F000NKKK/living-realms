@@ -136,6 +136,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private float rightElbow;
         private Vec3 recoilOffset = Vec3.ZERO;
         private CitizenRestPose rest = CitizenRestPose.AWAKE;
+        private float greetingArm;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -247,6 +248,17 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.eyes = CitizenIdleGaze.Eyes.CENTER;
             if (weight >= .75F) state.blink = CitizenBlink.CLOSED;
             else if (weight >= .25F) state.blink = CitizenBlink.HALF;
+        }
+        state.greetingArm = 0F;
+        if (attention != null && !attention.hit() && state.hasPose(Pose.STANDING)
+                && !state.isPassenger && !state.isInWater && !state.isUsingItem && !entity.isSwinging()
+                && workProp == CitizenEntity.WorkProp.NONE && state.walkAnimationSpeed < .08F) {
+            state.greetingArm = attention.greetingArm();
+            state.xRot += 10F * attention.greetingNod();
+            if (state.greetingArm > 0) {
+                if (state.mainArm == HumanoidArm.RIGHT) state.rightElbow = -.55F * state.greetingArm;
+                else state.leftElbow = -.55F * state.greetingArm;
+            }
         }
         state.recoilOffset = Vec3.ZERO;
         if (attention != null && attention.recoil() > 0 && !state.isPassenger) {
@@ -506,6 +518,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             Joint.apply(rightKnee, state.rightKnee);
             Joint.apply(leftElbow, state.leftElbow);
             Joint.apply(rightElbow, state.rightElbow);
+            if (state.greetingArm > 0 && state.rehearsal == null) {
+                var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
+                arm.xRot -= .45F * state.greetingArm;
+                arm.zRot += (state.mainArm == HumanoidArm.RIGHT ? .12F : -.12F) * state.greetingArm;
+            }
             if (state.rest.weight() > 0 && state.rehearsal == null) {
                 rightArm.zRot += state.rest.armBreath();
                 leftArm.zRot -= state.rest.armBreath();
