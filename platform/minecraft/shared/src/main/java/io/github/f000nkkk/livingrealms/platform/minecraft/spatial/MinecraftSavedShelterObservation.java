@@ -542,14 +542,36 @@ final class MinecraftSavedShelterObservation {
         }
     }
 
-    private static boolean savedScaffoldCellEmpty(Path regionDirectory, int dataVersion,
-            NamespacedId dimension, BlockPoint target) {
+    /** Check the house and any already-cleared supports on both sides of one native force. */
+    static boolean forceStarterCompletion(Path regions, int version, NamespacedId dimension,
+            Cuboid bounds, MaterializedShelter plan, List<BlockPoint> cleared, DirectorySync sync) throws IOException {
+        var house = footprintChunks(dimension, bounds);
+        var chunks = new java.util.HashSet<>(house);
+        for (var point : cleared) chunks.add(ShelterPlacementSaveCoverage.chunkAt(dimension, point));
+        if (chunks.size() > 4 || !starterFootprintMatches(regions, version, dimension, house, plan)
+                || !clearedScaffoldsMatch(regions, version, dimension, cleared)) return false;
+        forceRegions(regions, chunks, sync);
+        return starterFootprintMatches(regions, version, dimension, house, plan)
+                && clearedScaffoldsMatch(regions, version, dimension, cleared);
+    }
+
+    private static boolean clearedScaffoldsMatch(Path regions, int version, NamespacedId dimension,
+            List<BlockPoint> exact) {
+        var reader = new ColdReader(regions, version, dimension);
         try {
-            var root = new ColdReader(regionDirectory, dataVersion, dimension).chunk(target);
-            return emptyScaffoldState(paletteEntry(root, target)) && blockEntity(root, target) == null;
+            for (var point : exact) {
+                var chunk = reader.chunk(point);
+                if (!emptyScaffoldState(paletteEntry(chunk, point)) || blockEntity(chunk, point) != null) return false;
+            }
+            return true;
         } catch (IOException failure) {
             return false;
         }
+    }
+
+    private static boolean savedScaffoldCellEmpty(Path regionDirectory, int dataVersion,
+            NamespacedId dimension, BlockPoint target) {
+        return clearedScaffoldsMatch(regionDirectory, dataVersion, dimension, List.of(target));
     }
 
     private static boolean emptyScaffoldState(Tag tag) {

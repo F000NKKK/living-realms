@@ -4413,7 +4413,21 @@ public final class MinecraftRealmZones {
         var stage = held.job();
         var dimension = stage.settlement().dimension();
         var bounds = stage.plan().bounds();
-        var chunks = MinecraftSavedShelterObservation.footprintChunks(dimension, bounds);
+        var chunks = new java.util.ArrayList<>(MinecraftSavedShelterObservation.footprintChunks(dimension, bounds));
+        var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), stage.settlement().territory(),
+                step -> false, source -> false);
+        var cleared = new java.util.ArrayList<BlockPoint>();
+        for (var action : stage.schedule().remove()) {
+            var point = action.point();
+            if (!probe.clearedScaffoldPosition(point)) break;
+            var chunk = ShelterPlacementSaveCoverage.chunkAt(dimension, point);
+            if (!chunks.contains(chunk)) {
+                if (chunks.size() == 4) break; // House proof must remain available.
+                chunks.add(chunk);
+            }
+            cleared.add(point);
+        }
+        var observed = List.copyOf(cleared); // No live objects enter the native lane.
         var level = held.player().level();
         var flush = MinecraftStorageChunkSave.prepare(level, dimension, chunks);
         if (!(level.getChunkSource().chunkScanner() instanceof IOWorker scanner) || flush == null) {
@@ -4436,7 +4450,7 @@ public final class MinecraftRealmZones {
             accepted = buildWrites.submit(() -> {
                 try {
                     var proof = MinecraftStorageSaveLane.verifyChunks(scanner, dimension, chunks, region ->
-                            selected.publishCompletedScaffold(region, version, installed, sync)).join();
+                            selected.publishCompletedScaffold(region, version, installed, observed, sync)).join();
                     return new StarterCompletionWrite(token, proof, java.util.Optional.empty());
                 } catch (RuntimeException failure) {
                     return new StarterCompletionWrite(token, none(), java.util.Optional.of(
@@ -4469,13 +4483,26 @@ public final class MinecraftRealmZones {
             return;
         }
         if (run.scaffold.filter(selected -> selected == proof.installation()).isEmpty()
-                || !workerAtShelterPoint(held, stage.refuge()) || !completedStarterSite(held, run)) {
+                || !workerAtShelterPoint(held, stage.refuge()) || !completedStarterSite(held, run)
+                || !clearedStarterSupportsStillMatch(held, proof.checkpoint().progress().removed())) {
             // The archive is evidence of an earlier observation. Do not retry
             // that exclusive publication or use it to authorize demolition.
             stopStarterBuild(held);
             return;
         }
         completeStarterBuild(held, run, held.completedWith(proof));
+    }
+
+    private static boolean clearedStarterSupportsStillMatch(HeldShelter held, int count) {
+        var stage = held.job();
+        var reverse = stage.schedule().remove();
+        if (count < 0 || count > reverse.size()) return false;
+        var probe = new MinecraftShelterPlacementProbe(held.player().level(), held.player(), stage.settlement().territory(),
+                step -> false, source -> false);
+        for (int i = 0; i < count; i++) {
+            if (!probe.clearedScaffoldPosition(reverse.get(i).point())) return false;
+        }
+        return true;
     }
 
     private void tickBuildWrite() {

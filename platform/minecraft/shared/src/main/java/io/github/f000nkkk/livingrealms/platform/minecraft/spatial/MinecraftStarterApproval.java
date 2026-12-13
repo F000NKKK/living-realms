@@ -6,6 +6,8 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.List;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlacementJournal;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -195,13 +197,15 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
          */
         Option<CompletedScaffold> publishCompletedScaffold(Path regions, int version, ConfirmedScaffold installed,
                 DirectorySync sync) throws IOException {
+            return publishCompletedScaffold(regions, version, installed, List.of(), sync);
+        }
+
+        Option<CompletedScaffold> publishCompletedScaffold(Path regions, int version, ConfirmedScaffold installed,
+                List<BlockPoint> cleared, DirectorySync sync) throws IOException {
             verifyPermanentHandoff(java.util.Optional.of(installed));
             var stage = approval.stage();
             var settlement = stage.settlement();
             var plan = approval.savedPlan();
-            var footprint = MinecraftSavedShelterObservation.forceStarterFootprint(regions, version,
-                    settlement.dimension(), stage.plan().bounds(), approval.requirements().plan(), sync);
-            if (footprint.isNone()) return none();
             var order = installed.request().order();
             var before = installed.request().permit().expectedSuccessor();
             var claims = installed.claims();
@@ -212,6 +216,25 @@ record MinecraftStarterApproval(MinecraftShelterStaging stage, ShelterMaterialRe
                     .ok().toOptional().orElseThrow(() -> new IOException("Incomplete selected scaffold history"));
             var after = order.confirm(before, prepared, ShelterScaffoldOrder.Confirmation.PERMANENT_VERIFIED)
                     .ok().toOptional().orElseThrow(() -> new IOException("Cannot confirm selected house completion"));
+            var reverse = stage.schedule().remove();
+            if (cleared.size() > reverse.size()) throw new IOException("Unexpected cleared supports");
+            for (int i = 0; i < cleared.size(); i++) {
+                if (!cleared.get(i).equals(reverse.get(i).point())) {
+                    throw new IOException("Cleared supports are not the selected reverse prefix");
+                }
+            }
+            if (!MinecraftSavedShelterObservation.forceStarterCompletion(regions, version, settlement.dimension(),
+                    stage.plan().bounds(), approval.requirements().plan(), cleared, sync)) return none();
+            for (var absent : cleared) {
+                var removal = order.prepare(after, point -> point.equals(absent)
+                        ? ShelterScaffoldOrder.Observation.ABSENT : ShelterScaffoldOrder.Observation.UNKNOWN)
+                        .ok().toOptional().orElseThrow(() -> new IOException("Cannot verify selected empty support"));
+                if (removal.decision().kind() != ShelterScaffoldOrder.Kind.ACKNOWLEDGE_ABSENT) {
+                    throw new IOException("No observed support removal");
+                }
+                after = order.confirm(after, removal, ShelterScaffoldOrder.Confirmation.SUPPORT_ABSENT)
+                        .ok().toOptional().orElseThrow(() -> new IOException("Cannot advance selected reverse cursor"));
+            }
             var file = directory.resolve("permanent-complete.lrsc");
             var snapshot = new ShelterPlacementJournal.SavedScaffold(stage.refuge(), stage.schedule(), after);
             var digest = ShelterPlacementJournal.saveScaffold(file, plan, settlement.territory(), snapshot);

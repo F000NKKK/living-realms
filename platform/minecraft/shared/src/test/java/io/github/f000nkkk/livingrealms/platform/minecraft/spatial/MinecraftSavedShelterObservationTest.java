@@ -121,6 +121,11 @@ final class MinecraftSavedShelterObservationTest {
 
     private void writeFootprintChunk(MaterializedShelter plan, ShelterPlacementSaveCoverage.Chunk address,
             BlockPoint inverted) throws IOException {
+        writeFootprintChunk(plan, address, inverted, null);
+    }
+
+    private void writeFootprintChunk(MaterializedShelter plan, ShelterPlacementSaveCoverage.Chunk address,
+            BlockPoint inverted, BlockPoint cleared) throws IOException {
         var root = chunk(address.x(), address.z(), StringTag.valueOf("air"), StringTag.valueOf("cobblestone"), list());
         var states = root.getListOrEmpty("sections").getCompoundOrEmpty(0).getCompoundOrEmpty("block_states");
         var data = new long[256];
@@ -134,6 +139,12 @@ final class MinecraftSavedShelterObservationTest {
             data[index / 16] |= 1L << (4 * (index % 16));
         }
         states.putLongArray("data", data);
+        if (cleared != null) {
+            var empty = chunk(address.x(), address.z(), StringTag.valueOf("air"), null, list())
+                    .getListOrEmpty("sections").getCompoundOrEmpty(0);
+            empty.putByte("Y", (byte) Math.floorDiv(cleared.y(), 16));
+            root.getListOrEmpty("sections").add(empty);
+        }
         write(address.x(), address.z(), root);
     }
 
@@ -261,6 +272,41 @@ final class MinecraftSavedShelterObservationTest {
                 directory, VERSION, installed, DirectorySync::forceNio));
         assertArrayEquals(archived, Files.readAllBytes(result));
         assertArrayEquals(before, Files.readAllBytes(receipt));
+    }
+
+    @Test
+    void acknowledgesOnlyTheSavedReversePrefixWithTheCompletedHouse() throws Exception {
+        var world = Files.createDirectory(directory.resolve("world"));
+        var approval = MinecraftStarterApprovalTest.fixture(true);
+        var selected = approval.publish(world, DirectorySync::forceNio).orElseThrow();
+        var token = new UUID(0, 991);
+        var first = selected.publishInstall(token, DirectorySync::forceNio);
+        var point = first.permit().target();
+        var stage = approval.stage();
+        write(0, 0, starterScaffoldChunk(managedScaffoldState(), list(claimRow(point, stage.token(), token)), point));
+        var installed = selected.confirmInstall(directory, VERSION, first, java.util.Optional.empty(),
+                DirectorySync::forceNio).toOptional().orElseThrow();
+        var result = selected.directory().resolve("permanent-complete.lrsc");
+        var plan = approval.requirements().plan();
+        var site = MinecraftSavedShelterObservation.footprintChunks(WORLD, plan.bounds()).getFirst();
+        writeFootprintChunk(plan, site, null, point);
+        assertThrows(IOException.class, () -> selected.publishCompletedScaffold(directory, VERSION, installed,
+                List.of(new BlockPoint(point.x() + 1, point.y(), point.z())), DirectorySync::forceNio));
+        assertFalse(Files.exists(result));
+        assertTrue(selected.publishCompletedScaffold(directory, VERSION, installed, List.of(point), path -> {
+            writeFootprintChunk(plan, site, plan.cellAt(0).point(), point);
+            return DirectorySync.forceNio(path);
+        }).isNone());
+        assertFalse(Files.exists(result));
+        writeFootprintChunk(plan, site, null, point);
+        var completed = selected.publishCompletedScaffold(directory, VERSION, installed, List.of(point),
+                DirectorySync::forceNio).toOptional().orElseThrow();
+        assertEquals(new ShelterScaffoldOrder.Progress(1, true, 1), completed.checkpoint().progress());
+        assertEquals(installed.request().permit().expectedSuccessor().serial() + 2, completed.checkpoint().serial());
+        assertEquals(ShelterScaffoldOrder.Kind.COMPLETE, installed.request().order()
+                .prepare(completed.checkpoint(), _ -> ShelterScaffoldOrder.Observation.UNKNOWN)
+                .ok().toOptional().orElseThrow().decision().kind());
+        assertTrue(Files.exists(result));
     }
 
     private static CompoundTag starterScaffoldChunk(CompoundTag state, ListTag claims, BlockPoint... points) {

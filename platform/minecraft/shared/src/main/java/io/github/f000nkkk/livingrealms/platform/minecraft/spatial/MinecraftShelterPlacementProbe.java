@@ -684,6 +684,15 @@ final class MinecraftShelterPlacementProbe {
         return true;
     }
 
+    /** An absent owned support must be observed in loaded, locally permitted terrain. */
+    boolean clearedScaffoldPosition(BlockPoint point) {
+        var chunk = permitted(point) ? loaded(point) : null;
+        if (chunk == null) return false;
+        var pos = position(point);
+        return clearedScaffoldCell(chunk.getBlockState(pos),
+                () -> chunk.getBlockEntity(pos, LevelChunk.EntityCreationType.CHECK) != null);
+    }
+
     static boolean clearedScaffoldCell(BlockState state, java.util.function.BooleanSupplier hasBlockEntity) {
         return (state.is(Blocks.AIR) || state.is(Blocks.CAVE_AIR)) && !hasBlockEntity.getAsBoolean();
     }
