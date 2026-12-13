@@ -55,7 +55,8 @@ final class MinecraftFarmCargoTest {
     @Test
     void allSupportedCropProductsUseTheSameCargoAndStorageRules() {
         for (var item : new Item[]{Items.WHEAT, Items.WHEAT_SEEDS, Items.CARROT, Items.POTATO,
-                Items.POISONOUS_POTATO, Items.BEETROOT, Items.BEETROOT_SEEDS}) {
+                Items.POISONOUS_POTATO, Items.BEETROOT, Items.BEETROOT_SEEDS, Items.PUMPKIN, Items.PUMPKIN_SEEDS,
+                Items.MELON_SLICE, Items.MELON_SEEDS, Items.SUGAR_CANE}) {
             var carrier = new SimpleContainer(stack(item, 3));
             var stock = new SimpleContainer(stack(item, 61));
             assertTrue(MinecraftFarmCargo.ordinary(carrier.getItem(0)));
@@ -69,7 +70,8 @@ final class MinecraftFarmCargoTest {
     @Test
     void nativeCropCatalogPreservesEachPlantingMaterial() {
         var crops = io.github.f000nkkk.livingrealms.core.settlement.StarterFarm.Crop.values();
-        var seeds = new Item[]{Items.WHEAT_SEEDS, Items.CARROT, Items.POTATO, Items.BEETROOT_SEEDS};
+        var seeds = new Item[]{Items.WHEAT_SEEDS, Items.CARROT, Items.POTATO, Items.BEETROOT_SEEDS,
+                Items.PUMPKIN_SEEDS, Items.MELON_SEEDS, Items.SUGAR_CANE};
         var blocks = new net.minecraft.world.level.block.Block[]{net.minecraft.world.level.block.Blocks.WHEAT,
                 net.minecraft.world.level.block.Blocks.CARROTS, net.minecraft.world.level.block.Blocks.POTATOES,
                 net.minecraft.world.level.block.Blocks.BEETROOTS};
@@ -79,7 +81,8 @@ final class MinecraftFarmCargoTest {
             assertSame(blocks[i], MinecraftFarmCrops.block(crops[i]));
             assertTrue(MinecraftFarmCrops.supported(blocks[i]));
         }
-        assertFalse(MinecraftFarmCrops.supported(net.minecraft.world.level.block.Blocks.MELON));
+        assertTrue(MinecraftFarmCrops.supported(net.minecraft.world.level.block.Blocks.MELON));
+        assertFalse(MinecraftFarmCrops.supported(net.minecraft.world.level.block.Blocks.CACTUS));
         assertFalse(MinecraftFarmCrops.cargo(stack(Items.BREAD, 1)));
     }
 
@@ -87,7 +90,8 @@ final class MinecraftFarmCargoTest {
     void plantingReservesOnlyChosenMaterialAndRefusesChangedStack() {
         var crops = io.github.f000nkkk.livingrealms.core.settlement.StarterFarm.Crop.values();
         var stock = new SimpleContainer(stack(Items.WHEAT_SEEDS, 8), stack(Items.CARROT, 4),
-                stack(Items.POTATO, 3), stack(Items.BEETROOT_SEEDS, 2), stack(Items.POISONOUS_POTATO, 5));
+                stack(Items.POTATO, 3), stack(Items.BEETROOT_SEEDS, 2), stack(Items.PUMPKIN_SEEDS, 4),
+                stack(Items.MELON_SEEDS, 4), stack(Items.SUGAR_CANE, 4), stack(Items.POISONOUS_POTATO, 5));
         for (int i = 0; i < crops.length; i++) {
             var slot = MinecraftStarterSeeding.reserve(stock, crops[i]).orElseThrow();
             assertEquals(i, slot.index());
