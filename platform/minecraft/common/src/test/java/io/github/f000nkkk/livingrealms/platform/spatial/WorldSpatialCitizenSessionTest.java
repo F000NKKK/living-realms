@@ -703,6 +703,10 @@ final class WorldSpatialCitizenSessionTest {
                         List.of(new CitizenSpatialArchive.Partition(none(), List.of(teacher, retired)),
                                 new CitizenSpatialArchive.Partition(none(), List.of(student, younger)))));
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.isResident(HOME, learner));
+                    assertFalse(session.isResident(new UUID(9, 9), learner));
+                    assertFalse(session.isResident(HOME, new UUID(9, 10)));
+                    assertTrue(session.rest(learner).isNone());
                     assertTrue(session.teachSkill(HOME, mentor, mentor, trade).isErr());
                     assertTrue(session.teachSkill(new UUID(9, 9), mentor, learner, trade).isErr());
                     assertTrue(session.teachSkill(HOME, mentor, child, trade).isErr());
