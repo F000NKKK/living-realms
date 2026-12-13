@@ -70,6 +70,43 @@ final class CitizenWorkDispatchTest {
                 .ok().toOptional().orElseThrow().citizen());
     }
 
+    private static CitizenPosition.State educated(CitizenPosition.State row, CitizenSkills.Trade trade) {
+        var evidence = CitizenEducation.EMPTY;
+        for (int i = 0; i < 10; i++) evidence = evidence.recordLesson(trade, 10);
+        return new CitizenPosition.State(row.identity(), row.position(), row.genome(), row.life(),
+                row.lineage(), row.restOffset(), row.skills(), some(evidence));
+    }
+
+    @Test
+    void graduatePreferenceIsRelevantBoundedAndNeverOverridesEligibility() {
+        var trade = CitizenSkills.Trade.BUILDER;
+        var experienced = skilled(adult(1, 1, 0), trade, 100);
+        var graduate = educated(skilled(adult(2, 1, 0), trade, 100), trade);
+        var distant = educated(skilled(adult(3, 3, 0), trade, 100), trade);
+        var unrelated = educated(skilled(adult(4, 1, 0), trade, 100), CitizenSkills.Trade.MINER);
+        var inconsistent = educated(adult(5, 1, 0), trade);
+        var adolescent = educated(skilled(worker(6, HOME, new BlockPoint(1, 64, 0),
+                1L - CitizenLifeProfile.ADULT_AGE_DAYS), trade, 100), trade);
+        var landing = adult(7, 0, 0);
+        for (var order : List.of(List.of(experienced, graduate), List.of(graduate, experienced))) {
+            assertEquals(graduate.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                    HOME, TERRITORY, GOAL, 0, order, id -> false, trade).ok().toOptional().orElseThrow().citizen());
+            assertEquals(experienced.identity().citizen(), CitizenWorkDispatch.select(
+                    HOME, TERRITORY, GOAL, 0, order, id -> false).ok().toOptional().orElseThrow().citizen());
+        }
+        assertEquals(experienced.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(distant, unrelated, inconsistent, adolescent, experienced),
+                id -> false, trade).ok().toOptional().orElseThrow().citizen());
+        assertEquals(experienced.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(graduate, experienced), graduate.identity().citizen()::equals,
+                trade).ok().toOptional().orElseThrow().citizen());
+        assertEquals(landing.identity().citizen(), CitizenWorkDispatch.inspectLandingForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(graduate, landing), id -> false, trade).ok().toOptional().orElseThrow().citizen());
+        var master = skilled(adult(8, 1, 0), trade, 3000);
+        assertEquals(master.identity().citizen(), CitizenWorkDispatch.selectForTrade(
+                HOME, TERRITORY, GOAL, 0, List.of(graduate, master), id -> false, trade).ok().toOptional().orElseThrow().citizen());
+    }
+
     @Test
     void skilledDispatchPreservesEligibilityAndLandingAuthority() {
         var trade = CitizenSkills.Trade.BUILDER;
