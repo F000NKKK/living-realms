@@ -63,6 +63,12 @@ record MinecraftShelterStaging(UUID token, UUID worker, Settlement settlement, B
         return settlement.equals(current) && stock.equals(source);
     }
 
+    /** Spend the exact explicit request once, only after verified arrival.
+     * The caller still owns live scope and material checks. */
+    boolean consumeAutomaticApproval(java.util.Set<UUID> requests, long tick) {
+        return phase == Phase.WAITING && tick < expires && requests.remove(token);
+    }
+
     MinecraftShelterStaging arrived(BlockPoint point, long now, long holdUntil) {
         if (phase != Phase.WALKING || !refuge.equals(point) || now >= expires || holdUntil <= now) {
             throw new IllegalArgumentException("Invalid or expired builder arrival");
