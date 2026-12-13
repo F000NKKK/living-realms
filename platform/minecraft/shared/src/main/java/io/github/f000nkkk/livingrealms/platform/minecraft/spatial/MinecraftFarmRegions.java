@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mojang.serialization.Codec;
@@ -28,17 +29,28 @@ import net.minecraft.world.level.storage.LevelResource;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
-/** Owner-founded wheat fields, not cached crop state or permission to mutate terrain. */
+/** Owner-founded fields with optional, explicitly authorized maintenance policy. */
 final class MinecraftFarmRegions extends SavedData {
     static final int CAPACITY = 32;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "farm_regions");
 
+    record Maintenance(String crop, BlockPos stock) {
+        boolean valid() { return StarterFarm.Crop.fromId(crop).isPresent(); }
+        BlockPoint source() { return point(stock); }
+    }
+
+    private static final Codec<Maintenance> MAINTENANCE = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.STRING.fieldOf("crop").forGetter(Maintenance::crop),
+            BlockPos.CODEC.fieldOf("stock").forGetter(Maintenance::stock)
+    ).apply(instance, Maintenance::new));
+
     record Region(UUID settlement, UUID founder, Identifier dimension, BlockPos min, BlockPos max,
-            BlockPos marker, boolean capital) {
+            BlockPos marker, boolean capital, Optional<Maintenance> maintenance) {
         Cuboid bounds() { return new Cuboid(point(min), point(max)); }
         BlockPoint anchor() { return point(marker); }
         boolean valid() {
             return min.getX() <= max.getX() && min.getY() <= max.getY() && min.getZ() <= max.getZ()
+                    && maintenance.map(Maintenance::valid).orElse(true)
                     && min.getY() == max.getY() && bounds().fitsVolume(StarterFarm.MAX_CELLS)
                     && ((long) max.getX() - min.getX() + 1) * ((long) max.getZ() - min.getZ() + 1) >= StarterFarm.MIN_CELLS;
         }
@@ -57,7 +69,8 @@ final class MinecraftFarmRegions extends SavedData {
             BlockPos.CODEC.fieldOf("min").forGetter(Region::min),
             BlockPos.CODEC.fieldOf("max").forGetter(Region::max),
             BlockPos.CODEC.fieldOf("marker").forGetter(Region::marker),
-            Codec.BOOL.fieldOf("capital").forGetter(Region::capital)
+            Codec.BOOL.fieldOf("capital").forGetter(Region::capital),
+            MAINTENANCE.optionalFieldOf("maintenance").forGetter(Region::maintenance)
     ).apply(instance, Region::new));
 
     static final Codec<MinecraftFarmRegions> CODEC = REGION.listOf(0, CAPACITY)
@@ -95,10 +108,21 @@ final class MinecraftFarmRegions extends SavedData {
     boolean assign(Settlement settlement, BlockPoint anchor, boolean capital, Cuboid bounds) {
         var candidate = new Region(settlement.id(), settlement.founder(),
                 Identifier.parse(settlement.dimension().toString()), block(bounds.min()), block(bounds.max()),
-                block(anchor), capital);
+                block(anchor), capital, Optional.empty());
         if (!candidate.valid() || !candidate.matches(settlement, anchor) || overlaps(candidate)
                 || (!regions.containsKey(settlement.id()) && regions.size() >= CAPACITY)) return false;
         regions.put(settlement.id(), candidate);
+        return true;
+    }
+
+    boolean configure(Settlement settlement, BlockPoint anchor, Optional<Maintenance> policy) {
+        var current = get(settlement.id());
+        if (current == null || !current.matches(settlement, anchor)
+                || policy.filter(value -> !value.valid() || !settlement.territory().contains(value.source())
+                        || !MinecraftStarterWorkshop.sameChunk(value.source(), current.bounds().min())
+                        || !MinecraftStarterWorkshop.sameChunk(value.source(), current.bounds().max())).isPresent()) return false;
+        regions.put(settlement.id(), new Region(current.settlement(), current.founder(), current.dimension(),
+                current.min(), current.max(), current.marker(), current.capital(), policy));
         return true;
     }
 
