@@ -198,7 +198,7 @@ public final class SettlementDialog {
             SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
             boolean supplyAllowed, Optional<Cuboid> supplySelection, Optional<StarterFarm.Survey> farm,
             Optional<Cuboid> farmSelection, Optional<Cuboid> breadBench, Optional<BlockPoint> rationStock,
-            boolean rationEnabled, long dailyDemand, long rationDay, long lastDemand, int lastConsumed) {
+            boolean rationEnabled, long dailyDemand, long rationDay, long lastDemand, int lastConsumed, int bakeryTarget) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
         body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
@@ -221,6 +221,7 @@ public final class SettlementDialog {
         body.add(line(rationEnabled ? "ration_active" : "ration_inactive"));
         if (rationDay >= 0) body.add(line("ration_result", rationDay, lastConsumed, lastDemand, lastDemand - lastConsumed));
         body.add(line("bread_hint"));
+        body.add(bakeryTarget > 0 ? line("bakery_active", bakeryTarget) : line("bakery_inactive"));
         body.add(line("farm_objective", StarterFarm.MIN_CELLS, StarterFarm.MAX_CELLS));
         if (farm.isEmpty()) body.add(line("farm_unregistered"));
         else {
@@ -262,8 +263,16 @@ public final class SettlementDialog {
                 ).isPresent()) {
             actions.add(action("farm_collect", command + " farm_collect"));
         }
-        if (constructionAvailable) breadBench.ifPresent(bounds ->
-                actions.add(action("bread_craft", command + " bread_craft " + trailArgument(bounds))));
+        if (constructionAvailable) breadBench.ifPresent(bounds -> {
+            actions.add(action("bread_craft", command + " bread_craft " + trailArgument(bounds)));
+            rationStock.ifPresent(stock -> {
+                for (int target : new int[]{16, 32, 64}) {
+                    actions.add(action("bakery_target_" + target, command + " bakery_set "
+                            + trailArgument(bounds) + " " + stockArgument(stock) + " " + target));
+                }
+            });
+        });
+        if (constructionAvailable && bakeryTarget > 0) actions.add(action("bakery_stop", command + " bakery_stop"));
         if (constructionAvailable && !rationEnabled) rationStock.ifPresent(stock ->
                 actions.add(action("ration_enable", command + " ration_enable " + stockArgument(stock))));
         actions.add(action("development", command + " development"));
