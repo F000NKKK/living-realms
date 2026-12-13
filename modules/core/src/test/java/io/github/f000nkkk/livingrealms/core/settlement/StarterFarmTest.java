@@ -53,4 +53,26 @@ final class StarterFarmTest {
         }).founded());
         assertEquals(32, reads.get());
     }
+
+    @Test
+    void harvestOffersRequireFoundedFieldAndMaturePerimeterCrops() {
+        var square = new Cuboid(new BlockPoint(2, 64, 2), new BlockPoint(4, 64, 4));
+        var center = new BlockPoint(3, 64, 3);
+        assertTrue(StarterFarm.harvestOffers(square, TERRITORY, p ->
+                p.equals(center) ? StarterFarm.Cell.MATURE : StarterFarm.Cell.GROWING).isEmpty());
+        assertTrue(StarterFarm.harvestOffers(square, TERRITORY, p ->
+                p.equals(square.min()) ? StarterFarm.Cell.MATURE : StarterFarm.Cell.EMPTY).isEmpty());
+        var offers = StarterFarm.harvestOffers(square, TERRITORY, p ->
+                p.equals(square.min()) ? StarterFarm.Cell.MATURE : StarterFarm.Cell.GROWING);
+        assertEquals(2, offers.size());
+        for (var work : offers) {
+            assertEquals(square.min(), work.crop());
+            assertFalse(square.contains(work.stance()));
+            assertTrue(TERRITORY.contains(work.stance()));
+            assertEquals(1, Math.abs(work.crop().x() - work.stance().x())
+                    + Math.abs(work.crop().z() - work.stance().z()));
+        }
+        assertTrue(StarterFarm.harvestOffers(square, TERRITORY, p ->
+                p.equals(center) ? StarterFarm.Cell.UNKNOWN : StarterFarm.Cell.MATURE).isEmpty());
+    }
 }
