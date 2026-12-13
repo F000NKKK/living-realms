@@ -35,15 +35,15 @@ final class MinecraftStarterToolsTest {
     @Test
     void automaticToolDemandPreservesLogsAndSkipsExistingMiningTools() {
         assertFalse(MinecraftStarterTools.needsStarterPickaxe(null));
-        var bin = new SimpleContainer(new ItemStack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY);
+        var bin = new SimpleContainer(stack(Items.OAK_LOG, 3), ItemStack.EMPTY, ItemStack.EMPTY);
         assertFalse(MinecraftStarterTools.needsStarterPickaxe(bin));
-        bin.setItem(1, new ItemStack(Items.OAK_LOG, 1));
+        bin.setItem(1, stack(Items.OAK_LOG, 1));
         assertTrue(MinecraftStarterTools.needsStarterPickaxe(bin));
-        bin.setItem(2, new ItemStack(Items.WOODEN_PICKAXE));
+        bin.setItem(2, stack(Items.WOODEN_PICKAXE, 1));
         assertFalse(MinecraftStarterTools.needsStarterPickaxe(bin));
-        bin.setItem(2, new ItemStack(Items.STONE_PICKAXE));
+        bin.setItem(2, stack(Items.STONE_PICKAXE, 1));
         assertFalse(MinecraftStarterTools.needsStarterPickaxe(bin));
-        bin.setItem(2, new ItemStack(Items.WOODEN_AXE));
+        bin.setItem(2, stack(Items.WOODEN_AXE, 1));
         assertTrue(MinecraftStarterTools.needsStarterPickaxe(bin));
         assertEquals(3, bin.getItem(0).getCount());
         assertEquals(1, bin.getItem(1).getCount());
