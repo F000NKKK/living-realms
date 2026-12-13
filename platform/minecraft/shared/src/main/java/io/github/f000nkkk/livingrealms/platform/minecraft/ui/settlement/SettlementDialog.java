@@ -246,7 +246,8 @@ public final class SettlementDialog {
         if (supplyAllowed) farmSelection.ifPresent(bounds ->
                 actions.add(action("farm_register", command + " farm_register " + trailArgument(bounds))));
         if (constructionAvailable && farm.isPresent()) actions.add(action("farm_auto", command + " farm_auto"));
-        if (constructionAvailable && farm.filter(survey -> survey.founded() && survey.mature() > 0).isPresent()) {
+        if (constructionAvailable && farm.filter(survey -> (survey.status() == StarterFarm.Status.READY || survey.status() == StarterFarm.Status.NEED_SEEDING)
+                && survey.mature() > 0).isPresent()) {
             actions.add(action("farm_harvest", command + " farm_harvest"));
         }
         if (constructionAvailable && farm.filter(survey ->
