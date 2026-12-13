@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.settlement.StarterFarm;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.platform.spatial.DemographicSupplySurvey;
 import net.minecraft.core.BlockPos;
@@ -70,6 +71,33 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
             }
         }
         return java.util.OptionalInt.of(beds);
+    }
+
+    /** Read actual tilled soil and wheat; never load chunks or change blocks. */
+    static StarterFarm.Survey farm(
+            ServerPlayer owner, Cuboid field, Cuboid territory) {
+        if (!StarterFarm.eligible(field, territory)) {
+            return new StarterFarm.Survey(
+                    StarterFarm.Status.INVALID, 0, 0, 0);
+        }
+        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
+        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
+        return StarterFarm.survey(field, territory, reader::farmCell);
+    }
+
+    private StarterFarm.Cell farmCell(BlockPoint point) {
+        var crop = new BlockPos(point.x(), point.y(), point.z());
+        var soil = crop.below();
+        var cropChunk = loadedAuthorized(crop);
+        var soilChunk = loadedAuthorized(soil);
+        if (cropChunk == null || soilChunk == null) return StarterFarm.Cell.UNKNOWN;
+        if (!soilChunk.getBlockState(soil).is(Blocks.FARMLAND)) return StarterFarm.Cell.INVALID;
+        var state = cropChunk.getBlockState(crop);
+        if (state.isAir()) return StarterFarm.Cell.EMPTY;
+        if (!state.is(Blocks.WHEAT) || !(state.getBlock() instanceof net.minecraft.world.level.block.CropBlock wheat)) {
+            return StarterFarm.Cell.INVALID;
+        }
+        return wheat.isMaxAge(state) ? StarterFarm.Cell.MATURE : StarterFarm.Cell.GROWING;
     }
 
     private DemographicSupplySurvey.Cell readBed(BlockPoint point) {
