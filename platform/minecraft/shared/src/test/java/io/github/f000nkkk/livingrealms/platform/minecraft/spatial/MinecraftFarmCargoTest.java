@@ -82,4 +82,21 @@ final class MinecraftFarmCargoTest {
         assertFalse(MinecraftFarmCrops.supported(net.minecraft.world.level.block.Blocks.MELON));
         assertFalse(MinecraftFarmCrops.cargo(stack(Items.BREAD, 1)));
     }
+
+    @Test
+    void plantingReservesOnlyChosenMaterialAndRefusesChangedStack() {
+        var crops = io.github.f000nkkk.livingrealms.core.settlement.StarterFarm.Crop.values();
+        var stock = new SimpleContainer(stack(Items.WHEAT_SEEDS, 8), stack(Items.CARROT, 4),
+                stack(Items.POTATO, 3), stack(Items.BEETROOT_SEEDS, 2), stack(Items.POISONOUS_POTATO, 5));
+        for (int i = 0; i < crops.length; i++) {
+            var slot = MinecraftStarterSeeding.reserve(stock, crops[i]).orElseThrow();
+            assertEquals(i, slot.index());
+            assertEquals(crops[i], slot.crop());
+            assertTrue(MinecraftStarterSeeding.current(stock, slot));
+            stock.getItem(i).shrink(1);
+            assertFalse(MinecraftStarterSeeding.current(stock, slot));
+        }
+        var poisoned = new SimpleContainer(stack(Items.POISONOUS_POTATO, 5));
+        assertTrue(MinecraftStarterSeeding.reserve(poisoned, crops[2]).isEmpty());
+    }
 }
