@@ -172,7 +172,8 @@ public final class SettlementDialog {
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
             SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
             boolean supplyAllowed, Optional<Cuboid> supplySelection, Optional<StarterFarm.Survey> farm,
-            Optional<Cuboid> farmSelection, Optional<Cuboid> breadBench) {
+            Optional<Cuboid> farmSelection, Optional<Cuboid> breadBench, Optional<BlockPoint> rationStock,
+            boolean rationEnabled, long dailyDemand, long rationDay, long lastDemand, int lastConsumed) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
         body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
@@ -191,6 +192,9 @@ public final class SettlementDialog {
         if (housing.next() == SettlementDevelopment.Next.HOUSING_READY && food.next() == SettlementDevelopment.FoodNext.READY) {
             body.add(line("development_growth_ready"));
         }
+        body.add(line("ration_demand", dailyDemand));
+        body.add(line(rationEnabled ? "ration_active" : "ration_inactive"));
+        if (rationDay >= 0) body.add(line("ration_result", rationDay, lastConsumed, lastDemand, lastDemand - lastConsumed));
         body.add(line("bread_hint"));
         body.add(line("farm_objective", StarterFarm.MIN_CELLS, StarterFarm.MAX_CELLS));
         if (farm.isEmpty()) body.add(line("farm_unregistered"));
@@ -233,6 +237,8 @@ public final class SettlementDialog {
         }
         if (constructionAvailable) breadBench.ifPresent(bounds ->
                 actions.add(action("bread_craft", command + " bread_craft " + trailArgument(bounds))));
+        if (constructionAvailable && !rationEnabled) rationStock.ifPresent(stock ->
+                actions.add(action("ration_enable", command + " ration_enable " + stockArgument(stock))));
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
