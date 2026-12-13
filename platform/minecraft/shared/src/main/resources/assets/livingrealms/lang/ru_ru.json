@@ -206,6 +206,7 @@
   "gui.livingrealms.settlement.shelter_scaffold_stance": "Строитель на позиции установки следующей секции лесов: %s, %s, %s.",
   "gui.livingrealms.settlement.shelter_scaffold_supports_saved": "Плановые леса сохранены. Последняя позиция жителя: %s, %s, %s. Теперь строитель может начать кладку дома.",
   "gui.livingrealms.settlement.shelter_scaffold_verifying": "Проверяется сохранение секции лесов. Позиция строителя: %s, %s, %s.",
+  "gui.livingrealms.settlement.shelter_build": "Построить первый дом",
   "gui.livingrealms.settlement.shelter_stage": "Отправить строителя к площадке",
   "gui.livingrealms.settlement.shelter_stage_approve": "Утвердить и сохранить план",
   "gui.livingrealms.settlement.shelter_stage_cancel": "Отпустить строителя",
