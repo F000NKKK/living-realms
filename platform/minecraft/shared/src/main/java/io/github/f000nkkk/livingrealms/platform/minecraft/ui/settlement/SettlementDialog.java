@@ -169,7 +169,7 @@ public final class SettlementDialog {
     }
 
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
-            SettlementDevelopment.Housing housing, boolean constructionAvailable) {
+            SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
         body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
@@ -177,6 +177,13 @@ public final class SettlementDialog {
         body.add(line("development_homes", housing.homes(), housing.unknownHomes()));
         body.add(line("development_" + housing.next().name().toLowerCase(java.util.Locale.ROOT)));
         if (!constructionAvailable && housing.missingBeds() > 0) body.add(line("development_construction_unavailable"));
+        body.add(line("development_food_objective", food.targetUnits()));
+        if (food.verified()) body.add(line("development_food_progress", food.units(), food.targetUnits(), food.missingUnits()));
+        else body.add(line("development_food_unknown"));
+        body.add(line("development_food_" + food.next().name().toLowerCase(java.util.Locale.ROOT)));
+        if (housing.next() == SettlementDevelopment.Next.HOUSING_READY && food.next() == SettlementDevelopment.FoodNext.READY) {
+            body.add(line("development_growth_ready"));
+        }
         var common = new CommonDialogData(Component.translatable(KEY + "development"), Optional.empty(),
                 true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
         var command = "/" + root + " " + PREVIEW_SHELTER + " " + settlement + " " + revision;
@@ -187,6 +194,9 @@ public final class SettlementDialog {
         if (housing.next() == SettlementDevelopment.Next.BUILD_HOME
                 || housing.next() == SettlementDevelopment.Next.FURNISH_OR_EXPAND) {
             actions.add(action("shelter_suggest", command + " suggest"));
+        }
+        if (food.next() == SettlementDevelopment.FoodNext.REGISTER || food.next() == SettlementDevelopment.FoodNext.VERIFY) {
+            actions.add(action("development_food_register_action", command + " food_register"));
         }
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
