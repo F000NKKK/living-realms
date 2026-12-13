@@ -50,7 +50,9 @@ final class MinecraftFarmRegions extends SavedData {
         BlockPoint anchor() { return point(marker); }
         boolean valid() {
             return min.getX() <= max.getX() && min.getY() <= max.getY() && min.getZ() <= max.getZ()
-                    && maintenance.map(Maintenance::valid).orElse(true)
+                    && maintenance.map(policy -> policy.valid()
+                            && MinecraftStarterWorkshop.sameChunk(policy.source(), point(min))
+                            && MinecraftStarterWorkshop.sameChunk(policy.source(), point(max))).orElse(true)
                     && min.getY() == max.getY() && bounds().fitsVolume(StarterFarm.MAX_CELLS)
                     && ((long) max.getX() - min.getX() + 1) * ((long) max.getZ() - min.getZ() + 1) >= StarterFarm.MIN_CELLS;
         }
