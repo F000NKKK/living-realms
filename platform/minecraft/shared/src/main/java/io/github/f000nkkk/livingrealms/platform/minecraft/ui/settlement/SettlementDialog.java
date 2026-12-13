@@ -222,7 +222,9 @@ public final class SettlementDialog {
         if (constructionAvailable && farm.filter(survey ->
                 (survey.status() == StarterFarm.Status.READY || survey.status() == StarterFarm.Status.NEED_SEEDING)
                 && survey.planted() < survey.cells()).isPresent()) {
-            actions.add(action("farm_plant", command + " farm_plant"));
+            for (var crop : StarterFarm.Crop.values()) {
+                actions.add(action("farm_plant_" + crop.id(), command + " farm_plant " + crop.id()));
+            }
         }
         if (constructionAvailable && farm.filter(survey ->
                 (survey.status() == StarterFarm.Status.READY || survey.status() == StarterFarm.Status.NEED_SEEDING)
