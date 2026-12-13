@@ -37,7 +37,7 @@ final class MinecraftStudyAreas extends SavedData {
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "study_areas");
 
     record Entry(UUID settlement, UUID founder, Identifier dimension, BlockPos anchor,
-            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher, Optional<List<UUID>> roster, boolean autoEnroll) {
+            BlockPos min, BlockPos max, CitizenSchoolPolicy policy, Optional<UUID> teacher, Optional<List<UUID>> roster, boolean autoEnroll, boolean autoStaff) {
         Entry {
             roster = roster.map(List::copyOf);
         }
@@ -85,7 +85,8 @@ final class MinecraftStudyAreas extends SavedData {
             POLICY.optionalFieldOf("policy", CitizenSchoolPolicy.DEFAULT).forGetter(Entry::policy),
             UUIDUtil.CODEC.optionalFieldOf("teacher").forGetter(Entry::teacher),
             UUIDUtil.CODEC.listOf(0, ROSTER_CAPACITY).optionalFieldOf("roster").forGetter(Entry::roster),
-            Codec.BOOL.optionalFieldOf("auto_enroll", false).forGetter(Entry::autoEnroll)
+            Codec.BOOL.optionalFieldOf("auto_enroll", false).forGetter(Entry::autoEnroll),
+            Codec.BOOL.optionalFieldOf("auto_staff", false).forGetter(Entry::autoStaff)
     ).apply(instance, Entry::new));
 
     static final Codec<MinecraftStudyAreas> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -148,7 +149,8 @@ final class MinecraftStudyAreas extends SavedData {
                 Identifier.parse(settlement.dimension().toString()), block(anchor), block(area.min()), block(area.max()), policy,
                 previous != null && previous.matches(settlement, anchor) ? previous.teacher() : Optional.empty(),
                 previous != null && previous.matches(settlement, anchor) ? previous.roster() : Optional.empty(),
-                previous != null && previous.matches(settlement, anchor) && previous.autoEnroll());
+                previous != null && previous.matches(settlement, anchor) && previous.autoEnroll(),
+                previous != null && previous.matches(settlement, anchor) && previous.autoStaff());
         if (assignment.equals(previous)) return Change.SAME;
         if (previous == null && entries.size() >= CAPACITY) return Change.REFUSED;
         entries.put(settlement.id(), assignment);
@@ -162,7 +164,7 @@ final class MinecraftStudyAreas extends SavedData {
         if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
         if (previous.policy().equals(policy)) return Change.SAME;
         entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher(), previous.roster(), previous.autoEnroll()));
+                previous.anchor(), previous.min(), previous.max(), policy, previous.teacher(), previous.roster(), previous.autoEnroll(), previous.autoStaff()));
         return Change.ASSIGNED;
     }
 
@@ -174,10 +176,36 @@ final class MinecraftStudyAreas extends SavedData {
         if (teacher.isPresent() && entries.values().stream().anyMatch(entry ->
                 (!entry.settlement().equals(settlement.id()) && entry.teacher().equals(teacher))
                         || entry.roster().orElse(List.of()).contains(teacher.get()))) return Change.REFUSED;
-        if (previous.teacher().equals(teacher)) return Change.SAME;
-        entries.put(settlement.id(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher, previous.roster(), previous.autoEnroll()));
+        return replaceTeacher(previous, teacher, false);
+    }
+
+    Change managedStaff(Settlement settlement, BlockPoint anchor) {
+        var previous = entries.get(settlement.id());
+        if (previous == null || !previous.matches(settlement, anchor)) return Change.REFUSED;
+        return replaceTeacher(previous, previous.teacher(), true);
+    }
+
+    /** Only an exact current managed designation can accept a new staff member. */
+    Change recruitTeacher(Entry expected, UUID citizen) {
+        java.util.Objects.requireNonNull(citizen);
+        if (entries.get(expected.settlement()) != expected || !expected.autoStaff()) return Change.REFUSED;
+        if (entries.values().stream().anyMatch(entry ->
+                (!entry.settlement().equals(expected.settlement()) && entry.teacher().filter(citizen::equals).isPresent())
+                        || entry.roster().orElse(List.of()).contains(citizen))) return Change.REFUSED;
+        return replaceTeacher(expected, Optional.of(citizen), true);
+    }
+
+    private Change replaceTeacher(Entry previous, Optional<UUID> teacher, boolean autoStaff) {
+        if (previous.teacher().equals(teacher) && previous.autoStaff() == autoStaff) return Change.SAME;
+        entries.put(previous.settlement(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), teacher, previous.roster(),
+                previous.autoEnroll(), autoStaff));
         return Change.ASSIGNED;
+    }
+
+    Optional<Entry> dutySchool(UUID citizen, long tick) {
+        return entries.values().stream().filter(entry -> entry.teacher().filter(citizen::equals).isPresent()
+                && entry.policy().openAt(tick) && (entry.roster().isEmpty() || !entry.roster().get().isEmpty())).findFirst();
     }
 
     /** Explicit roster mode: absent means open enrollment; an empty list means no pupils. */
@@ -226,7 +254,7 @@ final class MinecraftStudyAreas extends SavedData {
     private Change replaceRoster(Entry previous, Optional<List<UUID>> roster, boolean autoEnroll) {
         if (previous.roster().equals(roster) && previous.autoEnroll() == autoEnroll) return Change.SAME;
         entries.put(previous.settlement(), new Entry(previous.settlement(), previous.founder(), previous.dimension(),
-                previous.anchor(), previous.min(), previous.max(), previous.policy(), previous.teacher(), roster, autoEnroll));
+                previous.anchor(), previous.min(), previous.max(), previous.policy(), previous.teacher(), roster, autoEnroll, previous.autoStaff()));
         return Change.ASSIGNED;
     }
 
