@@ -172,6 +172,46 @@ final class MinecraftStudyAreasTest {
     }
 
     @Test
+    void managedEnrollmentPersistsAndPruningUsesExactCurrentEntry() {
+        var registry = new MinecraftStudyAreas();
+        var graduate = new UUID(0, 60);
+        var retained = new UUID(0, 61);
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.managedRoster(HOME, ANCHOR, true));
+        registry.assign(HOME, ANCHOR, AREA);
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.managedRoster(HOME, ANCHOR, true));
+        var empty = registry.entry(ID).toOptional().orElseThrow();
+        assertTrue(empty.autoEnroll());
+        assertFalse(empty.allowsLearner(graduate));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.managedRoster(HOME, ANCHOR, true));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.changeRoster(HOME, ANCHOR, graduate, true));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.changeRoster(HOME, ANCHOR, retained, true));
+        var current = registry.entry(ID).toOptional().orElseThrow();
+        assertFalse(registry.pruneRoster(empty, ignored -> true));
+        assertFalse(registry.pruneRoster(current, ignored -> false));
+        assertTrue(registry.pruneRoster(current, graduate::equals));
+        var pruned = registry.entry(ID).toOptional().orElseThrow();
+        assertTrue(pruned.autoEnroll());
+        assertFalse(pruned.allowsLearner(graduate));
+        assertTrue(pruned.allowsLearner(retained));
+        assertFalse(registry.pruneRoster(current, ignored -> true));
+        assertEquals(java.util.List.of(pruned), registry.snapshot());
+        assertThrows(UnsupportedOperationException.class, registry.snapshot()::clear);
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow().getAsJsonObject();
+        var restored = MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertTrue(restored.entry(ID).toOptional().orElseThrow().autoEnroll());
+        assertEquals(pruned.roster(), restored.entry(ID).toOptional().orElseThrow().roster());
+        var row = encoded.getAsJsonArray("areas").get(0).getAsJsonObject();
+        row.remove("roster");
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, restored.managedRoster(HOME, ANCHOR, false));
+        assertFalse(restored.entry(ID).toOptional().orElseThrow().autoEnroll());
+        assertTrue(restored.entry(ID).toOptional().orElseThrow().allowsLearner(retained));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, restored.automaticRoster(HOME, ANCHOR));
+        assertTrue(restored.entry(ID).toOptional().orElseThrow().allowsLearner(graduate));
+        assertFalse(restored.pruneRoster(restored.entry(ID).toOptional().orElseThrow(), ignored -> true));
+    }
+
+    @Test
     void enforcesCapacityAndRejectsDuplicateOrMalformedRecords() {
         var registry = new MinecraftStudyAreas();
         assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(HOME, ANCHOR, TERRITORY));
