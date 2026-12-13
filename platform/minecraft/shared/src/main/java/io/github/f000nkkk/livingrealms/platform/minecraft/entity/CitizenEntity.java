@@ -15,6 +15,7 @@ import io.github.f000nkkk.livingrealms.core.settlement.CitizenVisualStyle;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenWardrobe;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import io.github.f000nkkk.livingrealms.platform.minecraft.ui.citizen.CitizenProfileDialog;
+import io.github.f000nkkk.livingrealms.platform.render.CitizenRestPose;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.network.syncher.EntityDataAccessor;
@@ -75,6 +76,8 @@ public final class CitizenEntity extends PathfinderMob {
             CitizenEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<ItemStack> WORK_ITEM = SynchedEntityData.defineId(
             CitizenEntity.class, EntityDataSerializers.ITEM_STACK);
+    private static final EntityDataAccessor<Long> REST_VISUAL = SynchedEntityData.defineId(CitizenEntity.class,
+            EntityDataSerializers.LONG);
     private static final int PICKUP_INTERVAL_TICKS = 3;
     private static final int PICKUP_LIMIT = 16;
     private static final EntityTypeTest<net.minecraft.world.entity.Entity, ItemEntity> LOOSE_ITEM =
@@ -222,6 +225,7 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(ATTENTION, 0L);
         builder.define(WORK_PROP, WorkProp.NONE.ordinal());
         builder.define(WORK_ITEM, ItemStack.EMPTY);
+        builder.define(REST_VISUAL, 0L);
     }
 
     public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, BARE_HAND, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM }
@@ -230,6 +234,7 @@ public final class CitizenEntity extends PathfinderMob {
     /** Renderer cue only: no inventory, persistence or loot. */
     public void showWorkProp(WorkProp prop) {
         if (!(level() instanceof ServerLevel)) return;
+        if (prop != WorkProp.NONE) stopRestVisual();
         if (prop != WorkProp.STOCK_ITEM && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
         entityData.set(WORK_PROP, prop.ordinal());
     }
@@ -261,6 +266,7 @@ public final class CitizenEntity extends PathfinderMob {
         if (damaged && amount > 0 && isAlive() && projectionSettlement != null) {
             var point = source.getSourcePosition();
             if (point == null) point = getEyePosition().add(getViewVector(1F));
+            stopRestVisual();
             attend(point, level.getGameTime(), true);
         }
         return damaged;
@@ -278,8 +284,25 @@ public final class CitizenEntity extends PathfinderMob {
                 || !isAlive() || !other.isAlive()) return;
         long tick = level().getGameTime();
         if (CitizenAttention.hitActive(entityData.get(ATTENTION), tick)) return;
+        stopRestVisual();
         attend(other.getEyePosition(), tick, false);
         nextSoundTick = Math.max(nextSoundTick, tick + SOUND_HOLD_TICKS);
+    }
+
+    public void beginRestVisual() {
+        if (!(level() instanceof ServerLevel) || !isAlive() || projectionSettlement == null
+                || workProp() != WorkProp.NONE
+                || CitizenAttention.hitActive(entityData.get(ATTENTION), level().getGameTime())) return;
+        entityData.set(REST_VISUAL, CitizenRestPose.cue(level().getGameTime()));
+    }
+
+    public void stopRestVisual() {
+        if (level() instanceof ServerLevel) entityData.set(REST_VISUAL, 0L);
+    }
+
+    public CitizenRestPose visualRest(float partialTick, boolean stationary) {
+        return CitizenRestPose.sample(entityData.get(REST_VISUAL), level().getGameTime(),
+                partialTick, getUUID().hashCode(), stationary && isAlive() && workProp() == WorkProp.NONE);
     }
 
     public CitizenAttention visualAttention(float partialTick) {
@@ -369,6 +392,7 @@ public final class CitizenEntity extends PathfinderMob {
 
     /** Publish the visual reference frame of a motion after its corridor is reserved. */
     public void beginStepVisual(CitizenStepMotion motion) {
+        stopRestVisual();
         if (!motion.terrain()) {
             entityData.set(REHEARSAL, 0L);
             return;
