@@ -3995,10 +3995,9 @@ public final class MinecraftRealmZones {
                 io.github.f000nkkk.livingrealms.platform.spatial.CitizenWorldContracts.PopulationStatus.EMPTY);
         var homes = observedHomes(player, settlement, anchor, null);
         var held = stagedShelters.get(settlement.id());
-        boolean active = held != null && held.phase() != BuilderPhase.HOME_COMPLETE
-                && held.phase() != BuilderPhase.HOME_STOPPED
-                && held.phase() != BuilderPhase.SCAFFOLD_UNAVAILABLE
-                && held.phase() != BuilderPhase.INTENT_FAILED && held.phase() != BuilderPhase.MUTATION_STOPPED;
+        // Even a terminal order remains open until the owner dismisses it.
+        // Another house cannot be started while that order is retained.
+        boolean active = held != null;
         var housing = new SettlementDevelopment.Housing(local.total(), local.waiting(),
                 citizens.pendingBirthsFor(settlement.id()), homes.homes(), homes.additionalBeds(), homes.unknown(),
                 constructionStocks.andThen(stock -> stock.source(settlement)).isSome(), active);
