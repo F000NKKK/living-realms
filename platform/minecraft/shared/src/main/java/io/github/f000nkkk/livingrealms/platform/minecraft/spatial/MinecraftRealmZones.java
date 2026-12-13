@@ -199,7 +199,6 @@ public final class MinecraftRealmZones {
     private static final long DEMOGRAPHY_DAY_TICKS = CitizenSchoolPolicy.DAY_TICKS;
     private static final int DEMOGRAPHY_EVENT_BUDGET = 8;
     private static final int DEMOGRAPHY_PAIR_BUDGET = 32;
-    private static final int MAX_DEMOGRAPHY_REGIONS = 8;
     private static final int CHUNK_BLOCKS = 16;
     private static final long SETTLEMENT_REGISTRY_BYTES = SettlementRegistry.memoryBytes(MAX_SETTLEMENTS);
     private static final long SETTLEMENT_CHECKPOINT_BYTES = WorldSettlementSession.checkpointMemoryBytes(MAX_SETTLEMENTS);
@@ -284,8 +283,7 @@ public final class MinecraftRealmZones {
     private UiRefreshQueue<WandRefreshContext> uiRefresh;
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
-    private record SupplyRegion(UUID founder, NamespacedId dimension, Cuboid bounds, BlockPoint anchor, boolean capital) {}
-    private final Map<UUID, SupplyRegion> supplyRegions = new LinkedHashMap<>();
+    private Option<MinecraftSupplyRegions> supplyRegions = none();
     private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
     private int citizenProjectionCursor;
@@ -716,6 +714,8 @@ public final class MinecraftRealmZones {
             settlements = WorldSettlementSession.open(server.getWorldPath(LevelResource.ROOT).resolve(SETTLEMENT_ARCHIVE),
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
             constructionStocks = MinecraftConstructionStocks.open(server);
+            supplyRegions = MinecraftSupplyRegions.open(server);
+            if (supplyRegions.isNone()) LOGGER.error("Cannot restore supply regions; demographic supply is unavailable.");
             studyAreas = MinecraftStudyAreas.open(server);
             completedHomes = MinecraftHomes.open(server);
             if (completedHomes.isNone()) LOGGER.error("Cannot restore completed home registry; additional housing capacity is unavailable.");
@@ -920,7 +920,7 @@ public final class MinecraftRealmZones {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
             foundingPreviews.clear();
-            supplyRegions.clear();
+            supplyRegions = none();
             studyAreas = none();
             completedHomes = none();
             constructionStocks = none();
@@ -3034,7 +3034,7 @@ public final class MinecraftRealmZones {
                 || !RealmWandItem.holdingWand(player)
                 || !(selectionBounds(player) instanceof Some<Cuboid>(var region))
                 || !DemographicSupplySurvey.eligible(region, value.territory())
-                || (!supplyRegions.containsKey(value.id()) && supplyRegions.size() >= MAX_DEMOGRAPHY_REGIONS)) {
+                || !(supplyRegions instanceof Some<MinecraftSupplyRegions>(var registry))) {
             return settlementFeedback(player, "development_food_register_denied", DemographicSupplySurvey.MAX_CELLS);
         }
         if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
@@ -3043,14 +3043,20 @@ public final class MinecraftRealmZones {
         var observation = DemographicSupplySurvey.observe(region, value.territory(),
                 new MinecraftDemographicSupplyReader(player, region));
         if (!observation.verified()) return settlementFeedback(player, "development_food_register_unverified");
-        supplyRegions.put(value.id(), new SupplyRegion(player.getUUID(), value.dimension(), region, anchor, capital));
+        if (observation.foodUnits() == 0) return settlementFeedback(player, "development_food_foundation_empty");
+        if (!registry.assign(value, anchor, capital, region)) return settlementFeedback(player, "development_food_register_denied", DemographicSupplySurvey.MAX_CELLS);
+        registry.queueSave(activeServer);
         settlementFeedback(player, "development_food_registered", observation.foodUnits(), observation.beds());
         return 1;
     }
 
     private int clearSupply(ServerPlayer player) {
         return withOwnedFoundingMarker(player, (value, anchor) -> {
-            boolean removed = supplyRegions.remove(value.id()) != null;
+            if (!supplyOwnerAllowed(player) || !(supplyRegions instanceof Some<MinecraftSupplyRegions>(var registry))) {
+                return settlementFeedback(player, "unavailable");
+            }
+            boolean removed = registry.clear(value.id());
+            if (removed) registry.queueSave(activeServer);
             player.sendSystemMessage(Component.literal(removed ? "Supply registration cleared." : "No registered supply region."));
             return removed ? 1 : 0;
         });
@@ -3067,19 +3073,23 @@ public final class MinecraftRealmZones {
         });
     }
 
+    private MinecraftSupplyRegions.Region supplyRegion(UUID settlement) {
+        return supplyRegions.toOptional().map(registry -> registry.get(settlement)).orElse(null);
+    }
+
     private CitizenWorldContracts.ResourceObservation demographicResources(UUID settlement) {
-        var region = supplyRegions.get(settlement);
+        var region = supplyRegion(settlement);
         if (region == null || activeServer == null) return DemographicSupplySurvey.UNKNOWN;
         var owner = activeServer.getPlayerList().getPlayer(region.founder());
         if (owner == null || !currentUiPlayer(owner) || owner.isSpectator() || !owner.mayBuild()
                 || !supplyOwnerAllowed(owner)
-                || !dimension(owner.level()).equals(region.dimension())
+                || !dimension(owner.level()).toString().equals(region.dimension().toString())
                 || !foundingMarkerAvailable(owner, region.anchor(), region.capital())) {
             return DemographicSupplySurvey.UNKNOWN;
         }
-        var current = settlements.markerAt(region.dimension(), region.anchor());
+        var current = settlements.markerAt(dimension(owner.level()), region.anchor());
         if (!(current instanceof Some<SettlementRegistry.Settlement>(var value))
-                || !value.id().equals(settlement) || !value.founder().equals(region.founder())) {
+                || !region.matches(value, region.anchor())) {
             return DemographicSupplySurvey.UNKNOWN;
         }
         var supply = DemographicSupplySurvey.observe(region.bounds(), value.territory(),
@@ -4036,7 +4046,8 @@ public final class MinecraftRealmZones {
                 citizens.pendingBirthsFor(settlement.id()), homes.homes(), homes.additionalBeds(), homes.unknown(),
                 constructionStocks.andThen(stock -> stock.source(settlement)).isSome(), active);
         var supply = demographicResources(settlement.id());
-        var food = new SettlementDevelopment.Food(housing.targetBeds(), supplyRegions.containsKey(settlement.id()),
+        var registered = supplyRegion(settlement.id());
+        var food = new SettlementDevelopment.Food(housing.targetBeds(), registered != null && registered.matches(settlement, anchor),
                 supply.verified(), supply.foodUnits());
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
                 food, privateScaffoldOwner(player), supplyOwnerAllowed(player),
@@ -4049,7 +4060,8 @@ public final class MinecraftRealmZones {
         if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
         lastShelterRouteCheck = uiTick;
         var observed = demographicResources(settlement.id());
-        var region = supplyRegions.get(settlement.id());
+        var region = supplyRegion(settlement.id());
+        if (region != null && !region.matches(settlement, anchor)) region = null;
         var homes = observedHomes(player, settlement, anchor, region == null ? null : region.bounds());
         settlementFeedback(player, "housing_completed_homes", homes.homes(), homes.additionalBeds(), homes.unknown());
         var demand = new ShelterExpansion.Demand(citizens.countFor(settlement.id()),
