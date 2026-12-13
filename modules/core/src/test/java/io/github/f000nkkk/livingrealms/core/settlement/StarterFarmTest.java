@@ -98,10 +98,38 @@ final class StarterFarmTest {
         for (var crop : StarterFarm.Crop.values()) {
             assertEquals(crop, StarterFarm.Crop.fromId(crop.id()).orElseThrow());
         }
-        assertTrue(StarterFarm.Crop.fromId("melon").isEmpty());
+        assertTrue(StarterFarm.Crop.fromId("cactus").isEmpty());
         assertTrue(StarterFarm.Crop.fromId("CARROT").isEmpty());
         assertTrue(StarterFarm.Crop.fromId("").isEmpty());
-        assertEquals(java.util.List.of("wheat", "carrot", "potato", "beetroot"),
+        assertEquals(java.util.List.of("wheat", "carrot", "potato", "beetroot", "pumpkin", "melon", "sugar_cane"),
                 java.util.Arrays.stream(StarterFarm.Crop.values()).map(StarterFarm.Crop::id).toList());
+    }
+
+    @Test
+    void fruitDoesNotCountAsFoundationAndPerennialsRemainCollectable() {
+        var survey = StarterFarm.survey(FIELD, TERRITORY, p -> p.z() == 1
+                ? StarterFarm.Cell.GROWING : StarterFarm.Cell.FRUIT);
+        assertTrue(survey.founded());
+        assertEquals(4, survey.planted());
+        assertEquals(4, survey.mature());
+        assertFalse(StarterFarm.survey(FIELD, TERRITORY, p -> StarterFarm.Cell.FRUIT).founded());
+        assertFalse(StarterFarm.harvestOffers(FIELD, TERRITORY, p -> p.z() == 1
+                ? StarterFarm.Cell.GROWING : StarterFarm.Cell.FRUIT).isEmpty());
+        assertFalse(StarterFarm.collectionOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.GROWING).isEmpty());
+        assertTrue(StarterFarm.collectionOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.UNKNOWN).isEmpty());
+    }
+
+    @Test
+    void caneAndFarmlandHaveDistinctPlantingSpaces() {
+        java.util.function.Function<BlockPoint, StarterFarm.Cell> mixed = p -> p.z() == 1
+                ? StarterFarm.Cell.CANE_EMPTY : StarterFarm.Cell.EMPTY;
+        var cane = StarterFarm.plantingOffers(FIELD, TERRITORY, mixed, StarterFarm.Crop.SUGAR_CANE);
+        assertFalse(cane.isEmpty());
+        assertTrue(cane.stream().allMatch(work -> work.crop().z() == 1));
+        var melon = StarterFarm.plantingOffers(FIELD, TERRITORY, mixed, StarterFarm.Crop.MELON);
+        assertFalse(melon.isEmpty());
+        assertTrue(melon.stream().allMatch(work -> work.crop().z() == 2));
+        assertTrue(StarterFarm.plantingOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.FRUIT_SPACE,
+                StarterFarm.Crop.PUMPKIN).isEmpty());
     }
 }
