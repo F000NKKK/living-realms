@@ -45,6 +45,19 @@ final class StarterWoodSearchTest {
     }
 
     @Test
+    void refillDemandUsesOnlyObservedLogsAndRoomForACompleteTree() {
+        assertTrue(StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 0, 64), 8));
+        assertTrue(StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 4, 4), 8));
+        assertTrue(StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 7, 5), 8));
+        assertFalse(StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 8, 64), 8));
+        assertFalse(StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 9, 64), 8));
+        assertFalse(StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 4, 3), 8));
+        assertThrows(IllegalArgumentException.class,
+                () -> StarterWoodSearch.needsRestock(new StarterWoodSearch.Stock(STOCK, 0, 64), 0));
+        assertThrows(NullPointerException.class, () -> StarterWoodSearch.needsRestock(null, 8));
+    }
+
+    @Test
     void refusesUnknownStockFullStockAndNoDemandBeforeReadingAnyTerrain() {
         StarterWoodSearch.Terrain never = at -> fail("terrain was read");
         StarterWoodSearch.Route noRoute = (from, to) -> fail("route was read");
