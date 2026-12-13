@@ -223,6 +223,11 @@ public final class SettlementDialog {
                 && survey.planted() < survey.cells()).isPresent()) {
             actions.add(action("farm_plant", command + " farm_plant"));
         }
+        if (constructionAvailable && farm.filter(survey ->
+                (survey.status() == StarterFarm.Status.READY || survey.status() == StarterFarm.Status.NEED_SEEDING)
+                && survey.planted() < survey.cells()).isPresent()) {
+            actions.add(action("farm_collect", command + " farm_collect"));
+        }
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
