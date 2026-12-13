@@ -97,6 +97,25 @@ public final class CitizenPathSearch {
         return findAny(territory, start, goals, budget, reader, HORIZONTAL_RADIUS);
     }
 
+    /** Prefer a family destination if it costs at most two extra steps over the
+     * nearest ordinary destination. One bounded BFS, one scratch reservation. */
+    public static Result<GoalRoute, Failure> findPreferred(Cuboid territory, BlockPoint start,
+            Set<BlockPoint> goals, Set<BlockPoint> preferred, MemoryBudget budget, Reader reader) {
+        requireNonNull(territory);
+        requireNonNull(start);
+        requireNonNull(goals);
+        requireNonNull(preferred);
+        requireNonNull(budget);
+        requireNonNull(reader);
+        var window = Window.clipped(territory, start, HORIZONTAL_RADIUS);
+        if (!window.contains(start) || goals.stream().noneMatch(window::contains)) return err(Failure.OUTSIDE_WINDOW);
+        if (preferred.stream().noneMatch(point -> goals.contains(point) && window.contains(point))) {
+            return search(window, start, goals::contains, budget, reader, null);
+        }
+        return search(window, start, point -> goals.contains(point) && preferred.contains(point),
+                budget, reader, null, goals::contains);
+    }
+
     /** Larger work window for choosing a standing position before starting a placement. */
     public static Result<GoalRoute, Failure> findAnyConstructionWalk(Cuboid territory, BlockPoint start,
             Set<BlockPoint> goals, MemoryBudget budget, Reader reader) {
@@ -119,9 +138,15 @@ public final class CitizenPathSearch {
 
     private static Result<GoalRoute, Failure> search(Window window, BlockPoint start, Predicate<BlockPoint> goal,
             MemoryBudget budget, Reader reader, Reader shaft) {
+        return search(window, start, goal, budget, reader, shaft, point -> false);
+    }
+
+    private static Result<GoalRoute, Failure> search(Window window, BlockPoint start, Predicate<BlockPoint> goal,
+            MemoryBudget budget, Reader reader, Reader shaft, Predicate<BlockPoint> alternative) {
         if (goal.test(start)) {
             return ok(new GoalRoute(start, new Route(start, 0)));
         }
+        GoalRoute fallback = alternative.test(start) ? new GoalRoute(start, new Route(start, 0)) : null;
         var admission = budget.reserve(window.scratchBytes());
         if (admission.isErr()) {
             return err(Failure.MEMORY_REFUSED);
@@ -141,6 +166,7 @@ public final class CitizenPathSearch {
             while (head < tail) {
                 int layerEnd = tail;
                 distance++;
+                if (fallback != null && distance > fallback.route().distance() + 2) return ok(fallback);
                 while (head < layerEnd) {
                     int current = queue[head++];
                     var from = window.point(current);
@@ -170,12 +196,15 @@ public final class CitizenPathSearch {
                             if (goal.test(to)) {
                                 return ok(new GoalRoute(to, new Route(window.point(first[index]), distance)));
                             }
+                            if (fallback == null && alternative.test(to)) {
+                                fallback = new GoalRoute(to, new Route(window.point(first[index]), distance));
+                            }
                             queue[tail++] = index;
                         }
                     }
                 }
             }
-            return err(incomplete ? Failure.INCOMPLETE : Failure.NO_PATH);
+            return fallback != null ? ok(fallback) : err(incomplete ? Failure.INCOMPLETE : Failure.NO_PATH);
         } finally {
             reservation.close();
         }
