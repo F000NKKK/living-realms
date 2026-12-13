@@ -10,6 +10,7 @@ import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.JsonOps;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementNames;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementDevelopment;
+import io.github.f000nkkk.livingrealms.core.settlement.StarterFarm;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.MarkerView;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.PolityMember;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -170,7 +171,8 @@ public final class SettlementDialog {
 
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
             SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
-            boolean supplyAllowed, Optional<Cuboid> supplySelection) {
+            boolean supplyAllowed, Optional<Cuboid> supplySelection, Optional<StarterFarm.Survey> farm,
+            Optional<Cuboid> farmSelection) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
         body.add(line("development_population", housing.residents(), housing.expectedBirths(), housing.waiting()));
@@ -189,6 +191,15 @@ public final class SettlementDialog {
         if (housing.next() == SettlementDevelopment.Next.HOUSING_READY && food.next() == SettlementDevelopment.FoodNext.READY) {
             body.add(line("development_growth_ready"));
         }
+        body.add(line("farm_objective", StarterFarm.MIN_CELLS, StarterFarm.MAX_CELLS));
+        if (farm.isEmpty()) body.add(line("farm_unregistered"));
+        else {
+            var survey = farm.orElseThrow();
+            body.add(line("farm_" + survey.status().name().toLowerCase(java.util.Locale.ROOT)));
+            if (survey.status() == StarterFarm.Status.READY || survey.status() == StarterFarm.Status.NEED_SEEDING) {
+                body.add(line("farm_progress", survey.planted(), survey.cells(), survey.mature()));
+            }
+        }
         var common = new CommonDialogData(Component.translatable(KEY + "development"), Optional.empty(),
                 true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
         var command = "/" + root + " " + PREVIEW_SHELTER + " " + settlement + " " + revision;
@@ -202,6 +213,8 @@ public final class SettlementDialog {
         }
         if (supplyAllowed) supplySelection.ifPresent(bounds ->
                 actions.add(action("development_food_register_action", command + " food_register " + trailArgument(bounds))));
+        if (supplyAllowed) farmSelection.ifPresent(bounds ->
+                actions.add(action("farm_register", command + " farm_register " + trailArgument(bounds))));
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
