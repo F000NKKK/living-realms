@@ -200,6 +200,8 @@
   "gui.livingrealms.settlement.shelter_home_stopped": "Construction has stopped.",
   "gui.livingrealms.settlement.shelter_preview": "Check shelter site",
   "gui.livingrealms.settlement.shelter_suggest": "Suggest a home site",
+  "message.livingrealms.realm.settlement_housing_completed_homes": "Registered completed homes: %s; verified additional beds: %s; unverified home observations: %s.",
+  "message.livingrealms.realm.settlement_housing_home_registered": "Home registered. Place beds inside to increase housing capacity.",
   "message.livingrealms.realm.settlement_housing_unknown": "Housing demand: %s beds for residents and expected births. Available beds are not verified.",
   "message.livingrealms.realm.settlement_housing_enough": "Verified beds: %s; needed: %s. No current housing shortage.",
   "message.livingrealms.realm.settlement_housing_shortage": "Housing shortage: %s beds (verified %s, needed %s).",
