@@ -11,7 +11,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
-import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.Container;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,7 +19,7 @@ final class MinecraftStarterSeeding {
     record SeedSlot(int index, ItemStack expected, StarterFarm.Crop crop) {}
     private MinecraftStarterSeeding() {}
 
-    static java.util.Optional<SeedSlot> reserve(BarrelBlockEntity barrel, StarterFarm.Crop crop) {
+    static java.util.Optional<SeedSlot> reserve(Container barrel, StarterFarm.Crop crop) {
         if (barrel == null) return java.util.Optional.empty();
         for (int i = 0; i < barrel.getContainerSize(); i++) {
             var stack = barrel.getItem(i);
@@ -30,7 +30,7 @@ final class MinecraftStarterSeeding {
         return java.util.Optional.empty();
     }
 
-    static boolean current(BarrelBlockEntity barrel, SeedSlot slot) {
+    static boolean current(Container barrel, SeedSlot slot) {
         return barrel != null && slot.index() >= 0 && slot.index() < barrel.getContainerSize()
                 && slot.expected().is(MinecraftFarmCrops.seed(slot.crop())) && !slot.expected().isEmpty()
                 && slot.expected().getComponentsPatch().isEmpty()
