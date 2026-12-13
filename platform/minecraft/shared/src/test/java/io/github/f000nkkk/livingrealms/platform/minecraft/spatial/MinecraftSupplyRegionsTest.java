@@ -63,4 +63,31 @@ final class MinecraftSupplyRegionsTest {
         assertTrue(registry.clear(first.id()));
         assertTrue(registry.assign(settlement(99), MARKER, false, area(100)));
     }
+
+    @Test
+    void bakeryPolicyBindsRealSupplyAndDisablesOnRegionReplacement() {
+        var registry = new MinecraftSupplyRegions();
+        var home = settlement(0);
+        var policy = new MinecraftSupplyRegions.Bakery(new net.minecraft.core.BlockPos(4, 64, 4),
+                new net.minecraft.core.BlockPos(6, 64, 4), 32);
+        var enabled = java.util.Optional.of(policy);
+        assertFalse(registry.configureBakery(home, MARKER, enabled));
+        assertTrue(registry.assign(home, MARKER, true, area(4)));
+        assertTrue(registry.get(home.id()).bakery().isEmpty());
+        assertFalse(registry.configureBakery(home, MARKER, java.util.Optional.of(
+                new MinecraftSupplyRegions.Bakery(policy.stock(), policy.bench(), 17))));
+        assertFalse(registry.configureBakery(home, MARKER, java.util.Optional.of(
+                new MinecraftSupplyRegions.Bakery(policy.stock(), new net.minecraft.core.BlockPos(20, 64, 4), 32))));
+        assertFalse(registry.configureBakery(home, MARKER, java.util.Optional.of(
+                new MinecraftSupplyRegions.Bakery(new net.minecraft.core.BlockPos(7, 64, 4), policy.bench(), 32))));
+        assertTrue(registry.configureBakery(home, MARKER, enabled));
+        var json = MinecraftSupplyRegions.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow();
+        var restored = MinecraftSupplyRegions.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+        assertEquals(enabled, restored.get(home.id()).bakery());
+        assertTrue(restored.configureBakery(home, MARKER, java.util.Optional.empty()));
+        assertTrue(restored.get(home.id()).bakery().isEmpty());
+        assertTrue(restored.configureBakery(home, MARKER, enabled));
+        assertTrue(restored.assign(home, MARKER, true, area(8)));
+        assertTrue(restored.get(home.id()).bakery().isEmpty());
+    }
 }
