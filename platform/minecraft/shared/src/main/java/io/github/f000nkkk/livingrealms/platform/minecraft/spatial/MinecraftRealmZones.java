@@ -2370,7 +2370,6 @@ public final class MinecraftRealmZones {
                             stopStarterBuild(held);
                         } else {
                             build.walking = false;
-                            build.stall.progressed();
                         }
                         continue;
                     }
@@ -5210,15 +5209,8 @@ public final class MinecraftRealmZones {
     }
 
     private void recordStarterObstruction(HeldShelter held, StarterBuild run, StarterBuildStall.Obstruction reason) {
-        if (!run.stall.exhausted()) {
-            if (reason == StarterBuildStall.Obstruction.WORLD_CHANGED && !run.editReported) {
-                run.editReported = true;
-                settlementFeedback(held.player(), "shelter_home_waiting_for_site", run.ordinal, run.count);
-            }
-            return;
-        }
-        finishStarterBuild(held, BuilderPhase.HOME_STOPPED);
-        settlementFeedback(held.player(), reason.message(), run.ordinal, run.count);
+        if (reason == StarterBuildStall.Obstruction.WORLD_CHANGED) run.editReported = true;
+        if (run.stall.firstNotice(reason)) settlementFeedback(held.player(), reason.message(), run.ordinal, run.count);
     }
 
     /** Retry transient placement conflicts, without opening, mining or adopting any inventory. */
@@ -5231,7 +5223,6 @@ public final class MinecraftRealmZones {
             run.storageReported = true;
         }
         run.releaseRetreatScan();
-        recordStarterObstruction(held, run, StarterBuildStall.Obstruction.STORAGE);
         return true;
     }
 
@@ -6017,7 +6008,6 @@ public final class MinecraftRealmZones {
         run.storageReported = false;
         run.materialReported = false;
         if (run.ordinal == run.count) run.exit.planned(witness);
-        run.stall.progressed();
         if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
             settlementFeedback(held.player(), "shelter_floor_done", run.ordinal);
         }

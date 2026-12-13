@@ -107,29 +107,23 @@ class StarterBuildStallTest {
     }
 
     @Test
-    void leavesTimeForTemporaryObstructionButCannotRetryForever() {
+    void repeatedObstructionsOnlySuppressDuplicateFeedbackAndKeepAnAdmittedIntentReady() {
         var stall = new StarterBuildStall();
-        for (int attempt = 1; attempt < StarterBuildStall.MAX_ATTEMPTS; attempt++) {
-            assertFalse(stall.exhausted(), "premature halt at " + attempt);
+        var gate = new StarterBuildStall.WriteGate();
+        gate.saving();
+        gate.confirmed();
+        for (var obstruction : StarterBuildStall.Obstruction.values()) {
+            assertTrue(stall.firstNotice(obstruction));
+            for (int attempt = 0; attempt < 500; attempt++) {
+                assertFalse(stall.firstNotice(obstruction));
+                assertTrue(gate.ready(), "terrain retries cannot retire the accepted intent");
+            }
         }
-        assertTrue(stall.exhausted());
-        assertTrue(stall.exhausted());
+        gate.enter();
+        gate.outcome(NativeOutcome.APPLIED);
+        assertFalse(gate.ready());
     }
 
-    @Test
-    void actualProgressGrantsTheNextPlacementAFreshWindow() {
-        var stall = new StarterBuildStall();
-        for (int leg = 0; leg < 3; leg++) {
-            for (int attempt = 1; attempt < StarterBuildStall.MAX_ATTEMPTS; attempt++) {
-                assertFalse(stall.exhausted());
-            }
-            stall.progressed();
-        }
-        for (int attempt = 1; attempt < StarterBuildStall.MAX_ATTEMPTS; attempt++) {
-            assertFalse(stall.exhausted());
-        }
-        assertTrue(stall.exhausted());
-    }
     @Test
     void canSupersedeOnlyAReadyDebitAndNeverAnUncertainWrite() {
         var gate = new StarterBuildStall.WriteGate();

@@ -7,15 +7,11 @@ import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterWorkReservations.NativeOutcome;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 
-/** Consecutive unsuccessful attempts in the live builder loop; travel and journal I/O do not count. */
+/** Construction retries retain the accepted order; only feedback is de-duplicated. */
 final class StarterBuildStall {
-    static final int MAX_ATTEMPTS = 20;
-
     enum Obstruction {
-        APPROACH("shelter_home_no_approach"),
         RETREAT("shelter_home_no_retreat"),
-        STORAGE("shelter_home_storage_blocked"),
-        WORLD_CHANGED("shelter_home_world_changed");
+        WORLD_CHANGED("shelter_home_waiting_for_site");
 
         private final String message;
         Obstruction(String message) { this.message = message; }
@@ -160,14 +156,9 @@ final class StarterBuildStall {
         }
     }
 
-    private int attempts;
+    private final java.util.EnumSet<Obstruction> reported = java.util.EnumSet.noneOf(Obstruction.class);
 
-    boolean exhausted() {
-        if (attempts < MAX_ATTEMPTS) attempts++;
-        return attempts == MAX_ATTEMPTS;
-    }
-
-    void progressed() {
-        attempts = 0;
+    boolean firstNotice(Obstruction reason) {
+        return reported.add(reason);
     }
 }
