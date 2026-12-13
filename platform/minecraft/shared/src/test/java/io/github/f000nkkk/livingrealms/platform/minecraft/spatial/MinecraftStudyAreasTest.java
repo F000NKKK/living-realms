@@ -212,6 +212,48 @@ final class MinecraftStudyAreasTest {
     }
 
     @Test
+    void managedStaffingPreservesTeacherAndRespectsDutyHours() {
+        var registry = new MinecraftStudyAreas();
+        var teacher = new UUID(0, 80);
+        var replacement = new UUID(0, 81);
+        var pupil = new UUID(0, 82);
+        var second = new Settlement(new UUID(0, 99), OWNER, WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.managedStaff(HOME, ANCHOR));
+        registry.assign(HOME, ANCHOR, AREA);
+        registry.assign(second, ANCHOR, AREA);
+        var original = registry.entry(ID).toOptional().orElseThrow();
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.recruitTeacher(original, teacher));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.managedStaff(HOME, ANCHOR));
+        var managed = registry.entry(ID).toOptional().orElseThrow();
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.recruitTeacher(original, teacher));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.recruitTeacher(managed, teacher));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assignTeacher(second, ANCHOR, java.util.Optional.of(teacher)));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.managedStaff(HOME, ANCHOR));
+        registry.configure(HOME, ANCHOR, new CitizenSchoolPolicy("builder", 100, 200));
+        assertTrue(registry.dutySchool(teacher, 99).isEmpty());
+        assertTrue(registry.dutySchool(teacher, 100).isPresent());
+        assertTrue(registry.dutySchool(teacher, 200).isEmpty());
+        assertTrue(registry.dutySchool(teacher, 24100).isPresent());
+        registry.managedRoster(HOME, ANCHOR, true);
+        assertTrue(registry.dutySchool(teacher, 100).isEmpty());
+        registry.changeRoster(HOME, ANCHOR, pupil, true);
+        assertTrue(registry.dutySchool(teacher, 100).isPresent());
+        var staffed = registry.entry(ID).toOptional().orElseThrow();
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.recruitTeacher(staffed, pupil));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.recruitTeacher(staffed, replacement));
+        assertTrue(registry.dutySchool(teacher, 100).isEmpty());
+        assertTrue(registry.dutySchool(replacement, 100).isPresent());
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow();
+        var restored = MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertTrue(restored.entry(ID).toOptional().orElseThrow().autoStaff());
+        assertTrue(restored.dutySchool(replacement, 100).isPresent());
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED,
+                restored.assignTeacher(HOME, ANCHOR, java.util.Optional.empty()));
+        assertFalse(restored.entry(ID).toOptional().orElseThrow().autoStaff());
+        assertTrue(restored.dutySchool(replacement, 100).isEmpty());
+    }
+
+    @Test
     void enforcesCapacityAndRejectsDuplicateOrMalformedRecords() {
         var registry = new MinecraftStudyAreas();
         assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(HOME, ANCHOR, TERRITORY));
