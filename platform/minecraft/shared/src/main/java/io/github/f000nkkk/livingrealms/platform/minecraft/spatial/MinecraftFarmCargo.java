@@ -9,7 +9,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.phys.AABB;
@@ -23,8 +22,7 @@ final class MinecraftFarmCargo {
     private MinecraftFarmCargo() {}
 
     static boolean ordinary(ItemStack stack) {
-        return !stack.isEmpty() && (stack.is(Items.WHEAT) || stack.is(Items.WHEAT_SEEDS))
-                && stack.getComponentsPatch().isEmpty() && stack.getCount() <= stack.getMaxStackSize();
+        return MinecraftFarmCrops.cargo(stack);
     }
 
     private static boolean eligible(ItemEntity item, MinecraftStarterWoodSurvey survey, Cuboid field) {
