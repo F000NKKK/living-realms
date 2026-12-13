@@ -75,4 +75,21 @@ final class StarterFarmTest {
         assertTrue(StarterFarm.harvestOffers(square, TERRITORY, p ->
                 p.equals(center) ? StarterFarm.Cell.UNKNOWN : StarterFarm.Cell.MATURE).isEmpty());
     }
+
+    @Test
+    void plantingRestoresEmptyRegisteredFieldsWithoutOverwritingCrops() {
+        var square = new Cuboid(new BlockPoint(2, 64, 2), new BlockPoint(4, 64, 4));
+        var empty = StarterFarm.plantingOffers(square, TERRITORY, p -> StarterFarm.Cell.EMPTY);
+        assertEquals(12, empty.size());
+        assertTrue(empty.stream().noneMatch(work -> work.crop().equals(new BlockPoint(3, 64, 3))));
+        assertTrue(empty.stream().noneMatch(work -> square.contains(work.stance())));
+        assertTrue(StarterFarm.harvestOffers(square, TERRITORY, p -> StarterFarm.Cell.EMPTY).isEmpty());
+        assertTrue(StarterFarm.plantingOffers(square, TERRITORY, p -> StarterFarm.Cell.GROWING).isEmpty());
+        assertEquals(2, StarterFarm.plantingOffers(square, TERRITORY, p ->
+                p.equals(square.min()) ? StarterFarm.Cell.EMPTY : StarterFarm.Cell.GROWING).size());
+        assertTrue(StarterFarm.plantingOffers(square, TERRITORY, p ->
+                p.equals(square.min()) ? StarterFarm.Cell.INVALID : StarterFarm.Cell.EMPTY).isEmpty());
+        assertTrue(StarterFarm.plantingOffers(square, TERRITORY, p ->
+                p.equals(square.min()) ? StarterFarm.Cell.UNKNOWN : StarterFarm.Cell.EMPTY).isEmpty());
+    }
 }
