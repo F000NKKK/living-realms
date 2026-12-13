@@ -182,7 +182,7 @@ public final class MinecraftRealmZones {
     private static final String TRAIL_SELECTION = "strip";
     private static final int MAX_WOOD_ROUTE_CHECKS = 8;
     private enum TargetAction { REFRESH, REQUEST_DELETE, DELETE }
-    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
+    private enum StarterShelterCheck { SITE, VANILLA_MATERIALS, ROUTE, STAGE_BUILDER, BUILD_HOME, SUGGEST_SITE, DEVELOPMENT, FOOD_REGISTER, CANCEL_STAGING, APPROVE_STAGING, BARREL, ASSIGN_STOCK, SUPPLY_QUARRY, TRAIL, WOOD_SURVEY, WOOD_HARVEST, STARTER_CRAFT, STARTER_WORKSHOP, STARTER_PICKAXE, STARTER_STONE, STARTER_STONE_PICKAXE }
     private static final long SHELTER_PREVIEW_BUDGET = 512_000;
     private static final String ARCHIVE = "livingrealms-zones.lrzn";
     private static final String KNOWLEDGE_ARCHIVE = "livingrealms-knowledge.lrkr";
@@ -1125,6 +1125,9 @@ public final class MinecraftRealmZones {
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.SUGGEST_SITE)))
                                         .then(Commands.literal("development")
                                                 .executes(context -> previewStarterShelter(context, StarterShelterCheck.DEVELOPMENT)))
+                                        .then(Commands.literal("food_register")
+                                                .then(Commands.argument(TRAIL_SELECTION, StringArgumentType.word())
+                                                        .executes(context -> previewStarterShelter(context, StarterShelterCheck.FOOD_REGISTER))))
                                         .then(Commands.literal("stage_cancel")
                                                 .then(Commands.argument("stage_token", StringArgumentType.word())
                                                         .executes(context -> previewStarterShelter(context,
@@ -3014,29 +3017,35 @@ public final class MinecraftRealmZones {
         });
     }
 
+    private boolean supplyOwnerAllowed(ServerPlayer player) {
+        return activeServer != null && (activeServer.getPlayerList().isOp(player.nameAndId())
+                || (activeServer.isSingleplayer() && !activeServer.isDedicatedServer()
+                    && !activeServer.isPublished()
+                    && activeServer.isSingleplayerOwner(new net.minecraft.server.players.NameAndId(player.getGameProfile()))));
+    }
+
     private int registerSupply(ServerPlayer player) {
-        return withOwnedFoundingMarker(player, (value, anchor) -> {
-            if (!activeServer.getPlayerList().isOp(player.nameAndId())
-                    || !RealmWandItem.holdingWand(player)
-                    || !(selectionBounds(player) instanceof Some<Cuboid>(var region))
-                    || !DemographicSupplySurvey.eligible(region, value.territory())
-                    || (!supplyRegions.containsKey(value.id()) && supplyRegions.size() >= MAX_DEMOGRAPHY_REGIONS)) {
-                player.sendSystemMessage(Component.literal("Supply registration denied: operator, owned marker, wand selection and at most "
-                        + DemographicSupplySurvey.MAX_CELLS + " blocks required."));
-                return 0;
-            }
-            boolean capital = settlements.ownedPolityMembers(player.getUUID()).getFirst().id().equals(value.id());
-            var observation = DemographicSupplySurvey.observe(region, value.territory(),
-                    new MinecraftDemographicSupplyReader(player, region));
-            if (!observation.verified()) {
-                player.sendSystemMessage(Component.literal("Supply registration denied: unavailable, protected or unresolved loot cells."));
-                return 0;
-            }
-            supplyRegions.put(value.id(), new SupplyRegion(player.getUUID(), value.dimension(), region, anchor, capital));
-            player.sendSystemMessage(Component.literal("Dedicated supply region registered for this server session; "
-                    + observation.beds() + " beds, " + observation.foodUnits() + " food items."));
-            return 1;
-        });
+        return withOwnedFoundingMarker(player, (value, anchor) -> registerSupplyAt(player, value, anchor));
+    }
+
+    /** Explicit designation by the owner; never performed by resident simulation. */
+    private int registerSupplyAt(ServerPlayer player, SettlementRegistry.Settlement value, BlockPoint anchor) {
+        if (!supplyOwnerAllowed(player)
+                || !RealmWandItem.holdingWand(player)
+                || !(selectionBounds(player) instanceof Some<Cuboid>(var region))
+                || !DemographicSupplySurvey.eligible(region, value.territory())
+                || (!supplyRegions.containsKey(value.id()) && supplyRegions.size() >= MAX_DEMOGRAPHY_REGIONS)) {
+            return settlementFeedback(player, "development_food_register_denied", DemographicSupplySurvey.MAX_CELLS);
+        }
+        if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
+        lastShelterRouteCheck = uiTick;
+        boolean capital = settlements.ownedPolityMembers(player.getUUID()).getFirst().id().equals(value.id());
+        var observation = DemographicSupplySurvey.observe(region, value.territory(),
+                new MinecraftDemographicSupplyReader(player, region));
+        if (!observation.verified()) return settlementFeedback(player, "development_food_register_unverified");
+        supplyRegions.put(value.id(), new SupplyRegion(player.getUUID(), value.dimension(), region, anchor, capital));
+        settlementFeedback(player, "development_food_registered", observation.foodUnits(), observation.beds());
+        return 1;
     }
 
     private int clearSupply(ServerPlayer player) {
@@ -3063,7 +3072,7 @@ public final class MinecraftRealmZones {
         if (region == null || activeServer == null) return DemographicSupplySurvey.UNKNOWN;
         var owner = activeServer.getPlayerList().getPlayer(region.founder());
         if (owner == null || !currentUiPlayer(owner) || owner.isSpectator() || !owner.mayBuild()
-                || !activeServer.getPlayerList().isOp(owner.nameAndId())
+                || !supplyOwnerAllowed(owner)
                 || !dimension(owner.level()).equals(region.dimension())
                 || !foundingMarkerAvailable(owner, region.anchor(), region.capital())) {
             return DemographicSupplySurvey.UNKNOWN;
@@ -3908,6 +3917,13 @@ public final class MinecraftRealmZones {
                 return selected.match(bounds -> assignSupplyQuarry(player, settlement, bounds),
                         () -> settlementFeedback(player, "shelter_supply_quarry_invalid"));
             }
+            if (check == StarterShelterCheck.FOOD_REGISTER) {
+                if (!selectionBounds(player).isSomeAnd(bounds -> SettlementDialog.trailArgument(bounds)
+                        .equals(StringArgumentType.getString(context, TRAIL_SELECTION)))) {
+                    return settlementFeedback(player, "development_food_selection_changed");
+                }
+                return registerSupplyAt(player, settlement, anchor);
+            }
             if (check == StarterShelterCheck.DEVELOPMENT) return showDevelopment(player, settlement, anchor);
             if (check == StarterShelterCheck.SUGGEST_SITE) return suggestShelterExpansion(player, settlement, anchor);
             if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHome(player, settlement);
@@ -4023,7 +4039,8 @@ public final class MinecraftRealmZones {
         var food = new SettlementDevelopment.Food(housing.targetBeds(), supplyRegions.containsKey(settlement.id()),
                 supply.verified(), supply.foodUnits());
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
-                food, privateScaffoldOwner(player));
+                food, privateScaffoldOwner(player), supplyOwnerAllowed(player),
+                selectionBounds(player).filter(bounds -> DemographicSupplySurvey.eligible(bounds, settlement.territory())).toOptional());
         return 1;
     }
 
