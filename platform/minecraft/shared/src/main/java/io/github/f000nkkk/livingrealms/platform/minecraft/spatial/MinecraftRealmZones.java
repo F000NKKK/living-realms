@@ -493,7 +493,7 @@ public final class MinecraftRealmZones {
         ConstructionRetreatSnapshot retreatSnapshot;
         boolean retreatSubmitted;
         List<BlockPoint> retreatResult;
-        List<BlockPoint> exitWitness = List.of();
+        final StarterBuildStall.ReturnRoute exit = new StarterBuildStall.ReturnRoute();
         boolean walking;
         boolean editReported;
         boolean storageReported;
@@ -4127,6 +4127,7 @@ public final class MinecraftRealmZones {
             return;
         }
         if (buildWrites.isOccupied()) return;
+        boolean returning = run.ordinal == run.count;
         var job = held.job();
         var player = held.player();
         var settlement = job.settlement();
@@ -4134,11 +4135,12 @@ public final class MinecraftRealmZones {
             if (!activeCitizenRoutes.containsKey(job.worker())) {
                 run.walking = false;
                 run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
-                recordStarterObstruction(held, run, StarterBuildStall.Obstruction.APPROACH);
+                if (returning) run.exit.rejected(run.stance, job.refuge());
+                recordStarterObstruction(held, run, returning
+                        ? StarterBuildStall.Obstruction.RETREAT : StarterBuildStall.Obstruction.APPROACH);
             }
             return;
         }
-        boolean returning = run.ordinal == run.count;
         if (returning) setBuilderProp(held, false);
         run.retryAt = uiTick + SHELTER_BUILD_RETRY_TICKS;
         var stance = returning ? job.refuge() : job.schedule().permanent().get(run.ordinal).stance();
@@ -4158,15 +4160,12 @@ public final class MinecraftRealmZones {
         var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, start);
         if (!start.equals(stance)) {
-            var destination = stance;
-            if (returning && !run.exitWitness.isEmpty()) {
-                int index = run.exitWitness.indexOf(start);
-                if (index >= 0 && index + 1 < run.exitWitness.size()) destination = run.exitWitness.get(index + 1);
-            }
+            var destination = returning ? run.exit.destination(start, stance) : stance;
             var route = findCitizenRoute(player, settlement, job.marker(), worker, destination, occupied, true);
-            if (route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS)
-                    && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
-                            CitizenRouteTask.start(start, destination), false) != 0) {
+            boolean usable = route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS);
+            if (returning && !usable) run.exit.rejected(destination, stance);
+            if (usable && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
+                    CitizenRouteTask.start(start, destination), false) != 0) {
                 run.stance = destination;
                 run.walking = true;
             } else {
@@ -4472,7 +4471,7 @@ public final class MinecraftRealmZones {
         run.ordinal++;
         run.editReported = false;
         run.storageReported = false;
-        if (run.ordinal == run.count) run.exitWitness = witness;
+        if (run.ordinal == run.count) run.exit.planned(witness);
         run.stall.progressed();
         if (run.ordinal == StarterShelterBlueprint.SIDE * StarterShelterBlueprint.SIDE) {
             settlementFeedback(held.player(), "shelter_floor_done", run.ordinal);
