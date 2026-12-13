@@ -113,6 +113,65 @@ final class MinecraftStudyAreasTest {
     }
 
     @Test
+    void explicitRosterPersistsAndDistinguishesEmptyFromOpenEnrollment() {
+        var registry = new MinecraftStudyAreas();
+        var pupil = new UUID(0, 60);
+        var second = new Settlement(new UUID(0, 99), OWNER, WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.changeRoster(HOME, ANCHOR, pupil, true));
+        registry.assign(HOME, ANCHOR, AREA);
+        registry.assign(second, ANCHOR, AREA);
+        var original = registry.entry(ID).toOptional().orElseThrow();
+        assertTrue(original.allowsLearner(pupil));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.changeRoster(HOME, ANCHOR, pupil, true));
+        var enrolled = registry.entry(ID).toOptional().orElseThrow();
+        assertNotSame(original, enrolled);
+        assertTrue(enrolled.allowsLearner(pupil));
+        assertFalse(enrolled.allowsLearner(new UUID(0, 61)));
+        assertEquals(MinecraftStudyAreas.Change.SAME, registry.changeRoster(HOME, ANCHOR, pupil, true));
+        assertSame(enrolled, registry.entry(ID).toOptional().orElseThrow());
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.changeRoster(second, ANCHOR, pupil, true));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED,
+                registry.assignTeacher(second, ANCHOR, java.util.Optional.of(pupil)));
+        var teacher = new UUID(0, 70);
+        registry.assignTeacher(second, ANCHOR, java.util.Optional.of(teacher));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.changeRoster(HOME, ANCHOR, teacher, true));
+        var encoded = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow().getAsJsonObject();
+        var restored = MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        assertEquals(java.util.Optional.of(java.util.List.of(pupil)),
+                restored.entry(ID).toOptional().orElseThrow().roster());
+        var rows = encoded.getAsJsonArray("areas");
+        rows.get(1).getAsJsonObject().add("roster", rows.get(0).getAsJsonObject().get("roster").deepCopy());
+        assertTrue(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, restored.changeRoster(HOME, ANCHOR, pupil, false));
+        assertFalse(restored.entry(ID).toOptional().orElseThrow().allowsLearner(pupil));
+        var empty = MinecraftStudyAreas.CODEC.encodeStart(JsonOps.INSTANCE, restored).getOrThrow();
+        assertFalse(MinecraftStudyAreas.CODEC.parse(JsonOps.INSTANCE, empty).getOrThrow()
+                .entry(ID).toOptional().orElseThrow().allowsLearner(pupil));
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, restored.automaticRoster(HOME, ANCHOR));
+        assertTrue(restored.entry(ID).toOptional().orElseThrow().allowsLearner(pupil));
+        assertEquals(MinecraftStudyAreas.Change.SAME, restored.automaticRoster(HOME, ANCHOR));
+    }
+
+    @Test
+    void rosterCapacityAndOwnershipAreEnforced() {
+        var registry = new MinecraftStudyAreas();
+        registry.assign(HOME, ANCHOR, AREA);
+        for (int i = 0; i < MinecraftStudyAreas.ROSTER_CAPACITY; i++) {
+            assertEquals(MinecraftStudyAreas.Change.ASSIGNED,
+                    registry.changeRoster(HOME, ANCHOR, new UUID(0, 100 + i), true));
+        }
+        assertEquals(MinecraftStudyAreas.Change.REFUSED,
+                registry.changeRoster(HOME, ANCHOR, new UUID(0, 999), true));
+        var wrongOwner = new Settlement(ID, new UUID(0, 3), WORLD, TERRITORY, new Revision(1));
+        assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.automaticRoster(wrongOwner, ANCHOR));
+        var roster = registry.entry(ID).toOptional().orElseThrow().roster().orElseThrow();
+        assertThrows(UnsupportedOperationException.class, roster::clear);
+        assertEquals(MinecraftStudyAreas.Change.ASSIGNED, registry.configure(HOME, ANCHOR,
+                new CitizenSchoolPolicy("builder", 1, 100)));
+        assertEquals(roster, registry.entry(ID).toOptional().orElseThrow().roster().orElseThrow());
+    }
+
+    @Test
     void enforcesCapacityAndRejectsDuplicateOrMalformedRecords() {
         var registry = new MinecraftStudyAreas();
         assertEquals(MinecraftStudyAreas.Change.REFUSED, registry.assign(HOME, ANCHOR, TERRITORY));
