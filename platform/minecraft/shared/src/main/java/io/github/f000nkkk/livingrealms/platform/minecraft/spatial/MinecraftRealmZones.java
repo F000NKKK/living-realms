@@ -299,6 +299,7 @@ public final class MinecraftRealmZones {
     private static final int LESSONS_PER_SETTLEMENT = 4;
     private static final int LESSON_SEARCHES_PER_PROJECTION = 2;
     private Option<MinecraftStudyAreas> studyAreas = none();
+    private Option<MinecraftHomes> completedHomes = none();
     private record ActiveLesson(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID mentor, CitizenPosition.Rest mentorRest,
             UUID learner, CitizenPosition.Rest learnerRest, CitizenSkills.Trade trade,
@@ -710,6 +711,8 @@ public final class MinecraftRealmZones {
                     dimensions, MAX_SETTLEMENTS, worldBudget.child(SETTLEMENT_REGISTRY_BYTES));
             constructionStocks = MinecraftConstructionStocks.open(server);
             studyAreas = MinecraftStudyAreas.open(server);
+            completedHomes = MinecraftHomes.open(server);
+            if (completedHomes.isNone()) LOGGER.error("Cannot restore completed home registry; additional housing capacity is unavailable.");
             if (studyAreas.isNone()) LOGGER.error("Cannot restore study areas; mentorship is disabled until the saved data can be read.");
             citizens = WorldSpatialCitizenSession.openRuntime(server.getWorldPath(LevelResource.ROOT),
                     settlements, worldBudget.child(WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES), MemoryBackend.HEAP);
@@ -911,6 +914,7 @@ public final class MinecraftRealmZones {
             foundingPreviews.clear();
             supplyRegions.clear();
             studyAreas = none();
+            completedHomes = none();
             constructionStocks = none();
             railPreviews.clear();
             pendingMarkerPickups.clear();
@@ -3031,8 +3035,30 @@ public final class MinecraftRealmZones {
                 || !value.id().equals(settlement) || !value.founder().equals(region.founder())) {
             return DemographicSupplySurvey.UNKNOWN;
         }
-        return DemographicSupplySurvey.observe(region.bounds(), value.territory(),
+        var supply = DemographicSupplySurvey.observe(region.bounds(), value.territory(),
                 new MinecraftDemographicSupplyReader(owner, region.bounds()));
+        if (!supply.verified()) return supply;
+        var extra = observedHomes(owner, value, region.anchor(), region.bounds());
+        // Only extra confirmed beds can increase the existing verified supply.
+        // Never double count a bed whose home layer intersects the original survey.
+        return new CitizenWorldContracts.ResourceObservation(true, supply.foodUnits(),
+                supply.beds() + extra.additionalBeds());
+    }
+
+    private record HomeCapacity(int homes, int additionalBeds, int unknown) {}
+
+    private HomeCapacity observedHomes(ServerPlayer owner, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, Cuboid existingSupply) {
+        if (!(completedHomes instanceof Some<MinecraftHomes>(var registry))) return new HomeCapacity(0, 0, 1);
+        int count = 0, beds = 0, unknown = 0;
+        for (var home : registry.current(settlement, anchor)) {
+            count++;
+            if (existingSupply != null && home.bedLayer().intersects(existingSupply)) continue;
+            var observed = MinecraftDemographicSupplyReader.homeBeds(owner, home);
+            if (observed.isPresent()) beds += observed.getAsInt();
+            else unknown++;
+        }
+        return new HomeCapacity(count, beds, unknown);
     }
 
     /** One global logical row per second, even when many settlements or players exist. */
@@ -3724,7 +3750,7 @@ public final class MinecraftRealmZones {
                 return selected.match(bounds -> assignSupplyQuarry(player, settlement, bounds),
                         () -> settlementFeedback(player, "shelter_supply_quarry_invalid"));
             }
-            if (check == StarterShelterCheck.SUGGEST_SITE) return suggestShelterExpansion(player, settlement);
+            if (check == StarterShelterCheck.SUGGEST_SITE) return suggestShelterExpansion(player, settlement, anchor);
             if (check == StarterShelterCheck.VANILLA_MATERIALS) return reportVanillaHome(player, settlement);
             if (check == StarterShelterCheck.STARTER_CRAFT) {
                 return startStarterCraft(player, settlement, anchor, StringArgumentType.getString(context, STOCK_SOURCE));
@@ -3821,12 +3847,15 @@ public final class MinecraftRealmZones {
     }
 
     /** Nearby advice only: do not replace the wand selection or spend any construction material. */
-    private int suggestShelterExpansion(ServerPlayer player, SettlementRegistry.Settlement settlement) {
+    private int suggestShelterExpansion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
         if (lastShelterRouteCheck == uiTick) return settlementFeedback(player, "busy");
         lastShelterRouteCheck = uiTick;
         var observed = demographicResources(settlement.id());
+        var region = supplyRegions.get(settlement.id());
+        var homes = observedHomes(player, settlement, anchor, region == null ? null : region.bounds());
+        settlementFeedback(player, "housing_completed_homes", homes.homes(), homes.additionalBeds(), homes.unknown());
         var demand = new ShelterExpansion.Demand(citizens.countFor(settlement.id()),
-                citizens.pendingBirthsFor(settlement.id()), observed.beds(), observed.verified());
+                citizens.pendingBirthsFor(settlement.id()), observed.beds(), observed.verified() && homes.unknown() == 0);
         switch (demand.need()) {
             case UNKNOWN -> settlementFeedback(player, "housing_unknown", demand.requiredBeds());
             case ENOUGH -> settlementFeedback(player, "housing_enough", demand.beds(), demand.requiredBeds());
@@ -5236,6 +5265,11 @@ public final class MinecraftRealmZones {
         // Consume ownership before awarding experience.
         var job = held.job();
         if (finishStarterBuild(held, terminal)) {
+            if (completedHomes instanceof Some<MinecraftHomes>(var registry)
+                    && registry.recordCompleted(job.settlement(), job.marker(), job.plan())) {
+                registry.queueSave(activeServer);
+                settlementFeedback(held.player(), "housing_home_registered");
+            }
             if (run.quarry != null && run.supply.isSomeAnd(plan -> plan.buffer() > 0)) {
                 starterReserve = new StarterReserveOrder(terminal, run.quarry,
                         run.supply.toOptional().orElseThrow().buffer(), uiTick + SHELTER_WAIT_TICKS);
