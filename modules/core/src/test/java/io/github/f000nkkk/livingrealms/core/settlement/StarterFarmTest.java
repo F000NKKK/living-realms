@@ -132,4 +132,18 @@ final class StarterFarmTest {
         assertTrue(StarterFarm.plantingOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.FRUIT_SPACE,
                 StarterFarm.Crop.PUMPKIN).isEmpty());
     }
+
+    @Test
+    void existingFieldCanHarvestLastPlantsButInvalidTerrainNeverAuthorizesWork() {
+        var mature = FIELD.min();
+        java.util.function.Function<BlockPoint, StarterFarm.Cell> sparse = p -> p.equals(mature)
+                ? StarterFarm.Cell.MATURE : StarterFarm.Cell.EMPTY;
+        assertFalse(StarterFarm.survey(FIELD, TERRITORY, sparse).founded());
+        assertTrue(StarterFarm.harvestOffers(FIELD, TERRITORY, sparse).isEmpty());
+        var offers = StarterFarm.registeredHarvestOffers(FIELD, TERRITORY, sparse);
+        assertEquals(2, offers.size());
+        assertTrue(offers.stream().allMatch(work -> work.crop().equals(mature)));
+        assertTrue(StarterFarm.registeredHarvestOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.UNKNOWN).isEmpty());
+        assertTrue(StarterFarm.registeredHarvestOffers(FIELD, TERRITORY, p -> StarterFarm.Cell.INVALID).isEmpty());
+    }
 }
