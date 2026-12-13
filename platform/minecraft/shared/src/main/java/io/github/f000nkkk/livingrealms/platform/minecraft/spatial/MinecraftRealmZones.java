@@ -4250,6 +4250,8 @@ public final class MinecraftRealmZones {
                 }
                 default -> throw new IllegalStateException("Invalid farm phase");
             }
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot dispatch automatic farm work", error);
         } finally {
             farmAutoDispatch = false;
             farmAutoJob = farmOrder != null;
@@ -4299,7 +4301,8 @@ public final class MinecraftRealmZones {
                     var choice = CitizenWorkDispatch.inspectLandingForTrade(settlement.id(), settlement.territory(),
                             stop, citizens.day(), residents, worker -> busyForWork(worker)
                                     || activeCitizenSteps.containsKey(worker)
-                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity),
+                                    || !(player.level().getEntityInAnyDimension(worker) instanceof CitizenEntity entity)
+                                    || !entity.workCargo().getItem(0).isEmpty(),
                             CitizenSkills.Trade.FARMER);
                     if (choice.isErr()) continue;
                     var assigned = choice.ok().toOptional().orElseThrow();
@@ -4387,7 +4390,8 @@ public final class MinecraftRealmZones {
                 farmCarrier = null;
                 farmStrikeAt = 0;
                 farmFetchingSeed = false;
-                return farmFeedback(player, "farm_collect_started");
+                farmFeedback(player, "farm_collect_started");
+                return 1;
             }
             return farmFeedback(player, "farm_collect_none");
         } finally {
