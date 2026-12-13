@@ -6,7 +6,8 @@ public enum CitizenWorkExperience {
     TRAIL(CitizenSkills.Trade.BUILDER, 2),
     TIMBER(CitizenSkills.Trade.WOODWORKER, 3),
     CRAFT(CitizenSkills.Trade.CRAFTER, 8),
-    STONE(CitizenSkills.Trade.MINER, 6);
+    STONE(CitizenSkills.Trade.MINER, 6),
+    HARVEST(CitizenSkills.Trade.FARMER, 3);
 
     private final CitizenSkills.Trade trade;
     private final int perUnit;
