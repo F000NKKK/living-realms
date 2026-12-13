@@ -116,8 +116,9 @@ public final class CitizenEntity extends PathfinderMob {
     protected void readAdditionalSaveData(ValueInput input) {
         super.readAdditionalSaveData(input);
         var item = input.read(WORK_CARGO_SAVE_KEY, ItemStack.CODEC).orElse(ItemStack.EMPTY);
-        if ((item.is(Items.OAK_LOG) || item.is(Items.COBBLESTONE) || item.is(Items.COAL) || item.is(Items.RAW_IRON))
-                && item.getCount() > 0 && item.getCount() <= 5 && item.getComponentsPatch().isEmpty()) {
+        if (((item.is(Items.OAK_LOG) || item.is(Items.COBBLESTONE) || item.is(Items.COAL) || item.is(Items.RAW_IRON))
+                && item.getCount() > 0 && item.getCount() <= 5 && item.getComponentsPatch().isEmpty())
+                || io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftFarmCrops.cargo(item)) {
             workCargo.setItem(0, item);
         }
     }
