@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import io.github.f000nkkk.livingrealms.core.settlement.ConstructionRetreatSnapshot;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftShelterStaging.BuilderPhase;
 import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionSupplyDemand;
+import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.platform.minecraft.item.RealmScaffolding;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
@@ -17,6 +18,7 @@ import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialDemand;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterScaffoldOrder;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterMaterialRequirements;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSitePlanning;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSiteSearch;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterExpansion;
 import io.github.f000nkkk.livingrealms.platform.runtime.ServerDebugConfig;
@@ -609,6 +611,14 @@ public final class MinecraftRealmZones {
     private ApprovalWork pendingShelterApproval;
     private DirectorySync shelterApprovalSync;
     private java.nio.file.Path shelterApprovalRoot;
+    private static final long SHELTER_PREVIEW_TICKS = 160;
+    private static final int SHELTER_PREVIEW_ATTEMPTS = 512;
+    private record PendingShelterPreview(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, boolean capital, Cuboid selection, BlockPoint stock, MaterializedShelter blueprint,
+            ShelterMaterialRequirements requirement, ShelterSitePlanning.Scope scope, long expires) {}
+    private ShelterSitePlanning shelterPlanning;
+    private PendingShelterPreview pendingShelterPreview;
+    private ShelterSitePlanning.Scope cancelledShelterPreview;
     private static final long APPROVAL_IO_BUDGET = 160_000;
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
@@ -747,6 +757,7 @@ public final class MinecraftRealmZones {
                     settlements, citizens, some(host.directorySync()));
             shelterApprovalRoot = server.getWorldPath(LevelResource.ROOT);
             shelterApprovalSync = host.directorySync();
+            shelterPlanning = new ShelterSitePlanning();
             shelterApprovals = new SingleFlight<>();
             scaffoldIntents = new SingleFlight<>();
             scaffoldSaves = new SingleFlight<>();
@@ -790,6 +801,7 @@ public final class MinecraftRealmZones {
             railPreviews.values().removeIf(preview -> !railPreviewLive(preview));
             pendingMarkerPickups.values().removeIf(pending -> !currentUiPlayer(pending.player())
                     || uiTick >= pending.expires() || !dimension(pending.player().level()).equals(pending.dimension()));
+            tickShelterPlanning(server);
             tickShelterStaging(server);
             tickShelterApproval();
             tickScaffoldIntent();
@@ -916,6 +928,10 @@ public final class MinecraftRealmZones {
             }
             activeCitizenSteps.clear();
             activeCitizenRoutes.clear();
+            if (shelterPlanning != null) shelterPlanning.close();
+            shelterPlanning = null;
+            pendingShelterPreview = null;
+            cancelledShelterPreview = null;
             if (shelterApprovals != null) {
                 try {
                     shelterApprovals.await();
@@ -3991,6 +4007,117 @@ public final class MinecraftRealmZones {
         }
     }
 
+    private int beginShelterRoutePreview(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, Cuboid site, BlockPoint refuge, BlockPoint source, MaterializedShelter blueprint,
+            ShelterMaterialRequirements requirement) {
+        if (pendingShelterPreview != null) return settlementFeedback(player, "shelter_route_calculating");
+        var selected = selectionBounds(player).toOptional().orElse(null);
+        if (selected == null) return settlementFeedback(player, "shelter_selection");
+        var scope = new ShelterSitePlanning.Scope(UUID.randomUUID(), settlement.revision(), site, refuge);
+        var preview = new PendingShelterPreview(player, settlement, marker, foundingMarkerAvailable(player, marker, true),
+                selected, source, blueprint, requirement, scope, uiTick + SHELTER_PREVIEW_TICKS);
+        var admission = admitShelterPreview(preview);
+        if (admission != ShelterSitePlanning.Admission.CAPTURING) {
+            return settlementFeedback(player, admission == ShelterSitePlanning.Admission.BUSY
+                    || admission == ShelterSitePlanning.Admission.MEMORY_REFUSED ? "busy" : "shelter_route_unknown");
+        }
+        pendingShelterPreview = preview;
+        return settlementFeedback(player, "shelter_route_calculating");
+    }
+
+    private ShelterSitePlanning.Admission admitShelterPreview(PendingShelterPreview preview) {
+        return MinecraftShelterBuildSnapshot.beginAutomaticAccess(shelterPlanning, preview.player().level(),
+                preview.player(), preview.settlement().territory(), preview.blueprint(), preview.scope(),
+                SHELTER_PREVIEW_ATTEMPTS, activeWorldBudget.child(SHELTER_PREVIEW_BUDGET), 4);
+    }
+
+    private boolean shelterPreviewOwnerCurrent(PendingShelterPreview preview) {
+        var player = preview.player();
+        var settlement = preview.settlement();
+        var pos = player.blockPosition();
+        return uiTick < preview.expires() && currentUiPlayer(player) && player.mayBuild() && !player.isSpectator()
+                && settlement.dimension().equals(dimension(player.level()))
+                && settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                && settlements.markerAt(settlement.dimension(), preview.marker()).isSomeAnd(settlement::equals)
+                && foundingMarkerAvailable(player, preview.marker(), preview.capital())
+                && selectionBounds(player).isSomeAnd(preview.selection()::equals)
+                && constructionStocks.andThen(stock -> stock.source(settlement)).isSomeAnd(preview.stock()::equals);
+    }
+
+    private void tickShelterPlanning(MinecraftServer server) {
+        var preview = pendingShelterPreview;
+        if (server != activeServer) return;
+        if (cancelledShelterPreview != null) {
+            shelterPlanning.poll(cancelledShelterPreview, at -> ShelterBuildSite.Sample.UNKNOWN);
+            if (shelterPlanning.pulse(cancelledShelterPreview, at -> ShelterBuildSite.Sample.UNKNOWN)
+                    == ShelterSitePlanning.Pulse.IDLE) cancelledShelterPreview = null;
+        }
+        if (preview == null) return;
+        if (!shelterPreviewOwnerCurrent(preview)) {
+            pendingShelterPreview = null;
+            cancelledShelterPreview = preview.scope();
+            shelterPlanning.invalidate();
+            return;
+        }
+        var site = preview.scope().site();
+        var player = preview.player();
+        var territory = preview.settlement().territory();
+        var reader = new ShelterBuildSite.Reader() {
+            private ShelterBuildSite.Reader captured;
+
+            @Override
+            public ShelterBuildSite.Sample read(BlockPoint at) {
+                if (captured == null) {
+                    var occupied = new HashSet<BlockPoint>();
+                    for (var state : citizens.positionedCitizens(preview.settlement().id())) {
+                        state.position().filter(site::contains).inspect(point -> {
+                            occupied.add(point);
+                            if (point.y() < site.max().y()) {
+                                occupied.add(new BlockPoint(point.x(), point.y() + 1, point.z()));
+                            }
+                        });
+                    }
+                    captured = MinecraftShelterBuildSnapshot.automaticOwnerReader(
+                            player.level(), player, territory, site, occupied, player);
+                }
+                return captured.read(at);
+            }
+        };
+        var state = shelterPlanning.pulse(preview.scope(), reader);
+        if (state == ShelterSitePlanning.Pulse.CAPTURING) return;
+        if (state == ShelterSitePlanning.Pulse.STALE || state == ShelterSitePlanning.Pulse.IDLE) {
+            var admission = admitShelterPreview(preview);
+            if (admission == ShelterSitePlanning.Admission.CAPTURING || admission == ShelterSitePlanning.Admission.BUSY) return;
+        }
+        if (state == ShelterSitePlanning.Pulse.VALIDATING || state == ShelterSitePlanning.Pulse.WORKING) {
+            var outcome = shelterPlanning.poll(preview.scope(), reader);
+            if (outcome.isNone()) return;
+            pendingShelterPreview = null;
+            var schedule = outcome.toOptional().orElseThrow().plan().ok().toOptional().orElse(null);
+            if (schedule == null || !MinecraftShelterBuildSnapshot.prepareScaffolds(
+                    player.level(), player, territory, site, schedule).isOk()) {
+                settlementFeedback(player, "shelter_route_unknown");
+                return;
+            }
+            var stock = inspectStarterStock(player, preview.settlement(), preview.stock(), preview.requirement());
+            if (!(stock instanceof Some<PlacementMaterialAvailability.Line>(var line))) {
+                settlementFeedback(player, "shelter_barrel_unavailable");
+                return;
+            }
+            var quote = StarterShelterBlueprint.quote(line.required(), line.available());
+            if (quote.missing() != 0) {
+                settlementFeedback(player, "shelter_readiness_shortage", schedule.permanent().size(), schedule.install().size(),
+                        quote.required(), quote.available(), quote.missing());
+            } else {
+                settlementFeedback(player, "shelter_readiness_ready", schedule.permanent().size(), schedule.install().size(),
+                        quote.required(), quote.available());
+            }
+            return;
+        }
+        pendingShelterPreview = null;
+        settlementFeedback(player, "shelter_route_unknown");
+    }
+
     /** Check the full plan before staging a builder. Sending the worker does not approve any block writes. */
     private int checkShelterAccess(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, ShelterPlan plan, boolean stageBuilder) {
@@ -4043,6 +4170,10 @@ public final class MinecraftRealmZones {
         if (!(materials instanceof Some<PlacementMaterialAvailability.Line>(var stock))) {
             return settlementFeedback(player, "shelter_barrel_unavailable");
         }
+        if (!stageBuilder) {
+            return beginShelterRoutePreview(player, settlement, anchor, site, refuge, source, snapshot,
+                    requirements.ok().toOptional().orElseThrow());
+        }
         var residents = citizens.positionedCitizens(settlement.id());
         CitizenWorkDispatch.Assignment assignment = null;
         CitizenEntity atRefuge = null;
@@ -4085,13 +4216,8 @@ public final class MinecraftRealmZones {
             return settlementFeedback(player, "shelter_readiness_shortage", schedule.permanent().size(), supports,
                     quote.required(), quote.available(), quote.missing());
         }
-        if (stageBuilder) {
-            return stageShelterBuilder(player, settlement, anchor, refuge, source, plan, site, schedule,
-                    residents, java.util.Objects.requireNonNull(assignment));
-        }
-        settlementFeedback(player, "shelter_readiness_ready", schedule.permanent().size(), supports,
-                quote.required(), quote.available());
-        return 1;
+        return stageShelterBuilder(player, settlement, anchor, refuge, source, plan, site, schedule,
+                residents, java.util.Objects.requireNonNull(assignment));
     }
 
     /** Bound worker staging to an actual saved resident and a loaded, verified walking route. */

@@ -154,17 +154,18 @@ public final class ShelterBuildSite {
                 List.of(), availableSupports, true, true, true);
     }
 
-    private static Result<Schedule, ShelterBuildPlan.Failure> planInternal(
+    /** Same flat-first algorithm; a worker may stop between bounded graph traversals. */
+    static Result<Schedule, ShelterBuildPlan.Failure> planDetached(
             MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
-            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
-            List<BlockPoint> supports, int availableSupports, boolean stepped, boolean automatic, boolean scaffold) {
-        requireNonNull(supports);
-        requireNonNull(blueprint);
-        requireNonNull(site);
-        requireNonNull(refuge);
-        requireNonNull(budget);
-        requireNonNull(fullSolid);
-        requireNonNull(terrain);
+            MemoryBudget budget, Reader terrain, int availableSupports, Runnable checkpoint) {
+        var flat = planInternal(blueprint, site, refuge, attempts, budget, material -> true, terrain,
+                List.of(), 0, false, false, false, checkpoint);
+        return flat.isOk() ? flat : planInternal(blueprint, site, refuge, attempts, budget, material -> true, terrain,
+                List.of(), availableSupports, true, true, true, checkpoint);
+    }
+
+    static int wholeVolume(MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            int availableSupports) {
         long width = (long) site.max().x() - site.min().x() + 1;
         long depth = (long) site.max().z() - site.min().z() + 1;
         long height = (long) site.max().y() - site.min().y() + 1;
@@ -172,19 +173,45 @@ public final class ShelterBuildSite {
                 || !site.contains(blueprint.bounds().min()) || !site.contains(blueprint.bounds().max())
                 || !site.contains(refuge) || blueprint.bounds().contains(refuge)
                 || refuge.y() <= site.min().y() || refuge.y() >= site.max().y()
-                || attempts <= 0 || attempts > ShelterBuildPlan.MAX_ATTEMPTS
+                || attempts <= 0 || attempts > ShelterBuildPlan.MAX_ATTEMPTS || availableSupports < 0
+                || availableSupports > MAX_TEMPORARY_SUPPORTS) return 0;
+        return (int) (width * depth * height);
+    }
+
+    private static Result<Schedule, ShelterBuildPlan.Failure> planInternal(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
+            List<BlockPoint> supports, int availableSupports, boolean stepped, boolean automatic, boolean scaffold) {
+        return planInternal(blueprint, site, refuge, attempts, budget, fullSolid, terrain,
+                supports, availableSupports, stepped, automatic, scaffold, () -> {});
+    }
+
+    private static Result<Schedule, ShelterBuildPlan.Failure> planInternal(
+            MaterializedShelter blueprint, Cuboid site, BlockPoint refuge, int attempts,
+            MemoryBudget budget, Predicate<NamespacedId> fullSolid, Reader terrain,
+            List<BlockPoint> supports, int availableSupports, boolean stepped, boolean automatic, boolean scaffold,
+            Runnable checkpoint) {
+        requireNonNull(supports);
+        requireNonNull(blueprint);
+        requireNonNull(site);
+        requireNonNull(refuge);
+        requireNonNull(budget);
+        requireNonNull(fullSolid);
+        requireNonNull(terrain);
+        if (wholeVolume(blueprint, site, refuge, attempts, availableSupports) == 0
                 || blueprint.blockCounts().stream().anyMatch(block -> !fullSolid.test(block.block()))
-                || supports.size() > MAX_TEMPORARY_SUPPORTS || availableSupports < 0
-                || availableSupports > MAX_TEMPORARY_SUPPORTS) {
-            return err(ShelterBuildPlan.Failure.INVALID_INPUT);
-        }
+                || supports.size() > MAX_TEMPORARY_SUPPORTS) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
+        checkpoint.run();
+        int width = site.max().x() - site.min().x() + 1;
+        int depth = site.max().z() - site.min().z() + 1;
+        int height = site.max().y() - site.min().y() + 1;
         // Sample bytes, component queue/marks/distances, and immutable marks during automatic trials.
         int routeBytes = automatic && availableSupports > 0 ? 10 : 9;
-        var reservation = budget.reserve(width * depth * (height + routeBytes * (stepped ? height : 1)));
+        var reservation = budget.reserve((long) width * depth * (height + routeBytes * (stepped ? height : 1)));
         if (reservation.isErr()) return err(ShelterBuildPlan.Failure.MEMORY_REFUSED);
         var scratch = reservation.ok().toOptional().orElseThrow();
         try {
-            var grid = new Grid(site, (int) width, (int) depth, (int) height, refuge, terrain, stepped, scaffold);
+            var grid = new Grid(site, width, depth, height, refuge, terrain, stepped, scaffold, checkpoint);
             if (!grid.safe(null, refuge)) return err(ShelterBuildPlan.Failure.INVALID_INPUT);
             // Keep lower walls open while the roof is still being reached. Floor
             // first means known solid cells can support later same-level stances.
@@ -409,6 +436,7 @@ public final class ShelterBuildSite {
         private BlockPoint installStart;
         private final boolean stepped;
         private final boolean scaffold;
+        private final Runnable checkpoint;
         // Only accepted supports enter this bounded map; trial and existing
         // decks never confer stability to a new scaffold.
         private final HashMap<BlockPoint, Integer> scaffoldDistances = new HashMap<>();
@@ -417,7 +445,14 @@ public final class ShelterBuildSite {
         private final int[] distance;
         private final boolean[] seen;
 
-        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain, boolean stepped, boolean scaffold) {
+        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain, boolean stepped,
+                boolean scaffold) {
+            this(site, width, depth, height, refuge, terrain, stepped, scaffold, () -> {});
+        }
+
+        Grid(Cuboid site, int width, int depth, int height, BlockPoint refuge, Reader terrain, boolean stepped,
+                boolean scaffold, Runnable checkpoint) {
+            this.checkpoint = checkpoint;
             this.site = site;
             this.width = width;
             this.depth = depth;
@@ -530,6 +565,7 @@ public final class ShelterBuildSite {
         }
 
         private int component(ShelterBuildPlan.Overlay overlay, BlockPoint origin, BlockPoint goal) {
+            checkpoint.run();
             java.util.Arrays.fill(seen, false);
             if (!site.contains(origin) || origin.y() <= site.min().y() || origin.y() >= site.max().y()
                     || (!stepped && origin.y() != refuge.y()) || !safe(overlay, origin)) return 0;

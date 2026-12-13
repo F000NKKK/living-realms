@@ -9,6 +9,7 @@ import java.util.function.Predicate;
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildPlan;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterBuildSite;
+import io.github.f000nkkk.livingrealms.core.knowledge.ShelterSitePlanning;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
@@ -84,6 +85,23 @@ final class MinecraftShelterBuildSnapshot {
                 terrainReader(level, player, site, point -> true, occupied, routeActor), possibleSupports)
                 .andThen(schedule -> prepareScaffolds(level, player, ownedTerritory, site, schedule)
                         .map(ignored -> schedule));
+    }
+
+    /** The only native registry checks occur on the server owner before worker admission. */
+    static ShelterSitePlanning.Admission beginAutomaticAccess(ShelterSitePlanning planning,
+            ServerLevel level, ServerPlayer player, Cuboid ownedTerritory, MaterializedShelter blueprint,
+            ShelterSitePlanning.Scope scope, int attempts, MemoryBudget budget, int possibleSupports) {
+        if (!canInspect(level, player, ownedTerritory, scope.site())) return ShelterSitePlanning.Admission.INVALID;
+        return planning.begin(blueprint, scope, attempts, budget, MinecraftShelterBuildSnapshot::ordinarySupport,
+                possibleSupports);
+    }
+
+    /** Create afresh for an owner pulse; never hand a mutable occupancy capture to the planner worker. */
+    static ShelterBuildSite.Reader automaticOwnerReader(ServerLevel level, ServerPlayer player,
+            Cuboid ownedTerritory, Cuboid site, Set<BlockPoint> occupied, Entity routeActor) {
+        if (!canInspect(level, player, ownedTerritory, site)) return point -> UNKNOWN;
+        var reader = terrainReader(level, player, site, site::contains, occupied, routeActor);
+        return point -> level.getServer().isSameThread() ? reader.read(point) : UNKNOWN;
     }
 
     record PreparedScaffold(ShelterBuildSite.SupportAction action, BlockState state) {}

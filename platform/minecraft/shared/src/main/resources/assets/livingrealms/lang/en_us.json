@@ -388,6 +388,7 @@
   "message.livingrealms.realm.settlement_shelter_readiness_shortage": "Access and return verified. Building blocks: %s. Scaffold sections: %s. Cobblestone: need %s, stock %s, missing %s. No order created.",
   "message.livingrealms.realm.settlement_shelter_readiness_stock_in_site": "The construction stock is inside the site. Select an outside barrel or move the site.",
   "message.livingrealms.realm.settlement_shelter_ready": "The shelter footprint is clear. It needs %s solid blocks. Routes, supplies and construction have not been approved.",
+  "message.livingrealms.realm.settlement_shelter_route_calculating": "Surveying the site and calculating access. No builder has been assigned.",
   "message.livingrealms.realm.settlement_shelter_route_refuge": "Stand on firm ground near the site, outside the future shelter.",
   "message.livingrealms.realm.settlement_shelter_route_unknown": "No complete access and return plan was verified within the current limits. This does not rule out another approach.",
   "message.livingrealms.realm.settlement_shelter_scaffold_arrived": "The builder reached the next scaffold position (%s, %s, %s). No materials used.",

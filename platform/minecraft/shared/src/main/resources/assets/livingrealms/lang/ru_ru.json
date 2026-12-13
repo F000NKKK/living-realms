@@ -388,6 +388,7 @@
   "message.livingrealms.realm.settlement_shelter_readiness_shortage": "Подход и выход проверены. Блоков дома: %s. Секций лесов: %s. Булыжник: нужно %s, в бочке %s, не хватает %s. Заказ не создан.",
   "message.livingrealms.realm.settlement_shelter_readiness_stock_in_site": "Склад находится внутри площадки. Назначьте бочку снаружи или перенесите площадку.",
   "message.livingrealms.realm.settlement_shelter_ready": "Площадка свободна. Для дома нужно %s блоков. Маршрут, материалы и начало работ ещё не подтверждены.",
+  "message.livingrealms.realm.settlement_shelter_route_calculating": "Снимаем участок и считаем путь строителя. Поселенец пока не назначен.",
   "message.livingrealms.realm.settlement_shelter_route_refuge": "Встаньте на твёрдой поверхности рядом с площадкой, но за пределами будущего дома.",
   "message.livingrealms.realm.settlement_shelter_route_unknown": "В пределах проверки не подтверждён полный путь к стройке и обратно. Другой подход может сработать.",
   "message.livingrealms.realm.settlement_shelter_scaffold_arrived": "Строитель прибыл к месту установки следующей секции лесов (%s, %s, %s). Материалы не израсходованы.",
