@@ -147,7 +147,7 @@ public final class SettlementDialog {
                 actions.add(action("shelter_stage_cancel", buildCommand + " stage_cancel " + status.token()));
             }
         } else if (constructionStock.isPresent()) {
-            actions.add(action("shelter_stage", buildCommand + " stage"));
+            actions.add(action("shelter_build", buildCommand + " build"));
         }
         actions.add(action("shelter_barrel", "/" + commandRoot + " " + PREVIEW_SHELTER + " "
                 + settlement.id() + " " + settlement.revision().value() + " barrel"));
