@@ -278,6 +278,7 @@ public final class MinecraftRealmZones {
     private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
     private int citizenProjectionCursor;
+    private long schoolRosterPrunedDay = -1;
     private static final long LESSON_TICKS = 100;
     private static final int LESSON_NEARBY_LIMIT = 16;
     private static final double LESSON_RADIUS = 4;
@@ -674,6 +675,7 @@ public final class MinecraftRealmZones {
             uiFeedback = new UiPendingFeedback<>(MAX_SELECTIONS);
             uiTick = 0;
             citizenProjectionCursor = 0;
+            schoolRosterPrunedDay = -1;
             lessons = new CitizenLessonSchedule<>(worldBudget, LESSON_CAPACITY, LESSONS_PER_SETTLEMENT);
             studyVisits = new CitizenLessonSchedule<>(worldBudget, STUDY_VISIT_CAPACITY, STUDY_VISITS_PER_SETTLEMENT);
             lessonSearchesRemaining = 0;
@@ -849,6 +851,7 @@ public final class MinecraftRealmZones {
             railPreviews.clear();
             pendingMarkerPickups.clear();
             citizenProjectionCursor = 0;
+            schoolRosterPrunedDay = -1;
             if (lessons != null) lessons.clear();
             lessons = null;
             if (studyVisits != null) studyVisits.clear();
@@ -1132,7 +1135,11 @@ public final class MinecraftRealmZones {
                                         .executes(context -> changeSchoolRoster(context.getSource().getPlayerOrException(),
                                                 StringArgumentType.getString(context, "pupil_id"), false))))
                         .then(Commands.literal("open_enrollment")
-                                .executes(context -> changeSchoolRoster(context.getSource().getPlayerOrException(), null, false))))
+                                .executes(context -> changeSchoolRoster(context.getSource().getPlayerOrException(), null, false)))
+                        .then(Commands.literal("auto_enrollment")
+                                .executes(context -> configureManagedEnrollment(context.getSource().getPlayerOrException(), true)))
+                        .then(Commands.literal("manual_enrollment")
+                                .executes(context -> configureManagedEnrollment(context.getSource().getPlayerOrException(), false))))
                 .then(Commands.literal("rail").then(Commands.literal("survey")
                         .executes(context -> surveyRail(context.getSource().getPlayerOrException()))))
                 .then(Commands.literal("navigation")
@@ -2672,9 +2679,64 @@ public final class MinecraftRealmZones {
         });
     }
 
+    private int configureManagedEnrollment(ServerPlayer player, boolean enabled) {
+        return withOwnedFoundingMarker(player, (value, anchor) -> {
+            if (!ExperimentalFeatures.enabled() || !activeServer.getPlayerList().isOp(player.nameAndId())) return 0;
+            if (!(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return 0;
+            var change = registry.managedRoster(value, anchor, enabled);
+            if (change == MinecraftStudyAreas.Change.REFUSED) return 0;
+            if (change == MinecraftStudyAreas.Change.ASSIGNED) registry.queueSave(activeServer);
+            player.sendSystemMessage(Component.literal("School roster: "
+                    + schoolRosterStatus(registry.entry(value.id()).toOptional().orElseThrow())));
+            return 1;
+        });
+    }
+
     private static String schoolRosterStatus(MinecraftStudyAreas.Entry area) {
-        return area.roster().map(roster -> roster.size() + "/" + MinecraftStudyAreas.ROSTER_CAPACITY
+        return area.roster().map(roster -> (area.autoEnroll() ? "managed; " : "manual; ")
+                + roster.size() + "/" + MinecraftStudyAreas.ROSTER_CAPACITY
                 + " enrolled: " + roster).orElse("open enrollment");
+    }
+
+    /** At most 32 x 8 direct logical checks once per persisted simulation day.
+     * Unplaced residents and missing biological profiles are retained unless absence is authoritative.
+     */
+    private void pruneSchoolRosters() {
+        if (!ExperimentalFeatures.enabled() || schoolRosterPrunedDay == citizens.day()
+                || !(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return;
+        schoolRosterPrunedDay = citizens.day();
+        boolean changed = false;
+        for (var area : registry.snapshot()) {
+            var dimension = new NamespacedId(area.dimension().getNamespace(), area.dimension().getPath());
+            var anchor = new BlockPoint(area.anchor().getX(), area.anchor().getY(), area.anchor().getZ());
+            var current = settlements.at(dimension, anchor).toOptional().orElse(null);
+            if (current == null || !area.matches(current, anchor)) continue;
+            changed |= registry.pruneRoster(area, id -> {
+                if (citizens.referenceFor(id).isNone()) return true;
+                if (citizens.lifeProfile(id).isSomeAnd(life ->
+                        !CitizenMentorship.learnerEligible(life, citizens.day()))) return true;
+                return citizens.rest(id).isSomeAnd(rest -> !citizens.matchesRest(area.settlement(), id, rest));
+            });
+        }
+        if (changed) registry.queueSave(activeServer);
+    }
+
+    /** Reuse the bounded projection turn; never scan a whole population to fill a class. */
+    private void autoEnrollSchoolPupil(SettlementRegistry.Settlement settlement, BlockPoint anchor,
+            CitizenPosition.State state) {
+        if (!ExperimentalFeatures.enabled() || !(studyAreas instanceof Some<MinecraftStudyAreas>(var registry))) return;
+        var area = registry.entry(settlement.id()).toOptional().orElse(null);
+        UUID id = state.identity().citizen();
+        if (area == null || !area.matches(settlement, anchor) || !area.autoEnroll()
+                || area.roster().orElseThrow().size() >= MinecraftStudyAreas.ROSTER_CAPACITY
+                || area.allowsLearner(id) || state.position().isNone()
+                || !state.life().isSomeAnd(life -> CitizenMentorship.learnerEligible(life, citizens.day()))) return;
+        // The current entry identity is the lease authority; avoid interrupting an active class.
+        if (lessons.snapshot().stream().anyMatch(lesson -> lesson.settlement().id().equals(settlement.id()))
+                || studyVisits.snapshot().stream().anyMatch(visit -> visit.offer.settlement().id().equals(settlement.id()))) return;
+        if (registry.changeRoster(settlement, anchor, id, true) == MinecraftStudyAreas.Change.ASSIGNED) {
+            registry.queueSave(activeServer);
+        }
     }
 
     private static boolean schoolTeacherQualified(CitizenSchoolPolicy policy, CitizenSkills skills) {
@@ -2793,6 +2855,7 @@ public final class MinecraftRealmZones {
                 || settlements.isDirty() || citizens.isDirty()) {
             return;
         }
+        pruneSchoolRosters();
         lessonSearchesRemaining = Math.min(LESSON_SEARCHES_PER_PROJECTION, lessons.remaining());
         var turn = citizens.projectionBatch(citizenProjectionCursor, CITIZEN_PROJECTION_BUDGET);
         citizenProjectionCursor = turn.nextIndex();
@@ -2836,6 +2899,7 @@ public final class MinecraftRealmZones {
                         placeWaitingCitizens(player, value.id(), member.anchor());
                         return; // Projection waits for the logical placement checkpoint.
                     }
+                    autoEnrollSchoolPupil(value, member.anchor(), candidate.state());
                     var adapter = citizenProjectionAdapter(player, value, member.anchor());
                     var rest = candidate.state().rest().toOptional().orElseThrow();
                     if (existing instanceof CitizenEntity projection) {
