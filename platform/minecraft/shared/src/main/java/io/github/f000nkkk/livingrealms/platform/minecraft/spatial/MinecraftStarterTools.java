@@ -36,6 +36,22 @@ final class MinecraftStarterTools {
 
     private MinecraftStarterTools() {}
 
+    /** Automatic bootstrap spends two logs only when at least two will remain.
+     * Any usable ordinary stone-mining tool already satisfies the demand. */
+    static boolean needsStarterPickaxe(Container stock) {
+        if (stock == null || MinecraftWorkTools.forBlock(stock,
+                net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 1).isSome()) return false;
+        int logs = 0;
+        for (int i = 0; i < stock.getContainerSize(); i++) {
+            var stack = stock.getItem(i);
+            if (stack.is(Items.OAK_LOG) && stack.getComponentsPatch().isEmpty()) {
+                logs += stack.getCount();
+                if (logs >= LOGS * 2) return true;
+            }
+        }
+        return false;
+    }
+
     static Option<Output> vanilla(ServerLevel world, Tier tier) {
         if (tier == Tier.STONE) {
             var result = pickaxe(world, STONE_PICKAXE, Items.STONE_PICKAXE,
