@@ -94,7 +94,7 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
     static java.util.List<StarterFarm.Work> farmOffers(ServerPlayer owner, Cuboid field, Cuboid territory) {
         if (!StarterFarm.eligible(field, territory)) return java.util.List.of();
         var reader = farmReader(owner, field, territory);
-        return StarterFarm.harvestOffers(field, territory, point -> reader.farmCell(point, field));
+        return StarterFarm.registeredHarvestOffers(field, territory, point -> reader.farmCell(point, field));
     }
 
     static java.util.List<StarterFarm.Work> plantingOffers(ServerPlayer owner, Cuboid field, Cuboid territory,
@@ -114,7 +114,7 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
     static boolean harvestCrop(ServerPlayer owner, Cuboid field, Cuboid territory, StarterFarm.Work work) {
         if (!MinecraftStarterWoodSurvey.dropsEnabled(owner) || !StarterFarm.eligible(field, territory)) return false;
         var reader = farmReader(owner, field, territory);
-        if (!StarterFarm.harvestOffers(field, territory, point -> reader.farmCell(point, field)).contains(work)) return false;
+        if (!StarterFarm.registeredHarvestOffers(field, territory, point -> reader.farmCell(point, field)).contains(work)) return false;
         var crop = work.crop();
         var pos = new BlockPos(crop.x(), crop.y(), crop.z());
         var state = reader.farmState(pos);
