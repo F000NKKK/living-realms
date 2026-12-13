@@ -4019,8 +4019,11 @@ public final class MinecraftRealmZones {
         var housing = new SettlementDevelopment.Housing(local.total(), local.waiting(),
                 citizens.pendingBirthsFor(settlement.id()), homes.homes(), homes.additionalBeds(), homes.unknown(),
                 constructionStocks.andThen(stock -> stock.source(settlement)).isSome(), active);
+        var supply = demographicResources(settlement.id());
+        var food = new SettlementDevelopment.Food(housing.targetBeds(), supplyRegions.containsKey(settlement.id()),
+                supply.verified(), supply.foodUnits());
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
-                privateScaffoldOwner(player));
+                food, privateScaffoldOwner(player));
         return 1;
     }
 
