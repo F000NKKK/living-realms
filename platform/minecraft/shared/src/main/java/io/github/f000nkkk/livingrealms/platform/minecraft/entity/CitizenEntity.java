@@ -271,6 +271,17 @@ public final class CitizenEntity extends PathfinderMob {
         if (level() instanceof ServerLevel level) update.accept(nearbySounds, level);
     }
 
+    /** A brief mutual glance, using the existing replicated attention animation.
+     * Damage cues retain priority; no sound, inventory or logical position changes. */
+    public void greet(CitizenEntity other) {
+        if (!(level() instanceof ServerLevel) || other == this || other.level() != level()
+                || !isAlive() || !other.isAlive()) return;
+        long tick = level().getGameTime();
+        if (CitizenAttention.hitActive(entityData.get(ATTENTION), tick)) return;
+        attend(other.getEyePosition(), tick, false);
+        nextSoundTick = Math.max(nextSoundTick, tick + SOUND_HOLD_TICKS);
+    }
+
     public CitizenAttention visualAttention(float partialTick) {
         return CitizenAttention.sample(entityData.get(ATTENTION), level().getGameTime(), partialTick);
     }
