@@ -85,6 +85,29 @@ final class MinecraftDemographicSupplyReader implements DemographicSupplySurvey.
         return StarterFarm.survey(field, territory, reader::farmCell);
     }
 
+    static java.util.List<StarterFarm.Work> farmOffers(ServerPlayer owner, Cuboid field, Cuboid territory) {
+        if (!StarterFarm.eligible(field, territory)) return java.util.List.of();
+        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
+        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
+        return StarterFarm.harvestOffers(field, territory, reader::farmCell);
+    }
+
+    /** Caller owns a single-use work order, and must verify the live resident at its stance. */
+    static boolean harvestCrop(ServerPlayer owner, Cuboid field, Cuboid territory, StarterFarm.Work work) {
+        if (!field.contains(work.crop()) || field.contains(work.stance())
+                || !territory.contains(work.stance()) || work.crop().y() != work.stance().y()
+                || Math.abs((long) work.crop().x() - work.stance().x())
+                    + Math.abs((long) work.crop().z() - work.stance().z()) != 1
+                || !MinecraftStarterWoodSurvey.dropsEnabled(owner)
+                || !StarterFarm.eligible(field, territory)) return false;
+        var bounds = new Cuboid(new BlockPoint(field.min().x(), field.min().y() - 1, field.min().z()), field.max());
+        var reader = new MinecraftDemographicSupplyReader(owner, bounds);
+        var survey = StarterFarm.survey(field, territory, reader::farmCell);
+        if (!survey.founded() || reader.farmCell(work.crop()) != StarterFarm.Cell.MATURE) return false;
+        var crop = work.crop();
+        return owner.level().destroyBlock(new BlockPos(crop.x(), crop.y(), crop.z()), true);
+    }
+
     private StarterFarm.Cell farmCell(BlockPoint point) {
         var crop = new BlockPos(point.x(), point.y(), point.z());
         var soil = crop.below();
