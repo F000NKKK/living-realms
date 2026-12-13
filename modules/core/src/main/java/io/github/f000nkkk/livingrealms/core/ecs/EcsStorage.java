@@ -538,6 +538,29 @@ public final class EcsStorage implements AutoCloseable {
         return changeComponent(handle, component, chunkCapacity, true, () -> {});
     }
 
+    /** Admit all required components in a single structural relocation.
+     * Allocation refusal leaves the original signature and retained fields intact. */
+    public Result<RelocationStatus, ScratchError> ensureComponents(long handle, int chunkCapacity, int... components) {
+        checkStructuralMutation();
+        registry.size();
+        if (chunkCapacity <= 0) throw new IllegalArgumentException("Chunk capacity must be positive");
+        for (int component : components) catalog.at(component);
+        long address = locations.findLocal(handle);
+        if (address == EntityLocationIndex.ABSENT) return ok(RelocationStatus.ENTITY_NOT_FOUND);
+        var signature = requireChunk(EntityLocationIndex.chunkId(address)).layout().signature();
+        var ids = new java.util.ArrayList<io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId>();
+        for (int i = 0; i < signature.size(); i++) ids.add(catalog.at(signature.ordinalAt(i)).schema().id());
+        for (int component : components) {
+            if (!signature.contains(component)) ids.add(catalog.at(component).schema().id());
+        }
+        var required = ArchetypeSignature.of(catalog, ids);
+        if (required.equals(signature)) return ok(RelocationStatus.UNCHANGED);
+        int targetId = freeChunks.firstAvailable(required);
+        if (targetId != FreeChunkIndex.ABSENT) return ok(relocateLocal(handle, targetId));
+        return addChunk(new ArchetypeLayout(required), Math.min(chunkCapacity, registry.capacity()))
+                .map(id -> relocateNewChunk(handle, id, () -> {}));
+    }
+
     public Result<RelocationStatus, ScratchError> removeComponent(long handle, int component, int chunkCapacity) {
         return changeComponent(handle, component, chunkCapacity, false, () -> {});
     }
