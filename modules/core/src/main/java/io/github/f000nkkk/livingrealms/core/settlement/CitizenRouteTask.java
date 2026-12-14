@@ -36,6 +36,12 @@ public record CitizenRouteTask(BlockPoint expected, BlockPoint goal, int remaini
         };
     }
 
+    /** A locally refused step may be planned again without advancing its saved position. */
+    public int retryDelayAfterUncommittedStep(BlockPoint source, UUID citizen) {
+        return !arrived() && !exhausted() && expected.equals(source)
+                ? retryDelay(CitizenPathSearch.Failure.NO_PATH, citizen) : 0;
+    }
+
     public boolean arrived() {
         return expected.equals(goal);
     }

@@ -40,6 +40,23 @@ final class CitizenRouteTaskTest {
     }
 
     @Test
+    void retriesAnUncommittedStepWithoutResettingOrSpendingTheRemainingRoute() {
+        var citizen = new UUID(0, 1);
+        var task = CitizenRouteTask.start(START, GOAL).advance(START, NEXT).ok().toOptional().orElseThrow();
+        assertEquals(9, task.retryDelayAfterUncommittedStep(NEXT, citizen));
+        assertEquals(10, task.retryDelayAfterUncommittedStep(NEXT, new UUID(0, 2)));
+        assertEquals(0, task.retryDelayAfterUncommittedStep(START, citizen));
+        assertEquals(NEXT, task.expected());
+        assertEquals(GOAL, task.goal());
+        assertEquals(CitizenRouteTask.MAX_STEPS - 1, task.remaining());
+
+        var completed = task.advance(NEXT, GOAL).ok().toOptional().orElseThrow();
+        assertEquals(0, completed.retryDelayAfterUncommittedStep(GOAL, citizen));
+        assertEquals(CitizenRouteTask.MAX_STEPS - 2, completed.remaining());
+        assertEquals(0, new CitizenRouteTask(NEXT, GOAL, 0).retryDelayAfterUncommittedStep(NEXT, citizen));
+    }
+
+    @Test
     void commitsOnlyExpectedStepsAndStopsAtGoal() {
         var task = CitizenRouteTask.start(START, GOAL);
         assertFalse(task.arrived());

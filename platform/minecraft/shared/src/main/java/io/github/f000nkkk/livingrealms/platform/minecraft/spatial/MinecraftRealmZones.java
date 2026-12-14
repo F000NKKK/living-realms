@@ -2648,10 +2648,16 @@ public final class MinecraftRealmZones {
                 continue;
             }
             if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                    route.task().expected(), result.ok().toOptional().orElseThrow(), false) == 0) {
+                    route.task().expected(), result.ok().toOptional().orElseThrow(), false) == 0
+                    && !deferUncommittedCitizenStep(appliedRoute, route.task().expected())) {
                 activeCitizenRoutes.remove(route.citizen(), appliedRoute);
             }
         }
+    }
+
+    private boolean deferUncommittedCitizenStep(ActiveCitizenRoute route, BlockPoint source) {
+        int delay = route.task().retryDelayAfterUncommittedStep(source, route.citizen());
+        return delay > 0 && activeCitizenRoutes.replace(route.citizen(), route, route.deferredUntil(uiTick + delay));
     }
 
     private Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> findCitizenRoute(ServerPlayer player,
@@ -2764,6 +2770,7 @@ public final class MinecraftRealmZones {
     private void advanceCitizenMotion(MinecraftServer server, ActiveCitizenStep active) {
         boolean committed = false;
         boolean renewed = false;
+        boolean blockedBeforeCommit = false;
         try {
             var player = active.player();
             if (server != activeServer || !currentUiPlayer(player) || settlements.isDirty()
@@ -2773,6 +2780,7 @@ public final class MinecraftRealmZones {
             var adapter = citizenProjectionAdapter(player, active.settlement(), active.anchor(), true);
             var projection = adapter.movable(active.citizen(), active.settlement().id(), active.motion(), active.tick());
             if (projection != active.projection()) {
+                blockedBeforeCommit = projection == null;
                 return;
             }
             int nextTick = active.tick() + 1;
@@ -2822,9 +2830,15 @@ public final class MinecraftRealmZones {
                 // The normal projection pass reconciles a failed native
                 // publication without destroying the living entity.
             } else if (!renewed) {
-                var interrupted = activeCitizenRoutes.remove(active.citizen());
+                var interrupted = activeCitizenRoutes.get(active.citizen());
+                boolean deferred = blockedBeforeCommit && interrupted != null
+                        && deferUncommittedCitizenStep(interrupted, active.motion().start());
+                if (interrupted != null && !deferred) {
+                    activeCitizenRoutes.remove(active.citizen(), interrupted);
+                }
                 settleInterruptedCitizen(server, active);
-                if (!active.idle() && (interrupted == null || interrupted.notifyOwner()) && currentUiPlayer(active.player())) {
+                if (!deferred && !active.idle() && (interrupted == null || interrupted.notifyOwner())
+                        && currentUiPlayer(active.player())) {
                     settlementFeedback(active.player(), "step_interrupted");
                 }
             }
