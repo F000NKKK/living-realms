@@ -2216,7 +2216,10 @@ public final class MinecraftRealmZones {
     }
 
     private boolean busyOutsideLesson(UUID citizen) {
-        return carriesMeal(citizen) || busyOutsideMealCargo(citizen);
+        return carriesMeal(citizen) || busyOutsideMealCargo(citizen)
+                || (activeServer != null
+                    && activeServer.overworld().getEntityInAnyDimension(citizen) instanceof CitizenEntity entity
+                    && entity.mealGestureActive());
     }
 
     private boolean busyOutsideMealCargo(UUID citizen) {
@@ -3358,6 +3361,7 @@ public final class MinecraftRealmZones {
                                 MinecraftCitizenProjection.settleInPlace(projection, rest);
                             }
                             adapter.refreshAppearance(projection, value.id(), rest);
+                            syncMealCarryVisual(projection, value.id());
                             if (offerMealRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
                             if (offerCargoRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
                             ready.add(new PendingIdleStep(player, candidate, member.anchor(),
@@ -4678,6 +4682,27 @@ public final class MinecraftRealmZones {
     }
 
     /** Existing durable custody takes precedence over new work, even after restart. */
+    private void syncMealCarryVisual(CitizenEntity carrier, UUID settlement) {
+        var ledger = foodRations.toOptional().orElse(null);
+        var held = ledger == null ? null : ledger.cargo(carrier.getUUID());
+        if (held == null || !held.settlement().equals(settlement) || ledger.returnBlocked(carrier.getUUID())) {
+            carrier.stopCarriedMeal();
+        } else if (carrier.workCargo().getItem(0).isEmpty()) {
+            carrier.showCarriedMeal(new ItemStack(held.portions().getFirst().food().item()));
+        }
+    }
+
+    /** Visuals are best effort only; no failure may undo a committed meal. */
+    private void showConfirmedFeeding(CitizenEntity parent, CitizenEntity child, ItemStack food) {
+        if (food.isEmpty()) return;
+        try {
+            parent.showFeedingMeal(food);
+            child.showMealItem(food);
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot show confirmed feeding", error);
+        }
+    }
+
     private boolean offerMealRecovery(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
             CitizenPosition.State state, CitizenEntity carrier, CitizenPosition.Rest rest) {
         UUID id = state.identity().citizen();
@@ -4803,16 +4828,19 @@ public final class MinecraftRealmZones {
                     if (carrier.distanceToSqr(child) <= 4.0 && carrier.hasLineOfSight(child)) {
                         ledger.prepareDelivery(receipt, citizens.day(), job.returning()).publish();
                         ledger.queueSave(activeServer);
+                        showConfirmedFeeding(carrier, child, new ItemStack(job.returning().portions().getFirst().food().item()));
                     }
                 } else if (ledger.returnToStock(receipt, job.returning(), survey.barrel(job.stock()))) {
                     ledger.queueSave(activeServer);
+                    carrier.stopCarriedMeal();
                 }
             }
         } catch (RuntimeException error) {
             ledger.queueSave(activeServer);
             LOGGER.error("Cannot confirm portable meal recovery", error);
         } finally {
-            finishMealVisit(job);
+            try { syncMealCarryVisual(carrier, settlement.id()); }
+            finally { finishMealVisit(job); }
         }
     }
 
@@ -4919,7 +4947,12 @@ public final class MinecraftRealmZones {
                     && MinecraftCitizenProjection.atFeet(parent, parentRest.feet());
         });
         // The child's receipt owns the debit, never the parent's own daily ration.
-        if (caregiver.isPresent()) return confirmMealDebit(barrel, receipt, day, id) != null;
+        if (caregiver.isPresent()) {
+            var plan = confirmMealDebit(barrel, receipt, day, id);
+            if (plan != null && player.level().getEntityInAnyDimension(caregiver.orElseThrow()) instanceof CitizenEntity parent)
+                showConfirmedFeeding(parent, infant, plan.firstFood());
+            return plan != null;
+        }
         var ledger = foodRations.toOptional().orElseThrow();
         // Selection tests no more than two recorded parents; the shared search gate
         // prevents a second terrain search in the same scheduler tick.
@@ -4981,7 +5014,8 @@ public final class MinecraftRealmZones {
             LOGGER.error("Cannot confirm portable meal pickup", error);
         } finally {
             // Successful custody is picked up by the normal bounded recovery pass.
-            finishMealVisit(job);
+            try { syncMealCarryVisual(carrier, settlement.id()); }
+            finally { finishMealVisit(job); }
         }
     }
 
