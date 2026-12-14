@@ -1,5 +1,13 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.util.List;
+import java.util.UUID;
+import com.mojang.serialization.JsonOps;
+import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.identity.Revision;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
@@ -153,5 +161,83 @@ final class MinecraftDailyFoodTest {
         assertTrue(empty.firstFood().isEmpty());
         var vegetable = MinecraftDailyFood.planMeal(stock, 3);
         assertTrue(vegetable.firstFood().is(Items.CARROT));
+    }
+
+    @Test
+    void portableMealRequiresConfirmedPickupAndSurvivesRestartUntilDelivery() {
+        var home = new UUID(0, 1);
+        var parent = new UUID(0, 2);
+        var infant = new UUID(0, 3);
+        var other = new UUID(0, 4);
+        var source = new BlockPoint(3, 64, 4);
+        var settlement = new Settlement(home, parent, new NamespacedId("minecraft", "overworld"),
+                new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(32, 80, 32)), new Revision(1));
+        var ledger = new MinecraftFoodRations();
+        assertTrue(ledger.enable(settlement, source));
+        var stock = new SimpleContainer(stack(Items.BREAD, 1), stack(Items.CARROT, 8));
+        var receipt = ledger.get(home);
+        var unconfirmed = ledger.preparePickup(receipt, 1, parent, infant, MinecraftDailyFood.planMeal(stock, 3));
+        assertThrows(IllegalStateException.class, unconfirmed::publish);
+        assertNull(ledger.cargo(parent));
+        assertEquals(1, stock.getItem(0).getCount());
+
+        var staleDirectMeal = ledger.prepareMeal(receipt, 1, infant, 3);
+        var plan = MinecraftDailyFood.planMeal(stock, 3);
+        var pickup = ledger.preparePickup(receipt, 1, parent, infant, plan);
+        assertThrows(IllegalArgumentException.class, () -> ledger.preparePickup(receipt, 1, other, infant, plan));
+        assertTrue(plan.commit(stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        pickup.publish();
+        assertThrows(IllegalStateException.class, pickup::publish);
+        assertThrows(IllegalStateException.class, staleDirectMeal::publish);
+        assertEquals(List.of(new MinecraftMealCargo.Portion(MinecraftMealCargo.Food.BREAD, 1),
+                new MinecraftMealCargo.Portion(MinecraftMealCargo.Food.CARROT, 2)), ledger.cargo(parent).portions());
+        assertTrue(stock.getItem(0).isEmpty());
+        assertEquals(6, stock.getItem(1).getCount());
+        assertEquals(-1, ledger.get(home).units(infant, 1));
+        assertFalse(ledger.due(ledger.get(home), 1, infant));
+        assertTrue(ledger.due(ledger.get(home), 1, parent));
+        assertThrows(IllegalArgumentException.class, () -> ledger.preparePickup(receipt, 1, other, infant,
+                MinecraftDailyFood.planMeal(stock, 3)));
+        assertThrows(IllegalArgumentException.class, () -> ledger.preparePickup(receipt, 1, parent, other,
+                MinecraftDailyFood.planMeal(stock, 3)));
+
+        assertTrue(ledger.advanceDay(2));
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        var held = restored.cargo(parent);
+        assertEquals(ledger.cargo(parent), held);
+        assertEquals(3, held.units());
+        assertFalse(restored.due(restored.get(home), 2, infant));
+        assertThrows(IllegalArgumentException.class, () -> restored.prepareDelivery(restored.get(home), 0, held));
+        assertThrows(IllegalArgumentException.class, () -> restored.prepareDelivery(restored.get(home), 2, ledger.cargo(parent)));
+        var delivery = restored.prepareDelivery(restored.get(home), 2, held);
+        var repeated = restored.prepareDelivery(restored.get(home), 2, held);
+        delivery.publish();
+        assertNull(restored.cargo(parent));
+        assertEquals(3, restored.get(home).units(infant, 2));
+        assertEquals(-1, restored.get(home).units(parent, 2));
+        assertThrows(IllegalStateException.class, delivery::publish);
+        assertThrows(IllegalStateException.class, repeated::publish);
+        assertEquals(6, stock.getItem(1).getCount(), "delivery does not debit stock a second time");
+    }
+
+    @Test
+    void cargoValidationRejectsInvalidFoodCountsAndSelfDelivery() {
+        var home = new UUID(0, 1);
+        var parent = new UUID(0, 2);
+        var child = new UUID(0, 3);
+        var source = new net.minecraft.core.BlockPos(3, 64, 4);
+        var bread = new MinecraftMealCargo.Portion(MinecraftMealCargo.Food.BREAD, 2);
+        var carrot = new MinecraftMealCargo.Portion(MinecraftMealCargo.Food.CARROT, 2);
+        assertFalse(new MinecraftMealCargo(home, parent, parent, 0, source, List.of(bread)).valid());
+        assertFalse(new MinecraftMealCargo(home, parent, child, -1, source, List.of(bread)).valid());
+        assertFalse(new MinecraftMealCargo(home, parent, child, 0, source, List.of()).valid());
+        assertFalse(new MinecraftMealCargo(home, parent, child, 0, source, List.of(bread, bread)).valid());
+        assertFalse(new MinecraftMealCargo(home, parent, child, 0, source, List.of(bread, carrot)).valid());
+        assertFalse(new MinecraftMealCargo(home, parent, child, 0, source,
+                List.of(new MinecraftMealCargo.Portion(MinecraftMealCargo.Food.BREAD, 0))).valid());
+        assertTrue(new MinecraftMealCargo(home, parent, child, 0, source, List.of(bread)).valid());
     }
 }
