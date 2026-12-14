@@ -166,7 +166,32 @@ final class MinecraftFoodRations extends SavedData {
                 <= MAX_DAILY_RESIDENTS;
     }
 
+    /** Prepared on the owner thread before a native debit; publication is single-use. */
+    final class Prepared {
+        private final Receipt previous;
+        private final Receipt next;
+        private boolean attempted;
+
+        private Prepared(Receipt previous, Receipt next) {
+            this.previous = previous;
+            this.next = next;
+        }
+
+        void publish() {
+            if (attempted) throw new IllegalStateException("Ration preparation already consumed");
+            attempted = true;
+            if (!canAllocate(previous, next.day(), next.roster()))
+                throw new IllegalStateException("Stale ration preparation");
+            entries.replaceAll((id, old) -> old.day() < next.day() ? old.withoutRoster() : old);
+            entries.put(next.settlement(), next);
+        }
+    }
+
     void record(Receipt receipt, long day, long demand, int consumed, List<UUID> roster) {
+        prepare(receipt, day, demand, consumed, roster).publish();
+    }
+
+    Prepared prepare(Receipt receipt, long day, long demand, int consumed, List<UUID> roster) {
         var candidate = new Receipt(receipt.settlement(), receipt.founder(), receipt.dimension(), receipt.stock(),
                 day, demand, consumed, roster, List.of());
         if (!canAllocate(receipt, day, roster) || !candidate.valid()) throw new IllegalArgumentException("Invalid ration transition");
@@ -184,8 +209,7 @@ final class MinecraftFoodRations extends SavedData {
         }
         var next = new Receipt(candidate.settlement(), candidate.founder(), candidate.dimension(), candidate.stock(),
                 day, demand, consumed, roster, nutrition);
-        entries.replaceAll((id, old) -> old.day() < day ? old.withoutRoster() : old);
-        entries.put(receipt.settlement(), next);
+        return new Prepared(receipt, next);
     }
 
     void queueSave(MinecraftServer server) { server.getDataStorage().set(TYPE, this); }
