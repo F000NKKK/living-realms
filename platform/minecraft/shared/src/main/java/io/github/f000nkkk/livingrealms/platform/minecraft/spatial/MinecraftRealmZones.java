@@ -3425,14 +3425,22 @@ public final class MinecraftRealmZones {
         if (!privateScaffoldOwner(player) || !(foodRations instanceof Some<MinecraftFoodRations>(var registry))) {
             return settlementFeedback(player, "ration_unavailable");
         }
-        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement))
-                .filter(point -> SettlementDialog.stockArgument(point).equals(expected)).toOptional().orElse(null);
-        if (stock == null || !breadSupplyCurrent(settlement, anchor, stock)
-                || new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) == null
-                || !registry.enable(settlement, stock)) return settlementFeedback(player, "ration_stock");
+        // A fresh single-block selection is explicit consent to this food source.
+        // Never derive the assignment from the construction stock or a stale dialog.
+        var stock = selectedMealStock(player, settlement, anchor)
+                .filter(point -> SettlementDialog.stockArgument(point).equals(expected)).orElse(null);
+        if (stock == null || !registry.enable(settlement, stock)) return settlementFeedback(player, "ration_stock");
+        mealReviewTicket = null;
         registry.queueSave(activeServer);
         settlementFeedback(player, "ration_enabled");
         return 1;
+    }
+
+    private java.util.Optional<BlockPoint> selectedMealStock(ServerPlayer player,
+            SettlementRegistry.Settlement settlement, BlockPoint marker) {
+        return singleSelectedStock(player, settlement).toOptional()
+                .filter(stock -> breadSupplyCurrent(settlement, marker, stock)
+                        && new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) != null);
     }
 
     private int registerSupply(ServerPlayer player) {
@@ -4910,8 +4918,8 @@ public final class MinecraftRealmZones {
                 || !(foodRations instanceof Some<MinecraftFoodRations>(var ledger))) return null;
         var receipt = ledger.get(settlement.id());
         if (receipt == null || !receipt.matches(settlement, receipt.point())
-                || !supply.bounds().contains(receipt.point())
-                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(receipt.point()::equals)) return null;
+                || !settlement.territory().contains(receipt.point())
+                || !supply.bounds().contains(receipt.point())) return null;
         return receipt;
     }
 
@@ -5551,11 +5559,15 @@ public final class MinecraftRealmZones {
         var farm = farmRegions.toOptional().map(registry -> registry.get(settlement.id()))
                 .filter(region -> region.matches(settlement, anchor))
                 .map(region -> MinecraftDemographicSupplyReader.farm(player, region.bounds(), settlement.territory()));
-        var rationStock = constructionStocks.andThen(stocks -> stocks.source(settlement))
+        var bakeryStock = constructionStocks.andThen(stocks -> stocks.source(settlement))
                 .filter(stock -> breadSupplyCurrent(settlement, anchor, stock)
                         && new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) != null).toOptional();
-        var ration = foodRations.toOptional().map(registry -> registry.get(settlement.id()))
-                .filter(receipt -> rationStock.filter(stock -> receipt.matches(settlement, stock)).isPresent());
+        var assignedRation = foodRations.toOptional().map(registry -> registry.get(settlement.id()))
+                .filter(receipt -> receipt.matches(settlement, receipt.point()));
+        var ration = java.util.Optional.ofNullable(authorizedMealStock(player, settlement, anchor))
+                .filter(receipt -> new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(receipt.point()) != null);
+        var rationSelection = selectedMealStock(player, settlement, anchor)
+                .filter(point -> ration.isEmpty() || !ration.orElseThrow().point().equals(point));
         SettlementDialog.development(player, COMMAND, settlement.id(), settlement.revision().value(), housing,
                 food, privateScaffoldOwner(player), supplyOwnerAllowed(player),
                 selectionBounds(player).filter(bounds -> DemographicSupplySurvey.eligible(bounds, settlement.territory())).toOptional(),
@@ -5564,10 +5576,11 @@ public final class MinecraftRealmZones {
                         .filter(bounds -> constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(stock ->
                             breadSupplyCurrent(settlement, anchor, stock) && MinecraftStarterWorkshop.installed(player,
                                 settlement.territory(), stock, bounds.min()))).toOptional(),
-                rationStock, ration.isPresent(), MinecraftDailyFood.demand((int) local.total()),
-                ration.map(MinecraftFoodRations.Receipt::day).orElse(-1L),
-                ration.map(MinecraftFoodRations.Receipt::demand).orElse(0L),
-                ration.map(MinecraftFoodRations.Receipt::consumed).orElse(0),
+                bakeryStock, assignedRation.map(MinecraftFoodRations.Receipt::point), rationSelection,
+                ration.isPresent(), MinecraftDailyFood.demand((int) local.total()),
+                assignedRation.map(MinecraftFoodRations.Receipt::day).orElse(-1L),
+                assignedRation.map(MinecraftFoodRations.Receipt::demand).orElse(0L),
+                assignedRation.map(MinecraftFoodRations.Receipt::consumed).orElse(0),
                 registered == null ? 0 : registered.bakery().map(MinecraftSupplyRegions.Bakery::target).orElse(0));
         return 1;
     }
