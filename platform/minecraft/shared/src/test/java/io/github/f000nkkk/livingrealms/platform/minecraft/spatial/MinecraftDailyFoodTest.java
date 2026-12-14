@@ -457,4 +457,74 @@ final class MinecraftDailyFoodTest {
         assertNull(restored.visibleCargo(meal.parent(), meal.home()));
         assertEquals(3, restored.get(meal.home()).units(meal.infant(), 1));
     }
+
+    @Test
+    void reconciliationOfUncertainReturnChangesCustodyOnlyAndRejectsStaleReviews() {
+        for (var decision : MinecraftFoodRations.Reconciliation.values()) {
+            var meal = pickedUpMeal();
+            var ledger = meal.ledger();
+            var receipt = ledger.get(meal.home());
+            var stock = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
+            assertNull(ledger.review(meal.parent()));
+            assertFalse(ledger.reconcile(null, decision));
+            assertThrows(IllegalStateException.class, () -> ledger.returnCargo(receipt, meal.held(), stock, items -> {
+                assertNull(ledger.review(meal.parent()), "In-flight native publication cannot be reconciled");
+                throw new IllegalStateException("unknown outcome");
+            }, food -> stack(food.item(), 1)));
+            var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+            var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+            var review = restored.review(meal.parent());
+            assertNotNull(review);
+            assertEquals(MinecraftFoodRations.Uncertainty.RETURN, review.uncertainty());
+            assertFalse(restored.reconcile(ledger.review(meal.parent()), decision), "Old archive identity");
+            assertFalse(restored.reconcile(new MinecraftFoodRations.Review(review.held(),
+                    MinecraftFoodRations.Uncertainty.PICKUP), decision));
+            assertFalse(restored.reconcile(review, null));
+            restored.setDirty(false);
+            assertTrue(restored.reconcile(review, decision));
+            assertTrue(restored.isDirty());
+            assertFalse(restored.reconcile(review, decision));
+            assertNull(restored.review(meal.parent()));
+            assertFalse(restored.returnBlocked(meal.parent()));
+            boolean retained = decision == MinecraftFoodRations.Reconciliation.IN_CUSTODY;
+            assertEquals(retained, restored.cargo(meal.parent()) != null);
+            assertEquals(!retained, restored.due(restored.get(meal.home()), 1, meal.infant()));
+            assertEquals(-1, restored.get(meal.home()).units(meal.infant(), 1));
+            assertEquals(60, stock.getItem(0).getCount());
+            assertEquals(60, stock.getItem(1).getCount());
+            var after = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, restored).getOrThrow();
+            var reloaded = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, after).getOrThrow();
+            assertFalse(reloaded.returnBlocked(meal.parent()));
+            assertEquals(retained, reloaded.cargo(meal.parent()) != null);
+        }
+    }
+
+    @Test
+    void reconciliationOfUncertainPickupDoesNotInventStockOrNutrition() {
+        var home = new UUID(0, 1);
+        var parent = new UUID(0, 2);
+        var infant = new UUID(0, 3);
+        var settlement = new Settlement(home, parent, new NamespacedId("minecraft", "overworld"),
+                new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(32, 80, 32)), new Revision(1));
+        for (var decision : MinecraftFoodRations.Reconciliation.values()) {
+            var ledger = new MinecraftFoodRations();
+            assertTrue(ledger.enable(settlement, new BlockPoint(3, 64, 4)));
+            var receipt = ledger.get(home);
+            var stock = new SimpleContainer(stack(Items.BREAD, 4));
+            var pickup = ledger.preparePickup(receipt, 1, parent, infant, MinecraftDailyFood.planMeal(stock, 3));
+            assertThrows(IllegalStateException.class, () -> pickup.transfer(stock, items -> {
+                assertNull(ledger.review(parent));
+                throw new IllegalStateException("uncertain native pickup");
+            }));
+            var review = ledger.review(parent);
+            assertNotNull(review);
+            assertEquals(MinecraftFoodRations.Uncertainty.PICKUP, review.uncertainty());
+            assertTrue(ledger.reconcile(review, decision));
+            assertFalse(ledger.reconcile(review, decision));
+            assertFalse(ledger.returnBlocked(parent));
+            assertEquals(decision == MinecraftFoodRations.Reconciliation.IN_CUSTODY, ledger.cargo(parent) != null);
+            assertEquals(4, stock.getItem(0).getCount());
+            assertEquals(-1, ledger.get(home).units(infant, 1));
+        }
+    }
 }
