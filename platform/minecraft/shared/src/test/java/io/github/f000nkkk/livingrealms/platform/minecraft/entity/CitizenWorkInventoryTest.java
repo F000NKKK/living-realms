@@ -46,6 +46,19 @@ final class CitizenWorkInventoryTest {
     }
 
     @Test
+    void cargoMutationMarksAuthoritativeStorageDirty() {
+        var inventory = new CitizenWorkInventory();
+        var cargo = inventory.bind(RESIDENT, HOME);
+        assertFalse(inventory.isDirty(), "binding an empty slot must not require a save");
+        cargo.setItem(0, stack(Items.WHEAT, 12));
+        assertTrue(inventory.isDirty(), "deposit must require a save");
+        inventory.setDirty(false);
+        assertEquals(12, cargo.removeItem(0, 12).getCount());
+        assertTrue(inventory.isDirty(), "withdrawal must require a save");
+        assertTrue(cargo.getItem(0).isEmpty());
+    }
+
+    @Test
     void emptySlotsAreNotWrittenToTheWorldArchive() {
         var inventory = new CitizenWorkInventory();
         assertNotNull(inventory.bind(RESIDENT, HOME));
