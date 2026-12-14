@@ -70,6 +70,14 @@ final class MinecraftFoodRations extends SavedData {
         int units(UUID citizen, long currentDay) {
             return day == currentDay ? CitizenRationAllocation.units(roster, day, consumed, citizen) : -1;
         }
+        /** Preserve the daily fatigue floor, and allow accumulated debt to prolong recovery. */
+        int workUnits(UUID citizen, long currentDay) {
+            int units = units(citizen, currentDay);
+            if (units < 0) return units;
+            int full = CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN;
+            int penalty = (debt(citizen) * full + MAX_FOOD_DEBT - 1) / MAX_FOOD_DEBT;
+            return Math.min(units, full - penalty);
+        }
         Receipt withoutRoster() {
             return roster.isEmpty() ? this : new Receipt(settlement, founder, dimension, stock, day, demand, consumed, List.of(), nutrition);
         }
