@@ -320,8 +320,8 @@ final class CitizenPocketInventory extends SavedData {
         return replaceClaimed(resident, order, List.of(new Change(index, expected, replacement)));
     }
 
-    /** Validate every changed slot before publishing any change to the resident inventory. */
-    boolean replaceClaimed(UUID resident, UUID order, List<Change> changes) {
+    /** Validate the entire detached before-image, without changing any slot. */
+    boolean matchesClaimed(UUID resident, UUID order, List<Change> changes) {
         requireNonNull(order);
         var inventory = rows.get(resident);
         if (workClaim(resident).equals(order) || inventory == null || changes.isEmpty() || changes.size() > SLOTS) return false;
@@ -332,6 +332,13 @@ final class CitizenPocketInventory extends SavedData {
                     || !ItemStack.matches(inventory.slots.getItem(index), change.expected())
                     || (!change.replacement().isEmpty() && !validStack(change.replacement()))) return false;
         }
+        return true;
+    }
+
+    /** Validate every changed slot before publishing any change to the resident inventory. */
+    boolean replaceClaimed(UUID resident, UUID order, List<Change> changes) {
+        if (!matchesClaimed(resident, order, changes)) return false;
+        var inventory = rows.get(resident);
         for (var change : changes) inventory.slots.setItem(change.index(), change.replacement().copy());
         setDirty();
         return true;

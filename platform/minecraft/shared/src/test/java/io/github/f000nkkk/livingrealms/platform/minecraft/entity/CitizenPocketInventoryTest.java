@@ -284,6 +284,84 @@ final class CitizenPocketInventoryTest {
         assertTrue(pockets.releaseEmptyTransport(FIRST, order));
     }
 
+    private static void publishStock(net.minecraft.world.SimpleContainer stock, List<ItemStack> replacement) {
+        for (int i = 0; i < replacement.size(); i++) stock.setItem(i, replacement.get(i));
+    }
+
+    @Test
+    void stockTransferConservesSeveralStacksAndUnrelatedPersonalItems() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        var source = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64),
+                sample.copyWithCount(64), sample.copyWithCount(64), new ItemStack(Items.APPLE, 7));
+        var destination = new net.minecraft.world.SimpleContainer(sample.copyWithCount(60),
+                ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY);
+        assertTrue(pockets.insert(FIRST, sample.copyWithCount(5)).isEmpty());
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 180));
+        var load = ResidentStockTransfer.prepare(source, pockets, FIRST, order, sample, 180,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        assertEquals(64, source.getItem(0).getCount());
+        assertEquals(ResidentStockTransfer.Outcome.APPLIED, load.publish(items -> publishStock(source, items)));
+        assertEquals(ResidentStockTransfer.Outcome.NO_EFFECT, load.publish(items -> fail("replay")));
+        assertEquals(12, source.getItem(2).getCount());
+        assertEquals(7, source.getItem(3).getCount());
+        assertEquals(185, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        var restored = roundTrip(pockets);
+        var unload = ResidentStockTransfer.prepare(destination, restored, FIRST, order, sample, 180,
+                ResidentStockTransfer.Direction.DEPOSIT).orElseThrow();
+        assertEquals(ResidentStockTransfer.Outcome.APPLIED, unload.publish(items -> publishStock(destination, items)));
+        assertEquals(240, destination.getItems().stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(5, restored.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertTrue(restored.releaseEmptyTransport(FIRST, order));
+    }
+
+    @Test
+    void stockTransferRefusesStaleBeforeImagesAndQuarantinesPublicationFailures() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        var source = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64), sample.copyWithCount(64));
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 100));
+        assertTrue(ResidentStockTransfer.prepare(source, pockets, FIRST, order, sample, 129,
+                ResidentStockTransfer.Direction.PICKUP).isEmpty());
+        var stale = ResidentStockTransfer.prepare(source, pockets, FIRST, order, sample, 100,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        source.getItem(1).shrink(1);
+        assertEquals(ResidentStockTransfer.Outcome.NO_EFFECT, stale.publish(items -> fail("stale stock")));
+        assertTrue(pockets.contents(FIRST).isEmpty());
+        var fresh = ResidentStockTransfer.prepare(source, pockets, FIRST, order, sample, 100,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        assertEquals(ResidentStockTransfer.Outcome.UNCERTAIN, fresh.publish(items -> {
+            publishStock(source, items);
+            throw new IllegalStateException("publication interrupted");
+        }));
+        assertEquals(ResidentStockTransfer.Outcome.NO_EFFECT, fresh.publish(items -> fail("uncertain replay")));
+        assertTrue(pockets.contents(FIRST).isEmpty());
+        assertEquals(27, source.getItems().stream().mapToInt(ItemStack::getCount).sum());
+        assertTrue(pockets.claim(FIRST, 0).isPresent());
+    }
+
+    @Test
+    void stockTransferRejectsFullDestinationAndChangedCarrierBeforeAnyWrite() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 65));
+        assertTrue(pockets.replaceClaimed(FIRST, order,
+                pockets.transportLoad(FIRST, order, sample, 65).orElseThrow()));
+        var full = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64), new ItemStack(Items.APPLE, 1));
+        assertTrue(ResidentStockTransfer.prepare(full, pockets, FIRST, order, sample, 65,
+                ResidentStockTransfer.Direction.DEPOSIT).isEmpty());
+        var destination = new net.minecraft.world.SimpleContainer(2);
+        var plan = ResidentStockTransfer.prepare(destination, pockets, FIRST, order, sample, 65,
+                ResidentStockTransfer.Direction.DEPOSIT).orElseThrow();
+        assertTrue(pockets.replaceClaimed(FIRST, order, 1, sample, sample.copyWithCount(2)));
+        assertEquals(ResidentStockTransfer.Outcome.NO_EFFECT, plan.publish(items -> fail("stale cargo")));
+        assertTrue(destination.isEmpty());
+        assertEquals(66, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+    }
+
     @Test
     void fullInventoryLeavesAllUnacceptedItemsInTheWorld() {
         var pockets = new CitizenPocketInventory();
