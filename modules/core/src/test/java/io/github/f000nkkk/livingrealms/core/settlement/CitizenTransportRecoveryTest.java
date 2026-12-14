@@ -75,10 +75,16 @@ final class CitizenTransportRecoveryTest {
     }
 
     @Test
-    void orphanAndConflictingWorkersFailWithoutDeletingRecords() throws IOException {
+    void missingCheckpointIsReconstructedButConflictingWorkersFailWithoutDeletingRecords() throws IOException {
         var a = order(1);
         var selected = write(a, 90, PICKUP);
-        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of()));
+        var missing = CitizenTransportRecovery.reconcile(root, LIMITS, List.of());
+        assertEquals(List.of(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP))),
+                missing);
+        var restored = CitizenTransportOrders.restore(LIMITS, missing).orElseThrow();
+        assertTrue(restored.pending().isEmpty());
+        assertTrue(restored.ownsWorker(id(90)));
+        assertTrue(restored.holdPublication(restored.current(a.id()).orElseThrow(), PICKUP).isEmpty());
         var path = CitizenTransportSealing.intentPath(root, selected);
         assertTrue(Files.exists(path));
         assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(
@@ -86,6 +92,26 @@ final class CitizenTransportRecoveryTest {
         write(a, 91, DEPOSIT);
         assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
         assertTrue(Files.exists(CitizenTransportJournal.admissionPath(path)));
+    }
+
+    @Test
+    void multipleMissingOrdersAreStableAndCannotExceedTheWorldQuota() throws IOException {
+        var a = order(1);
+        var b = order(2);
+        var c = order(3);
+        write(b, 91, PICKUP);
+        write(a, 90, PICKUP);
+        write(a, 90, DEPOSIT);
+        var rows = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(c)));
+        assertEquals(List.of(c, a, b), rows.stream().map(CitizenTransportOrders.SavedOrder::order).toList());
+        assertEquals(UNCERTAIN, rows.get(1).phase());
+        assertTrue(rows.get(1).uncertainTransfer().isEmpty());
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root,
+                new ScopedWorkQuota.Limits(2, 2, 2, 1), List.of(queued(c))));
+        var conflicting = new CitizenTransportOrders.Order(b.id(), b.kingdom(), b.settlement(),
+                b.dimension(), b.source(), b.destination(), b.resource(), b.units() + 1, b.priority());
+        write(conflicting, 91, DEPOSIT);
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of()));
     }
 
     @Test

@@ -6,11 +6,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -19,7 +19,8 @@ import static io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOr
 
 /**
  * Cold reconciliation, before any worker dispatch. Disk records may conservatively
- * strengthen a known order's quarantine, but cannot create or retire an order.
+ * strengthen a known order's quarantine or reconstruct a missing, non-executable
+ * custody candidate. No disk record grants dispatch or retirement authority.
  * All files remain untouched; the host authenticates the resulting rows separately.
  */
 public final class CitizenTransportRecovery {
@@ -38,7 +39,8 @@ public final class CitizenTransportRecovery {
     /**
      * Bound matching directory records by the configured world order quota.
      * A stale checkpoint may be strengthened to UNCERTAIN, never made executable.
-     * Unknown/orphaned or invalid records refuse the entire recovery; no auto repair.
+     * A valid admission missing from the checkpoint is retained as a quarantined
+     * candidate. Invalid or contradictory records still refuse reconstruction.
      */
     public static List<CitizenTransportOrders.SavedOrder> reconcile(Path worldRoot,
             ScopedWorkQuota.Limits limits, List<CitizenTransportOrders.SavedOrder> checkpoint) throws IOException {
@@ -54,7 +56,8 @@ public final class CitizenTransportRecovery {
                 throw new IOException("Duplicate transport checkpoint order");
             }
         }
-        var admissions = new HashMap<UUID, EnumMap<CitizenTransportOrders.Transfer, CitizenTransportJournal.Selection>>();
+        var admissions = new TreeMap<UUID, EnumMap<CitizenTransportOrders.Transfer, CitizenTransportJournal.Selection>>();
+        int uniqueOrders = rows.size();
         long count = 0;
         try (var files = Files.newDirectoryStream(worldRoot, CitizenTransportSealing.INTENT_PREFIX + "*")) {
             for (var file : files) {
@@ -63,16 +66,22 @@ public final class CitizenTransportRecovery {
                 }
                 var key = parse(file);
                 var row = rows.get(key.id());
-                if (row == null) {
-                    throw new IOException("Orphan transport record; preserve world for reconciliation");
+                var directions = admissions.get(key.id());
+                if (directions == null) {
+                    if (row == null) {
+                        if (uniqueOrders >= limits.world()) {
+                            throw new IOException("Recovered transport order quota exceeded");
+                        }
+                        uniqueOrders++;
+                    }
+                    directions = new EnumMap<>(CitizenTransportOrders.Transfer.class);
+                    admissions.put(key.id(), directions);
                 }
-                var directions = admissions.computeIfAbsent(key.id(),
-                        ignored -> new EnumMap<>(CitizenTransportOrders.Transfer.class));
                 if (!directions.containsKey(key.transfer())) {
                     var path = CitizenTransportSealing.intentPath(worldRoot, key.id(), key.transfer());
                     var candidate = CitizenTransportJournal.inspectAdmission(path, key.id(), key.transfer());
-                    if (!candidate.order().equals(row.order())
-                            || (row.worker() != null && !row.worker().equals(candidate.worker()))) {
+                    if (row != null && (!candidate.order().equals(row.order())
+                            || (row.worker() != null && !row.worker().equals(candidate.worker())))) {
                         throw new IOException("Transport admission conflicts with checkpoint");
                     }
                     directions.put(key.transfer(), candidate);
@@ -81,10 +90,20 @@ public final class CitizenTransportRecovery {
         } catch (DirectoryIteratorException failure) {
             throw failure.getCause();
         }
-        var result = new ArrayList<CitizenTransportOrders.SavedOrder>(rows.size());
+        var result = new ArrayList<CitizenTransportOrders.SavedOrder>(uniqueOrders);
         for (var row : rows.values()) {
             var directions = admissions.get(row.order().id());
             result.add(directions == null ? row : quarantine(row, directions));
+        }
+        // Stable order for missing checkpoint rows, regardless of filesystem enumeration.
+        for (var entry : admissions.entrySet()) {
+            if (rows.containsKey(entry.getKey())) {
+                continue;
+            }
+            var directions = entry.getValue();
+            var candidate = directions.values().iterator().next();
+            var missing = new CitizenTransportOrders.SavedOrder(candidate.order(), candidate.worker(), UNCERTAIN);
+            result.add(quarantine(missing, directions));
         }
         return List.copyOf(result);
     }
@@ -109,8 +128,9 @@ public final class CitizenTransportRecovery {
             Map<CitizenTransportOrders.Transfer, CitizenTransportJournal.Selection> directions) throws IOException {
         var pickup = directions.get(CitizenTransportOrders.Transfer.PICKUP);
         var deposit = directions.get(CitizenTransportOrders.Transfer.DEPOSIT);
-        if (pickup != null && deposit != null && !pickup.worker().equals(deposit.worker())) {
-            throw new IOException("Transport directions disagree on worker");
+        if (pickup != null && deposit != null
+                && (!pickup.worker().equals(deposit.worker()) || !pickup.order().equals(deposit.order()))) {
+            throw new IOException("Transport directions disagree on order or worker");
         }
         var candidate = pickup == null ? deposit : pickup;
         Optional<CitizenTransportOrders.Transfer> direction = Optional.empty();
