@@ -512,6 +512,14 @@ final class WorldSpatialCitizenSessionTest {
                     assertTrue(session.ensureInitialCrew(HOME).isOk());
                     assertTrue(session.ensureInitialCrew(other).isOk());
                     assertEquals(Map.of(HOME, 4, other, 4), session.populationBySettlement());
+                    assertEquals(java.util.stream.IntStream.range(0, 4)
+                            .mapToObj(index -> CitizenWorldContracts.initialIdentity(HOME, index)).sorted().toList(),
+                            session.residentIds(HOME));
+                    assertEquals(java.util.stream.IntStream.range(0, 4)
+                            .mapToObj(index -> CitizenWorldContracts.initialIdentity(other, index)).sorted().toList(),
+                            session.residentIds(other));
+                    assertEquals(List.of(), session.residentIds(new UUID(999, 999)));
+                    assertThrows(NullPointerException.class, () -> session.residentIds(null));
                     assertTrue(session.scheduleBirth(123, mother, otherFather, true).isErr());
                     var observations = new java.util.HashMap<UUID, Integer>();
                     var report = session.simulateDay(123, 0, 4, 16, id -> {
