@@ -159,6 +159,23 @@ final class MinecraftFoodRations extends SavedData {
         return true;
     }
 
+    /** Retire completed observation windows without inventing meals or changing debt.
+     * Advance the day watermark too: expired observations must never be replayable.
+     */
+    boolean advanceDay(long day) {
+        if (day < 0) throw new IllegalArgumentException("Invalid meal day");
+        boolean changed = false;
+        for (var entry : entries.entrySet()) {
+            var previous = entry.getValue();
+            if (previous.day() >= day) continue;
+            entry.setValue(new Receipt(previous.settlement(), previous.founder(), previous.dimension(),
+                    previous.stock(), day, List.of(), previous.nutrition()));
+            changed = true;
+        }
+        if (changed) setDirty();
+        return changed;
+    }
+
     /** Caller must independently authorize resident membership and exact native stock. */
     boolean due(Receipt receipt, long day, UUID citizen) {
         return receipt != null && day >= 0 && day >= receipt.day()
