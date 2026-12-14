@@ -527,4 +527,31 @@ final class MinecraftDailyFoodTest {
             assertEquals(-1, ledger.get(home).units(infant, 1));
         }
     }
+
+    @Test
+    void sameCargoFailingAgainRequiresNewReviewIncident() {
+        var meal = pickedUpMeal();
+        var ledger = meal.ledger();
+        var receipt = ledger.get(meal.home());
+        var stock = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThrows(IllegalStateException.class, () -> ledger.returnCargo(receipt, meal.held(), stock,
+                    items -> { throw new IllegalStateException("unknown outcome"); }, food -> stack(food.item(), 1)));
+            var review = ledger.review(meal.parent());
+            assertSame(review, ledger.review(meal.parent()));
+            if (attempt == 0) {
+                assertTrue(ledger.reconcile(review, MinecraftFoodRations.Reconciliation.IN_CUSTODY));
+                assertThrows(IllegalStateException.class, () -> ledger.returnCargo(receipt, meal.held(), stock,
+                        items -> { throw new IllegalStateException("new unknown outcome"); }, food -> stack(food.item(), 1)));
+                var newer = ledger.review(meal.parent());
+                assertNotSame(review, newer);
+                assertFalse(ledger.reconcile(review, MinecraftFoodRations.Reconciliation.NOT_IN_CUSTODY));
+                assertTrue(ledger.reconcile(newer, MinecraftFoodRations.Reconciliation.IN_CUSTODY));
+            } else {
+                assertTrue(ledger.reconcile(review, MinecraftFoodRations.Reconciliation.NOT_IN_CUSTODY));
+            }
+        }
+        assertNull(ledger.cargo(meal.parent()));
+        assertEquals(-1, receipt.units(meal.infant(), 1));
+    }
 }
