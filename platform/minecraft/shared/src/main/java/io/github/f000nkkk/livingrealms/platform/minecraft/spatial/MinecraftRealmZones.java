@@ -951,6 +951,7 @@ public final class MinecraftRealmZones {
                 }
             });
             overlay.tick(server, this);
+            if (transportSealing != null) transportSealing.maintain();
             captureTransport();
             if (autosave.tick(checkpoint) instanceof Err(var failure)) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {

@@ -127,6 +127,72 @@ final class CitizenTransportSealingTest {
     }
 
     @Test
+    void lostProjectionQuarantinesWithoutWaitingAndDrainsOnlyFinishedWork() {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(1_000_000);
+        var orders = new CitizenTransportOrders();
+        var a = selection(1, 10, 11, 90);
+        var b = selection(2, 20, 21, 91);
+        assertTrue(orders.submit(a.order()));
+        assertTrue(orders.submit(b.order()));
+        var first = orders.assign(a.order().id(), a.worker(), 180, 180, 180).orElseThrow();
+        var second = orders.assign(b.order().id(), b.worker(), 180, 180, 180).orElseThrow();
+        var hold = orders.holdPublication(first, a.transfer()).orElseThrow();
+        var other = orders.holdPublication(second, b.transfer()).orElseThrow();
+        var alive = new java.util.concurrent.atomic.AtomicBoolean(true);
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(2, 1, 1, 1), memory,
+                directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+            var attempt = sealing.submit(root.resolve("a"), a, new byte[]{1}).orElseThrow();
+            var independent = sealing.submit(root.resolve("b"), b, new byte[]{2}).orElseThrow();
+            assertFalse(sealing.monitor(attempt, a, new CitizenTransportOrders(), hold, alive::get));
+            assertTrue(sealing.monitor(attempt, a, orders, hold, alive::get));
+            assertTrue(sealing.monitor(independent, b, orders, other, () -> true));
+            sealing.maintain();
+            assertTrue(orders.isPublicationCurrent(hold, a));
+            long retained = memory.reservedBytes();
+            alive.set(false);
+            sealing.maintain();
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, orders.current(a.order().id()).orElseThrow().phase());
+            assertTrue(orders.ownsWorker(a.worker()));
+            assertFalse(orders.isPublicationCurrent(hold, a));
+            assertEquals(CitizenTransportSealing.Status.STALE, sealing.take(attempt, a));
+            assertEquals(retained, memory.reservedBytes());
+            tasks.removeLast().run();
+            assertEquals(CitizenTransportSealing.Status.SEALED, sealing.take(independent, b));
+            assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                    orders.execute(other, () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+            assertTrue(memory.reservedBytes() > 0);
+            tasks.removeFirst().run();
+            sealing.maintain();
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(CitizenTransportSealing.Status.STALE, sealing.take(attempt, a));
+            assertTrue(orders.execute(hold, () -> fail("abandoned publication")).isEmpty());
+            assertTrue(java.nio.file.Files.exists(root.resolve("a")));
+        }
+    }
+
+    @Test
+    void closeAbandonsMonitoredPublicationEvenAfterSealingCompletes() {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(1_000_000);
+        var orders = new CitizenTransportOrders();
+        var a = selection(1, 10, 11, 90);
+        assertTrue(orders.submit(a.order()));
+        var ticket = orders.assign(a.order().id(), a.worker(), 180, 180, 180).orElseThrow();
+        var hold = orders.holdPublication(ticket, a.transfer()).orElseThrow();
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1), memory,
+                directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+            var attempt = sealing.submit(root.resolve("a"), a, new byte[]{1}).orElseThrow();
+            assertTrue(sealing.monitor(attempt, a, orders, hold, () -> true));
+            tasks.removeFirst().run();
+            sealing.close();
+            assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, orders.current(a.order().id()).orElseThrow().phase());
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(CitizenTransportSealing.Status.STALE, sealing.take(attempt, a));
+        }
+    }
+
+    @Test
     void failedWriteNeverGrantsReceiptAndMemoryRefusalDoesNotConsumeQuota() {
         var tasks = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(40_000);

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
@@ -17,6 +18,8 @@ import static java.util.Objects.requireNonNull;
 
 /** Owner-confined admission; independent cold writes execute without native world access. */
 public final class CitizenTransportSealing implements AutoCloseable {
+    private static final int WATCHES_PER_TICK = 64;
+
     public enum Status { WAITING, SEALED, FAILED, STALE }
     public enum ReviewStatus { WAITING, LOADED, FAILED, STALE }
 
@@ -76,9 +79,27 @@ public final class CitizenTransportSealing implements AutoCloseable {
         }
     }
 
+    /** Owner-only liveness probe, never captured by a detached worker. */
+    private static final class Watch {
+        final Pending pending;
+        final CitizenTransportOrders orders;
+        final CitizenTransportOrders.Publication publication;
+        final BooleanSupplier projectionCurrent;
+        boolean abandoned;
+
+        Watch(Pending pending, CitizenTransportOrders orders, CitizenTransportOrders.Publication publication,
+                BooleanSupplier projectionCurrent) {
+            this.pending = pending;
+            this.orders = orders;
+            this.publication = publication;
+            this.projectionCurrent = projectionCurrent;
+        }
+    }
+
     private final Thread owner = Thread.currentThread();
     private final Map<UUID, Pending> active = new LinkedHashMap<>();
     private final Map<UUID, PendingReview> reviews = new LinkedHashMap<>();
+    private final LinkedHashMap<UUID, Watch> watches = new LinkedHashMap<>();
     private final ScopedWorkQuota quota;
     private final MemoryBudget memory;
     private final DirectorySync sync;
@@ -175,11 +196,69 @@ public final class CitizenTransportSealing implements AutoCloseable {
         return pending != null && pending.attempt == attempt ? pending : null;
     }
 
+    /**
+     * Bind accepted work to its original publication and owner-side projection.
+     * The owner must tick maintain; no native access or liveness callbacks on the I/O thread.
+     */
+    public boolean monitor(Attempt attempt, CitizenTransportJournal.Selection selected,
+            CitizenTransportOrders orders, CitizenTransportOrders.Publication publication,
+            BooleanSupplier projectionCurrent) {
+        checkOwner();
+        requireNonNull(orders);
+        requireNonNull(projectionCurrent);
+        var pending = find(attempt);
+        if (pending == null || !attempt.selection.equals(selected)
+                || !orders.isPublicationCurrent(publication, selected)
+                || watches.containsKey(selected.order().id())) {
+            return false;
+        }
+        watches.put(selected.order().id(), new Watch(pending, orders, publication, projectionCurrent));
+        return true;
+    }
+
+    /**
+     * Round-robin bounded owner tick. Abandon lost projections immediately when observed,
+     * but retain technical quota and memory until accepted I/O actually completes.
+     * Never delete evidence, wait on I/O, or apply a native effect here.
+     */
+    public void maintain() {
+        checkOwner();
+        int remaining = Math.min(WATCHES_PER_TICK, watches.size());
+        while (remaining-- > 0) {
+            var entry = watches.pollFirstEntry();
+            var id = entry.getKey();
+            var watch = entry.getValue();
+            if (!watch.abandoned) {
+                boolean current = false;
+                try {
+                    current = watch.orders.isPublicationCurrent(watch.publication, watch.pending.attempt.selection)
+                            && watch.projectionCurrent.getAsBoolean();
+                } catch (RuntimeException failure) {
+                    // A broken projection cannot grant permission to move inventory.
+                }
+                if (!current) {
+                    watch.abandoned = true;
+                    watch.orders.abandonPublication(watch.publication);
+                }
+            }
+            if (watch.abandoned && observe(watch.pending) != Status.WAITING) {
+                active.remove(id).release();
+            } else {
+                watches.put(id, watch);
+            }
+        }
+    }
+
     /** Poll does not consume, block, or authorize a native effect. */
     public Status poll(Attempt attempt) {
         checkOwner();
         var pending = find(attempt);
         if (pending == null) return Status.STALE;
+        var watch = watches.get(attempt.selection.order().id());
+        return watch != null && watch.abandoned ? Status.STALE : observe(pending);
+    }
+
+    private Status observe(Pending pending) {
         if (pending.result == Status.WAITING) {
             try {
                 pending.result = pending.flight.poll().toOptional().orElse(Status.WAITING);
@@ -196,6 +275,7 @@ public final class CitizenTransportSealing implements AutoCloseable {
         if (!requireNonNull(attempt).selection.equals(expected)) return Status.STALE;
         var status = poll(attempt);
         if (status == Status.SEALED || status == Status.FAILED) {
+            watches.remove(expected.order().id());
             active.remove(expected.order().id()).release();
         }
         return status;
@@ -274,6 +354,10 @@ public final class CitizenTransportSealing implements AutoCloseable {
     @Override public void close() {
         checkOwner();
         closed = true;
+        for (var watch : watches.values()) {
+            watch.orders.abandonPublication(watch.publication);
+        }
+        watches.clear();
         for (var pending : active.values()) {
             try {
                 if (pending.flight.isOccupied()) pending.flight.await();

@@ -193,7 +193,12 @@ public final class CitizenEntity extends PathfinderMob {
                 orders.refuseUnstarted(publication);
                 return java.util.Optional.empty();
             }
-            return java.util.Optional.of(new PreparedTransport(this, ticket, sealing, attempt.orElseThrow(),
+            var accepted = attempt.orElseThrow();
+            if (!sealing.monitor(accepted, selected, orders, publication, () -> reviewWorker(ticket))) {
+                orders.abandonPublication(publication);
+                throw new IllegalStateException("Cannot monitor accepted transport publication");
+            }
+            return java.util.Optional.of(new PreparedTransport(this, ticket, sealing, accepted,
                     selected, publication, plan.orElseThrow(), sample));
         } catch (RuntimeException | Error failure) {
             orders.execute(publication, () ->
@@ -211,7 +216,8 @@ public final class CitizenEntity extends PathfinderMob {
             finishTransport(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             PreparedTransport prepared, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
             boolean authorized) {
-        if (prepared.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread())
+        if (prepared.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread()
+                || !orders.isPublicationCurrent(prepared.publication, prepared.selection))
             return java.util.Optional.empty();
         var status = prepared.sealing.take(prepared.attempt, prepared.selection);
         if (status == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Status.WAITING

@@ -261,6 +261,22 @@ public final class CitizenTransportOrders {
         return begin(expected, transfer) ? Optional.of(new Publication(this, expected, transfer)) : Optional.empty();
     }
 
+    /** Identity check for owner-side detached work; does not consume publication. */
+    public synchronized boolean isPublicationCurrent(Publication publication,
+            CitizenTransportJournal.Selection selected) {
+        return publication != null && selected != null && publication.domain == this && !publication.consumed
+                && publication.ticket.order().equals(selected.order())
+                && publication.ticket.worker().equals(selected.worker()) && publication.transfer == selected.transfer()
+                && entries.get(selected.order().id()) == publication.ticket && publishing.contains(selected.order().id());
+    }
+
+    /** Abandon accepted detached work without touching either inventory or releasing custody. */
+    public boolean abandonPublication(Publication publication) {
+        if (!claimPublication(publication)) return false;
+        finish(publication.ticket, publication.transfer, NativeOutcome.UNCERTAIN);
+        return true;
+    }
+
     private synchronized boolean claimPublication(Publication publication) {
         requireNonNull(publication);
         if (publication.domain != this || publication.consumed
