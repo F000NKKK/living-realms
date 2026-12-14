@@ -10,6 +10,11 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] CI 49191377344 at 9bf1ca7: all loader builds, all three host integrations and population/routing passed with the strict alpha schema and Core nutrition policy. Shared quality gate remains red for WorldCheckpoint, WorldSpatialCitizenSession and AgeIndex coverage.
+- [x] Expose accumulated nutrition deficit and recovery separately from today's ration in authorized read-only resident profile; do not infer zero debt from absent current evidence. Add EN/RU labels and dialog/ledger tests (17e881f through 96974f1).
+- [ ] Verify updated profile in all loaders and the actual client UI; check recovery status, stale-day display, denial of inspection and localization. Physical meals remain unimplemented.
+
+
 - [x] Extract nutrition rules into pure Core `CitizenNutritionPolicy` (915f689), add exhaustive transition, work timing and invalid-input fixtures (dd327ef), and use that policy from Minecraft (733499a).
 - [x] Require explicit roster and nutrition fields in the current alpha ration schema; test rejection of missing fields instead of migration (d7b8aa6). Older alpha saves without these fields are unsupported; no automatic deletion.
 - [x] CI 49190688929 at be10cd5: all three loader builds, all three host integrations and population/routing passed. AnvilChunkPayload no longer fails coverage. WorldCheckpoint, WorldSpatialCitizenSession and AgeIndex still fail strict JaCoCo coverage; thresholds unchanged.
@@ -19,7 +24,7 @@ For each development increment, update this file in the same commit, split the a
 - [x] Apply cumulative debt to future work intervals with the existing maximum 50% duration penalty, preserving displayed actual daily allocation and unknown-day semantics (74dfe15, dd8ab1a).
 - [x] Add regression fixtures for accumulated debt, saturation, full-ration recovery, skipped days, settlement isolation, departed residents, malformed nutrition (f1fe86f); legacy decoding test superseded by d7b8aa6.
 - [ ] Verify all loader builds and new test results in CI. In-game verification must include real inventory debit, save/reload, unavailable stock, stock reassignment and recovery without repeated food debit.
-- [ ] Expose persistent deficit in authorized resident inspection, add bounded lifecycle cleanup for inactive settlement ledgers and define migration semantics before cross-settlement transfer. No simulated meals, starvation mortality or punitive work exclusion yet.
+- [ ] Add bounded lifecycle cleanup for inactive settlement ledgers and define migration semantics before cross-settlement transfer. No simulated meals, starvation mortality or punitive work exclusion yet.
 - [x] Cover a short Anvil chunk header with a valid sector allocation (1475723); verification pending.
 - [ ] Restore strict JaCoCo coverage reported by CI 49188803110 at d3c3e3f: WorldSpatialCitizenSession, WorldSpatialCitizenSession.AgeIndex, WorldCheckpoint and AnvilChunkPayload. Seven of eight jobs passed, including three loader builds and three OS Core integrations; shared quality gate failed. Do not lower thresholds.
 - [ ] Verify native nonempty cargo archive codec, actual Minecraft restart and save consistency; independent native SavedData and chunk archives are not crash-atomic.
