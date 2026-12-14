@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.UUID;
+
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +12,32 @@ final class CitizenRouteTaskTest {
     private static final BlockPoint START = new BlockPoint(0, 64, 0);
     private static final BlockPoint NEXT = new BlockPoint(1, 64, 0);
     private static final BlockPoint GOAL = new BlockPoint(2, 64, 0);
+
+    @Test
+    void transientRouteFailuresUseAnIndependentDelayAndKeepProgress() {
+        var first = new UUID(0, 1);
+        var second = new UUID(0, 2);
+        for (var failure : new CitizenPathSearch.Failure[]{CitizenPathSearch.Failure.NO_PATH,
+                CitizenPathSearch.Failure.INCOMPLETE, CitizenPathSearch.Failure.MEMORY_REFUSED}) {
+            assertEquals(9, CitizenRouteTask.retryDelay(failure, first));
+            assertEquals(10, CitizenRouteTask.retryDelay(failure, second));
+        }
+        assertEquals(0, CitizenRouteTask.retryDelay(CitizenPathSearch.Failure.OUTSIDE_WINDOW, first));
+        var midway = CitizenRouteTask.start(START, GOAL).advance(START, NEXT).ok().toOptional().orElseThrow();
+        var territory = new io.github.f000nkkk.livingrealms.core.spatial.Cuboid(
+                new BlockPoint(-4, 60, -4), new BlockPoint(4, 68, 4));
+        var memory = new io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget(CitizenPathSearch.SCRATCH_BYTES);
+        var blocked = CitizenPathSearch.find(territory, midway.expected(), midway.goal(), memory,
+                (from, to) -> CitizenPathSearch.Edge.BLOCKED).err().toOptional().orElseThrow();
+        assertEquals(9, CitizenRouteTask.retryDelay(blocked, first));
+        assertEquals(CitizenRouteTask.MAX_STEPS - 1, midway.remaining());
+        var clear = CitizenPathSearch.find(territory, midway.expected(), midway.goal(), memory,
+                (from, to) -> to.equals(GOAL) ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED)
+                .ok().toOptional().orElseThrow();
+        var resumed = midway.advance(midway.expected(), clear.next()).ok().toOptional().orElseThrow();
+        assertTrue(resumed.arrived());
+        assertEquals(CitizenRouteTask.MAX_STEPS - 2, resumed.remaining());
+    }
 
     @Test
     void commitsOnlyExpectedStepsAndStopsAtGoal() {

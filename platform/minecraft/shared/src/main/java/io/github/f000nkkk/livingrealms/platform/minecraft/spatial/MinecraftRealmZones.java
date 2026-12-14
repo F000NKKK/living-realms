@@ -674,7 +674,11 @@ public final class MinecraftRealmZones {
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt, MinecraftHomes.Home home,
-            boolean notifyOwner) {}
+            boolean notifyOwner, long retryAt) {
+        ActiveCitizenRoute deferredUntil(long tick) {
+            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, tick);
+        }
+    }
 
     /** Bounded transient motion with a corridor lease; owner thread only. */
     private record ActiveCitizenStep(ServerPlayer player, SettlementRegistry.Settlement settlement,
@@ -2168,7 +2172,7 @@ public final class MinecraftRealmZones {
         }
         interruptIdleStep(citizen);
         stopCitizenRestVisual(player, citizen);
-        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner));
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, uiTick));
         if (notifyOwner) {
             settlementFeedback(player, "walk_started_normal");
         }
@@ -2520,7 +2524,7 @@ public final class MinecraftRealmZones {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 continue;
             }
-            if (settlements.isDirty() || citizens.isDirty() || lastCitizenPathTick == uiTick) {
+            if (uiTick < route.retryAt() || settlements.isDirty() || citizens.isDirty() || lastCitizenPathTick == uiTick) {
                 continue;
             }
             var ownerPos = player.blockPosition();
@@ -2586,9 +2590,15 @@ public final class MinecraftRealmZones {
                     : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
                             route.task().goal(), occupied, construction);
             if (result.isErr()) {
-                activeCitizenRoutes.remove(route.citizen(), route);
-                if (route.notifyOwner()) settlementFeedback(player, "route_rejected",
-                        result.err().toOptional().orElseThrow().toString());
+                var failure = result.err().toOptional().orElseThrow();
+                int delay = CitizenRouteTask.retryDelay(failure, route.citizen());
+                if (delay > 0) {
+                    // Hold the goal and committed position. Other residents may use later ticks.
+                    activeCitizenRoutes.replace(route.citizen(), route, route.deferredUntil(uiTick + delay));
+                } else {
+                    activeCitizenRoutes.remove(route.citizen(), route);
+                    if (route.notifyOwner()) settlementFeedback(player, "route_rejected", failure.toString());
+                }
                 continue;
             }
             if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
@@ -2784,7 +2794,7 @@ public final class MinecraftRealmZones {
         if (advanced.isOk()) {
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
                     route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt(), route.home(),
-                    route.notifyOwner()));
+                    route.notifyOwner(), uiTick));
         }
     }
 

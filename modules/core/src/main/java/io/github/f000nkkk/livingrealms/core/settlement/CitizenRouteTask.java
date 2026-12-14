@@ -1,5 +1,7 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.util.UUID;
+
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Result;
 
@@ -24,6 +26,14 @@ public record CitizenRouteTask(BlockPoint expected, BlockPoint goal, int remaini
 
     public static CitizenRouteTask start(BlockPoint expected, BlockPoint goal) {
         return new CitizenRouteTask(expected, goal, MAX_STEPS);
+    }
+
+    /** Terrain availability and occupancy can change. Zero means the goal is outside the search window. */
+    public static int retryDelay(CitizenPathSearch.Failure failure, UUID citizen) {
+        return switch (failure) {
+            case OUTSIDE_WINDOW -> 0;
+            case NO_PATH, INCOMPLETE, MEMORY_REFUSED -> 8 + Math.floorMod(citizen.hashCode(), 5);
+        };
     }
 
     public boolean arrived() {
