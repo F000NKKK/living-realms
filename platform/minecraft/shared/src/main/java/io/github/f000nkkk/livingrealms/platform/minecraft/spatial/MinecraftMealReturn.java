@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.util.function.Consumer;
+import java.util.function.Function;
 import net.minecraft.core.NonNullList;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
@@ -35,12 +36,19 @@ final class MinecraftMealReturn {
 
     /** Caller independently authorizes the loaded stock and its settlement. */
     static Plan prepare(Container stock, MinecraftMealCargo held) {
+        return prepare(stock, held, food -> new ItemStack(food.item()));
+    }
+
+    /** Unit tests supply initialized item holders; production uses the native registry. */
+    static Plan prepare(Container stock, MinecraftMealCargo held, Function<MinecraftMealCargo.Food, ItemStack> stacks) {
         if (stock == null || held == null || !held.valid()) return null;
         var observed = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < observed.size(); i++) observed.set(i, stock.getItem(i).copy());
         var replacement = copy(observed);
         for (var portion : held.portions()) {
-            var item = new ItemStack(portion.food().item());
+            var item = stacks.apply(portion.food());
+            if (item.isEmpty() || !item.is(portion.food().item()) || item.getCount() != 1
+                    || !item.getComponentsPatch().isEmpty()) return null;
             int remaining = portion.count();
             // Merge only into ordinary stacks of the identical food.
             for (int i = 0; i < replacement.size() && remaining > 0; i++) {
