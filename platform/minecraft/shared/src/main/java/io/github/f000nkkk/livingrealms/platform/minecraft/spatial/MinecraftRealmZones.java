@@ -527,6 +527,7 @@ public final class MinecraftRealmZones {
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
             long day, long expires, MemoryReservation memory) {}
     private MealVisit mealVisit;
+    private boolean mealDebitUncertain;
     private FarmOrder farmOrder;
     private long farmStrikeAt;
     private boolean farmFetchingSeed;
@@ -970,6 +971,7 @@ public final class MinecraftRealmZones {
             foundingPreviews.clear();
             supplyRegions = none();
             foodRations = none();
+            mealDebitUncertain = false;
             farmRegions = none();
             studyAreas = none();
             completedHomes = none();
@@ -4578,7 +4580,7 @@ public final class MinecraftRealmZones {
     /** Current explicit stock authorization, shared by meal admission and arrival. */
     private MinecraftFoodRations.Receipt mealReceipt(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint marker, UUID citizen, long day) {
-        if (!privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
+        if (mealDebitUncertain || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
                 || !dimension(player.level()).equals(settlement.dimension())
                 || !settlements.markerAt(settlement.dimension(), marker).isSomeAnd(settlement::equals)
                 || !citizens.canWork(settlement.id(), citizen)) return null;
@@ -4664,17 +4666,24 @@ public final class MinecraftRealmZones {
             finishMealVisit(job);
             return;
         }
+        boolean mutationAttempted = false;
         try {
             var ledger = foodRations.toOptional().orElseThrow();
             var plan = MinecraftDailyFood.planMeal(barrel,
                     io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN);
             var prepared = ledger.prepareMeal(receipt, job.day(), job.worker(), plan.consumed());
+            mutationAttempted = true;
             if (MinecraftDailyFood.apply(barrel, plan)) {
                 prepared.publish();
                 ledger.queueSave(activeServer);
             }
         } catch (RuntimeException error) {
-            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm meal visit", error);
+            // A native callback may have changed stock before throwing. Never retry
+            // an uncertain debit in this server session; restart is not crash recovery.
+            if (mutationAttempted) {
+                mealDebitUncertain = true;
+                LOGGER.error("Uncertain meal debit; physical food service suspended for this session", error);
+            } else if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot prepare meal visit", error);
         } finally {
             finishMealVisit(job);
         }
