@@ -4,13 +4,22 @@ This is the canonical actionable backlog. Specifications and the roadmap retain 
 
 For each development increment, update this file in the same commit, split the active item into concrete subtasks as needed, and retain every unfinished subtask. Record verification separately from implementation. Completed items may be checked and later archived with evidence; do not silently delete open items. CI status is historical at the stated commit, not a live dashboard.
 
+## Alpha development policy
+
+- Backward compatibility is not a requirement during alpha. Prefer the current authoritative schema and clean interfaces to migration adapters for obsolete alpha formats. Preserve validation, explicit failure on unsupported data, and normal save/reload within the current version. Do not silently erase incompatible world data.
+
 ## Current increment: resident nutrition and persistence
 
-- [x] Add bounded cumulative nutrition debt to confirmed individual daily ration receipts, retain debt independently from expired daily roster and supply reassignment, decode legacy saves without invented hunger, and reject invalid/duplicate nutrition rows (5e1d0d1).
+- [x] Extract nutrition rules into pure Core `CitizenNutritionPolicy` (915f689), add exhaustive transition, work timing and invalid-input fixtures (dd327ef), and use that policy from Minecraft (733499a).
+- [x] Require explicit roster and nutrition fields in the current alpha ration schema; test rejection of missing fields instead of migration (d7b8aa6). Older alpha saves without these fields are unsupported; no automatic deletion.
+- [x] CI 49190688929 at be10cd5: all three loader builds, all three host integrations and population/routing passed. AnvilChunkPayload no longer fails coverage. WorldCheckpoint, WorldSpatialCitizenSession and AgeIndex still fail strict JaCoCo coverage; thresholds unchanged.
+- [ ] Verify the new Core policy and strict alpha schema in CI.
+
+- [x] Add bounded cumulative nutrition debt to confirmed individual daily ration receipts, retain debt independently from expired daily roster and supply reassignment, reject invalid/duplicate nutrition rows (5e1d0d1). Earlier legacy fallback superseded by strict alpha schema.
 - [x] Apply cumulative debt to future work intervals with the existing maximum 50% duration penalty, preserving displayed actual daily allocation and unknown-day semantics (74dfe15, dd8ab1a).
-- [x] Add regression fixtures for accumulated debt, saturation, full-ration recovery, skipped days, settlement isolation, departed residents, legacy decoding and malformed nutrition (f1fe86f).
+- [x] Add regression fixtures for accumulated debt, saturation, full-ration recovery, skipped days, settlement isolation, departed residents, malformed nutrition (f1fe86f); legacy decoding test superseded by d7b8aa6.
 - [ ] Verify all loader builds and new test results in CI. In-game verification must include real inventory debit, save/reload, unavailable stock, stock reassignment and recovery without repeated food debit.
-- [ ] Move nutrition rules into an independently tested Core policy if they grow; expose persistent deficit in authorized resident inspection, add bounded lifecycle cleanup for inactive settlement ledgers and define migration semantics before cross-settlement transfer. No simulated meals, starvation mortality or punitive work exclusion yet.
+- [ ] Expose persistent deficit in authorized resident inspection, add bounded lifecycle cleanup for inactive settlement ledgers and define migration semantics before cross-settlement transfer. No simulated meals, starvation mortality or punitive work exclusion yet.
 - [x] Cover a short Anvil chunk header with a valid sector allocation (1475723); verification pending.
 - [ ] Restore strict JaCoCo coverage reported by CI 49188803110 at d3c3e3f: WorldSpatialCitizenSession, WorldSpatialCitizenSession.AgeIndex, WorldCheckpoint and AnvilChunkPayload. Seven of eight jobs passed, including three loader builds and three OS Core integrations; shared quality gate failed. Do not lower thresholds.
 - [ ] Verify native nonempty cargo archive codec, actual Minecraft restart and save consistency; independent native SavedData and chunk archives are not crash-atomic.
