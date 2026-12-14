@@ -789,6 +789,51 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void saturatedAwardDoesNotRewriteTheCheckpointOrSuppressAnotherResidentsAward() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("saturated-skill-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                long baseline = budget.reservedBytes();
+                var builder = CitizenWorldContracts.initialIdentity(HOME, 0);
+                var neighbor = CitizenWorldContracts.initialIdentity(HOME, 1);
+                var trade = CitizenSkills.Trade.BUILDER;
+                int cap = CitizenSkills.MAX_EXPERIENCE;
+                var saturated = CitizenSkills.EMPTY.gain(trade, cap);
+                var neighborSkill = CitizenSkills.EMPTY.gain(trade, 1);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    assertEquals(saturated, session.awardWork(HOME, builder, trade, Integer.MAX_VALUE)
+                            .ok().toOptional().orElseThrow());
+                    assertTrue(session.checkpoint());
+                }
+                assertEquals(baseline, budget.reservedBytes());
+                byte[] original = Files.readAllBytes(file);
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(saturated), session.skills(builder));
+                    assertEquals(saturated, session.awardWork(HOME, builder, trade, 1)
+                            .ok().toOptional().orElseThrow());
+                    assertFalse(session.isDirty());
+                    assertFalse(session.checkpoint());
+                    assertArrayEquals(original, Files.readAllBytes(file));
+
+                    assertEquals(neighborSkill, session.awardWork(HOME, neighbor, trade, 1)
+                            .ok().toOptional().orElseThrow());
+                    assertEquals(some(saturated), session.skills(builder));
+                    assertTrue(session.isDirty());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(saturated), session.skills(builder));
+                    assertEquals(some(neighborSkill), session.skills(neighbor));
+                }
+                assertEquals(baseline, budget.reservedBytes());
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void learnedSkillsFollowCitizenAcrossMigrationAndCheckpoint() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
