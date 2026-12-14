@@ -1697,6 +1697,9 @@ final class WorldSpatialCitizenSessionTest {
                     var child = session.family(HOME, event.id()).toOptional().orElseThrow();
                     assertEquals(some(mother), child.mother());
                     assertEquals(some(father), child.father());
+                    assertEquals(some(new CitizenLineage.Parents(mother, father)), session.lineage(event.id()));
+                    assertEquals(some(new CitizenLineage.Founder()), session.lineage(mother));
+                    assertTrue(session.lineage(new UUID(9, 10)).isNone());
                     assertEquals(1, session.family(HOME, mother).toOptional().orElseThrow().knownChildren());
                     assertTrue(session.checkpoint());
                 }
