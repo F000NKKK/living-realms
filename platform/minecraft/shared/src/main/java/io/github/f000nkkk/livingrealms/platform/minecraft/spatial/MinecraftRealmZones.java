@@ -514,6 +514,10 @@ public final class MinecraftRealmZones {
     private record FarmOrder(ServerPlayer owner, SettlementRegistry.Settlement settlement, BlockPoint marker,
             MinecraftFarmRegions.Region field, StarterFarm.Work work, UUID worker, long expires, MemoryReservation memory,
             FarmSeed seed, FarmDelivery delivery) {}
+    private record CargoRecovery(ServerPlayer owner, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
+            net.minecraft.world.item.ItemStack expected, long expires, MemoryReservation memory) {}
+    private CargoRecovery cargoRecovery;
     private FarmOrder farmOrder;
     private long farmStrikeAt;
     private boolean farmFetchingSeed;
@@ -857,6 +861,7 @@ public final class MinecraftRealmZones {
             tickStarterCraft();
             tickStarterWorkshop();
             tickFarmOrder();
+            tickCargoRecovery();
             tickFarmMaintenance(server);
             tickBakery(server);
             tickStarterSupply();
@@ -1043,6 +1048,10 @@ public final class MinecraftRealmZones {
                 starterCraft = null;
             }
             starterToolFollowup = null;
+            if (cargoRecovery != null) {
+                cargoRecovery.memory().close();
+                cargoRecovery = null; // Cargo remains in the citizen's persisted inventory.
+            }
             if (farmOrder != null) {
                 releaseFarmCargo(farmOrder);
                 farmOrder.memory().close();
@@ -2241,7 +2250,8 @@ public final class MinecraftRealmZones {
                 || (woodHaul != null && woodHaul.order.worker().equals(citizen))
                 || (starterCraft != null && starterCraft.worker().equals(citizen))
                 || (starterWorkshop != null && starterWorkshop.worker().equals(citizen))
-                || (farmOrder != null && farmOrder.worker().equals(citizen));
+                || (farmOrder != null && farmOrder.worker().equals(citizen))
+                || (cargoRecovery != null && cargoRecovery.worker().equals(citizen));
     }
 
     private void interruptIdleStep(UUID citizen) {
@@ -2502,7 +2512,8 @@ public final class MinecraftRealmZones {
             boolean hauling = (woodHaul != null && woodHaul.order.worker().equals(route.citizen()))
                     || (wood != null && wood.tool().isSome() && wood.worker().equals(route.citizen()))
                     || (starterCraft != null && starterCraft.worker().equals(route.citizen()))
-                    || (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen()));
+                    || (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen()))
+                    || (cargoRecovery != null && cargoRecovery.worker().equals(route.citizen()));
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
                     construction || hauling ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
             if (publicWorksCitizen(route.citizen())
@@ -2517,6 +2528,9 @@ public final class MinecraftRealmZones {
             if (farming) {
                 avoidBuilderOwner(occupied, player, route.task().expected());
                 blockFarmCells(occupied, farmOrder.field().bounds());
+            }
+            if (cargoRecovery != null && cargoRecovery.worker().equals(route.citizen())) {
+                blockRecoveryField(occupied, route.settlement(), route.task().expected());
             }
             var result = hauling || farming
                     ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
@@ -3326,6 +3340,7 @@ public final class MinecraftRealmZones {
                                 MinecraftCitizenProjection.settleInPlace(projection, rest);
                             }
                             adapter.refreshAppearance(projection, value.id(), rest);
+                            if (offerCargoRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
                             tryStartLesson(player, value, member.anchor(), candidate.state(), projection, rest);
                             offerIdleCitizenStep(player, candidate, member.anchor(),
                                     members.getFirst().id().equals(value.id()), projection);
@@ -4508,6 +4523,115 @@ public final class MinecraftRealmZones {
             finishFarmOrder(job, harvested);
         }
         if (harvested) awardCompletedWork(settlement.id(), job.worker(), seed == null ? CitizenWorkExperience.HARVEST : CitizenWorkExperience.PLANT, 1);
+    }
+
+    private void blockRecoveryField(Set<BlockPoint> occupied, SettlementRegistry.Settlement settlement, BlockPoint start) {
+        var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
+        if (field != null && field.matches(settlement, field.anchor())) {
+            blockFarmCells(occupied, field.bounds());
+            occupied.remove(start); // Permit leaving a crop cell; never route through other crop cells.
+        }
+    }
+
+    /** Reuse one existing projection candidate; no separate population scan for idle cargo. */
+    private boolean offerCargoRecovery(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
+            CitizenPosition.State state, CitizenEntity worker, CitizenPosition.Rest rest) {
+        var held = worker.workCargo().getItem(0);
+        if (!MinecraftWorkCargo.recoverable(held)) return false;
+        UUID id = state.identity().citizen();
+        // Keep loaded cargo carriers out of idle activity while they wait for a safe delivery.
+        if (cargoRecovery != null || lastCitizenPathTick == uiTick || !privateScaffoldOwner(player)
+                || busyForWork(id) || !citizens.canWork(settlement.id(), id)
+                || !MinecraftCitizenProjection.atFeet(worker, rest.feet())
+                || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return true;
+        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+        if (stock == null) return true;
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var barrel = survey.barrel(stock);
+        if (!MinecraftWorkCargo.room(barrel, held)) return true;
+        var start = rest.point();
+        var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
+        if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return true;
+        try {
+            var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), id, start,
+                    CitizenPathSearch.CONSTRUCTION_RADIUS);
+            avoidBuilderOwner(occupied, player, start);
+            blockRecoveryField(occupied, settlement, start);
+            lastCitizenPathTick = uiTick;
+            for (int dy : new int[]{0, 1, -1}) {
+                for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    var berth = new BlockPoint(stock.x() + side.getStepX(), stock.y() + dy, stock.z() + side.getStepZ());
+                    if (occupied.contains(berth) || !survey.safeBerth(berth)) continue;
+                    var route = findWoodTravel(player, settlement, start, berth, occupied);
+                    if (route.isErr() || !workshopFirstStep(player, settlement, marker, id, start,
+                            route.ok().toOptional().orElseThrow())) continue;
+                    if (!start.equals(berth) && enqueueCitizenRoute(player, settlement, marker, id,
+                            CitizenRouteTask.start(start, berth), false) == 0) continue;
+                    cargoRecovery = new CargoRecovery(player, settlement, marker, stock, berth, id,
+                            held.copy(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value());
+                    worker.showWorkItem(held);
+                    return true;
+                }
+            }
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot dispatch cargo recovery", error);
+        } finally {
+            if (cargoRecovery == null) admitted.value().close();
+        }
+        return true;
+    }
+
+    private void tickCargoRecovery() {
+        var job = cargoRecovery;
+        if (job == null) return;
+        var player = job.owner();
+        var settlement = job.settlement();
+        var pos = player.blockPosition();
+        if (uiTick >= job.expires() || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
+                || !citizens.canWork(settlement.id(), job.worker())
+                || !dimension(player.level()).equals(settlement.dimension())
+                || !settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
+                || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
+                || !(foundingMarkerAvailable(player, job.marker(), true) || foundingMarkerAvailable(player, job.marker(), false))
+                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(job.stock()::equals)
+                || !(player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
+                || worker.level() != player.level() || !worker.isAlive() || !worker.belongsToProjection(settlement.id())
+                || !net.minecraft.world.item.ItemStack.matches(worker.workCargo().getItem(0), job.expected())) {
+            finishCargoRecovery(job);
+            return;
+        }
+        if (activeCitizenRoutes.containsKey(job.worker()) || activeCitizenSteps.containsKey(job.worker())
+                || citizens.isDirty() || settlements.isDirty()) return;
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var barrel = survey.barrel(job.stock());
+        var rest = new CitizenPosition.Rest(job.berth(), 0);
+        if (!survey.safeBerth(job.berth()) || !citizens.matchesRest(settlement.id(), job.worker(), rest)
+                || !MinecraftCitizenProjection.atFeet(worker, rest.feet())
+                || !MinecraftWorkCargo.room(barrel, worker.workCargo().getItem(0))) {
+            finishCargoRecovery(job);
+            return;
+        }
+        try {
+            MinecraftWorkCargo.deposit(worker.workCargo(), barrel);
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm cargo recovery", error);
+        } finally {
+            finishCargoRecovery(job); // Any untransferred remainder stays in the real cargo slot.
+        }
+    }
+
+    private void finishCargoRecovery(CargoRecovery job) {
+        cargoRecovery = null;
+        try {
+            var route = activeCitizenRoutes.get(job.worker());
+            if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
+                cancelCitizenRouteStep(activeServer, job.worker());
+            }
+            if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
+                worker.showWorkProp(CitizenEntity.WorkProp.NONE);
+        } finally {
+            job.memory().close();
+        }
     }
 
     private void tickFarmCollection(FarmOrder job, CitizenEntity worker) {
