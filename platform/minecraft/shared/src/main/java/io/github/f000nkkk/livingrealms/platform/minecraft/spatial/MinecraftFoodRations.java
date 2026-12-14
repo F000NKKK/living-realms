@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,6 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
-import io.github.f000nkkk.livingrealms.core.settlement.CitizenRationAllocation;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenNutritionPolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -28,28 +28,52 @@ import net.minecraft.world.level.storage.LevelResource;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 
-/** Daily receipts persist on normal world saves, independent of supply-area reassignment. */
+/** One confirmed stock visit per resident and simulation day. Owner-thread confined. */
 final class MinecraftFoodRations extends SavedData {
     private static final int CAPACITY = 256;
     static final int MAX_DAILY_RESIDENTS = 8192;
+    private static final int FULL = CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "food_rations");
-    /** Positive, bounded deficit from confirmed ration days only. */
+
+    record Meal(UUID citizen, int units) {}
     record Nutrition(UUID citizen, int debt) {}
     record Receipt(UUID settlement, UUID founder, Identifier dimension, BlockPos stock,
-            long day, long demand, int consumed, List<UUID> roster, List<Nutrition> nutrition) {
+            long day, List<Meal> meals, List<Nutrition> nutrition) {
         Receipt {
-            roster = List.copyOf(roster);
+            meals = List.copyOf(meals);
             nutrition = List.copyOf(nutrition);
         }
-        private boolean validNutrition() {
-            if (nutrition.size() > MAX_DAILY_RESIDENTS || (day < 0 && !nutrition.isEmpty())) return false;
+        boolean valid() {
+            if (day < -1 || meals.size() > MAX_DAILY_RESIDENTS || nutrition.size() > MAX_DAILY_RESIDENTS
+                    || (day == -1 && (!meals.isEmpty() || !nutrition.isEmpty()))) return false;
             UUID previous = null;
-            for (var entry : nutrition) {
-                if (entry.debt() == 0 || !CitizenNutritionPolicy.validDebt(entry.debt())
-                        || (previous != null && previous.compareTo(entry.citizen()) >= 0)) return false;
-                previous = entry.citizen();
+            for (var meal : meals) {
+                if (meal.units() < 0 || meal.units() > FULL
+                        || (previous != null && previous.compareTo(meal.citizen()) >= 0)) return false;
+                previous = meal.citizen();
+            }
+            previous = null;
+            for (var row : nutrition) {
+                if (row.debt() == 0 || !CitizenNutritionPolicy.validDebt(row.debt())
+                        || (previous != null && previous.compareTo(row.citizen()) >= 0)) return false;
+                previous = row.citizen();
             }
             return true;
+        }
+        long demand() { return (long) meals.size() * FULL; }
+        int consumed() { return meals.stream().mapToInt(Meal::units).sum(); }
+        int units(UUID citizen, long currentDay) {
+            if (day != currentDay) return -1;
+            int low = 0, high = meals.size() - 1;
+            while (low <= high) {
+                int middle = (low + high) >>> 1;
+                var entry = meals.get(middle);
+                int order = entry.citizen().compareTo(citizen);
+                if (order == 0) return entry.units();
+                if (order < 0) low = middle + 1;
+                else high = middle - 1;
+            }
+            return -1;
         }
         int debt(UUID citizen) {
             int low = 0, high = nutrition.size() - 1;
@@ -63,25 +87,12 @@ final class MinecraftFoodRations extends SavedData {
             }
             return 0;
         }
-        boolean valid() { return day >= -1 && demand >= 0 && consumed >= 0 && consumed <= demand
-                && (day != -1 || (demand == 0 && consumed == 0))
-                && roster.size() <= MAX_DAILY_RESIDENTS && CitizenRationAllocation.validRoster(roster) && validNutrition()
-                && (roster.isEmpty() || (day >= 0 && demand == (long) roster.size() * CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN)); }
-        int units(UUID citizen, long currentDay) {
-            return day == currentDay ? CitizenRationAllocation.units(roster, day, consumed, citizen) : -1;
-        }
-        /** Positive persisted debt is evidence even on an unobserved day.
-         * A missing sparse entry establishes zero only for a confirmed current member. */
         int knownDebt(UUID citizen, long currentDay) {
             int value = debt(citizen);
             return value > 0 || units(citizen, currentDay) >= 0 ? value : -1;
         }
-        /** Preserve the daily fatigue floor, and allow accumulated debt to prolong recovery. */
         int workUnits(UUID citizen, long currentDay) {
             return CitizenNutritionPolicy.workUnits(debt(citizen), units(citizen, currentDay));
-        }
-        Receipt withoutRoster() {
-            return roster.isEmpty() ? this : new Receipt(settlement, founder, dimension, stock, day, demand, consumed, List.of(), nutrition);
         }
         BlockPoint point() { return new BlockPoint(stock.getX(), stock.getY(), stock.getZ()); }
         boolean matches(Settlement value, BlockPoint source) {
@@ -90,20 +101,21 @@ final class MinecraftFoodRations extends SavedData {
         }
     }
 
+    private static final Codec<Meal> MEAL = RecordCodecBuilder.create(instance -> instance.group(
+            UUIDUtil.CODEC.fieldOf("citizen").forGetter(Meal::citizen),
+            Codec.INT.fieldOf("units").forGetter(Meal::units)
+    ).apply(instance, Meal::new));
     private static final Codec<Nutrition> NUTRITION = RecordCodecBuilder.create(instance -> instance.group(
             UUIDUtil.CODEC.fieldOf("citizen").forGetter(Nutrition::citizen),
             Codec.INT.fieldOf("debt").forGetter(Nutrition::debt)
     ).apply(instance, Nutrition::new));
-
     private static final Codec<Receipt> ENTRY = RecordCodecBuilder.create(instance -> instance.group(
             UUIDUtil.CODEC.fieldOf("settlement").forGetter(Receipt::settlement),
             UUIDUtil.CODEC.fieldOf("founder").forGetter(Receipt::founder),
             Identifier.CODEC.fieldOf("dimension").forGetter(Receipt::dimension),
             BlockPos.CODEC.fieldOf("stock").forGetter(Receipt::stock),
             Codec.LONG.fieldOf("day").forGetter(Receipt::day),
-            Codec.LONG.fieldOf("demand").forGetter(Receipt::demand),
-            Codec.INT.fieldOf("consumed").forGetter(Receipt::consumed),
-            UUIDUtil.CODEC.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("roster").forGetter(Receipt::roster),
+            MEAL.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("meals").forGetter(Receipt::meals),
             NUTRITION.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("nutrition").forGetter(Receipt::nutrition)
     ).apply(instance, Receipt::new));
 
@@ -118,12 +130,11 @@ final class MinecraftFoodRations extends SavedData {
         var registry = new MinecraftFoodRations();
         for (var entry : saved) {
             if (!entry.valid() || registry.entries.putIfAbsent(entry.settlement(), entry) != null)
-                return DataResult.error(() -> "Invalid or duplicate ration receipt");
+                return DataResult.error(() -> "Invalid or duplicate meal receipt");
         }
-        if (registry.entries.values().stream().mapToLong(entry -> entry.roster().size()).sum() > MAX_DAILY_RESIDENTS)
-            return DataResult.error(() -> "Ration roster capacity exceeded");
-        if (registry.entries.values().stream().mapToLong(entry -> entry.nutrition().size()).sum() > MAX_DAILY_RESIDENTS)
-            return DataResult.error(() -> "Nutrition ledger capacity exceeded");
+        if (registry.entries.values().stream().mapToLong(entry -> entry.meals().size()).sum() > MAX_DAILY_RESIDENTS
+                || registry.entries.values().stream().mapToLong(entry -> entry.nutrition().size()).sum() > MAX_DAILY_RESIDENTS)
+            return DataResult.error(() -> "Meal ledger capacity exceeded");
         return DataResult.success(registry);
     }
 
@@ -138,77 +149,66 @@ final class MinecraftFoodRations extends SavedData {
     boolean enable(Settlement settlement, BlockPoint stock) {
         var previous = get(settlement.id());
         if (previous == null && entries.size() >= CAPACITY) return false;
+        if (previous != null && (!previous.founder().equals(settlement.founder())
+                || !previous.dimension().toString().equals(settlement.dimension().toString()))) return false;
         entries.put(settlement.id(), new Receipt(settlement.id(), settlement.founder(),
                 Identifier.parse(settlement.dimension().toString()), new BlockPos(stock.x(), stock.y(), stock.z()),
-                previous == null ? -1 : previous.day(), previous == null ? 0 : previous.demand(),
-                previous == null ? 0 : previous.consumed(), previous == null ? List.of() : previous.roster(),
+                previous == null ? -1 : previous.day(), previous == null ? List.of() : previous.meals(),
                 previous == null ? List.of() : previous.nutrition()));
+        setDirty();
         return true;
     }
 
-    boolean due(Receipt receipt, long day) {
-        return receipt != null && day >= 0 && receipt.equals(get(receipt.settlement())) && day > receipt.day();
+    /** Caller must independently authorize resident membership and exact native stock. */
+    boolean due(Receipt receipt, long day, UUID citizen) {
+        return receipt != null && day >= 0 && day >= receipt.day()
+                && receipt == get(receipt.settlement()) && receipt.units(citizen, day) < 0;
     }
 
-    void record(Receipt receipt, long day, long demand, int consumed) {
-        record(receipt, day, demand, consumed, List.of());
+    private boolean fits(Receipt next) {
+        long meals = next.meals().size();
+        long nutrition = next.nutrition().size();
+        for (var entry : entries.values()) {
+            if (entry.settlement().equals(next.settlement())) continue;
+            meals += entry.meals().size();
+            nutrition += entry.nutrition().size();
+        }
+        return meals <= MAX_DAILY_RESIDENTS && nutrition <= MAX_DAILY_RESIDENTS;
     }
 
-    boolean canAllocate(Receipt receipt, long day, List<UUID> roster) {
-        if (!due(receipt, day) || roster.size() > MAX_DAILY_RESIDENTS || !CitizenRationAllocation.validRoster(roster)) return false;
-        long retained = entries.values().stream().filter(entry -> entry.day() >= day
-                && !entry.settlement().equals(receipt.settlement())).mapToLong(entry -> entry.roster().size()).sum();
-        long retainedNutrition = entries.values().stream()
-                .filter(entry -> !entry.settlement().equals(receipt.settlement()))
-                .mapToLong(entry -> entry.nutrition().size()).sum();
-        return retained + roster.size() <= MAX_DAILY_RESIDENTS
-                && retainedNutrition + Math.max(roster.size(), roster.isEmpty() ? receipt.nutrition().size() : 0)
-                <= MAX_DAILY_RESIDENTS;
-    }
-
-    /** Prepared on the owner thread before a native debit; publication is single-use. */
     final class Prepared {
         private final Receipt previous;
         private final Receipt next;
         private boolean attempted;
-
         private Prepared(Receipt previous, Receipt next) {
             this.previous = previous;
             this.next = next;
         }
-
         void publish() {
-            if (attempted) throw new IllegalStateException("Ration preparation already consumed");
+            if (attempted) throw new IllegalStateException("Meal preparation already consumed");
             attempted = true;
-            if (!canAllocate(previous, next.day(), next.roster()))
-                throw new IllegalStateException("Stale ration preparation");
-            entries.replaceAll((id, old) -> old.day() < next.day() ? old.withoutRoster() : old);
+            if (get(previous.settlement()) != previous || !fits(next))
+                throw new IllegalStateException("Stale meal preparation");
             entries.put(next.settlement(), next);
+            setDirty();
         }
     }
 
-    void record(Receipt receipt, long day, long demand, int consumed, List<UUID> roster) {
-        prepare(receipt, day, demand, consumed, roster).publish();
-    }
-
-    Prepared prepare(Receipt receipt, long day, long demand, int consumed, List<UUID> roster) {
-        var candidate = new Receipt(receipt.settlement(), receipt.founder(), receipt.dimension(), receipt.stock(),
-                day, demand, consumed, roster, List.of());
-        if (!canAllocate(receipt, day, roster) || !candidate.valid()) throw new IllegalArgumentException("Invalid ration transition");
-        // Legacy aggregate-only receipts cannot establish individual nutrition.
-        // Confirmed empty settlements clear departed residents, but unknown membership does not.
-        var nutrition = new ArrayList<Nutrition>();
-        if (roster.isEmpty() && demand > 0) {
-            nutrition.addAll(receipt.nutrition());
-        } else {
-            for (var citizen : roster) {
-                int units = candidate.units(citizen, day);
-                int debt = CitizenNutritionPolicy.nextDebt(receipt.debt(citizen), units);
-                if (debt > 0) nutrition.add(new Nutrition(citizen, debt));
-            }
-        }
-        var next = new Receipt(candidate.settlement(), candidate.founder(), candidate.dimension(), candidate.stock(),
-                day, demand, consumed, roster, nutrition);
+    /** Prepare before native inventory mutation. Zero units is a real observed shortage. */
+    Prepared prepareMeal(Receipt receipt, long day, UUID citizen, int units) {
+        if (!due(receipt, day, citizen) || units < 0 || units > FULL)
+            throw new IllegalArgumentException("Invalid meal transition");
+        var meals = new ArrayList<Meal>(day == receipt.day() ? receipt.meals() : List.of());
+        meals.add(new Meal(citizen, units));
+        meals.sort(Comparator.comparing(Meal::citizen));
+        var nutrition = new ArrayList<>(receipt.nutrition());
+        int debt = CitizenNutritionPolicy.nextDebt(receipt.debt(citizen), units);
+        nutrition.removeIf(row -> row.citizen().equals(citizen));
+        if (debt > 0) nutrition.add(new Nutrition(citizen, debt));
+        nutrition.sort(Comparator.comparing(Nutrition::citizen));
+        var next = new Receipt(receipt.settlement(), receipt.founder(), receipt.dimension(), receipt.stock(),
+                day, meals, nutrition);
+        if (!fits(next)) throw new IllegalArgumentException("Meal ledger capacity exceeded");
         return new Prepared(receipt, next);
     }
 
