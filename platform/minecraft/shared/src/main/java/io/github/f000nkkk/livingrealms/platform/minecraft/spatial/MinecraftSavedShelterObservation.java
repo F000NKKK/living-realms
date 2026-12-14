@@ -255,12 +255,15 @@ final class MinecraftSavedShelterObservation {
     /** Stock-only persistence evidence. Never sufficient to retire a transport by itself. */
     static final class TransportStockPhysicalEvidence {
         private final CitizenTransportJournal.Selection selected;
+        private final String evidenceIdentity;
 
-        private TransportStockPhysicalEvidence(CitizenTransportJournal.Selection selected) {
+        private TransportStockPhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity) {
             this.selected = selected;
+            this.evidenceIdentity = evidenceIdentity;
         }
 
         CitizenTransportJournal.Selection selected() { return selected; }
+        String evidenceIdentity() { return evidenceIdentity; }
     }
 
     /**
@@ -285,7 +288,7 @@ final class MinecraftSavedShelterObservation {
         byte[] after = CitizenTransportJournal.loadForReview(journal, selected);
         if (!Arrays.equals(before, after)
                 || !savedTransportStockMatches(regions, dataVersion, selected, evidence, registries)) return none();
-        return some(new TransportStockPhysicalEvidence(selected));
+        return some(new TransportStockPhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before)));
     }
 
     private static boolean savedTransportStockMatches(Path regions, int dataVersion,

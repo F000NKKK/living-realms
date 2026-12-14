@@ -258,6 +258,11 @@ public final class CitizenTransportJournal {
         while (bytes.hasRemaining()) file.write(bytes);
     }
 
+    /** Content identity for joining independently verified persistence observations. */
+    public static String evidenceIdentity(byte[] verifiedEvidence) {
+        return java.util.HexFormat.of().formatHex(digest().digest(requireNonNull(verifiedEvidence)));
+    }
+
     private static MessageDigest digest() {
         try {
             return MessageDigest.getInstance("SHA-256");

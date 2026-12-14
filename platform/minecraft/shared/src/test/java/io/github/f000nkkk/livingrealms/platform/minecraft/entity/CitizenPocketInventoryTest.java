@@ -435,6 +435,84 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void persistedDepositCargoRequiresExactEmptyClaimsAndSurvivesForceReadback(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path directory) throws Exception {
+        var pockets = new CitizenPocketInventory();
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        var order = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
+                new UUID(0, 100), new UUID(0, 200), new UUID(0, 300),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("minecraft", "overworld"),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 64, 0),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(16, 64, 0),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("minecraft", "cobblestone"),
+                65, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
+        var selected = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                order, FIRST, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT);
+        assertTrue(pockets.reserveTransport(FIRST, order.id(), sample, 65));
+        var source = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64), sample.copyWithCount(64));
+        var pickup = ResidentStockTransfer.prepare(source, pockets, FIRST, order.id(), sample, 65,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        assertEquals(ResidentStockTransfer.Outcome.APPLIED, pickup.publish(items -> publishStock(source, items)));
+        var destination = new net.minecraft.world.SimpleContainer(27);
+        var deposit = ResidentStockTransfer.prepare(destination, pockets, FIRST, order.id(), sample, 65,
+                ResidentStockTransfer.Direction.DEPOSIT).orElseThrow();
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
+        byte[] bytes = ResidentTransferEvidence.CODEC.encodeStart(ops, deposit.evidence()).getOrThrow().toString()
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var journal = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.intentPath(directory, selected);
+        var admission = journal.resolveSibling(journal.getFileName() + ".admission");
+        var receipt = journal.resolveSibling(journal.getFileName() + ".receipt");
+        io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync sync =
+                ignored -> io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED;
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(admission, selected, new byte[]{1}, sync);
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(journal, selected, bytes, sync);
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(receipt, selected,
+                java.security.MessageDigest.getInstance("SHA-256").digest(bytes), sync);
+        var file = net.minecraft.resources.Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets")
+                .withSuffix(".dat").resolveAgainst(directory);
+        java.nio.file.Files.createDirectories(file.getParent());
+        int version = 5023;
+        assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
+        writePocketArchive(file, version, pockets, registries);
+        assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
+        assertEquals(ResidentStockTransfer.Outcome.APPLIED, deposit.publish(items -> publishStock(destination, items)));
+        assertTrue(pockets.insert(FIRST, new ItemStack(Items.APPLE, 7)).isEmpty());
+        writePocketArchive(file, version, pockets, registries);
+        var proof = MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).orElseThrow();
+        assertEquals(selected, proof.selected());
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.evidenceIdentity(bytes),
+                proof.evidenceIdentity());
+        assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version + 1, journal, selected, registries, sync).isEmpty());
+        assertThrows(java.io.IOException.class, () -> MinecraftSavedTransportCargo.forceDeposit(directory, version,
+                journal, selected, registries,
+                ignored -> io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.UNSUPPORTED));
+        var foreign = roundTrip(pockets);
+        assertTrue(foreign.reserveTransport(SECOND, order.id(), sample, 1));
+        writePocketArchive(file, version, foreign, registries);
+        assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
+        writePocketArchive(file, version, pockets, registries);
+        var released = roundTrip(pockets);
+        assertTrue(released.releaseEmptyTransport(FIRST, order.id()));
+        assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, ignored -> {
+            writePocketArchive(file, version, released, registries);
+            return io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync.Outcome.FORCED;
+        }).isEmpty());
+        assertTrue(MinecraftSavedTransportCargo.forceDeposit(directory, version, journal, selected, registries, sync).isEmpty());
+        assertTrue(pockets.claim(FIRST, 0).isPresent());
+        assertEquals(7, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+    }
+
+    private static void writePocketArchive(java.nio.file.Path file, int version, CitizenPocketInventory pockets,
+            RegistryAccess registries) throws java.io.IOException {
+        var ops = RegistryOps.create(net.minecraft.nbt.NbtOps.INSTANCE, registries);
+        var root = new net.minecraft.nbt.CompoundTag();
+        root.putInt("DataVersion", version);
+        root.put("data", CitizenPocketInventory.CODEC.encodeStart(ops, pockets).getOrThrow());
+        net.minecraft.nbt.NbtIo.writeCompressed(root, file);
+    }
+
+    @Test
     void detachedTransferEvidenceSurvivesCodecAndDistinguishesBothSidesOfPublication() {
         var pockets = new CitizenPocketInventory();
         var order = new UUID(0, 100);

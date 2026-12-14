@@ -335,6 +335,17 @@ final class CitizenPocketInventory extends SavedData {
         return true;
     }
 
+    /** Cold archive validation: no other resident may hold cells of this same order. */
+    boolean exclusiveTransportClaim(UUID resident, UUID order) {
+        for (var entry : rows.entrySet()) {
+            if (entry.getKey().equals(resident)) continue;
+            for (var claim : entry.getValue().claims) {
+                if (order.equals(claim)) return false;
+            }
+        }
+        return true;
+    }
+
     /** Evidence must cover every reserved cell; extra claims are a divergent custody state. */
     boolean matchesAllClaimed(UUID resident, UUID order, List<Change> changes) {
         if (!matchesClaimed(resident, order, changes)) return false;

@@ -149,6 +149,16 @@ public final class ResidentTransferEvidence {
         return State.DIVERGED;
     }
 
+    /** Exact saved cargo after-image; every cell must still belong to this order. */
+    boolean matchesCargoAfter(CitizenPocketInventory inventory, UUID resident, UUID order) {
+        var reverse = new ArrayList<CitizenPocketInventory.Change>(image.cargo().size());
+        for (var cell : image.cargo()) {
+            reverse.add(new CitizenPocketInventory.Change(cell.index(), cell.after().value(), cell.before().value()));
+        }
+        return inventory.matchesAllClaimed(resident, order, reverse)
+                && inventory.exclusiveTransportClaim(resident, order);
+    }
+
     /** Detached full saved stock image, including unchanged and empty cells. No custody authority. */
     public boolean matchesStockAfter(List<ItemStack> stock) {
         if (stock.size() != BARREL_SLOTS || image.after().size() != BARREL_SLOTS) return false;
