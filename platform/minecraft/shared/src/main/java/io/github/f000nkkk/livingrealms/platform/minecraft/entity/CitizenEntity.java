@@ -271,7 +271,13 @@ public final class CitizenEntity extends PathfinderMob {
         var selection = orders.recoverySelection(ticket);
         if (selection.isEmpty()) return java.util.Optional.empty();
         var selected = selection.orElseThrow();
-        return sealing.review(selected).map(review -> new TransportReview(this, ticket, selected, sealing, review));
+        var accepted = sealing.review(selected).orElse(null);
+        if (accepted == null) return java.util.Optional.empty();
+        if (!sealing.monitorReview(accepted, selected, orders, ticket, () -> reviewWorker(ticket))) {
+            sealing.abandonReview(accepted);
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new TransportReview(this, ticket, selected, sealing, accepted));
     }
 
     /** Host may drain a review after authorization is lost, without inspecting either inventory. */
@@ -279,8 +285,13 @@ public final class CitizenEntity extends PathfinderMob {
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
             boolean authorized) {
-        if (review.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread())
+        if (review.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread()
+                || orders.current(review.ticket.order().id()).orElse(null) != review.ticket)
             return TransportReviewState.UNAVAILABLE;
+        if (!authorized || !reviewWorker(review.ticket)) {
+            review.sealing.abandonReview(review.review);
+            return TransportReviewState.UNAVAILABLE;
+        }
         var result = review.sealing.takeReview(review.review, review.selected);
         if (result.status() == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.ReviewStatus.WAITING)
             return TransportReviewState.WAITING;

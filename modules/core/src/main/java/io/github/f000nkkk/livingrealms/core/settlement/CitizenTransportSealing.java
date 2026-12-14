@@ -96,10 +96,23 @@ public final class CitizenTransportSealing implements AutoCloseable {
         }
     }
 
+    /** Owner-confined review lifetime; a lost projection never consumes evidence. */
+    private static final class ReviewWatch {
+        final PendingReview pending;
+        final BooleanSupplier projectionCurrent;
+        boolean abandoned;
+
+        ReviewWatch(PendingReview pending, BooleanSupplier projectionCurrent) {
+            this.pending = pending;
+            this.projectionCurrent = projectionCurrent;
+        }
+    }
+
     private final Thread owner = Thread.currentThread();
     private final Map<UUID, Pending> active = new LinkedHashMap<>();
     private final Map<UUID, PendingReview> reviews = new LinkedHashMap<>();
     private final LinkedHashMap<UUID, Watch> watches = new LinkedHashMap<>();
+    private final LinkedHashMap<UUID, ReviewWatch> reviewWatches = new LinkedHashMap<>();
     private final ScopedWorkQuota quota;
     private final MemoryBudget memory;
     private final DirectorySync sync;
@@ -223,7 +236,14 @@ public final class CitizenTransportSealing implements AutoCloseable {
      */
     public void maintain() {
         checkOwner();
-        int remaining = Math.min(WATCHES_PER_TICK, watches.size());
+        int writeBudget = Math.min(watches.size(), reviewWatches.isEmpty() ? WATCHES_PER_TICK : WATCHES_PER_TICK / 2);
+        int reviewBudget = Math.min(reviewWatches.size(), WATCHES_PER_TICK - writeBudget);
+        writeBudget = Math.min(watches.size(), WATCHES_PER_TICK - reviewBudget);
+        maintainWrites(writeBudget);
+        maintainReviews(reviewBudget);
+    }
+
+    private void maintainWrites(int remaining) {
         while (remaining-- > 0) {
             var entry = watches.pollFirstEntry();
             var id = entry.getKey();
@@ -246,6 +266,34 @@ public final class CitizenTransportSealing implements AutoCloseable {
             } else {
                 watches.put(id, watch);
             }
+        }
+    }
+
+    private void maintainReviews(int remaining) {
+        while (remaining-- > 0) {
+            var entry = reviewWatches.pollFirstEntry();
+            var id = entry.getKey();
+            var watch = entry.getValue();
+            if (!watch.abandoned) {
+                try {
+                    watch.abandoned = !watch.projectionCurrent.getAsBoolean();
+                } catch (RuntimeException failure) {
+                    watch.abandoned = true;
+                }
+            }
+            if (watch.abandoned && discardCompletedReview(watch.pending)) {
+                reviews.remove(id).release();
+            } else {
+                reviewWatches.put(id, watch);
+            }
+        }
+    }
+
+    private static boolean discardCompletedReview(PendingReview pending) {
+        try {
+            return pending.flight.poll().toOptional().isPresent();
+        } catch (RuntimeException failure) {
+            return true;
         }
     }
 
@@ -326,6 +374,36 @@ public final class CitizenTransportSealing implements AutoCloseable {
         }
     }
 
+    /** Bind a review to an independently selected, current quarantined ticket and projection. */
+    public boolean monitorReview(Review review, CitizenTransportJournal.Selection selected,
+            CitizenTransportOrders orders, CitizenTransportOrders.Ticket ticket, BooleanSupplier projectionCurrent) {
+        checkOwner();
+        requireNonNull(review);
+        requireNonNull(orders);
+        requireNonNull(projectionCurrent);
+        var pending = reviews.get(review.selection.order().id());
+        if (pending == null || pending.review != review || !review.selection.equals(selected)
+                || ticket == null || !orders.recoverySelection(ticket).filter(selected::equals).isPresent()
+                || reviewWatches.containsKey(selected.order().id())) {
+            return false;
+        }
+        reviewWatches.put(selected.order().id(), new ReviewWatch(pending,
+                () -> orders.recoverySelection(ticket).filter(selected::equals).isPresent()
+                        && projectionCurrent.getAsBoolean()));
+        return true;
+    }
+
+    /** Discard an accepted review without touching its journal or the transport claims. */
+    public void abandonReview(Review review) {
+        checkOwner();
+        requireNonNull(review);
+        var id = review.selection.order().id();
+        var pending = reviews.get(id);
+        if (pending == null || pending.review != review) return;
+        var watch = reviewWatches.computeIfAbsent(id, ignored -> new ReviewWatch(pending, () -> false));
+        watch.abandoned = true;
+    }
+
     /** Consume exactly once, with the original independent selection. */
     public ReviewResult takeReview(Review review, CitizenTransportJournal.Selection expected) {
         checkOwner();
@@ -333,13 +411,26 @@ public final class CitizenTransportSealing implements AutoCloseable {
         var pending = reviews.get(review.selection.order().id());
         if (pending == null || pending.review != review || !review.selection.equals(expected))
             return new ReviewResult(ReviewStatus.STALE, new byte[0]);
+        var watch = reviewWatches.get(expected.order().id());
+        if (watch != null && !watch.abandoned) {
+            try {
+                watch.abandoned = !watch.projectionCurrent.getAsBoolean();
+            } catch (RuntimeException failure) {
+                watch.abandoned = true;
+            }
+        }
+        if (watch != null && watch.abandoned) {
+            return new ReviewResult(ReviewStatus.STALE, new byte[0]);
+        }
         try {
             var result = pending.flight.poll().toOptional();
             if (result.isEmpty()) return new ReviewResult(ReviewStatus.WAITING, new byte[0]);
+            reviewWatches.remove(expected.order().id());
             reviews.remove(expected.order().id());
             pending.release();
             return result.orElseThrow();
         } catch (RuntimeException failure) {
+            reviewWatches.remove(expected.order().id());
             reviews.remove(expected.order().id());
             pending.release();
             return new ReviewResult(ReviewStatus.FAILED, new byte[0]);
@@ -378,5 +469,6 @@ public final class CitizenTransportSealing implements AutoCloseable {
             }
         }
         reviews.clear();
+        reviewWatches.clear();
     }
 }

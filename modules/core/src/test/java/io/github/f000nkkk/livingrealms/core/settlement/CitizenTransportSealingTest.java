@@ -172,6 +172,79 @@ final class CitizenTransportSealingTest {
     }
 
     @Test
+    void lostReviewProjectionDrainsReadWithoutReleasingCustodyAndAllowsFreshReview() throws Exception {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(80_000_000);
+        var orders = new CitizenTransportOrders();
+        var a = selection(1, 10, 11, 90);
+        var b = selection(2, 20, 21, 91);
+        assertTrue(orders.submit(a.order()));
+        assertTrue(orders.submit(b.order()));
+        var first = orders.assign(a.order().id(), a.worker(), 180, 180, 180).orElseThrow();
+        var second = orders.assign(b.order().id(), b.worker(), 180, 180, 180).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                orders.execute(orders.holdPublication(first, a.transfer()).orElseThrow(),
+                        () -> CitizenTransportOrders.NativeOutcome.UNCERTAIN).orElseThrow());
+        var ticket = orders.current(a.order().id()).orElseThrow();
+        var alive = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var path = root.resolve("a");
+        CitizenTransportJournal.sealForPublication(path, a, new byte[]{1, 2},
+                directory -> DirectorySync.Outcome.FORCED);
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(2, 1, 1, 1), memory,
+                directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+            var review = sealing.review(path, a).orElseThrow();
+            assertFalse(sealing.monitorReview(review, a, new CitizenTransportOrders(), ticket, alive::get));
+            assertTrue(sealing.monitorReview(review, a, orders, ticket, alive::get));
+            var publication = orders.holdPublication(second, b.transfer()).orElseThrow();
+            var independent = sealing.submit(root.resolve("b"), b, new byte[]{3}).orElseThrow();
+            assertTrue(sealing.monitor(independent, b, orders, publication, () -> true));
+            alive.set(false);
+            sealing.maintain();
+            long reserved = memory.reservedBytes();
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, a).status());
+            assertEquals(reserved, memory.reservedBytes());
+            assertTrue(sealing.review(path, a).isEmpty());
+            tasks.removeLast().run();
+            assertEquals(CitizenTransportSealing.Status.SEALED, sealing.take(independent, b));
+            assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                    orders.execute(publication, () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+            tasks.removeFirst().run();
+            sealing.maintain();
+            assertEquals(0, memory.reservedBytes());
+            assertSame(ticket, orders.current(a.order().id()).orElseThrow());
+            assertTrue(orders.ownsWorker(a.worker()));
+            assertTrue(java.nio.file.Files.exists(path));
+            alive.set(true);
+            var fresh = sealing.review(path, a).orElseThrow();
+            assertTrue(sealing.monitorReview(fresh, a, orders, ticket, alive::get));
+            tasks.removeFirst().run();
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, a).status());
+            assertEquals(CitizenTransportSealing.ReviewStatus.LOADED, sealing.takeReview(fresh, a).status());
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
+    void explicitReviewAbandonmentDiscardsCompletedEvidence() throws Exception {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(40_000_000);
+        var a = selection(1, 10, 11, 90);
+        var path = root.resolve("a");
+        CitizenTransportJournal.sealForPublication(path, a, new byte[]{1},
+                directory -> DirectorySync.Outcome.FORCED);
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1), memory,
+                directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+            var review = sealing.review(path, a).orElseThrow();
+            tasks.removeFirst().run();
+            sealing.abandonReview(review);
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, a).status());
+            sealing.maintain();
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, a).status());
+        }
+    }
+
+    @Test
     void closeAbandonsMonitoredPublicationEvenAfterSealingCompletes() {
         var tasks = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(1_000_000);
