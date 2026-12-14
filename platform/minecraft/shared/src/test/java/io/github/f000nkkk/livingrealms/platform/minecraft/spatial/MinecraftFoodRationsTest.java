@@ -133,4 +133,28 @@ final class MinecraftFoodRationsTest {
         entry.remove("meals");
         assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
     }
+
+    @Test
+    void dayBoundaryExpiresObservationsButPreservesDebtAndRefusesBackdatedVisits() {
+        var ledger = enabled();
+        visit(ledger, 1, A, 0);
+        visit(ledger, 1, B, 3);
+        var prepared = ledger.prepareMeal(ledger.get(ID), 2, A, 3);
+        assertTrue(ledger.advanceDay(3));
+        assertEquals(3, ledger.get(ID).day());
+        assertTrue(ledger.get(ID).meals().isEmpty());
+        assertEquals(3, ledger.get(ID).debt(A));
+        assertEquals(-1, ledger.get(ID).units(B, 3));
+        assertFalse(ledger.due(ledger.get(ID), 1, B));
+        assertFalse(ledger.due(ledger.get(ID), 2, A));
+        assertThrows(IllegalStateException.class, prepared::publish);
+        assertFalse(ledger.advanceDay(3));
+        assertFalse(ledger.advanceDay(2));
+        assertThrows(IllegalArgumentException.class, () -> ledger.advanceDay(-1));
+        var restored = roundTrip(ledger);
+        assertFalse(restored.due(restored.get(ID), 2, A));
+        visit(restored, 3, A, 3);
+        assertEquals(0, restored.get(ID).debt(A));
+        assertFalse(restored.due(restored.get(ID), 3, A));
+    }
 }
