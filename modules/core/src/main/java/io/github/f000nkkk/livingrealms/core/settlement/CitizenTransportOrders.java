@@ -23,7 +23,6 @@ import static java.util.Objects.requireNonNull;
  */
 public final class CitizenTransportOrders {
     public static final ScopedWorkQuota.Limits DEFAULT_LIMITS = new ScopedWorkQuota.Limits(32768, 4096, 256, 1);
-    public static final int MAX_UNITS = 64;
 
     public enum Priority { URGENT, NORMAL, LOW }
     public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN }
@@ -39,7 +38,7 @@ public final class CitizenTransportOrders {
             requireNonNull(destination);
             requireNonNull(resource);
             requireNonNull(priority);
-            if (source.equals(destination) || units < 1 || units > MAX_UNITS)
+            if (source.equals(destination) || units < 1)
                 throw new IllegalArgumentException("Invalid transport order");
         }
     }
@@ -131,12 +130,13 @@ public final class CitizenTransportOrders {
         leases.remove(order.id()).close();
     }
 
-    /** Fresh exact-resource counts from the host; not a native inventory lock. */
-    public synchronized Optional<Ticket> assign(UUID id, UUID worker, int available, int room) {
+    /** Fresh exact-resource stock, destination and resident capacity from the host; not a native inventory lock. */
+    public synchronized Optional<Ticket> assign(UUID id, UUID worker, int available, int room, int carrierRoom) {
         requireNonNull(worker);
         var entry = entries.get(id);
         if (entry == null || entry.phase() != Phase.QUEUED
                 || available < entry.order().units() || room < entry.order().units()
+                || carrierRoom < entry.order().units()
                 || conflicts(entry.order(), worker) || !leases.get(id).bindResident(worker)) return Optional.empty();
         var order = entry.order();
         workers.put(worker, id);
@@ -156,7 +156,7 @@ public final class CitizenTransportOrders {
         return next;
     }
 
-    /** Report only a fully confirmed physical withdrawal into the assigned resident slot. */
+    /** Report only a fully confirmed physical withdrawal into the assigned resident inventory. */
     public synchronized Optional<Ticket> pickedUp(Ticket expected, int confirmedUnits) {
         if (!held(expected, Phase.TO_SOURCE) || confirmedUnits != expected.order().units())
             return Optional.empty();

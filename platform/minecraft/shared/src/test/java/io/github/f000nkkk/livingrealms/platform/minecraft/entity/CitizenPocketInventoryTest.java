@@ -237,6 +237,54 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void transportReservesLoadsAndUnloadsSeveralRealStacks() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var other = new UUID(0, 101);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        assertEquals(2304, pockets.transportRoom(FIRST, sample));
+        assertTrue(pockets.insert(FIRST, new ItemStack(Items.COBBLESTONE, 5)).isEmpty());
+        assertEquals(2240, pockets.transportRoom(FIRST, sample));
+        assertFalse(pockets.reserveTransport(FIRST, order, sample, 2241));
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 180));
+        assertFalse(pockets.reserveTransport(FIRST, order, sample, 180));
+        assertEquals(2048, pockets.transportRoom(FIRST, sample));
+        assertTrue(pockets.reserveTransport(FIRST, other, sample, 64));
+        assertTrue(pockets.transportLoad(FIRST, order, sample, 193).isEmpty());
+        assertTrue(pockets.transportLoad(FIRST, order, sample, 128).isEmpty());
+        var plan = pockets.transportLoad(FIRST, order, sample, 180).orElseThrow();
+        assertEquals(List.of(64, 64, 52), plan.stream().map(c -> c.replacement().getCount()).toList());
+        assertEquals(5, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertTrue(pockets.replaceClaimed(FIRST, order, plan));
+        assertFalse(pockets.replaceClaimed(FIRST, order, plan));
+        assertFalse(pockets.releaseEmptyTransport(FIRST, order));
+        var restored = roundTrip(pockets);
+        assertTrue(restored.transportUnload(FIRST, order, sample, 179).isEmpty());
+        assertTrue(restored.transportUnload(FIRST, order, new ItemStack(Items.APPLE, 1), 180).isEmpty());
+        var unload = restored.transportUnload(FIRST, order, sample, 180).orElseThrow();
+        assertTrue(restored.replaceClaimed(FIRST, order, unload));
+        assertFalse(restored.replaceClaimed(FIRST, order, unload));
+        assertTrue(restored.releaseEmptyTransport(FIRST, order));
+        assertTrue(restored.releaseEmptyTransport(FIRST, other));
+        assertEquals(5, restored.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(2240, restored.transportRoom(FIRST, sample));
+    }
+
+    @Test
+    void nonStackableItemsUseOneSlotEachAndOtherResidentsRemainIndependent() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var tool = stack(Items.IRON_SHOVEL, 1, 1);
+        assertEquals(36, pockets.transportRoom(FIRST, tool));
+        assertFalse(pockets.reserveTransport(FIRST, order, tool, 37));
+        assertTrue(pockets.reserveTransport(FIRST, order, tool, 36));
+        assertEquals(0, pockets.transportRoom(FIRST, tool));
+        assertEquals(36, pockets.transportRoom(SECOND, tool));
+        assertEquals(36, pockets.transportLoad(FIRST, order, tool, 36).orElseThrow().size());
+        assertTrue(pockets.releaseEmptyTransport(FIRST, order));
+    }
+
+    @Test
     void fullInventoryLeavesAllUnacceptedItemsInTheWorld() {
         var pockets = new CitizenPocketInventory();
         for (int i = 1; i < CitizenPocketInventory.SLOTS; i++) {

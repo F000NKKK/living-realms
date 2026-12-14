@@ -26,7 +26,7 @@ final class CitizenTransportOrdersTest {
     @Test
     void validatesRequestAndBoundsQueueWithStablePriority() {
         assertThrows(IllegalArgumentException.class, () -> order(1, 0, 0, NORMAL));
-        for (int count : new int[]{0, 65}) {
+        for (int count : new int[]{0, -1}) {
             assertThrows(IllegalArgumentException.class, () -> new CitizenTransportOrders.Order(
                     id(1), id(10), id(100), WORLD, point(0), point(1), WHEAT, count, NORMAL));
         }
@@ -43,7 +43,7 @@ final class CitizenTransportOrdersTest {
         var pending = orders.pending();
         assertEquals(List.of(high, secondHigh, normal, low), pending);
         assertThrows(UnsupportedOperationException.class, pending::clear);
-        assertTrue(orders.assign(high.id(), id(90), 3, 3).isPresent());
+        assertTrue(orders.assign(high.id(), id(90), 3, 3, 3).isPresent());
         assertEquals(List.of(secondHigh, normal, low), orders.pending());
         for (int n = 5; n <= 32; n++)
             assertTrue(orders.submit(order(n, 2*n, 2*n+1, LOW)));
@@ -53,6 +53,22 @@ final class CitizenTransportOrdersTest {
         assertTrue(orders.cancelQueued(queued));
         assertFalse(orders.cancelQueued(queued));
         assertTrue(orders.submit(order(33, 80, 81, LOW)));
+    }
+
+    @Test
+    void multiStackOrdersRequireActualCarrierCapacityAndCompleteConfirmation() {
+        var orders = new CitizenTransportOrders();
+        var order = new CitizenTransportOrders.Order(id(1), id(10), id(100), WORLD,
+                point(0), point(1), WHEAT, 180, NORMAL);
+        assertTrue(orders.submit(order));
+        assertTrue(orders.assign(order.id(), id(90), 200, 200, 179).isEmpty());
+        assertTrue(orders.assign(order.id(), id(90), 179, 200, 200).isEmpty());
+        assertTrue(orders.assign(order.id(), id(90), 200, 179, 200).isEmpty());
+        var ticket = orders.assign(order.id(), id(90), 200, 200, 192).orElseThrow();
+        assertTrue(orders.pickedUp(ticket, 64).isEmpty());
+        var carrying = orders.pickedUp(ticket, 180).orElseThrow();
+        assertFalse(orders.deposited(carrying, 128));
+        assertTrue(orders.deposited(carrying, 180));
     }
 
     @Test
@@ -73,10 +89,10 @@ final class CitizenTransportOrdersTest {
         var local = new ScopedWorkQuota.Scope(id(10), id(100));
         assertEquals(List.of(a), orders.pending(local));
         assertTrue(orders.pending(new ScopedWorkQuota.Scope(id(99), id(999))).isEmpty());
-        var first = orders.assign(a.id(), id(90), 3, 3).orElseThrow();
+        var first = orders.assign(a.id(), id(90), 3, 3, 3).orElseThrow();
         assertTrue(orders.pending(local).isEmpty());
-        assertTrue(orders.assign(b.id(), id(91), 3, 3).isPresent());
-        assertTrue(orders.assign(c.id(), id(92), 3, 3).isPresent());
+        assertTrue(orders.assign(b.id(), id(91), 3, 3, 3).isPresent());
+        assertTrue(orders.assign(c.id(), id(92), 3, 3, 3).isPresent());
         assertTrue(orders.interrupt(first));
         assertEquals(List.of(a), orders.pending(local));
         assertTrue(orders.cancelQueued(orders.current(a.id()).orElseThrow()));
@@ -84,7 +100,7 @@ final class CitizenTransportOrdersTest {
         assertTrue(orders.submit(order(4, 6, 7, LOW)));
         var independent = new CitizenTransportOrders(limits);
         assertTrue(independent.submit(a));
-        assertTrue(independent.assign(a.id(), id(90), 3, 3).isPresent());
+        assertTrue(independent.assign(a.id(), id(90), 3, 3, 3).isPresent());
     }
 
     @Test
@@ -100,20 +116,20 @@ final class CitizenTransportOrdersTest {
                 point(0), point(1), WHEAT, 3, NORMAL);
         for (var order : List.of(a, sourceConflict, destinationConflict, reversed, free, differentDimension))
             assertTrue(orders.submit(order));
-        assertTrue(orders.assign(id(99), id(20), 3, 3).isEmpty());
-        assertTrue(orders.assign(a.id(), id(20), 2, 3).isEmpty());
-        assertTrue(orders.assign(a.id(), id(20), 3, 2).isEmpty());
-        var ticket = orders.assign(a.id(), id(20), 3, 3).orElseThrow();
-        assertTrue(orders.assign(a.id(), id(21), 3, 3).isEmpty());
-        assertTrue(orders.assign(sourceConflict.id(), id(21), 3, 3).isEmpty());
-        assertTrue(orders.assign(destinationConflict.id(), id(21), 3, 3).isEmpty());
-        assertTrue(orders.assign(reversed.id(), id(21), 3, 3).isEmpty());
-        assertTrue(orders.assign(free.id(), id(20), 3, 3).isEmpty());
-        assertTrue(orders.assign(free.id(), id(22), 3, 3).isPresent());
-        assertTrue(orders.assign(differentDimension.id(), id(23), 3, 3).isPresent());
+        assertTrue(orders.assign(id(99), id(20), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(a.id(), id(20), 2, 3, 3).isEmpty());
+        assertTrue(orders.assign(a.id(), id(20), 3, 2, 3).isEmpty());
+        var ticket = orders.assign(a.id(), id(20), 3, 3, 3).orElseThrow();
+        assertTrue(orders.assign(a.id(), id(21), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(sourceConflict.id(), id(21), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(destinationConflict.id(), id(21), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(reversed.id(), id(21), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(free.id(), id(20), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(free.id(), id(22), 3, 3, 3).isPresent());
+        assertTrue(orders.assign(differentDimension.id(), id(23), 3, 3, 3).isPresent());
         assertFalse(orders.cancelQueued(ticket));
         assertTrue(orders.interrupt(ticket));
-        assertTrue(orders.assign(sourceConflict.id(), id(20), 3, 3).isPresent());
+        assertTrue(orders.assign(sourceConflict.id(), id(20), 3, 3, 3).isPresent());
     }
 
     @Test
@@ -125,10 +141,10 @@ final class CitizenTransportOrdersTest {
         assertFalse(orders.interrupt(queued));
         assertFalse(orders.uncertain(queued));
         assertFalse(orders.deposited(queued, 3));
-        var first = orders.assign(order.id(), id(20), 3, 3).orElseThrow();
+        var first = orders.assign(order.id(), id(20), 3, 3, 3).orElseThrow();
         assertEquals(TO_SOURCE, first.phase());
         assertTrue(orders.interrupt(first));
-        var next = orders.assign(order.id(), id(20), 3, 3).orElseThrow();
+        var next = orders.assign(order.id(), id(20), 3, 3, 3).orElseThrow();
         assertNotSame(first, next);
         assertEquals(first, next);
         assertTrue(orders.pickedUp(first, 3).isEmpty());
@@ -145,11 +161,11 @@ final class CitizenTransportOrdersTest {
         assertFalse(orders.interrupt(recovery));
         assertFalse(orders.deposited(carrying, 3));
         assertTrue(orders.submit(order(2, 0, 2, LOW)));
-        assertTrue(orders.assign(id(2), id(21), 3, 3).isEmpty());
+        assertTrue(orders.assign(id(2), id(21), 3, 3, 3).isEmpty());
         assertTrue(orders.deposited(recovery, 3));
         assertFalse(orders.deposited(recovery, 3));
         assertTrue(orders.current(order.id()).isEmpty());
-        var another = orders.assign(id(2), id(20), 3, 3).orElseThrow();
+        var another = orders.assign(id(2), id(20), 3, 3, 3).orElseThrow();
         assertTrue(orders.deposited(orders.pickedUp(another, 3).orElseThrow(), 3));
     }
 
@@ -158,7 +174,7 @@ final class CitizenTransportOrdersTest {
         for (var phase : List.of(TO_SOURCE, CARRYING, RECOVERY)) {
             var orders = new CitizenTransportOrders();
             assertTrue(orders.submit(order(1, 0, 1, NORMAL)));
-            var ticket = orders.assign(id(1), id(20), 3, 3).orElseThrow();
+            var ticket = orders.assign(id(1), id(20), 3, 3, 3).orElseThrow();
             if (phase != TO_SOURCE) ticket = orders.pickedUp(ticket, 3).orElseThrow();
             if (phase == RECOVERY) {
                 assertTrue(orders.interrupt(ticket));
@@ -173,7 +189,7 @@ final class CitizenTransportOrdersTest {
             assertFalse(orders.deposited(held, 3));
             assertTrue(orders.pickedUp(held, 3).isEmpty());
             assertTrue(orders.submit(order(2, 0, 2, NORMAL)));
-            assertTrue(orders.assign(id(2), id(21), 3, 3).isEmpty());
+            assertTrue(orders.assign(id(2), id(21), 3, 3, 3).isEmpty());
         }
     }
 }

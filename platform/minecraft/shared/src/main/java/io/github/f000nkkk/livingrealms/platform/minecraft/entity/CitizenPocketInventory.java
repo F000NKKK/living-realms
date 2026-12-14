@@ -233,6 +233,81 @@ final class CitizenPocketInventory extends SavedData {
         return true;
     }
 
+    /** Conservative transport capacity: only unclaimed empty slots, never personal stacks. */
+    int transportRoom(UUID resident, ItemStack sample) {
+        if (!validStack(sample)) return 0;
+        var inventory = rows.get(resident);
+        if (inventory == null) return rows.size() >= MAX_RESIDENTS ? 0 : SLOTS * sample.getMaxStackSize();
+        int free = 0;
+        for (int i = 0; i < SLOTS; i++)
+            if (inventory.claims[i] == null && inventory.slots.getItem(i).isEmpty()) free++;
+        return free * sample.getMaxStackSize();
+    }
+
+    /** Hold exactly enough empty main slots for a homogeneous cargo. No inventory debit here. */
+    boolean reserveTransport(UUID resident, UUID order, ItemStack sample, int units) {
+        requireNonNull(order);
+        if (units <= 0 || units > transportRoom(resident, sample) || workClaim(resident).equals(order)) return false;
+        var inventory = admit(resident);
+        if (inventory == null) return false;
+        var indexes = new ArrayList<Integer>();
+        int remaining = units;
+        for (int i = 0; i < SLOTS; i++) {
+            if (order.equals(inventory.claims[i])) return false;
+            if (remaining > 0 && inventory.claims[i] == null && inventory.slots.getItem(i).isEmpty()) {
+                indexes.add(i);
+                remaining -= Math.min(remaining, sample.getMaxStackSize());
+            }
+        }
+        return remaining == 0 && reserve(resident, order, indexes);
+    }
+
+    /** Detached exact load plan; caller must coordinate with an authenticated native stock transaction. */
+    Optional<List<Change>> transportLoad(UUID resident, UUID order, ItemStack sample, int units) {
+        requireNonNull(order);
+        var inventory = rows.get(resident);
+        if (inventory == null || !validStack(sample) || units <= 0 || workClaim(resident).equals(order))
+            return Optional.empty();
+        var changes = new ArrayList<Change>();
+        int remaining = units;
+        for (int i = 0; i < SLOTS; i++) {
+            if (!order.equals(inventory.claims[i])) continue;
+            if (!inventory.slots.getItem(i).isEmpty() || remaining == 0) return Optional.empty();
+            int amount = Math.min(remaining, sample.getMaxStackSize());
+            changes.add(new Change(i, ItemStack.EMPTY, sample.copyWithCount(amount)));
+            remaining -= amount;
+        }
+        return remaining == 0 ? Optional.of(List.copyOf(changes)) : Optional.empty();
+    }
+
+    /** Only the exact claimed cargo may be unloaded; personal or other orders' items are excluded. */
+    Optional<List<Change>> transportUnload(UUID resident, UUID order, ItemStack sample, int units) {
+        requireNonNull(order);
+        var inventory = rows.get(resident);
+        if (inventory == null || !validStack(sample) || units <= 0 || workClaim(resident).equals(order))
+            return Optional.empty();
+        var changes = new ArrayList<Change>();
+        long count = 0;
+        for (int i = 0; i < SLOTS; i++) {
+            if (!order.equals(inventory.claims[i])) continue;
+            var stack = inventory.slots.getItem(i);
+            if (!validStack(stack) || !ItemStack.isSameItemSameComponents(stack, sample)) return Optional.empty();
+            count += stack.getCount();
+            changes.add(new Change(i, stack, ItemStack.EMPTY));
+        }
+        return count == units ? Optional.of(List.copyOf(changes)) : Optional.empty();
+    }
+
+    /** Do not release transport holds while there are still physical items in them. */
+    boolean releaseEmptyTransport(UUID resident, UUID order) {
+        requireNonNull(order);
+        var inventory = rows.get(resident);
+        if (inventory == null || workClaim(resident).equals(order)) return false;
+        for (int i = 0; i < SLOTS; i++)
+            if (order.equals(inventory.claims[i]) && !inventory.slots.getItem(i).isEmpty()) return false;
+        return release(resident, order) > 0;
+    }
+
     record Change(int index, ItemStack expected, ItemStack replacement) {
         Change {
             expected = requireNonNull(expected).copy();
