@@ -8,6 +8,8 @@ import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenFamilySnapshot;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenLifeProfile;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenNutritionPolicy;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.Holder;
 import net.minecraft.network.chat.Component;
@@ -41,15 +43,15 @@ public final class CitizenProfileDialog {
     }
 
     public static void open(ServerPlayer player, Option<Appearance> appearance, Option<CitizenFamilySnapshot> family,
-            int rationUnits) {
-        requireNonNull(player).openDialog(Holder.direct(create(appearance, family, rationUnits)));
+            int rationUnits, int debt) {
+        requireNonNull(player).openDialog(Holder.direct(create(appearance, family, rationUnits, debt)));
     }
 
     static MultiActionDialog create(Option<Appearance> appearance, Option<CitizenFamilySnapshot> family) {
-        return create(appearance, family, -1);
+        return create(appearance, family, -1, -1);
     }
 
-    static MultiActionDialog create(Option<Appearance> appearance, Option<CitizenFamilySnapshot> family, int rationUnits) {
+    static MultiActionDialog create(Option<Appearance> appearance, Option<CitizenFamilySnapshot> family, int rationUnits, int debt) {
         var profile = requireNonNull(appearance).match(value -> List.of(
                 line("age", Component.translatable(KEY + "stage." + label(value.stage()))),
                 line("sex", Component.translatable(KEY + "sex." + label(value.sex())))),
@@ -57,9 +59,19 @@ public final class CitizenProfileDialog {
         var body = new ArrayList<>(profile);
         body.addAll(requireNonNull(family).match(CitizenProfileDialog::familyLines,
                 () -> List.of(line("family.unavailable"))));
-        if (family.isSome() && rationUnits >= 0 && rationUnits <= 3) {
-            body.add(line("nutrition.ration", rationUnits, 3));
-            body.add(line(rationUnits == 3 ? "nutrition.fed" : rationUnits == 0 ? "nutrition.hungry" : "nutrition.partial"));
+        int full = CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN;
+        if (family.isSome()) {
+            boolean knownRation = rationUnits >= 0 && rationUnits <= full;
+            if (knownRation) {
+                body.add(line("nutrition.ration", rationUnits, full));
+                body.add(line(rationUnits == full ? "nutrition.fed" : rationUnits == 0 ? "nutrition.hungry" : "nutrition.partial"));
+            }
+            if (CitizenNutritionPolicy.validDebt(debt)) {
+                body.add(line("nutrition.debt", debt, CitizenNutritionPolicy.MAX_DEBT));
+                if (!knownRation) body.add(line("nutrition.ration_unknown"));
+                else if (CitizenNutritionPolicy.workUnits(debt, rationUnits) < rationUnits)
+                    body.add(line("nutrition.recovering"));
+            }
         }
         var common = new CommonDialogData(Component.translatable(KEY + "title"), Optional.empty(),
                 true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
