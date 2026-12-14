@@ -218,7 +218,7 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(REST_VISUAL, 0L);
     }
 
-    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, BARE_HAND, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM }
+    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, BARE_HAND, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM, EATING }
     private static final WorkProp[] WORK_PROPS = WorkProp.values();
 
     /** Renderer cue only: no inventory, persistence or loot. */
@@ -228,7 +228,7 @@ public final class CitizenEntity extends PathfinderMob {
             stopRestVisual();
             stopGreetingVisual();
         }
-        if (prop != WorkProp.STOCK_ITEM && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
+        if (prop != WorkProp.STOCK_ITEM && prop != WorkProp.EATING && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
         entityData.set(WORK_PROP, prop.ordinal());
     }
 
@@ -236,6 +236,17 @@ public final class CitizenEntity extends PathfinderMob {
         if (!(level() instanceof ServerLevel) || item.isEmpty()) return;
         entityData.set(WORK_ITEM, new ItemStack(item.getItem()));
         showWorkProp(WorkProp.STOCK_ITEM);
+    }
+
+    /** Visual-only copy of an already consumed food item, never a held inventory stack. */
+    public void showMealItem(ItemStack item) {
+        if (!(level() instanceof ServerLevel) || item.isEmpty()) return;
+        entityData.set(WORK_ITEM, new ItemStack(item.getItem()));
+        showWorkProp(WorkProp.EATING);
+    }
+
+    public void stopMealVisual() {
+        if (workProp() == WorkProp.EATING) showWorkProp(WorkProp.NONE);
     }
 
     public ItemStack workItem() {
