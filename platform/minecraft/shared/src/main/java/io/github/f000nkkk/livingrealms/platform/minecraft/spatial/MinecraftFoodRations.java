@@ -191,6 +191,7 @@ final class MinecraftFoodRations extends SavedData {
 
     Receipt get(UUID settlement) { return entries.get(settlement); }
     boolean enable(Settlement settlement, BlockPoint stock) {
+        if (stock == null || !settlement.territory().contains(stock)) return false;
         var previous = get(settlement.id());
         if (previous == null && entries.size() >= CAPACITY) return false;
         if (previous != null && (!previous.founder().equals(settlement.founder())
