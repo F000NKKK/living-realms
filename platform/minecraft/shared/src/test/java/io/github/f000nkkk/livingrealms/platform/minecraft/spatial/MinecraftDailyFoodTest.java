@@ -251,4 +251,106 @@ final class MinecraftDailyFoodTest {
                 List.of(new MinecraftMealCargo.Portion(MinecraftMealCargo.Food.BREAD, 0))).valid());
         assertTrue(new MinecraftMealCargo(home, parent, child, 0, source, List.of(bread)).valid());
     }
+
+    private record HeldMeal(MinecraftFoodRations ledger, UUID home, UUID parent, UUID infant,
+            MinecraftMealCargo held) {}
+
+    private static HeldMeal pickedUpMeal() {
+        var home = new UUID(0, 1);
+        var parent = new UUID(0, 2);
+        var infant = new UUID(0, 3);
+        var settlement = new Settlement(home, parent, new NamespacedId("minecraft", "overworld"),
+                new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(32, 80, 32)), new Revision(1));
+        var ledger = new MinecraftFoodRations();
+        assertTrue(ledger.enable(settlement, new BlockPoint(3, 64, 4)));
+        var stock = new SimpleContainer(stack(Items.BREAD, 1), stack(Items.CARROT, 8));
+        var plan = MinecraftDailyFood.planMeal(stock, 3);
+        var pickup = ledger.preparePickup(ledger.get(home), 1, parent, infant, plan);
+        assertTrue(plan.commit(stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        pickup.publish();
+        return new HeldMeal(ledger, home, parent, infant, ledger.cargo(parent));
+    }
+
+    @Test
+    void fullFitReturnPreservesExactFoodAndNeverCreditsNutrition() {
+        var meal = pickedUpMeal();
+        var ledger = meal.ledger();
+        var held = meal.held();
+        var stock = new SimpleContainer(stack(Items.BREAD, 63), stack(Items.CARROT, 63), ItemStack.EMPTY);
+        assertEquals(List.of(held), ledger.cargoSnapshot());
+        var pendingDelivery = ledger.prepareDelivery(ledger.get(meal.home()), 1, held);
+        assertTrue(ledger.returnCargo(ledger.get(meal.home()), held, stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        assertEquals(64, stock.getItem(0).getCount());
+        assertEquals(64, stock.getItem(1).getCount());
+        assertTrue(stock.getItem(2).is(Items.CARROT));
+        assertEquals(1, stock.getItem(2).getCount());
+        assertNull(ledger.cargo(meal.parent()));
+        assertTrue(ledger.cargoSnapshot().isEmpty());
+        assertTrue(ledger.due(ledger.get(meal.home()), 1, meal.infant()));
+        assertEquals(-1, ledger.get(meal.home()).units(meal.infant(), 1));
+        assertThrows(IllegalStateException.class, pendingDelivery::publish);
+        assertFalse(ledger.returnCargo(ledger.get(meal.home()), held, stock, items -> fail("Already returned")));
+        assertFalse(ledger.returnBlocked(meal.parent()));
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertNull(restored.cargo(meal.parent()));
+    }
+
+    @Test
+    void insufficientReturnSpaceLeavesBothCargoAndStockUntouched() {
+        var meal = pickedUpMeal();
+        var ledger = meal.ledger();
+        var stock = new SimpleContainer(stack(Items.BREAD, 63), stack(Items.CARROT, 63));
+        assertFalse(ledger.returnCargo(ledger.get(meal.home()), meal.held(), stock,
+                items -> fail("No partial return")));
+        assertEquals(63, stock.getItem(0).getCount());
+        assertEquals(63, stock.getItem(1).getCount());
+        assertSame(meal.held(), ledger.cargo(meal.parent()));
+        assertFalse(ledger.returnBlocked(meal.parent()));
+        assertFalse(ledger.due(ledger.get(meal.home()), 1, meal.infant()));
+        assertFalse(ledger.returnCargo(ledger.get(meal.home()), meal.held(), null, items -> fail("Absent stock")));
+    }
+
+    @Test
+    void returnPlanRejectsChangedOrSubstitutedStockAndIsSingleUse() {
+        var held = pickedUpMeal().held();
+        var stock = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
+        var stale = MinecraftMealReturn.prepare(stock, held);
+        assertNotNull(stale);
+        stock.setItem(1, stack(Items.CARROT, 59));
+        assertFalse(stale.commit(stock, items -> fail("Changed stock")));
+        stock.setItem(1, stack(Items.CARROT, 60));
+        assertFalse(stale.commit(stock, items -> fail("Retired plan")));
+        var foreign = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
+        var plan = MinecraftMealReturn.prepare(stock, held);
+        assertFalse(plan.commit(foreign, items -> fail("Substituted stock")));
+        assertFalse(plan.commit(stock, items -> fail("Retired plan")));
+        assertEquals(60, stock.getItem(0).getCount());
+    }
+
+    @Test
+    void uncertainReturnQuarantinesCargoAgainstReturnAndDelivery() {
+        var meal = pickedUpMeal();
+        var ledger = meal.ledger();
+        var receipt = ledger.get(meal.home());
+        var pendingDelivery = ledger.prepareDelivery(receipt, 1, meal.held());
+        var stock = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
+        var failure = new IllegalStateException("Native inventory publication failed");
+        assertSame(failure, assertThrows(IllegalStateException.class, () ->
+                ledger.returnCargo(receipt, meal.held(), stock, items -> {
+                    assertFalse(ledger.returnCargo(receipt, meal.held(), stock, ignored -> fail("Reentrant return")));
+                    stock.setItem(0, items.get(0));
+                    throw failure;
+                })));
+        assertSame(meal.held(), ledger.cargo(meal.parent()));
+        assertTrue(ledger.returnBlocked(meal.parent()));
+        assertFalse(ledger.returnCargo(receipt, meal.held(), stock, items -> fail("Uncertain return")));
+        assertThrows(IllegalArgumentException.class, () -> ledger.prepareDelivery(receipt, 1, meal.held()));
+        assertThrows(IllegalStateException.class, pendingDelivery::publish);
+        assertFalse(ledger.due(receipt, 1, meal.infant()));
+    }
 }
