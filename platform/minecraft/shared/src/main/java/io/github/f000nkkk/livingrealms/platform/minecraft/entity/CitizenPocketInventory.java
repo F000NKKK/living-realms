@@ -3,9 +3,11 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.mojang.serialization.Codec;
@@ -21,7 +23,9 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Player-sized personal storage belongs to the resident UUID, not its disposable render projection. */
+import static java.util.Objects.requireNonNull;
+
+/** Owner-thread resident storage with stable player-sized slots and durable whole-slot claims. */
 final class CitizenPocketInventory extends SavedData {
     static final int HOTBAR_SLOTS = 9;
     static final int STORAGE_SLOTS = 27;
@@ -29,34 +33,82 @@ final class CitizenPocketInventory extends SavedData {
     private static final int MAX_RESIDENTS = 65_536;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets");
 
-    private record Row(UUID resident, List<ItemStack> stacks) {}
+    private record Cell(int index, Optional<ItemStack> stack, Optional<UUID> claim) {}
+    private record Row(UUID resident, List<ItemStack> legacy, List<Cell> slots, int selected) {}
 
+    private static final Codec<Cell> CELL = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.INT.fieldOf("index").forGetter(Cell::index),
+            ItemStack.CODEC.optionalFieldOf("stack").forGetter(Cell::stack),
+            UUIDUtil.CODEC.optionalFieldOf("claim").forGetter(Cell::claim)
+    ).apply(instance, Cell::new));
     private static final Codec<Row> ROW = RecordCodecBuilder.create(instance -> instance.group(
             UUIDUtil.CODEC.fieldOf("resident").forGetter(Row::resident),
-            ItemStack.CODEC.listOf(1, SLOTS).fieldOf("stacks").forGetter(Row::stacks)
+            ItemStack.CODEC.listOf(0, SLOTS).optionalFieldOf("stacks", List.of()).forGetter(Row::legacy),
+            CELL.listOf(0, SLOTS).optionalFieldOf("slots", List.of()).forGetter(Row::slots),
+            Codec.INT.optionalFieldOf("selected", 0).forGetter(Row::selected)
     ).apply(instance, Row::new));
     static final Codec<CitizenPocketInventory> CODEC = ROW.listOf(0, MAX_RESIDENTS)
             .fieldOf("residents").codec().comapFlatMap(CitizenPocketInventory::decode,
-                    pockets -> pockets.rows.entrySet().stream().map(entry -> new Row(entry.getKey(),
-                            entry.getValue().getItems().stream().filter(stack -> !stack.isEmpty()).toList())).toList());
+                    CitizenPocketInventory::snapshot);
     private static final SavedDataType<CitizenPocketInventory> TYPE = new SavedDataType<>(
             ID, CitizenPocketInventory::new, CODEC, DataFixTypes.SAVED_DATA_COMMAND_STORAGE);
-    private final Map<UUID, SimpleContainer> rows = new LinkedHashMap<>();
+
+    private static final class Inventory {
+        final SimpleContainer slots = new SimpleContainer(SLOTS);
+        final UUID[] claims = new UUID[SLOTS];
+        int selected;
+    }
+
+    private final Map<UUID, Inventory> rows = new LinkedHashMap<>();
+
+    private static boolean indexValid(int index) { return index >= 0 && index < SLOTS; }
+    private static boolean selectedValid(int index) { return index >= 0 && index < HOTBAR_SLOTS; }
+    private static boolean validStack(ItemStack stack) {
+        return !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize();
+    }
+
+    private List<Row> snapshot() {
+        var result = new ArrayList<Row>(rows.size());
+        for (var entry : rows.entrySet()) {
+            var inventory = entry.getValue();
+            var cells = new ArrayList<Cell>(SLOTS);
+            for (int i = 0; i < SLOTS; i++) {
+                var stack = inventory.slots.getItem(i);
+                var claim = inventory.claims[i];
+                if (!stack.isEmpty() || claim != null) {
+                    cells.add(new Cell(i, stack.isEmpty() ? Optional.empty() : Optional.of(stack.copy()),
+                            Optional.ofNullable(claim)));
+                }
+            }
+            if (!cells.isEmpty() || inventory.selected != 0)
+                result.add(new Row(entry.getKey(), List.of(), List.copyOf(cells), inventory.selected));
+        }
+        return List.copyOf(result);
+    }
 
     private static DataResult<CitizenPocketInventory> decode(List<Row> saved) {
         var pockets = new CitizenPocketInventory();
         for (var row : saved) {
-            var slots = new SimpleContainer(SLOTS);
+            if (!selectedValid(row.selected()) || (!row.legacy().isEmpty() && !row.slots().isEmpty()))
+                return DataResult.error(() -> "Invalid resident inventory format");
+            var inventory = new Inventory();
+            inventory.selected = row.selected();
             int i = 0;
-            for (var stack : row.stacks()) {
-                if (stack.isEmpty() || stack.getCount() > stack.getMaxStackSize()) {
-                    return DataResult.error(() -> "Invalid resident pocket stack");
-                }
-                slots.setItem(i++, stack.copy());
+            for (var stack : row.legacy()) {
+                if (!validStack(stack)) return DataResult.error(() -> "Invalid resident pocket stack");
+                inventory.slots.setItem(i++, stack.copy());
             }
-            if (pockets.rows.putIfAbsent(row.resident(), slots) != null) {
+            var seen = new HashSet<Integer>();
+            for (var cell : row.slots()) {
+                if (!indexValid(cell.index()) || !seen.add(cell.index())
+                        || (cell.stack().isEmpty() && cell.claim().isEmpty())
+                        || cell.stack().filter(stack -> !validStack(stack)).isPresent())
+                    return DataResult.error(() -> "Invalid or duplicate resident inventory slot");
+                inventory.slots.setItem(cell.index(), cell.stack().map(ItemStack::copy).orElse(ItemStack.EMPTY));
+                inventory.claims[cell.index()] = cell.claim().orElse(null);
+            }
+            if (pockets.rows.putIfAbsent(row.resident(), inventory) != null)
                 return DataResult.error(() -> "Duplicate resident pocket inventory");
-            }
         }
         return DataResult.success(pockets);
     }
@@ -71,24 +123,131 @@ final class CitizenPocketInventory extends SavedData {
         return storage.computeIfAbsent(TYPE);
     }
 
-    boolean canAccept(UUID resident, ItemStack stack) {
-        var slots = rows.get(resident);
-        return !stack.isEmpty() && (slots == null ? rows.size() < MAX_RESIDENTS : slots.canAddItem(stack));
+    private Inventory admit(UUID resident) {
+        var current = rows.get(requireNonNull(resident));
+        if (current != null) return current;
+        if (rows.size() >= MAX_RESIDENTS) return null;
+        var next = new Inventory();
+        rows.put(resident, next);
+        return next;
     }
 
+    private static int room(ItemStack existing, ItemStack offered) {
+        if (existing.isEmpty()) return offered.getMaxStackSize();
+        return ItemStack.isSameItemSameComponents(existing, offered)
+                ? Math.max(0, existing.getMaxStackSize() - existing.getCount()) : 0;
+    }
+
+    boolean canAccept(UUID resident, ItemStack stack) {
+        if (stack.isEmpty()) return false;
+        var inventory = rows.get(resident);
+        if (inventory == null) return rows.size() < MAX_RESIDENTS;
+        for (int i = 0; i < SLOTS; i++) {
+            if (inventory.claims[i] == null && room(inventory.slots.getItem(i), stack) > 0) return true;
+        }
+        return false;
+    }
+
+    /** Ordinary loose finds cannot modify an occupied or empty slot claimed by work. */
     ItemStack insert(UUID resident, ItemStack stack) {
         if (!canAccept(resident, stack)) return stack;
-        var slots = rows.computeIfAbsent(resident, ignored -> new SimpleContainer(SLOTS));
-        var remaining = slots.addItem(stack);
-        if (remaining.getCount() != stack.getCount()) setDirty();
-        return remaining;
+        var inventory = admit(resident);
+        int remaining = stack.getCount();
+        for (int pass = 0; pass < 2 && remaining > 0; pass++) {
+            for (int i = 0; i < SLOTS && remaining > 0; i++) {
+                var existing = inventory.slots.getItem(i);
+                if (inventory.claims[i] != null || existing.isEmpty() != (pass == 1)) continue;
+                int moved = Math.min(remaining, room(existing, stack));
+                if (moved == 0) continue;
+                inventory.slots.setItem(i, stack.copyWithCount(existing.getCount() + moved));
+                remaining -= moved;
+            }
+        }
+        if (remaining == stack.getCount()) return stack;
+        setDirty();
+        return remaining == 0 ? ItemStack.EMPTY : stack.copyWithCount(remaining);
+    }
+
+    int selected(UUID resident) {
+        var inventory = rows.get(resident);
+        return inventory == null ? 0 : inventory.selected;
+    }
+
+    boolean select(UUID resident, int index) {
+        if (!selectedValid(index)) return false;
+        var inventory = admit(resident);
+        if (inventory == null) return false;
+        if (inventory.selected != index) {
+            inventory.selected = index;
+            setDirty();
+        }
+        return true;
+    }
+
+    ItemStack slot(UUID resident, int index) {
+        var inventory = rows.get(resident);
+        return inventory == null || !indexValid(index) ? ItemStack.EMPTY : inventory.slots.getItem(index).copy();
+    }
+
+    Optional<UUID> claim(UUID resident, int index) {
+        var inventory = rows.get(resident);
+        return inventory == null || !indexValid(index) ? Optional.empty() : Optional.ofNullable(inventory.claims[index]);
+    }
+
+    /**
+     * All-or-nothing whole-slot hold. Empty slots may be held for incoming cargo.
+     * Caller must authenticate order and resident; no native transport is performed here.
+     */
+    boolean reserve(UUID resident, UUID order, List<Integer> indexes) {
+        requireNonNull(order);
+        if (indexes.isEmpty() || indexes.size() > SLOTS) return false;
+        var unique = new HashSet<Integer>();
+        for (int index : indexes) {
+            if (!indexValid(index) || !unique.add(index)) return false;
+        }
+        var inventory = admit(resident);
+        if (inventory == null) return false;
+        for (int index : indexes) {
+            if (inventory.claims[index] != null) return false;
+        }
+        for (int index : indexes) inventory.claims[index] = order;
+        setDirty();
+        return true;
+    }
+
+    /** Exact claim and before-image required. The host owns the physical transfer protocol. */
+    boolean replaceClaimed(UUID resident, UUID order, int index, ItemStack expected, ItemStack replacement) {
+        requireNonNull(order);
+        var inventory = rows.get(resident);
+        if (inventory == null || !indexValid(index) || !order.equals(inventory.claims[index])
+                || !ItemStack.matches(inventory.slots.getItem(index), expected)
+                || (!replacement.isEmpty() && !validStack(replacement))) return false;
+        inventory.slots.setItem(index, replacement.copy());
+        setDirty();
+        return true;
+    }
+
+    /** Caller must have resolved custody before releasing; does not delete stored items. */
+    int release(UUID resident, UUID order) {
+        requireNonNull(order);
+        var inventory = rows.get(resident);
+        if (inventory == null) return 0;
+        int released = 0;
+        for (int i = 0; i < SLOTS; i++) {
+            if (order.equals(inventory.claims[i])) {
+                inventory.claims[i] = null;
+                released++;
+            }
+        }
+        if (released > 0) setDirty();
+        return released;
     }
 
     List<ItemStack> contents(UUID resident) {
-        var slots = rows.get(resident);
-        if (slots == null) return List.of();
+        var inventory = rows.get(resident);
+        if (inventory == null) return List.of();
         var items = new ArrayList<ItemStack>(SLOTS);
-        for (var stack : slots.getItems()) if (!stack.isEmpty()) items.add(stack.copy());
+        for (var stack : inventory.slots.getItems()) if (!stack.isEmpty()) items.add(stack.copy());
         return List.copyOf(items);
     }
 }

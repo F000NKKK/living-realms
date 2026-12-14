@@ -1,6 +1,10 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 
 import java.util.UUID;
+import java.util.List;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.RegistryOps;
 
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -23,6 +27,19 @@ final class CitizenPocketInventoryTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        for (var item : new Item[]{Items.COBBLESTONE, Items.APPLE}) {
+            var holder = item.builtInRegistryHolder();
+            if (!holder.areComponentsBound()) {
+                holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 64).build());
+            }
+        }
+    }
+
+    private static CitizenPocketInventory roundTrip(CitizenPocketInventory pockets) {
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+                RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
+        var encoded = CitizenPocketInventory.CODEC.encodeStart(ops, pockets).getOrThrow();
+        return CitizenPocketInventory.CODEC.parse(ops, encoded).getOrThrow();
     }
 
     private static ItemStack stack(Item item, int count, int max) {
@@ -60,10 +77,7 @@ final class CitizenPocketInventoryTest {
         assertEquals(2304, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
         assertFalse(pockets.canAccept(FIRST, new ItemStack(Items.COBBLESTONE, 1)));
         assertTrue(pockets.insert(SECOND, new ItemStack(Items.COBBLESTONE, 1)).isEmpty());
-        var encoded = CitizenPocketInventory.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,
-                pockets).getOrThrow();
-        var restored = CitizenPocketInventory.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
-                encoded).getOrThrow();
+        var restored = roundTrip(pockets);
         assertEquals(36, restored.contents(FIRST).size());
         assertEquals(2304, restored.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
         assertEquals(1, restored.contents(SECOND).getFirst().getCount());
@@ -76,13 +90,67 @@ final class CitizenPocketInventoryTest {
         for (int i = 0; i < 9; i++) {
             assertTrue(pockets.insert(FIRST, new ItemStack(Items.COBBLESTONE, 64)).isEmpty());
         }
-        var encoded = CitizenPocketInventory.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,
-                pockets).getOrThrow();
-        var restored = CitizenPocketInventory.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
-                encoded).getOrThrow();
+        var restored = roundTrip(pockets);
         assertEquals(9, restored.contents(FIRST).size());
         assertTrue(restored.insert(FIRST, new ItemStack(Items.APPLE, 3)).isEmpty());
         assertEquals(10, restored.contents(FIRST).size());
+    }
+
+    @Test
+    void stableSlotsSelectionAndMultipleClaimsSurviveReload() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var other = new UUID(0, 101);
+        assertTrue(pockets.select(FIRST, 7));
+        assertFalse(pockets.select(FIRST, 9));
+        assertTrue(pockets.reserve(FIRST, order, List.of(0, 5, 35)));
+        assertFalse(pockets.reserve(FIRST, other, List.of(2, 5)));
+        assertTrue(pockets.claim(FIRST, 2).isEmpty());
+        assertFalse(pockets.reserve(FIRST, other, List.of(2, 2)));
+        assertFalse(pockets.reserve(FIRST, other, List.of(36)));
+        assertTrue(pockets.insert(FIRST, new ItemStack(Items.COBBLESTONE, 64)).isEmpty());
+        assertTrue(pockets.slot(FIRST, 0).isEmpty());
+        assertEquals(64, pockets.slot(FIRST, 1).getCount());
+        assertFalse(pockets.replaceClaimed(FIRST, other, 5, ItemStack.EMPTY, new ItemStack(Items.APPLE, 3)));
+        assertTrue(pockets.replaceClaimed(FIRST, order, 5, ItemStack.EMPTY, new ItemStack(Items.APPLE, 3)));
+        assertFalse(pockets.replaceClaimed(FIRST, order, 5, ItemStack.EMPTY, new ItemStack(Items.APPLE, 3)));
+        assertTrue(pockets.replaceClaimed(FIRST, order, 35, ItemStack.EMPTY, new ItemStack(Items.COBBLESTONE, 4)));
+        var restored = roundTrip(pockets);
+        assertEquals(7, restored.selected(FIRST));
+        assertEquals(0, restored.selected(SECOND));
+        assertEquals(order, restored.claim(FIRST, 0).orElseThrow());
+        assertTrue(restored.slot(FIRST, 0).isEmpty());
+        assertEquals(3, restored.slot(FIRST, 5).getCount());
+        assertEquals(4, restored.slot(FIRST, 35).getCount());
+        var copy = restored.slot(FIRST, 35);
+        copy.shrink(2);
+        assertEquals(4, restored.slot(FIRST, 35).getCount());
+        assertTrue(restored.insert(FIRST, new ItemStack(Items.APPLE, 2)).isEmpty());
+        assertEquals(3, restored.slot(FIRST, 5).getCount());
+        assertEquals(2, restored.slot(FIRST, 2).getCount());
+        assertEquals(0, restored.release(FIRST, other));
+        assertEquals(3, restored.release(FIRST, order));
+        assertEquals(0, restored.release(FIRST, order));
+        assertTrue(restored.claim(FIRST, 35).isEmpty());
+        assertEquals(4, restored.slot(FIRST, 35).getCount());
+    }
+
+    @Test
+    void emptyClaimsCanReserveAllCapacityWithoutCreatingItems() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var slots = java.util.stream.IntStream.range(0, 36).boxed().toList();
+        assertTrue(pockets.reserve(FIRST, order, slots));
+        var item = new ItemStack(Items.APPLE, 1);
+        assertFalse(pockets.canAccept(FIRST, item));
+        assertSame(item, pockets.insert(FIRST, item));
+        assertTrue(pockets.contents(FIRST).isEmpty());
+        assertTrue(pockets.insert(SECOND, item).isEmpty());
+        var restored = roundTrip(pockets);
+        assertFalse(restored.canAccept(FIRST, item));
+        assertEquals(36, restored.release(FIRST, order));
+        assertTrue(restored.insert(FIRST, item).isEmpty());
+        assertEquals(1, restored.slot(FIRST, 0).getCount());
     }
 
     @Test
