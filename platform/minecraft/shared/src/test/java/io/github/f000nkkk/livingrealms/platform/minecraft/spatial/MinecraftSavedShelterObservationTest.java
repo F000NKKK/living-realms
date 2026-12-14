@@ -1623,6 +1623,70 @@ final class MinecraftSavedShelterObservationTest {
     }
 
     @Test
+    void transportStockProofRequiresExactSavedImageAndAllThreeJournalRecords() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        var registries = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        var point = new BlockPoint(0, 64, 0);
+        var order = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
+                new UUID(0, 81), new UUID(0, 82), new UUID(0, 83), WORLD,
+                new BlockPoint(16, 64, 0), point, STONE, 32,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
+        var selected = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                order, new UUID(0, 84),
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT);
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
+        var stone = new com.google.gson.JsonObject();
+        stone.add("item", ItemStack.CODEC.encodeStart(ops, new ItemStack(Items.STONE, 32)).getOrThrow());
+        var before = new com.google.gson.JsonArray();
+        var after = new com.google.gson.JsonArray();
+        for (int i = 0; i < 27; i++) {
+            before.add(new com.google.gson.JsonObject());
+            after.add(i == 3 ? stone.deepCopy() : new com.google.gson.JsonObject());
+        }
+        var cell = new com.google.gson.JsonObject();
+        cell.addProperty("index", 0);
+        cell.add("before", stone.deepCopy());
+        cell.add("after", new com.google.gson.JsonObject());
+        var cargo = new com.google.gson.JsonArray();
+        cargo.add(cell);
+        var image = new com.google.gson.JsonObject();
+        image.add("stock_before", before);
+        image.add("stock_after", after);
+        image.add("cargo", cargo);
+        byte[] bytes = image.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var journal = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.intentPath(directory, selected);
+        var admission = journal.resolveSibling(journal.getFileName() + ".admission");
+        var receipt = journal.resolveSibling(journal.getFileName() + ".receipt");
+        DirectorySync sync = ignored -> DirectorySync.Outcome.FORCED;
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(admission, selected, new byte[]{1}, sync);
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(journal, selected, bytes, sync);
+        io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(receipt, selected,
+                java.security.MessageDigest.getInstance("SHA-256").digest(bytes), sync);
+        write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 32))))));
+        assertEquals(selected, MinecraftSavedShelterObservation.forceTransportStock(directory, VERSION, WORLD,
+                journal, selected, registries, sync).toOptional().orElseThrow().selected());
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceTransportStock(
+                directory, VERSION, WORLD, journal, selected, registries, ignored -> DirectorySync.Outcome.UNSUPPORTED));
+        write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 32), stack(7, 1))))));
+        assertTrue(MinecraftSavedShelterObservation.forceTransportStock(directory, VERSION, WORLD,
+                journal, selected, registries, sync).isNone());
+        write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 32))))));
+        assertTrue(MinecraftSavedShelterObservation.forceTransportStock(directory, VERSION, WORLD,
+                journal, selected, registries, ignored -> {
+                    try {
+                        write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 31))))));
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                    return DirectorySync.Outcome.FORCED;
+                }).isNone());
+        Files.delete(receipt);
+        assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceTransportStock(
+                directory, VERSION, WORLD, journal, selected, registries, sync));
+    }
+
+    @Test
     void mixedPaletteRoundTripAndDefaultBarrelState() throws IOException {
         var intent = intent(new BlockPoint(-15, 64, 0), 32, 2);
         for (var source : new Tag[]{barrelState(), StringTag.valueOf("barrel")}) {

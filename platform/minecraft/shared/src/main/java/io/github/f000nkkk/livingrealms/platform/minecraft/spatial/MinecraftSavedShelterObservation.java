@@ -8,11 +8,16 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
 import io.github.f000nkkk.livingrealms.core.LivingRealmsCore;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
+import io.github.f000nkkk.livingrealms.platform.minecraft.entity.ResidentTransferEvidence;
 import io.github.f000nkkk.livingrealms.core.knowledge.MaterializedShelter;
 import io.github.f000nkkk.livingrealms.core.knowledge.PlacementMaterialAvailability;
 import io.github.f000nkkk.livingrealms.core.knowledge.ShelterConstructionOrder;
@@ -42,6 +47,7 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.ItemStackWithSlot;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.ScaffoldingBlock;
 import io.github.f000nkkk.livingrealms.platform.spatial.AnvilSectionPalette;
 import net.minecraft.nbt.ByteTag;
@@ -244,6 +250,73 @@ final class MinecraftSavedShelterObservation {
         forceRegions(regions, before.toOptional().orElseThrow().chunks(), host);
         var after = observeStorageSave(regions, dataVersion, dimension, pending, current, identity, registries);
         return before.equals(after) ? after.map(StoragePhysicalEvidence::new) : none();
+    }
+
+    /** Stock-only persistence evidence. Never sufficient to retire a transport by itself. */
+    static final class TransportStockPhysicalEvidence {
+        private final CitizenTransportJournal.Selection selected;
+
+        private TransportStockPhysicalEvidence(CitizenTransportJournal.Selection selected) {
+            this.selected = selected;
+        }
+
+        CitizenTransportJournal.Selection selected() { return selected; }
+    }
+
+    /**
+     * Off-tick in the authenticated native terrain I/O lane only.
+     * Independently selected deposit, complete sealed journal, exact 27-cell
+     * stock after-image, region and directory force, then read both again.
+     * The resident inventory and order checkpoint require separate evidence.
+     */
+    static Option<TransportStockPhysicalEvidence> forceTransportStock(Path regions, int dataVersion,
+            NamespacedId dimension, Path journal, CitizenTransportJournal.Selection selected,
+            HolderLookup.Provider registries, DirectorySync host) throws IOException {
+        if (!dimension.equals(selected.order().dimension())
+                || selected.transfer() != CitizenTransportOrders.Transfer.DEPOSIT) return none();
+        byte[] before = CitizenTransportJournal.loadForReview(journal, selected);
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
+        var evidence = ResidentTransferEvidence.decode(before, ops, selected).orElse(null);
+        if (evidence == null || !savedTransportStockMatches(regions, dataVersion, selected, evidence, registries)) {
+            return none();
+        }
+        var chunk = ShelterPlacementSaveCoverage.chunkAt(dimension, selected.order().destination());
+        forceRegions(regions, Set.of(chunk), host);
+        byte[] after = CitizenTransportJournal.loadForReview(journal, selected);
+        if (!Arrays.equals(before, after)
+                || !savedTransportStockMatches(regions, dataVersion, selected, evidence, registries)) return none();
+        return some(new TransportStockPhysicalEvidence(selected));
+    }
+
+    private static boolean savedTransportStockMatches(Path regions, int dataVersion,
+            CitizenTransportJournal.Selection selected, ResidentTransferEvidence evidence,
+            HolderLookup.Provider registries) throws IOException {
+        var point = selected.order().destination();
+        var root = readChunk(regions, dataVersion, point);
+        if (!isBarrelState(paletteEntry(root, point))) return false;
+        var storage = ordinaryStorage(root, point, BARREL);
+        var entries = list(storage, "Items");
+        if (entries.size() > BARREL_SLOTS) throw new IOException("Oversized transport stock");
+        var stacks = new ArrayList<ItemStack>(java.util.Collections.nCopies(BARREL_SLOTS, ItemStack.EMPTY));
+        int seen = 0;
+        var ops = RegistryOps.create(NbtOps.INSTANCE, registries);
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = compound(entries, i);
+            if (!(entry.get("Slot") instanceof ByteTag marker)) throw new IOException("Invalid transport stock slot");
+            int slot = Byte.toUnsignedInt(marker.value());
+            if (slot >= BARREL_SLOTS || (seen & (1 << slot)) != 0) {
+                throw new IOException("Duplicate or invalid transport stock slot");
+            }
+            seen |= 1 << slot;
+            var decoded = ItemStackWithSlot.CODEC.parse(ops, entry).result()
+                    .orElseThrow(() -> new IOException("Invalid persisted transport item"));
+            var stack = decoded.stack();
+            if (stack.isEmpty() || stack.getCount() > stack.getMaxStackSize()) {
+                throw new IOException("Invalid persisted transport item count");
+            }
+            stacks.set(slot, stack);
+        }
+        return evidence.matchesStockAfter(stacks);
     }
 
     private record SavedChest(Direction facing, String type) {}

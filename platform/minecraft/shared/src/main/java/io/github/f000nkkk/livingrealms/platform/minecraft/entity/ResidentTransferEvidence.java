@@ -13,7 +13,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 
 /** Detached exact evidence; observation only, never permission to replay or repair. */
-final class ResidentTransferEvidence {
+public final class ResidentTransferEvidence {
     private static final int BARREL_SLOTS = 27;
 
     enum State { BEFORE, AFTER, SPLIT, DIVERGED }
@@ -80,7 +80,7 @@ final class ResidentTransferEvidence {
     }
 
     /** Decode only bounded, verified journal bytes on the native registry owner. */
-    static Optional<ResidentTransferEvidence> decode(byte[] bytes,
+    public static Optional<ResidentTransferEvidence> decode(byte[] bytes,
             com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected) {
         if (bytes.length == 0 || bytes.length >
@@ -147,6 +147,15 @@ final class ResidentTransferEvidence {
         if (stockAfter && cargoAfter) return State.AFTER;
         if ((stockBefore && cargoAfter) || (stockAfter && cargoBefore)) return State.SPLIT;
         return State.DIVERGED;
+    }
+
+    /** Detached full saved stock image, including unchanged and empty cells. No custody authority. */
+    public boolean matchesStockAfter(List<ItemStack> stock) {
+        if (stock.size() != BARREL_SLOTS || image.after().size() != BARREL_SLOTS) return false;
+        for (int i = 0; i < BARREL_SLOTS; i++) {
+            if (!ItemStack.matches(stock.get(i), image.after().get(i).value())) return false;
+        }
+        return true;
     }
 
     private static boolean matches(Container stock, List<Stack> expected) {

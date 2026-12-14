@@ -37,6 +37,21 @@ final class MinecraftStorageSaveLane {
                         region, version, current.dimension(), journal, current, identity, registries, host));
     }
 
+    /** Only the destination terrain lane may produce transport stock persistence evidence. */
+    static CompletableFuture<Option<MinecraftSavedShelterObservation.TransportStockPhysicalEvidence>> verifyTransportStock(
+            IOWorker worker, Path journal,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected,
+            int version, HolderLookup.Provider registries, DirectorySync host) {
+        if (selected.transfer() != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT) {
+            return CompletableFuture.completedFuture(none());
+        }
+        var dimension = selected.order().dimension();
+        var chunk = ShelterPlacementSaveCoverage.chunkAt(dimension, selected.order().destination());
+        return verifyChunks(worker, dimension, List.of(chunk),
+                region -> MinecraftSavedShelterObservation.forceTransportStock(
+                        region, version, dimension, journal, selected, registries, host));
+    }
+
     @FunctionalInterface
     interface SavedRead<T> {
         Option<T> read(Path region) throws IOException;

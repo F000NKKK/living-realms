@@ -95,7 +95,7 @@ public final class CitizenTransportJournal {
      * Read-only evidence requires all three records and the independently supplied selection.
      * Valid records cannot establish that a native effect actually happened.
      */
-    static byte[] loadForReview(Path path, Selection selection) throws IOException {
+    public static byte[] loadForReview(Path path, Selection selection) throws IOException {
         return loadForReview(path, selection, MAX_EVIDENCE_BYTES);
     }
 
