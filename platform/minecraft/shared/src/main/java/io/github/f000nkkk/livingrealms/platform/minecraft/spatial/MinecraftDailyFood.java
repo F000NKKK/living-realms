@@ -3,6 +3,8 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.BarrelInventoryInvoker;
 import java.util.function.Consumer;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.NonNullList;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
@@ -17,24 +19,27 @@ final class MinecraftDailyFood {
         private final long demand;
         private final int consumed;
         private final ItemStack firstFood;
+        private final List<MinecraftMealCargo.Portion> portions;
         private final NonNullList<ItemStack> observed;
         private final NonNullList<ItemStack> replacement;
         private boolean attempted;
 
         private Plan(Container source, long demand, int consumed, NonNullList<ItemStack> observed,
-                NonNullList<ItemStack> replacement, ItemStack firstFood) {
+                NonNullList<ItemStack> replacement, ItemStack firstFood, List<MinecraftMealCargo.Portion> portions) {
             this.source = source;
             this.demand = demand;
             this.consumed = consumed;
             this.observed = observed;
             this.replacement = replacement;
             this.firstFood = firstFood;
+            this.portions = List.copyOf(portions);
         }
 
         long demand() { return demand; }
         int consumed() { return consumed; }
         /** Representative actual debit, for a renderer cue only after successful publication. */
         ItemStack firstFood() { return firstFood.copy(); }
+        List<MinecraftMealCargo.Portion> portions() { return portions; }
         NonNullList<ItemStack> replacement() { return copy(replacement); }
 
         /** Owner-thread only. Refusal and callback failure both retire the plan. */
@@ -88,8 +93,10 @@ final class MinecraftDailyFood {
         int consumed = 0;
         ItemStack firstFood = ItemStack.EMPTY;
         // Prefer finished food, then vegetables; keep replanting stock.
-        for (var item : new net.minecraft.world.item.Item[]{Items.BREAD, Items.BAKED_POTATO,
-                Items.APPLE, Items.MELON_SLICE, Items.BEETROOT, Items.CARROT, Items.POTATO}) {
+        var portions = new ArrayList<MinecraftMealCargo.Portion>();
+        for (var food : MinecraftMealCargo.Food.values()) {
+            var item = food.item();
+            int before = consumed;
             long available = item == Items.CARROT ? Math.max(0, carrots - PLANTING_RESERVE)
                     : item == Items.POTATO ? Math.max(0, potatoes - PLANTING_RESERVE) : Long.MAX_VALUE;
             for (int i = 0; i < replacement.size() && consumed < demand && available > 0; i++) {
@@ -101,8 +108,9 @@ final class MinecraftDailyFood {
                 consumed += debit;
                 available -= debit;
             }
+            if (consumed > before) portions.add(new MinecraftMealCargo.Portion(food, consumed - before));
         }
-        return new Plan(stock, demand, consumed, observed, replacement, firstFood);
+        return new Plan(stock, demand, consumed, observed, replacement, firstFood, portions);
     }
 
     private static boolean ordinary(ItemStack stack) {
