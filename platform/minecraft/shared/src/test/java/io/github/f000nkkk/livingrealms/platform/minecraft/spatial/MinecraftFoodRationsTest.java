@@ -163,4 +163,20 @@ final class MinecraftFoodRationsTest {
         entry.remove("roster");
         assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
     }
+
+    @Test
+    void knownDebtNeverMistakesUnknownMembershipForFullRecovery() {
+        var ledger = new MinecraftFoodRations();
+        var resident = new UUID(0, 10);
+        var other = new UUID(0, 11);
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        assertEquals(-1, ledger.get(ID).knownDebt(resident, 0));
+        ledger.record(ledger.get(ID), 1, 3, 0, java.util.List.of(resident));
+        assertEquals(3, ledger.get(ID).knownDebt(resident, 1));
+        assertEquals(3, ledger.get(ID).knownDebt(resident, 2));
+        assertEquals(-1, ledger.get(ID).knownDebt(other, 1));
+        ledger.record(ledger.get(ID), 2, 3, 3, java.util.List.of(resident));
+        assertEquals(0, ledger.get(ID).knownDebt(resident, 2));
+        assertEquals(-1, ledger.get(ID).knownDebt(resident, 3));
+    }
 }
