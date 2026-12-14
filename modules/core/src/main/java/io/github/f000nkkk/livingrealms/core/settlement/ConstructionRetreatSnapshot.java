@@ -133,6 +133,7 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
     }
 
     private List<BlockPoint> flatRoute(int origin, int target) {
+        if (origin == target) return expired() ? List.of() : List.of(start);
         // Four integer neighbors, no per-edge position objects or vertical probes.
         int[] queue = new int[open.length];
         byte[] parent = new byte[open.length];
@@ -142,7 +143,6 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
         int rows = open.length / width;
         for (int head = 0; head < tail && !expired(); head++) {
             int cell = queue[head];
-            if (cell == target) return witness(cell, parent);
             if (depth < MAX_RADIUS) {
                 int x = cell % width, z = cell / width;
                 for (int i = 0; i < DIRECTIONS.length; i++) {
@@ -151,6 +151,8 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
                     int next = nz * width + nx;
                     if (open[next] != 0 && parent[next] == 0) {
                         parent[next] = (byte) (i + 1);
+                        // Unit edge costs: first discovery already proves the shortest path.
+                        if (next == target) return witness(next, parent);
                         queue[tail++] = next;
                     }
                 }

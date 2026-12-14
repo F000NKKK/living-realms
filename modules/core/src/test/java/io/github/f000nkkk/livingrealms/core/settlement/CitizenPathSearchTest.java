@@ -119,6 +119,28 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void detachedRetreatReturnsTheDiscoveredShortestPathBeforeTheDeadline() {
+        var territory = new Cuboid(new BlockPoint(0, 62, 0), new BlockPoint(32, 68, 32));
+        var origin = new BlockPoint(0, 64, 0);
+        var refuge = new BlockPoint(8, 64, 0);
+        var budget = new MemoryBudget(512_000);
+        var time = new java.util.concurrent.atomic.AtomicLong();
+        var solving = new java.util.concurrent.atomic.AtomicBoolean();
+        try (var snapshot = ConstructionRetreatSnapshot.start(territory, origin, refuge, 96, budget,
+                () -> solving.get() ? time.getAndIncrement() : 0L).toOptional().orElseThrow()) {
+            while (!snapshot.capture(ignored -> true)) {}
+            // Leave enough time to discover the refuge, not to scan all other
+            // cells in the same layer and later dequeue the known refuge.
+            time.set(5_000_000_000L - 34);
+            solving.set(true);
+            var expected = java.util.stream.IntStream.rangeClosed(0, 8)
+                    .mapToObj(x -> new BlockPoint(x, 64, 0)).toList();
+            assertEquals(expected, snapshot.solve());
+        }
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
     void detachedRetreatDeadlineGrowsWithApprovedVolumeButStillHasACeiling() {
         var budget = new MemoryBudget(512_000);
         var refuge = new BlockPoint(1, 64, 0);
