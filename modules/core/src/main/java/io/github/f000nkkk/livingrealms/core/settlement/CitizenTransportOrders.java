@@ -102,6 +102,22 @@ public final class CitizenTransportOrders {
                 .map(transfer -> new CitizenTransportJournal.Selection(ticket.order(), ticket.worker(), transfer));
     }
 
+    /**
+     * Resume delivery after the host has just authenticated the exact pickup after-images
+     * of both inventories against sealed evidence. This changes metadata only; it cannot
+     * withdraw items, release custody, retire an order or authorize a pickup replay.
+     * The host must perform observation and confirmation on the same native owner turn.
+     */
+    public synchronized Optional<Ticket> recoverConfirmedPickup(Ticket expected,
+            CitizenTransportJournal.Selection selected) {
+        if (selected == null || selected.transfer() != Transfer.PICKUP
+                || !recoverySelection(expected).filter(selected::equals).isPresent()) {
+            return Optional.empty();
+        }
+        uncertainTransfers.remove(expected.order().id());
+        return Optional.of(replace(expected, expected.worker(), Phase.CARRYING));
+    }
+
     /** Includes quarantined workers; they cannot be reused for another native job. */
     public synchronized boolean ownsWorker(UUID worker) {
         return workers.containsKey(worker);

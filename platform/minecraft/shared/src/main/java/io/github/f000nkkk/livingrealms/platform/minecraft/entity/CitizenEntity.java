@@ -285,6 +285,25 @@ public final class CitizenEntity extends PathfinderMob {
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
             boolean authorized) {
+        return finishTransportObservation(orders, review, barrel, authorized, false);
+    }
+
+    /**
+     * Automatic recovery entry point. Host authenticates current polity, designated
+     * source stock and worker. Only a complete, exact pickup AFTER observation can
+     * resume carrying; every other observation remains read-only. No item mutation.
+     */
+    public TransportReviewState recoverTransportPickup(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
+            boolean authorized) {
+        return finishTransportObservation(orders, review, barrel, authorized, true);
+    }
+
+    private TransportReviewState finishTransportObservation(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
+            boolean authorized, boolean resumePickup) {
         if (review.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread()
                 || orders.current(review.ticket.order().id()).orElse(null) != review.ticket)
             return TransportReviewState.UNAVAILABLE;
@@ -308,10 +327,18 @@ public final class CitizenEntity extends PathfinderMob {
                 || world.getBlockEntity(pos) != barrel) return TransportReviewState.UNAVAILABLE;
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
                 world.registryAccess());
-        return ResidentTransferEvidence.decode(result.evidence(), ops, review.selected)
-                .map(evidence -> TransportReviewState.valueOf(
-                        evidence.observe(barrel, pockets, getUUID(), review.selected.order().id()).name()))
-                .orElse(TransportReviewState.INVALID);
+        var evidence = ResidentTransferEvidence.decode(result.evidence(), ops, review.selected).orElse(null);
+        if (evidence == null) return TransportReviewState.INVALID;
+        var observed = evidence.observe(barrel, pockets, getUUID(), review.selected.order().id());
+        if (resumePickup && observed == ResidentTransferEvidence.State.AFTER
+                && review.selected.transfer()
+                    == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP) {
+            // Same owner turn, no deferred authorization and no replay of the native transfer.
+            if (orders.recoverConfirmedPickup(review.ticket, review.selected).isEmpty()) {
+                return TransportReviewState.UNAVAILABLE;
+            }
+        }
+        return TransportReviewState.valueOf(observed.name());
     }
 
     private boolean reviewWorker(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket) {

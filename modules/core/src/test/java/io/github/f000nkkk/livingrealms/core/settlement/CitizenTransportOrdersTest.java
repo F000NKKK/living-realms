@@ -351,6 +351,62 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void confirmedPickupRecoveryResumesDeliveryWithoutReplayingOrReleasingClaims() {
+        var orders = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 0, 2, NORMAL);
+        var independent = order(3, 3, 4, NORMAL);
+        assertTrue(orders.submit(a));
+        assertTrue(orders.submit(b));
+        assertTrue(orders.submit(independent));
+        var pickup = CitizenTransportOrders.Transfer.PICKUP;
+        var deposit = CitizenTransportOrders.Transfer.DEPOSIT;
+        var worker = id(90);
+        var assigned = orders.assign(a.id(), worker, 3, 3, 3).orElseThrow();
+        var selected = new CitizenTransportJournal.Selection(a, worker, pickup);
+        assertTrue(orders.recoverConfirmedPickup(assigned, selected).isEmpty());
+        assertTrue(orders.abandonPublication(orders.holdPublication(assigned, pickup).orElseThrow()));
+        var saved = orders.snapshot();
+        var restored = CitizenTransportOrders.restore(orders.limits(), saved).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertTrue(restored.recoverConfirmedPickup(assigned, selected).isEmpty());
+        assertTrue(restored.recoverConfirmedPickup(ticket,
+                new CitizenTransportJournal.Selection(a, worker, deposit)).isEmpty());
+        assertTrue(restored.recoverConfirmedPickup(ticket,
+                new CitizenTransportJournal.Selection(a, id(91), pickup)).isEmpty());
+        assertTrue(restored.recoverConfirmedPickup(ticket,
+                new CitizenTransportJournal.Selection(b, worker, pickup)).isEmpty());
+        var carrying = restored.recoverConfirmedPickup(ticket, selected).orElseThrow();
+        assertEquals(CARRYING, carrying.phase());
+        assertTrue(restored.ownsWorker(worker));
+        assertTrue(restored.recoverConfirmedPickup(ticket, selected).isEmpty());
+        assertTrue(restored.recoverySelection(carrying).isEmpty());
+        assertTrue(restored.holdPublication(carrying, pickup).isEmpty());
+        assertTrue(restored.assign(b.id(), id(91), 3, 3, 3).isEmpty());
+        assertTrue(restored.assign(independent.id(), worker, 3, 3, 3).isEmpty());
+        assertTrue(restored.assign(independent.id(), id(91), 3, 3, 3).isPresent());
+        assertTrue(restored.holdPublication(carrying, deposit).isPresent());
+        assertEquals(UNCERTAIN, restored.snapshot().getFirst().phase());
+    }
+
+    @Test
+    void unknownOrDepositUncertaintyCannotBecomeRecoveredPickup() {
+        var a = order(1, 0, 1, NORMAL);
+        var worker = id(90);
+        var selected = new CitizenTransportJournal.Selection(a, worker, CitizenTransportOrders.Transfer.PICKUP);
+        for (var direction : List.of(java.util.Optional.<CitizenTransportOrders.Transfer>empty(),
+                java.util.Optional.of(CitizenTransportOrders.Transfer.DEPOSIT))) {
+            var restored = CitizenTransportOrders.restore(CitizenTransportOrders.DEFAULT_LIMITS, List.of(
+                    new CitizenTransportOrders.SavedOrder(a, worker, UNCERTAIN, direction))).orElseThrow();
+            var ticket = restored.current(a.id()).orElseThrow();
+            var before = restored.snapshot();
+            assertTrue(restored.recoverConfirmedPickup(ticket, selected).isEmpty());
+            assertEquals(before, restored.snapshot());
+            assertTrue(restored.ownsWorker(worker));
+        }
+    }
+
+    @Test
     void detachedPublicationHoldsOnlyItsOrderUntilReceiptIsConsumed() {
         var orders = new CitizenTransportOrders();
         var other = new CitizenTransportOrders();
