@@ -115,6 +115,8 @@ public final class CitizenEntity extends PathfinderMob {
     }
     private long nextSoundTick;
     private long idleRoamAfter;
+    private static final int MEAL_CUE_TICKS = 32;
+    private int mealCueStart;
 
     /** Only low-priority roaming waits. A damage cue is still published immediately. */
     public boolean idleRoamReady(long serverTick) {
@@ -153,6 +155,8 @@ public final class CitizenEntity extends PathfinderMob {
     @Override
     public void aiStep() {
         super.aiStep();
+        if (level() instanceof ServerLevel && (workProp() == WorkProp.EATING || workProp() == WorkProp.FEEDING)
+                && tickCount - mealCueStart >= MEAL_CUE_TICKS) showWorkProp(WorkProp.NONE);
         if (projectionSettlement == null || !isAlive() || isRemoved()
                 || !(level() instanceof ServerLevel serverLevel)
                 || (tickCount + getId()) % PICKUP_INTERVAL_TICKS != 0
@@ -218,7 +222,7 @@ public final class CitizenEntity extends PathfinderMob {
         builder.define(REST_VISUAL, 0L);
     }
 
-    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, BARE_HAND, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM, EATING }
+    public enum WorkProp { NONE, BUILD_BLOCK, SHOVEL, BARE_HAND, CRAFTING_TABLE, OAK_PLANKS, WOODEN_PICKAXE, STONE_PICKAXE, STOCK_ITEM, EATING, MEAL_CARRY, FEEDING }
     private static final WorkProp[] WORK_PROPS = WorkProp.values();
 
     /** Renderer cue only: no inventory, persistence or loot. */
@@ -228,7 +232,8 @@ public final class CitizenEntity extends PathfinderMob {
             stopRestVisual();
             stopGreetingVisual();
         }
-        if (prop != WorkProp.STOCK_ITEM && prop != WorkProp.EATING && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
+        if (prop != WorkProp.STOCK_ITEM && prop != WorkProp.EATING && prop != WorkProp.MEAL_CARRY
+                && prop != WorkProp.FEEDING && !workItem().isEmpty()) entityData.set(WORK_ITEM, ItemStack.EMPTY);
         entityData.set(WORK_PROP, prop.ordinal());
     }
 
@@ -243,6 +248,32 @@ public final class CitizenEntity extends PathfinderMob {
         if (!(level() instanceof ServerLevel) || item.isEmpty()) return;
         entityData.set(WORK_ITEM, new ItemStack(item.getItem()));
         showWorkProp(WorkProp.EATING);
+        mealCueStart = tickCount;
+    }
+
+    /** Ordinary food cue only; actual custody belongs to the ration archive. */
+    public void showCarriedMeal(ItemStack item) {
+        if (!(level() instanceof ServerLevel) || item.isEmpty()) return;
+        if (workProp() != WorkProp.MEAL_CARRY || !workItem().is(item.getItem())) {
+            entityData.set(WORK_ITEM, new ItemStack(item.getItem()));
+            showWorkProp(WorkProp.MEAL_CARRY);
+        }
+    }
+
+    public void stopCarriedMeal() {
+        if (workProp() == WorkProp.MEAL_CARRY) showWorkProp(WorkProp.NONE);
+    }
+
+    /** Short gesture only after a confirmed handoff; no inventory mutation. */
+    public void showFeedingMeal(ItemStack item) {
+        if (!(level() instanceof ServerLevel) || item.isEmpty()) return;
+        entityData.set(WORK_ITEM, new ItemStack(item.getItem()));
+        showWorkProp(WorkProp.FEEDING);
+        mealCueStart = tickCount;
+    }
+
+    public boolean mealGestureActive() {
+        return workProp() == WorkProp.EATING || workProp() == WorkProp.FEEDING;
     }
 
     public void stopMealVisual() {
