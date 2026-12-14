@@ -540,6 +540,9 @@ public final class MinecraftRealmZones {
     private final io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<MealVisit> mealVisits =
             new io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<>();
     private boolean mealDebitUncertain;
+    private record MealReviewTicket(UUID token, ServerPlayer owner, MinecraftFoodRations.Review review,
+            BlockPoint stock, long expires) {}
+    private MealReviewTicket mealReviewTicket;
     private FarmOrder farmOrder;
     private long farmStrikeAt;
     private boolean farmFetchingSeed;
@@ -993,6 +996,7 @@ public final class MinecraftRealmZones {
             supplyRegions = none();
             foodRations = none();
             mealDebitUncertain = false;
+            mealReviewTicket = null;
             mealAdmissionPhase = 0;
             farmRegions = none();
             studyAreas = none();
@@ -1316,9 +1320,99 @@ public final class MinecraftRealmZones {
                         .then(Commands.argument(TARGET_ID, StringArgumentType.word())
                                 .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0))
                                         .executes(this::openSettlementPage))));
+        root.then(Commands.literal("meal_cargo")
+                .then(Commands.literal("status")
+                        .executes(context -> mealCargoStatus(context.getSource().getPlayerOrException(), 0))
+                        .then(Commands.argument(PAGE_ARGUMENT, IntegerArgumentType.integer(0, 31))
+                                .executes(context -> mealCargoStatus(context.getSource().getPlayerOrException(),
+                                        IntegerArgumentType.getInteger(context, PAGE_ARGUMENT)))))
+                .then(Commands.literal("review")
+                        .then(Commands.argument("carrier", StringArgumentType.word())
+                                .executes(context -> reviewMealCargo(context.getSource().getPlayerOrException(),
+                                        StringArgumentType.getString(context, "carrier")))))
+                .then(Commands.literal("confirm")
+                        .then(Commands.argument("ticket", StringArgumentType.word())
+                                .then(Commands.literal("in_custody")
+                                        .executes(context -> reconcileMealCargo(context.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(context, "ticket"), MinecraftFoodRations.Reconciliation.IN_CUSTODY)))
+                                .then(Commands.literal("not_in_custody")
+                                        .executes(context -> reconcileMealCargo(context.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(context, "ticket"), MinecraftFoodRations.Reconciliation.NOT_IN_CUSTODY))))));
         RealmDiagnosticCommands.attach(root, debug.commands(), MinecraftRealmZones::canUseDiagnostics,
                 this::defineDiagnostics);
         dispatcher.register(RealmZoneCommands.attach(root, this));
+    }
+
+    private static String describeMealCargo(MinecraftMealCargo held) {
+        return "carrier=" + held.carrier() + " beneficiary=" + held.beneficiary()
+                + " pickup_day=" + held.pickupDay() + " source=" + held.source().toShortString()
+                + " portions=" + held.portions();
+    }
+
+    private int mealCargoStatus(ServerPlayer player, int page) {
+        if (!privateScaffoldOwner(player)) return settlementFeedback(player, "unavailable");
+        return withOwnedFoundingMarker(player, (settlement, marker) -> {
+            var ledger = foodRations.toOptional().orElse(null);
+            if (ledger == null) return settlementFeedback(player, "unavailable");
+            var rows = ledger.cargoSnapshot().stream().filter(held -> held.settlement().equals(settlement.id()))
+                    .sorted(java.util.Comparator.comparing(MinecraftMealCargo::carrier)).toList();
+            player.sendSystemMessage(Component.literal("Meal cargo: " + rows.size() + " records, page " + page
+                    + " (zero-based, 8 per page)."));
+            for (var held : rows.stream().skip((long) page * 8).limit(8).toList()) {
+                var review = ledger.review(held.carrier());
+                var status = review == null ? "confirmed/in-flight" : "uncertain " + review.uncertainty();
+                player.sendSystemMessage(Component.literal(status + " " + describeMealCargo(held)
+                        + " resident=" + citizens.isResident(settlement.id(), held.carrier())));
+            }
+            return 1;
+        });
+    }
+
+    private int reviewMealCargo(ServerPlayer player, String carrier) {
+        if (!privateScaffoldOwner(player)) return settlementFeedback(player, "unavailable");
+        mealReviewTicket = null;
+        final UUID id;
+        try { id = UUID.fromString(carrier); }
+        catch (IllegalArgumentException invalid) { return settlementFeedback(player, "unavailable"); }
+        return withOwnedFoundingMarker(player, (settlement, marker) -> {
+            var ledger = foodRations.toOptional().orElse(null);
+            var receipt = authorizedMealStock(player, settlement, marker);
+            var review = ledger == null ? null : ledger.review(id);
+            if (receipt == null || review == null || !review.held().settlement().equals(settlement.id())
+                    || new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(receipt.point()) == null)
+                return settlementFeedback(player, "unavailable");
+            var token = UUID.randomUUID();
+            mealReviewTicket = new MealReviewTicket(token, player, review, receipt.point(), uiTick + 1200);
+            player.sendSystemMessage(Component.literal("Uncertain " + review.uncertainty() + ": " + describeMealCargo(review.held())));
+            player.sendSystemMessage(Component.literal("Current stock=" + receipt.stock().toShortString()
+                    + ". Verify actual inventory and pickup/return history manually; this is not proof of the outcome."));
+            player.sendSystemMessage(Component.literal("If all listed food is still in custody: /realm meal_cargo confirm " + token + " in_custody"));
+            player.sendSystemMessage(Component.literal("If none of it is still in custody: /realm meal_cargo confirm " + token + " not_in_custody"));
+            player.sendSystemMessage(Component.literal("For a partial or unknown outcome do not confirm. Ticket expires in 1200 ticks; no items or nutrition will be changed."));
+            return 1;
+        });
+    }
+
+    private int reconcileMealCargo(ServerPlayer player, String token, MinecraftFoodRations.Reconciliation decision) {
+        if (!privateScaffoldOwner(player)) return settlementFeedback(player, "unavailable");
+        var ticket = mealReviewTicket;
+        if (ticket == null || ticket.owner() != player || !ticket.token().toString().equals(token)
+                || uiTick >= ticket.expires()) return settlementFeedback(player, "unavailable");
+        mealReviewTicket = null; // One-use, even when revalidation refuses.
+        return withOwnedFoundingMarker(player, (settlement, marker) -> {
+            var ledger = foodRations.toOptional().orElse(null);
+            var receipt = authorizedMealStock(player, settlement, marker);
+            if (ledger == null || receipt == null || !ticket.stock().equals(receipt.point())
+                    || !ticket.review().held().settlement().equals(settlement.id())
+                    || new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(receipt.point()) == null
+                    || !ledger.reconcile(ticket.review(), decision)) return settlementFeedback(player, "unavailable");
+            ledger.queueSave(activeServer);
+            LOGGER.warn("Owner {} reconciled uncertain meal {} as {}: {}", player.getUUID(),
+                    ticket.review().uncertainty(), decision, describeMealCargo(ticket.review().held()));
+            player.sendSystemMessage(Component.literal("Meal custody reconciled as " + decision
+                    + ". No stock contents or nutrition changed."));
+            return 1;
+        });
     }
 
     private void defineDiagnostics(LiteralArgumentBuilder<CommandSourceStack> root) {
