@@ -76,7 +76,7 @@ final class CitizenProfileDialogTest {
         var family = new CitizenFamilySnapshot(CitizenFamilySnapshot.Parentage.UNRECORDED, none(), none(),
                 0, java.util.List.of());
         for (int units = 0; units <= 3; units++) {
-            var body = CitizenProfileDialog.create(none(), some(family), units).common().body();
+            var body = CitizenProfileDialog.create(none(), some(family), units, -1).common().body();
             var ration = translated(((PlainMessage) body.get(body.size() - 2)).contents());
             assertEquals(CitizenProfileDialog.KEY + "nutrition.ration", ration.getKey());
             assertEquals(units, ration.getArgs()[0]);
@@ -85,9 +85,31 @@ final class CitizenProfileDialogTest {
                     ? "nutrition.hungry" : "nutrition.partial"),
                     translated(((PlainMessage) body.getLast()).contents()).getKey());
         }
-        assertEquals(2, CitizenProfileDialog.create(none(), none(), 0).common().body().size());
+        assertEquals(2, CitizenProfileDialog.create(none(), none(), 0, 12).common().body().size());
         assertEquals(CitizenProfileDialog.create(none(), some(family)).common().body(),
-                CitizenProfileDialog.create(none(), some(family), -1).common().body());
+                CitizenProfileDialog.create(none(), some(family), -1, -1).common().body());
+    }
+
+    @Test
+    void displaysPersistentDebtSeparatelyFromCurrentRationAndRecovery() {
+        var family = new CitizenFamilySnapshot(CitizenFamilySnapshot.Parentage.UNRECORDED, none(), none(),
+                0, java.util.List.of());
+        var recovering = CitizenProfileDialog.create(none(), some(family), 3, 9).common().body();
+        var deficit = translated(((PlainMessage) recovering.get(recovering.size() - 2)).contents());
+        assertEquals(CitizenProfileDialog.KEY + "nutrition.debt", deficit.getKey());
+        assertEquals(9, deficit.getArgs()[0]);
+        assertEquals(12, deficit.getArgs()[1]);
+        assertEquals(CitizenProfileDialog.KEY + "nutrition.recovering",
+                translated(((PlainMessage) recovering.getLast()).contents()).getKey());
+        var unknown = CitizenProfileDialog.create(none(), some(family), -1, 9).common().body();
+        assertEquals(CitizenProfileDialog.KEY + "nutrition.ration_unknown",
+                translated(((PlainMessage) unknown.getLast()).contents()).getKey());
+        var full = CitizenProfileDialog.create(none(), some(family), 3, 0).common().body();
+        assertEquals(CitizenProfileDialog.KEY + "nutrition.debt",
+                translated(((PlainMessage) full.getLast()).contents()).getKey());
+        assertEquals(CitizenProfileDialog.create(none(), some(family)).common().body(),
+                CitizenProfileDialog.create(none(), some(family), 4, 13).common().body());
+        assertEquals(2, CitizenProfileDialog.create(none(), none(), 3, 9).common().body().size());
     }
 
     private static void assertLine(PlainMessage message, String line, String value) {
