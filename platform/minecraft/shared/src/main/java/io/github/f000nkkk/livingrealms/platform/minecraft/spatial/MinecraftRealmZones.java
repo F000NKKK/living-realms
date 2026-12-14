@@ -6519,13 +6519,17 @@ public final class MinecraftRealmZones {
         lastCitizenPathTick = uiTick;
         var occupied = occupiedRouteCells(rows, job.worker(), start, ConstructionRetreatSnapshot.MAX_RADIUS);
         avoidBuilderOwner(occupied, player, start);
-        if (stance == null) {
+        if (!returning && (stance == null || run.workApproach.canPreferCurrent(authored, start))) {
             var target = run.selection.approval().requirements().plan().cellAt(placement.cellIndex()).point();
             var reach = new MinecraftShelterPlacementProbe(player.level(), player, settlement.territory(),
                     step -> false, source -> false);
-            stance = run.workApproach.choose(target, authored, start,
-                    point -> !occupied.contains(point) && reach.canWorkFrom(point, target, job.worker(), settlement.id()));
-            if (stance == null) return;
+            java.util.function.Predicate<BlockPoint> usable = point -> !occupied.contains(point)
+                    && reach.canWorkFrom(point, target, job.worker(), settlement.id());
+            stance = run.workApproach.preferCurrent(authored, start, usable);
+            if (stance == null) {
+                stance = run.workApproach.choose(target, authored, start, usable);
+                if (stance == null) return;
+            }
         }
         if (!start.equals(stance)) {
             var destination = returning ? run.exit.destination(start, stance) : stance;

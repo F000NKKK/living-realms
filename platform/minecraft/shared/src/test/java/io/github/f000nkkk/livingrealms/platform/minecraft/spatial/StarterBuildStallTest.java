@@ -47,6 +47,27 @@ class StarterBuildStallTest {
     }
 
     @Test
+    void initialApproachKeepsAUsableCurrentStandAndFallsBackAfterRefusal() {
+        var route = new StarterBuildStall.PlacementApproach();
+        var target = new BlockPoint(4, 91, 6);
+        var authored = new BlockPoint(4, 92, 4);
+        var current = new BlockPoint(3, 91, 5);
+        assertTrue(route.canPreferCurrent(authored, current));
+        assertEquals(authored, route.preferCurrent(authored, current, _ -> false));
+        assertEquals(current, route.preferCurrent(authored, current, current::equals));
+        assertFalse(route.canPreferCurrent(authored, current));
+        assertEquals(current, route.stance(authored), "keep the stand while proving retreat");
+        route.reject(current);
+        assertEquals(null, route.preferCurrent(authored, current, current::equals));
+        assertEquals(authored, route.choose(target, authored, current, _ -> true));
+        route.placed();
+        assertFalse(route.canPreferCurrent(authored, authored));
+        assertEquals(authored, route.preferCurrent(authored, authored, _ -> {
+            throw new AssertionError("no extra terrain read at the planned stand");
+        }));
+    }
+
+    @Test
     void repairApproachRotatesBetweenReachableStancesAndRechecksAfterTerrainChanges() {
         var route = new StarterBuildStall.RepairApproach();
         var missing = new BlockPoint(-16, 64, 15);

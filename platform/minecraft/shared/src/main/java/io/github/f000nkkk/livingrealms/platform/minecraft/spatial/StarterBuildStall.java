@@ -129,6 +129,19 @@ final class StarterBuildStall {
             return adapting ? selected : authored;
         }
 
+        boolean canPreferCurrent(BlockPoint authored, BlockPoint current) {
+            return !adapting && !current.equals(authored);
+        }
+
+        /** Avoid a walk when the observed position can work; live retreat is still checked separately. */
+        BlockPoint preferCurrent(BlockPoint authored, BlockPoint current, Predicate<BlockPoint> usable) {
+            if (canPreferCurrent(authored, current) && usable.test(current)) {
+                adapting = true;
+                selected = current;
+            }
+            return stance(authored);
+        }
+
         BlockPoint choose(BlockPoint target, BlockPoint authored, BlockPoint start, Predicate<BlockPoint> usable) {
             Predicate<BlockPoint> fresh = point -> !rejected.contains(point) && usable.test(point);
             selected = fresh.test(start) ? start : alternatives.next(target, authored, start, fresh);
