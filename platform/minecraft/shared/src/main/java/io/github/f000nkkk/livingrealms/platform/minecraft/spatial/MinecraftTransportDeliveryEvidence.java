@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 import java.util.Optional;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal;
@@ -19,13 +21,18 @@ final class MinecraftTransportDeliveryEvidence {
     private final CitizenTransportOrders.Ticket ticket;
     private final CitizenTransportJournal.Selection selected;
     private final String evidenceIdentity;
+    private final Path journal;
+    private final int dataVersion;
 
     private MinecraftTransportDeliveryEvidence(CitizenTransportOrders domain,
-            CitizenTransportOrders.Ticket ticket, CitizenTransportJournal.Selection selected, String evidenceIdentity) {
+            CitizenTransportOrders.Ticket ticket, CitizenTransportJournal.Selection selected, String evidenceIdentity,
+            Path journal, int dataVersion) {
         this.domain = domain;
         this.ticket = ticket;
         this.selected = selected;
         this.evidenceIdentity = evidenceIdentity;
+        this.journal = journal;
+        this.dataVersion = dataVersion;
     }
 
     static Optional<MinecraftTransportDeliveryEvidence> join(Path worldRoot, int dataVersion,
@@ -48,11 +55,40 @@ final class MinecraftTransportDeliveryEvidence {
                 || dataVersion != checkpoint.dataVersion()) {
             return Optional.empty();
         }
-        return Optional.of(new MinecraftTransportDeliveryEvidence(domain, ticket, selected, stock.evidenceIdentity()));
+        return Optional.of(new MinecraftTransportDeliveryEvidence(domain, ticket, selected, stock.evidenceIdentity(),
+                journal, dataVersion));
     }
 
     boolean isCurrent(CitizenTransportOrders expected) {
         return domain == expected && domain.current(ticket.order().id()).orElse(null) == ticket;
+    }
+
+    /**
+     * Detach only immutable selection and journal identity for the cold worker.
+     * Host must hold native write exclusion and revalidate live custody before
+     * admission. No domain, ticket or native references enter the I/O callback.
+     */
+    CompletionWrite completionWrite() {
+        return new CompletionWrite(journal, selected, dataVersion, evidenceIdentity);
+    }
+
+    static final class CompletionWrite {
+        private final Path journal;
+        private final CitizenTransportJournal.Selection selected;
+        private final int dataVersion;
+        private final String evidenceIdentity;
+
+        private CompletionWrite(Path journal, CitizenTransportJournal.Selection selected, int dataVersion,
+                String evidenceIdentity) {
+            this.journal = journal;
+            this.selected = selected;
+            this.dataVersion = dataVersion;
+            this.evidenceIdentity = evidenceIdentity;
+        }
+
+        CitizenTransportJournal.Completion seal(DirectorySync host) throws IOException {
+            return CitizenTransportJournal.sealCompletion(journal, selected, dataVersion, evidenceIdentity, host);
+        }
     }
 
     CitizenTransportJournal.Selection selected() { return selected; }

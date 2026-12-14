@@ -131,6 +131,62 @@ final class CitizenTransportJournalTest {
     }
 
     @Test
+    void completionIsSelectionBoundAndRetriesOnlyExactDurabilityBarrier() throws IOException {
+        var chosen = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        var path = CitizenTransportSealing.intentPath(root, chosen);
+        byte[] evidence = {1, 2, 3};
+        String identity = CitizenTransportJournal.evidenceIdentity(evidence);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync);
+        var target = CitizenTransportJournal.completionPath(path);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(path, chosen, 5023,
+                CitizenTransportJournal.evidenceIdentity(new byte[]{9}), sync));
+        assertFalse(Files.exists(target));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(path, chosen, 5023,
+                identity, directory -> DirectorySync.Outcome.UNSUPPORTED));
+        byte[] original = Files.readAllBytes(target);
+        // Readable after a failed force is only a candidate, not confirmation of durability.
+        var candidate = CitizenTransportJournal.inspectCompletion(path, chosen, 5023);
+        assertEquals(identity, candidate.evidenceIdentity());
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        assertEquals(candidate, CitizenTransportJournal.sealCompletion(path, chosen, 5023, identity, directory -> {
+            calls.incrementAndGet();
+            return DirectorySync.Outcome.FORCED;
+        }));
+        assertEquals(1, calls.get());
+        assertArrayEquals(original, Files.readAllBytes(target));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(path, chosen, 5024, identity, sync));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectCompletion(path,
+                selection(5, CitizenTransportOrders.Transfer.DEPOSIT), 5023));
+        assertArrayEquals(original, Files.readAllBytes(target));
+        Files.delete(CitizenTransportJournal.receiptPath(path));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectCompletion(path, chosen, 5023));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(path, chosen, 5023, identity, sync));
+    }
+
+    @Test
+    void completionRejectsPickupAndDamagedExistingRecordWithoutOverwrite() throws IOException {
+        var pickup = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var deposit = selection(4, CitizenTransportOrders.Transfer.DEPOSIT);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] evidence = {1, 2};
+        String identity = CitizenTransportJournal.evidenceIdentity(evidence);
+        var first = CitizenTransportSealing.intentPath(root, pickup);
+        var second = CitizenTransportSealing.intentPath(root, deposit);
+        CitizenTransportJournal.sealForPublication(first, pickup, evidence, sync);
+        CitizenTransportJournal.sealForPublication(second, deposit, evidence, sync);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(first, pickup, 5023, identity, sync));
+        assertFalse(Files.exists(CitizenTransportJournal.completionPath(first)));
+        CitizenTransportJournal.sealCompletion(second, deposit, 5023, identity, sync);
+        var target = CitizenTransportJournal.completionPath(second);
+        byte[] damaged = Files.readAllBytes(target);
+        damaged[damaged.length - 1] ^= 1;
+        Files.write(target, damaged);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealCompletion(second, deposit, 5023, identity, sync));
+        assertArrayEquals(damaged, Files.readAllBytes(target));
+    }
+
+    @Test
     void tornOrTamperedRecordFailsAndUnsupportedForceRetainsIntent() throws IOException {
         var path = root.resolve("intent");
         var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);

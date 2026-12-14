@@ -30,6 +30,9 @@ public final class CitizenTransportJournal {
     private static final int DIGEST_BYTES = 32;
     static final String RECEIPT_SUFFIX = ".receipt";
     static final String ADMISSION_SUFFIX = ".admission";
+    static final String COMPLETION_SUFFIX = ".completion";
+    private static final int COMPLETION_VERSION = 1;
+    private static final int COMPLETION_BYTES = 2 * Integer.BYTES + DIGEST_BYTES;
     private static final byte ADMISSION_MARKER = 1;
     private static final int MAGIC = 0x4c52544a; // LRTJ
     private static final int VERSION = 1;
@@ -113,6 +116,71 @@ public final class CitizenTransportJournal {
             throw new IOException("Transport publication receipt differs");
         }
         return evidence;
+    }
+
+    /**
+     * A cold completion candidate, not retirement authority. Only the trusted host
+     * may seal it after authenticating the three physical persistence observations
+     * under native write exclusion. No record can be overwritten or removed here.
+     */
+    public record Completion(Selection selected, int dataVersion, String evidenceIdentity) {}
+
+    public static Completion sealCompletion(Path intent, Selection selected, int dataVersion,
+            String expectedIdentity, DirectorySync host) throws IOException {
+        requireNonNull(host);
+        byte[] expected = completionPayload(intent, selected, dataVersion, expectedIdentity);
+        var target = completionPath(intent).toAbsolutePath();
+        try {
+            seal(target, selected, expected, host);
+        } catch (java.nio.file.FileAlreadyExistsException exists) {
+            // An earlier attempt may have completed its write but failed its directory force.
+            // Retry only the durability barrier, and only for the exact existing record.
+            if (!Arrays.equals(expected, load(target, selected, COMPLETION_BYTES))) {
+                throw new IOException("Conflicting transport completion", exists);
+            }
+            try (var file = FileChannel.open(target, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                    LinkOption.NOFOLLOW_LINKS)) {
+                file.force(true);
+            }
+            if (host.force(target.getParent()) != DirectorySync.Outcome.FORCED) {
+                throw new IOException("Transport completion directory durability unavailable");
+            }
+        }
+        var result = inspectCompletion(intent, selected, dataVersion);
+        if (!expectedIdentity.equals(result.evidenceIdentity())) {
+            throw new IOException("Transport completion identity changed");
+        }
+        return result;
+    }
+
+    /** Read-only validation against the complete original deposit journal and expected native version. */
+    public static Completion inspectCompletion(Path intent, Selection selected, int dataVersion) throws IOException {
+        byte[] payload = load(completionPath(intent), selected, COMPLETION_BYTES);
+        String identity = evidenceIdentity(loadForReview(intent, selected));
+        if (!Arrays.equals(payload, completionPayload(selected, dataVersion, identity))) {
+            throw new IOException("Transport completion differs from selected deposit");
+        }
+        return new Completion(selected, dataVersion, identity);
+    }
+
+    private static byte[] completionPayload(Path intent, Selection selected, int dataVersion,
+            String identity) throws IOException {
+        if (!evidenceIdentity(loadForReview(intent, selected)).equals(identity)) {
+            throw new IOException("Transport completion journal identity differs");
+        }
+        return completionPayload(selected, dataVersion, identity);
+    }
+
+    private static byte[] completionPayload(Selection selected, int dataVersion, String identity) throws IOException {
+        if (selected.transfer() != CitizenTransportOrders.Transfer.DEPOSIT || dataVersion <= 0) {
+            throw new IOException("Invalid transport completion selection");
+        }
+        return ByteBuffer.allocate(COMPLETION_BYTES).putInt(COMPLETION_VERSION).putInt(dataVersion)
+                .put(java.util.HexFormat.of().parseHex(identity)).array();
+    }
+
+    static Path completionPath(Path path) {
+        return path.resolveSibling(path.getFileName() + COMPLETION_SUFFIX);
     }
 
     static Path receiptPath(Path path) {

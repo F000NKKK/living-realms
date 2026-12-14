@@ -24,13 +24,14 @@ import static io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOr
  * All files remain untouched; the host authenticates the resulting rows separately.
  */
 public final class CitizenTransportRecovery {
-    private static final int RECORDS_PER_ORDER = 6;
+    private static final int RECORDS_PER_ORDER = 7;
     private static final Pattern FILE = Pattern.compile(
             Pattern.quote(CitizenTransportSealing.INTENT_PREFIX)
             + "([0-9a-f-]{36})-(PICKUP|DEPOSIT)"
             + Pattern.quote(CitizenTransportSealing.INTENT_SUFFIX)
             + "(?:" + Pattern.quote(CitizenTransportJournal.ADMISSION_SUFFIX)
-            + "|" + Pattern.quote(CitizenTransportJournal.RECEIPT_SUFFIX) + ")?");
+            + "|" + Pattern.quote(CitizenTransportJournal.RECEIPT_SUFFIX)
+            + "|" + Pattern.quote(CitizenTransportJournal.COMPLETION_SUFFIX) + ")?");
 
     private record Key(UUID id, CitizenTransportOrders.Transfer transfer) {}
 
@@ -118,7 +119,14 @@ public final class CitizenTransportRecovery {
             if (!id.toString().equals(matcher.group(1))) {
                 throw new IOException("Noncanonical transport order identity");
             }
-            return new Key(id, CitizenTransportOrders.Transfer.valueOf(matcher.group(2)));
+            var transfer = CitizenTransportOrders.Transfer.valueOf(matcher.group(2));
+            if (file.getFileName().toString().endsWith(CitizenTransportJournal.COMPLETION_SUFFIX)
+                    && transfer != CitizenTransportOrders.Transfer.DEPOSIT) {
+                throw new IOException("Invalid transport completion direction");
+            }
+            // Completion is recognized only as another retained record. It must not
+            // suppress custody reconstruction before the retirement protocol exists.
+            return new Key(id, transfer);
         } catch (IllegalArgumentException failure) {
             throw new IOException("Invalid transport record identity", failure);
         }
