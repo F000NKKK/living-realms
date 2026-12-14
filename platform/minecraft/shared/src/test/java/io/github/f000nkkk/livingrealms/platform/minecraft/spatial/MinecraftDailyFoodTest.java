@@ -283,7 +283,7 @@ final class MinecraftDailyFoodTest {
         var pendingDelivery = ledger.prepareDelivery(ledger.get(meal.home()), 1, held);
         assertTrue(ledger.returnCargo(ledger.get(meal.home()), held, stock, items -> {
             for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
-        }));
+        }, food -> stack(food.item(), 1)));
         assertEquals(64, stock.getItem(0).getCount());
         assertEquals(64, stock.getItem(1).getCount());
         assertTrue(stock.getItem(2).is(Items.CARROT));
@@ -293,7 +293,7 @@ final class MinecraftDailyFoodTest {
         assertTrue(ledger.due(ledger.get(meal.home()), 1, meal.infant()));
         assertEquals(-1, ledger.get(meal.home()).units(meal.infant(), 1));
         assertThrows(IllegalStateException.class, pendingDelivery::publish);
-        assertFalse(ledger.returnCargo(ledger.get(meal.home()), held, stock, items -> fail("Already returned")));
+        assertFalse(ledger.returnCargo(ledger.get(meal.home()), held, stock, items -> fail("Already returned"), food -> stack(food.item(), 1)));
         assertFalse(ledger.returnBlocked(meal.parent()));
         var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
         var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
@@ -306,27 +306,27 @@ final class MinecraftDailyFoodTest {
         var ledger = meal.ledger();
         var stock = new SimpleContainer(stack(Items.BREAD, 63), stack(Items.CARROT, 63));
         assertFalse(ledger.returnCargo(ledger.get(meal.home()), meal.held(), stock,
-                items -> fail("No partial return")));
+                items -> fail("No partial return"), food -> stack(food.item(), 1)));
         assertEquals(63, stock.getItem(0).getCount());
         assertEquals(63, stock.getItem(1).getCount());
         assertSame(meal.held(), ledger.cargo(meal.parent()));
         assertFalse(ledger.returnBlocked(meal.parent()));
         assertFalse(ledger.due(ledger.get(meal.home()), 1, meal.infant()));
-        assertFalse(ledger.returnCargo(ledger.get(meal.home()), meal.held(), null, items -> fail("Absent stock")));
+        assertFalse(ledger.returnCargo(ledger.get(meal.home()), meal.held(), null, items -> fail("Absent stock"), food -> stack(food.item(), 1)));
     }
 
     @Test
     void returnPlanRejectsChangedOrSubstitutedStockAndIsSingleUse() {
         var held = pickedUpMeal().held();
         var stock = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
-        var stale = MinecraftMealReturn.prepare(stock, held);
+        var stale = MinecraftMealReturn.prepare(stock, held, food -> stack(food.item(), 1));
         assertNotNull(stale);
         stock.setItem(1, stack(Items.CARROT, 59));
         assertFalse(stale.commit(stock, items -> fail("Changed stock")));
         stock.setItem(1, stack(Items.CARROT, 60));
         assertFalse(stale.commit(stock, items -> fail("Retired plan")));
         var foreign = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
-        var plan = MinecraftMealReturn.prepare(stock, held);
+        var plan = MinecraftMealReturn.prepare(stock, held, food -> stack(food.item(), 1));
         assertFalse(plan.commit(foreign, items -> fail("Substituted stock")));
         assertFalse(plan.commit(stock, items -> fail("Retired plan")));
         assertEquals(60, stock.getItem(0).getCount());
@@ -342,13 +342,13 @@ final class MinecraftDailyFoodTest {
         var failure = new IllegalStateException("Native inventory publication failed");
         assertSame(failure, assertThrows(IllegalStateException.class, () ->
                 ledger.returnCargo(receipt, meal.held(), stock, items -> {
-                    assertFalse(ledger.returnCargo(receipt, meal.held(), stock, ignored -> fail("Reentrant return")));
+                    assertFalse(ledger.returnCargo(receipt, meal.held(), stock, ignored -> fail("Reentrant return"), food -> stack(food.item(), 1)));
                     stock.setItem(0, items.get(0));
                     throw failure;
-                })));
+                }, food -> stack(food.item(), 1))));
         assertSame(meal.held(), ledger.cargo(meal.parent()));
         assertTrue(ledger.returnBlocked(meal.parent()));
-        assertFalse(ledger.returnCargo(receipt, meal.held(), stock, items -> fail("Uncertain return")));
+        assertFalse(ledger.returnCargo(receipt, meal.held(), stock, items -> fail("Uncertain return"), food -> stack(food.item(), 1)));
         assertThrows(IllegalArgumentException.class, () -> ledger.prepareDelivery(receipt, 1, meal.held()));
         assertThrows(IllegalStateException.class, pendingDelivery::publish);
         assertFalse(ledger.due(receipt, 1, meal.infant()));
@@ -358,7 +358,7 @@ final class MinecraftDailyFoodTest {
         var restoredHeld = restored.cargo(meal.parent());
         assertEquals(meal.held(), restoredHeld);
         assertFalse(restored.returnCargo(restored.get(meal.home()), restoredHeld, stock,
-                items -> fail("Quarantined after restart")));
+                items -> fail("Quarantined after restart"), food -> stack(food.item(), 1)));
         assertThrows(IllegalArgumentException.class,
                 () -> restored.prepareDelivery(restored.get(meal.home()), 1, restoredHeld));
         var corrupt = saved.deepCopy();
