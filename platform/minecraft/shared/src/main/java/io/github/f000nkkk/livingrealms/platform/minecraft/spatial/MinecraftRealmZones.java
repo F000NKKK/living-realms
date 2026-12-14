@@ -349,7 +349,14 @@ public final class MinecraftRealmZones {
             boolean capital, Cuboid selection, List<BlockPoint> cells, long expires) {}
     private final Map<UUID, ActiveCitizenStep> activeCitizenSteps = new LinkedHashMap<>();
     private final CitizenArrivalFacing citizenArrivalFacing = new CitizenArrivalFacing();
-    private final CitizenEntity.FamilyLookup residentFamilyLookup = this::residentFamily;
+    private final CitizenEntity.FamilyLookup residentFamilyLookup = new CitizenEntity.FamilyLookup() {
+        @Override public Option<CitizenFamilySnapshot> read(ServerPlayer viewer, UUID settlement, UUID citizen) {
+            return residentFamily(viewer, settlement, citizen);
+        }
+        @Override public int rationUnits(UUID settlement, UUID citizen) {
+            return dailyRationUnits(settlement, citizen);
+        }
+    };
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
     private static final long ROUTE_TIMEOUT_TICKS = 1200;
@@ -2202,9 +2209,16 @@ public final class MinecraftRealmZones {
 
     /** Read one current skill profile when a work interval is scheduled.
      * A pending interval is never shortened retroactively. */
-    private long skilledWorkTicks(UUID citizen, CitizenSkills.Trade trade, long baseTicks, long minimumTicks) {
+    private int dailyRationUnits(UUID settlement, UUID citizen) {
+        if (citizens == null) return -1;
+        return foodRations.toOptional().map(ledger -> ledger.get(settlement))
+                .map(receipt -> receipt.units(citizen, citizens.day())).orElse(-1);
+    }
+
+    private long skilledWorkTicks(UUID settlement, UUID citizen, CitizenSkills.Trade trade, long baseTicks, long minimumTicks) {
         var skills = citizens.skills(citizen).unwrapOr(CitizenSkills.EMPTY);
-        return CitizenWorkRate.duration(skills.rank(trade), baseTicks, minimumTicks);
+        long normal = CitizenWorkRate.duration(skills.rank(trade), baseTicks, minimumTicks);
+        return io.github.f000nkkk.livingrealms.core.settlement.CitizenRationAllocation.workTicks(normal, dailyRationUnits(settlement, citizen));
     }
 
     /** Native work is already consumed/confirmed when this method runs.
@@ -3121,11 +3135,10 @@ public final class MinecraftRealmZones {
         return 1;
     }
 
-    /** At most eight designated supply regions per demographic day, one population snapshot. */
+    /** At most eight designated supply regions per demographic day; identity-only rosters. */
     private void tickDailyFood(MinecraftServer server, long day) {
         if (!(foodRations instanceof Some<MinecraftFoodRations>(var ledger))
                 || !(supplyRegions instanceof Some<MinecraftSupplyRegions>(var regions))) return;
-        Map<UUID, Integer> population = null;
         for (var region : regions.entries()) {
             var receipt = ledger.get(region.settlement());
             if (!ledger.due(receipt, day)) continue;
@@ -3141,11 +3154,12 @@ public final class MinecraftRealmZones {
                     || !constructionStocks.andThen(stocks -> stocks.source(value)).isSomeAnd(receipt.point()::equals)) continue;
             var barrel = new MinecraftStarterWoodSurvey(owner, value.territory()).barrel(receipt.point());
             if (barrel == null) continue;
-            if (population == null) population = citizens.populationBySettlement();
             try {
-                var plan = MinecraftDailyFood.plan(barrel, population.getOrDefault(value.id(), 0));
+                var roster = citizens.residentIds(value.id());
+                if (!ledger.canAllocate(receipt, day, roster)) continue;
+                var plan = MinecraftDailyFood.plan(barrel, roster.size());
                 if (!MinecraftDailyFood.apply(barrel, plan)) continue;
-                ledger.record(receipt, day, plan.demand(), plan.consumed());
+                ledger.record(receipt, day, plan.demand(), plan.consumed(), roster);
                 ledger.queueSave(server);
             } catch (RuntimeException error) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm daily food debit", error);
@@ -4478,7 +4492,7 @@ public final class MinecraftRealmZones {
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(crop.x() + .5, crop.y() + .5, crop.z() + .5));
             worker.animateWorkStroke();
-            farmStrikeAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.FARMER, 12, 4);
+            farmStrikeAt = uiTick + skilledWorkTicks(job.settlement().id(), job.worker(), CitizenSkills.Trade.FARMER, 12, 4);
             return;
         }
         if (uiTick < farmStrikeAt) return;
@@ -6426,7 +6440,7 @@ public final class MinecraftRealmZones {
             settlementFeedback(held.player(), "shelter_floor_done", run.ordinal);
         }
         run.retryAt = uiTick + (run.ordinal == run.count ? 8
-                : skilledWorkTicks(held.job().worker(), CitizenSkills.Trade.BUILDER, 4, 3));
+                : skilledWorkTicks(held.job().settlement().id(), held.job().worker(), CitizenSkills.Trade.BUILDER, 4, 3));
     }
 
     /** A cold UI check of wood demand, native observations and both travel legs. */
@@ -6626,7 +6640,7 @@ public final class MinecraftRealmZones {
             float speed = tool == null ? 1 : tool.axe().expected().getDestroySpeed(
                     net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState());
             long baseSwing = Math.max(5, (long) Math.ceil(WOOD_SWING_TICKS * 4 / speed));
-            woodStrikeAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.WOODWORKER, baseSwing, 5);
+            woodStrikeAt = uiTick + skilledWorkTicks(job.settlement().id(), job.worker(), CitizenSkills.Trade.WOODWORKER, baseSwing, 5);
             return;
         }
 
@@ -7299,7 +7313,7 @@ public final class MinecraftRealmZones {
                     new net.minecraft.world.phys.Vec3(job.target().x() + .5, job.target().y() + .5, job.target().z() + .5));
             worker.animateWorkStroke();
             long baseWork = job.materials() instanceof WorkbenchMaterial ? WORKSHOP_PLACE_TICKS : WORKSHOP_TOOL_TICKS;
-            workshopPlaceAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.CRAFTER, baseWork, 4);
+            workshopPlaceAt = uiTick + skilledWorkTicks(job.settlement().id(), job.worker(), CitizenSkills.Trade.CRAFTER, baseWork, 4);
             return;
         }
         if (uiTick < workshopPlaceAt) return;
@@ -7397,7 +7411,7 @@ public final class MinecraftRealmZones {
             var sound = net.minecraft.world.level.block.SoundType.STONE;
             world.playSound(null, pos, sound.getHitSound(), net.minecraft.sounds.SoundSource.BLOCKS,
                     sound.getVolume() * .28F, sound.getPitch());
-            workshopPlaceAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.MINER, STONE_SWING_TICKS, 5);
+            workshopPlaceAt = uiTick + skilledWorkTicks(job.settlement().id(), job.worker(), CitizenSkills.Trade.MINER, STONE_SWING_TICKS, 5);
             return;
         }
         boolean mined;
@@ -7508,7 +7522,7 @@ public final class MinecraftRealmZones {
             var point = job.stock();
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(point.x() + .5, point.y() + .75, point.z() + .5));
-            craftFinishedAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.CRAFTER, CRAFT_WORK_TICKS, 4);
+            craftFinishedAt = uiTick + skilledWorkTicks(job.settlement().id(), job.worker(), CitizenSkills.Trade.CRAFTER, CRAFT_WORK_TICKS, 4);
             return;
         }
         if (uiTick < craftFinishedAt) return;
@@ -7629,7 +7643,7 @@ public final class MinecraftRealmZones {
             worker.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,
                     new net.minecraft.world.phys.Vec3(ground.x() + .5, ground.y() + 1, ground.z() + .5));
             worker.animateWorkStroke();
-            trailStrikeAt = uiTick + skilledWorkTicks(job.worker(), CitizenSkills.Trade.BUILDER, SHOVEL_STRIKE_TICKS, 3);
+            trailStrikeAt = uiTick + skilledWorkTicks(job.settlement().id(), job.worker(), CitizenSkills.Trade.BUILDER, SHOVEL_STRIKE_TICKS, 3);
             return;
         }
         if (uiTick < trailStrikeAt) return;
