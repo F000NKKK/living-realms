@@ -532,7 +532,7 @@ public final class MinecraftRealmZones {
     private record MealVisit(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
             long day, long expires, MemoryReservation memory, MealVisual visual, MinecraftMealCargo returning,
-            CitizenPosition.Rest recipient) {}
+            CitizenPosition.Rest recipient, UUID pickupBeneficiary) {}
     private final io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<MealVisit> mealVisits =
             new io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<>();
     private boolean mealDebitUncertain;
@@ -4728,7 +4728,7 @@ public final class MinecraftRealmZones {
                         if (route.isErr() || !workshopFirstStep(player, settlement, marker, id, start,
                                 route.ok().toOptional().orElseThrow())) continue;
                         var job = new MealVisit(player, settlement, marker, stock, berth, id,
-                                citizens.day(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), new MealVisual(), held, destination);
+                                citizens.day(), uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), new MealVisual(), held, destination, null);
                         if (!mealVisits.admit(id, settlement.dimension(), berth, job)) continue;
                         try {
                             if (!start.equals(berth) && enqueueCitizenRoute(player, settlement, marker, id,
@@ -4828,6 +4828,13 @@ public final class MinecraftRealmZones {
             return offerInfantMeal(player, settlement, marker, state, worker, rest, day);
         var receipt = mealReceipt(player, settlement, marker, id, day);
         if (receipt == null) return false;
+        return offerStockMealRoute(player, settlement, marker, id, rest, receipt, day, null);
+    }
+
+    /** Independent meal or parent collection uses the same bounded berth and route admission. */
+    private boolean offerStockMealRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, UUID id, CitizenPosition.Rest rest, MinecraftFoodRations.Receipt receipt,
+            long day, UUID pickupBeneficiary) {
         var stock = receipt.point();
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         if (survey.barrel(stock) == null) return false;
@@ -4855,7 +4862,7 @@ public final class MinecraftRealmZones {
                     if (route.isErr() || !workshopFirstStep(player, settlement, marker, id, start,
                             route.ok().toOptional().orElseThrow())) continue;
                     var job = new MealVisit(player, settlement, marker, stock, berth, id,
-                            day, uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), new MealVisual(), null, null);
+                            day, uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), new MealVisual(), null, null, pickupBeneficiary);
                     if (!mealVisits.admit(id, settlement.dimension(), berth, job)) continue;
                     try {
                         if (!start.equals(berth) && enqueueCitizenRoute(player, settlement, marker, id,
@@ -4876,23 +4883,21 @@ public final class MinecraftRealmZones {
         return false;
     }
 
-    /** First care slice: direct feeding only while infant and parent are physically at the stock.
-     * No invented transport, remote debit, or retained food cargo.
-     */
+    /** Prefer direct feeding at stock, otherwise dispatch one recorded parent to collect a meal. */
     private boolean offerInfantMeal(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
             CitizenPosition.State state, CitizenEntity infant, CitizenPosition.Rest rest, long day) {
         UUID id = state.identity().citizen();
         var lineage = state.lineage().toOptional().orElse(null);
         if (lineage == null || !infant.isAlive() || infant.level() != player.level()
                 || !infant.belongsToProjection(settlement.id()) || activeCitizenSteps.containsKey(id)
-                || !citizens.matchesRest(settlement.id(), id, rest)) return false;
+                || !citizens.matchesRest(settlement.id(), id, rest)
+                || mealVisits.snapshot().stream().anyMatch(job -> id.equals(job.pickupBeneficiary()))) return false;
         var receipt = mealStockReceipt(player, settlement, marker, id, day);
         if (receipt == null) return false;
         var stock = receipt.point();
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = survey.barrel(stock);
-        if (barrel == null || infant.distanceToSqr(stock.x() + .5, stock.y() + .5, stock.z() + .5) > 6.25)
-            return false;
+        if (barrel == null) return false;
         var caregiver = CitizenMealPolicy.caregiver(id, lineage, day, parentId -> {
             if (!citizens.isResident(settlement.id(), parentId) || busyForWork(parentId)
                     || activeCitizenSteps.containsKey(parentId)
@@ -4900,6 +4905,7 @@ public final class MinecraftRealmZones {
                     || !(player.level().getEntityInAnyDimension(parentId) instanceof CitizenEntity parent)
                     || parent.level() != player.level() || !parent.isAlive() || !parent.belongsToProjection(settlement.id())
                     || !parent.workCargo().getItem(0).isEmpty()
+                    || infant.distanceToSqr(stock.x() + .5, stock.y() + .5, stock.z() + .5) > 6.25
                     || parent.distanceToSqr(infant) > 4.0 || !parent.hasLineOfSight(infant)) return false;
             var pos = parent.blockPosition();
             var point = new BlockPoint(pos.getX(), pos.getY(), pos.getZ());
@@ -4912,9 +4918,71 @@ public final class MinecraftRealmZones {
             return citizens.matchesRest(settlement.id(), parentId, parentRest)
                     && MinecraftCitizenProjection.atFeet(parent, parentRest.feet());
         });
-        if (caregiver.isEmpty()) return false;
         // The child's receipt owns the debit, never the parent's own daily ration.
-        return confirmMealDebit(barrel, receipt, day, id) != null;
+        if (caregiver.isPresent()) return confirmMealDebit(barrel, receipt, day, id) != null;
+        var ledger = foodRations.toOptional().orElseThrow();
+        // Selection tests no more than two recorded parents; the shared search gate
+        // prevents a second terrain search in the same scheduler tick.
+        return CitizenMealPolicy.caregiver(id, lineage, day, parentId -> {
+            if (lastCitizenPathTick == uiTick || busyForWork(parentId)
+                    || activeCitizenSteps.containsKey(parentId)
+                    || !ledger.pickupAllowed(receipt, day, parentId, id)
+                    || !citizens.isResident(settlement.id(), parentId)
+                    || !citizens.lifeProfile(parentId).isSomeAnd(life -> CitizenMealPolicy.caregiverAge(life, day))
+                    || !(player.level().getEntityInAnyDimension(parentId) instanceof CitizenEntity parent)
+                    || parent.level() != player.level() || !parent.isAlive() || !parent.belongsToProjection(settlement.id())
+                    || !parent.workCargo().getItem(0).isEmpty()) return false;
+            var parentRest = citizens.rest(parentId).toOptional().orElse(null);
+            return parentRest != null && settlement.territory().contains(parentRest.point())
+                    && MinecraftCitizenProjection.atFeet(parent, parentRest.feet())
+                    && offerStockMealRoute(player, settlement, marker, parentId, parentRest, receipt, day, id);
+        }).isPresent();
+    }
+
+    private void tickMealPickup(MealVisit job) {
+        var player = job.owner();
+        var settlement = job.settlement();
+        var parent = job.worker();
+        var child = job.pickupBeneficiary();
+        var receipt = mealStockReceipt(player, settlement, job.marker(), child, job.day());
+        var ledger = foodRations.toOptional().orElse(null);
+        if (ledger == null || receipt == null || uiTick >= job.expires() || !receipt.point().equals(job.stock())
+                || !ledger.pickupAllowed(receipt, job.day(), parent, child)
+                || !citizens.isResident(settlement.id(), parent)
+                || !citizens.lifeProfile(parent).isSomeAnd(life -> CitizenMealPolicy.caregiverAge(life, job.day()))
+                || !citizens.lifeProfile(child).isSomeAnd(life -> CitizenMealPolicy.requiresCare(life, job.day()))
+                || !citizens.lineage(child).isSomeAnd(lineage -> CitizenMealPolicy.recordedParent(child, lineage, parent))
+                || !(player.level().getEntityInAnyDimension(child) instanceof CitizenEntity infant)
+                || infant.level() != player.level() || !infant.isAlive() || !infant.belongsToProjection(settlement.id())
+                || !(player.level().getEntityInAnyDimension(parent) instanceof CitizenEntity carrier)
+                || carrier.level() != player.level() || !carrier.isAlive() || !carrier.belongsToProjection(settlement.id())
+                || !carrier.workCargo().getItem(0).isEmpty()) {
+            finishMealVisit(job);
+            return;
+        }
+        if (activeCitizenRoutes.containsKey(parent) || activeCitizenSteps.containsKey(parent)
+                || citizens.isDirty() || settlements.isDirty()) return;
+        var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
+        var barrel = survey.barrel(job.stock());
+        var rest = new CitizenPosition.Rest(job.berth(), 0);
+        try {
+            if (barrel == null || !survey.safeBerth(job.berth()) || !citizens.matchesRest(settlement.id(), parent, rest)
+                    || !MinecraftCitizenProjection.atFeet(carrier, rest.feet())) return;
+            var plan = MinecraftDailyFood.planMeal(barrel,
+                    io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN);
+            if (plan.consumed() == 0) {
+                // Confirm observed shortage, not a fictional carried ration.
+                confirmMealDebit(barrel, receipt, job.day(), child);
+            } else if (ledger.pickupFromStock(receipt, job.day(), parent, child, barrel, plan)) {
+                ledger.queueSave(activeServer);
+            }
+        } catch (RuntimeException error) {
+            ledger.queueSave(activeServer);
+            LOGGER.error("Cannot confirm portable meal pickup", error);
+        } finally {
+            // Successful custody is picked up by the normal bounded recovery pass.
+            finishMealVisit(job);
+        }
     }
 
     private void tickMealVisit() {
@@ -4923,6 +4991,10 @@ public final class MinecraftRealmZones {
     }
 
     private void tickMealVisit(MealVisit job) {
+        if (job.pickupBeneficiary() != null) {
+            tickMealPickup(job);
+            return;
+        }
         if (job.returning() != null) {
             tickMealRecovery(job);
             return;
