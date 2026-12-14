@@ -10,11 +10,19 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] CI 49193849679 at 2bd4278: seven of eight jobs passed, including Fabric/NeoForge/Forge, host integrations and population/routing. Shared quality gate remains failed.
+- [x] Replace aggregate roster-based receipts with strict per-resident confirmed visit observations, persist zero-unit shortages distinctly from unknown visits, reject repeated same-day visits and stale preparations, retain prior debt over unobserved days (fc17524, 66fabd5). Earlier alpha food_rations data is intentionally unsupported.
+- [x] Activate bounded physical stock visits in the existing projection loop: one global retained adult meal job, safe adjacent berth and existing native route, live private-world owner/marker/settlement/stock revalidation, exact logical and native arrival, empty work cargo, confirmed real inventory debit and receipt publication. Remove aggregate day debit from demography (8395d66). Cancel on day rollover, route failure, unavailable stock or stale authorization; release reservation. Suspend food service for the current server session after an uncertain native debit (77e4341).
+- [x] Clarify EN/RU food-service labels and confirmed-visit shortage totals (70997ce, 9b23449).
+- [ ] Verify new physical route implementation and strict schema on all loaders; test native arrival and cancellation, shared-stock contention, no aggregate debit, save/reload and real-world timing. Current physical meal dispatch is adult-only and one global job; school duty and work conflicts can defer visits. Nonvisitors remain unknown, not starving. No eating animation or physical feeding for children/elders yet.
+- [ ] Improve bounded throughput and fair admission, reclaim stale meal observations and departed nutrition rows without allowing same-day replay, define cross-settlement transfer and age-appropriate meal access. No cross-file crash atomicity; uncertainty latch is runtime-only.
+
+
 - [x] CI 49193396757 at 7583458: all three loader builds, all three host integrations and population/routing passed for nutrition inspection. Shared quality gate remains failed; no in-game acceptance.
 - [x] Prepare exact stock-bound, single-use food debit with immutable private snapshots, refuse changed or substituted inventories, preserve planting reserves and add bounded one-resident meal planning (bbd1667, 081c92f).
 - [x] Prepare the complete validated nutrition receipt before applying the existing native daily debit; publish only after confirmed application and reject repeated/stale prepared receipt publication (f3bbf5a, 7c5e1f6, 5eb7afc).
 - [ ] Verify these changes on all loaders. Native inventory and SavedData are not crash-atomic; an exception after native publication but before receipt publication remains an uncertain outcome. Do not claim exactly-once durability.
-- [ ] Physical meals: replace aggregate daily debit (do not run both), persist bounded per-resident confirmed daily meal observations, distinguish observed shortage from unobserved visits, close days without retroactive debit, then dispatch a bounded arrival-validated route using existing projection scheduler and owner/stock authorization. Native meal debit must occur only at verified arrival; test cancellation, contention, restart, day rollover and no double debit before enabling. Add meal animation only after the actual debit; no fabricated consumption.
+- [ ] Physical meal acceptance: verify cancellation, contention, restart, day rollover and no double debit in game; add meal animation only after the actual debit, no fabricated consumption. Aggregate debit superseded by 8395d66.
 
 
 - [x] CI 49191377344 at 9bf1ca7: all loader builds, all three host integrations and population/routing passed with the strict alpha schema and Core nutrition policy. Shared quality gate remains red for WorldCheckpoint, WorldSpatialCitizenSession and AgeIndex coverage.
