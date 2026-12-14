@@ -2661,7 +2661,8 @@ public final class MinecraftRealmZones {
 
     private int startCitizenMotion(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor,
             UUID citizen, MinecraftCitizenProjection adapter, CitizenStepMotion motion, boolean idle, boolean notifyOwner) {
-        if (studySeatBlocked(settlement.dimension(), citizen, motion.end())) {
+        if (studySeatBlocked(settlement.dimension(), citizen, motion.end())
+                || mealVisits.reserved(settlement.dimension(), citizen, motion.end())) {
             return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
         }
         var projection = adapter.movable(citizen, settlement.id(), motion, 0);
@@ -4592,7 +4593,9 @@ public final class MinecraftRealmZones {
         if (mealDebitUncertain || !privateScaffoldOwner(player) || player.isSpectator() || !player.mayBuild()
                 || !dimension(player.level()).equals(settlement.dimension())
                 || !settlements.markerAt(settlement.dimension(), marker).isSomeAnd(settlement::equals)
-                || !citizens.canWork(settlement.id(), citizen)) return null;
+                || !citizens.isResident(settlement.id(), citizen)
+                || !citizens.lifeProfile(citizen).isSomeAnd(life ->
+                        io.github.f000nkkk.livingrealms.core.settlement.CitizenMealPolicy.independentVisit(life, day))) return null;
         var pos = player.blockPosition();
         if (!settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))) return null;
         var supply = supplyRegion(settlement.id());
@@ -4633,6 +4636,7 @@ public final class MinecraftRealmZones {
                 for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                     var berth = new BlockPoint(stock.x() + side.getStepX(), stock.y() + dy, stock.z() + side.getStepZ());
                     if (occupied.contains(berth) || !survey.safeBerth(berth)
+                            || citizenMotionReservations.covers(settlement.dimension(), berth)
                             || studySeatBlocked(settlement.dimension(), id, berth)
                             || mealVisits.reserved(settlement.dimension(), id, berth)
                             || activeCitizenRoutes.values().stream().anyMatch(route ->
