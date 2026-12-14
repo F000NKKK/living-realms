@@ -286,10 +286,16 @@ final class MinecraftFoodRations extends SavedData {
      */
     boolean returnCargo(Receipt receipt, MinecraftMealCargo held, Container stock,
             Consumer<NonNullList<ItemStack>> publish) {
+        return returnCargo(receipt, held, stock, publish, food -> new ItemStack(food.item()));
+    }
+
+    boolean returnCargo(Receipt receipt, MinecraftMealCargo held, Container stock,
+            Consumer<NonNullList<ItemStack>> publish,
+            java.util.function.Function<MinecraftMealCargo.Food, ItemStack> stacks) {
         if (held == null || receipt == null || cargo.get(held.carrier()) != held
                 || !receipt.settlement().equals(held.settlement()) || get(held.settlement()) != receipt
                 || returnBlocked(held.carrier())) return false;
-        var plan = MinecraftMealReturn.prepare(stock, held);
+        var plan = MinecraftMealReturn.prepare(stock, held, stacks);
         if (plan == null) return false;
         returning.add(held.carrier());
         try {
