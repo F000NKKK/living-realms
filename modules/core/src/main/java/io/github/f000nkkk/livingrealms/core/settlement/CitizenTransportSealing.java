@@ -51,21 +51,45 @@ public final class CitizenTransportSealing implements AutoCloseable {
     private final MemoryBudget memory;
     private final DirectorySync sync;
     private final Executor executor;
+    private final Path worldRoot;
     private boolean closed;
 
     public CitizenTransportSealing(ScopedWorkQuota.Limits limits, MemoryBudget memory, DirectorySync sync) {
-        this(limits, memory, sync, Thread::startVirtualThread);
+        this(limits, memory, sync, Thread::startVirtualThread, null);
+    }
+
+    public CitizenTransportSealing(ScopedWorkQuota.Limits limits, MemoryBudget memory, DirectorySync sync, Path worldRoot) {
+        this(limits, memory, sync, Thread::startVirtualThread, requireNonNull(worldRoot).toAbsolutePath());
     }
 
     CitizenTransportSealing(ScopedWorkQuota.Limits limits, MemoryBudget memory, DirectorySync sync, Executor executor) {
+        this(limits, memory, sync, executor, null);
+    }
+
+    private CitizenTransportSealing(ScopedWorkQuota.Limits limits, MemoryBudget memory, DirectorySync sync,
+            Executor executor, Path worldRoot) {
+        this.worldRoot = worldRoot;
         quota = new ScopedWorkQuota(limits);
         this.memory = requireNonNull(memory);
         this.sync = requireNonNull(sync);
         this.executor = requireNonNull(executor);
     }
 
+    /** Deterministic world-local identity: retained evidence prevents reusing an order/direction. */
+    public static Path intentPath(Path worldRoot, CitizenTransportJournal.Selection selection) {
+        requireNonNull(selection);
+        return requireNonNull(worldRoot).resolve("livingrealms-transport-" + selection.order().id()
+                + "-" + selection.transfer().name() + ".intent");
+    }
+
+    public Optional<Attempt> submit(CitizenTransportJournal.Selection selection, byte[] evidence) {
+        checkOwner();
+        if (worldRoot == null) return Optional.empty();
+        return submit(intentPath(worldRoot, selection), selection, evidence);
+    }
+
     /** Trusted unique path. No queued world objects or callback closures leave the owner thread. */
-    public Optional<Attempt> submit(Path path, CitizenTransportJournal.Selection selection, byte[] evidence) {
+    Optional<Attempt> submit(Path path, CitizenTransportJournal.Selection selection, byte[] evidence) {
         checkOwner();
         requireNonNull(path);
         requireNonNull(selection);

@@ -289,7 +289,10 @@ public final class MinecraftRealmZones {
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private Option<MinecraftSupplyRegions> supplyRegions = none();
+    // Technical byte budget, independent of simulation order quotas.
+    private static final long TRANSPORT_SEALING_BYTES = 64L * 1024 * 1024;
     private MinecraftTransportArchive transportArchive;
+    private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing transportSealing;
     private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders transportOrders;
     private Option<MinecraftFoodRations> foodRations = none();
     private Option<MinecraftFarmRegions> farmRegions = none();
@@ -764,7 +767,7 @@ public final class MinecraftRealmZones {
                 + StorageDiscoverySession.RESERVED_BYTES + SETTLEMENT_REGISTRY_BYTES
                 + SETTLEMENT_CHECKPOINT_BYTES + WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES
                 + WorldSpatialCitizenSession.runtimeCheckpointMemoryBytes() + CitizenPathSearch.CONSTRUCTION_SCRATCH_BYTES
-                + VanillaRailRouteSearch.SCRATCH_BYTES);
+                + VanillaRailRouteSearch.SCRATCH_BYTES + TRANSPORT_SEALING_BYTES);
         var worldBudget = budgets.ordinary();
         var admission = UiIngress.create(MAX_SELECTIONS, worldBudget.child(UI_INGRESS_MEMORY_BYTES));
         if (admission instanceof Err<UiIngress, UiError> failure) {
@@ -824,6 +827,11 @@ public final class MinecraftRealmZones {
                     .map(ZoneType::layer).collect(java.util.stream.Collectors.toUnmodifiableSet()));
             overlay = new RealmOverlayRenderer(transport);
             var host = io.github.f000nkkk.livingrealms.platform.host.RuntimeHost.current();
+            if (transportOrders != null) {
+                transportSealing = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing(
+                        transportOrders.limits(), worldBudget.child(TRANSPORT_SEALING_BYTES), host.directorySync(),
+                        server.getWorldPath(LevelResource.ROOT));
+            }
             if (debug.messages()) {
                 var capabilities = io.github.f000nkkk.livingrealms.foundation.diagnostics.JvmCapabilities.capture();
                 LOGGER.info("Living Realms host: {}, arch={}, JVM processors={}, maxHeapBytes={}, vectorModuleResolved={}, productionKernels=scalar",
@@ -1006,6 +1014,8 @@ public final class MinecraftRealmZones {
         }
         var budget = activeWorldBudget;
         try {
+            if (transportSealing != null) transportSealing.close();
+            // Unconsumed publication holds snapshot as UNCERTAIN, never as retryable work.
             captureTransport();
             checkpoint.finish();
         } catch (IOException failure) {
@@ -1025,13 +1035,15 @@ public final class MinecraftRealmZones {
         // Partial startup may leave any of these references null; try-with-resources handles that.
         try (var ingress = uiIngress; var world = session; var settlementWorld = settlements; var citizenWorld = citizens;
                 var samples = sampleCapture;
-                var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery()) {
+                var storage = activeStorageSurvey == null ? null : activeStorageSurvey.discovery();
+                var sealing = transportSealing) {
             // Release storage discovery -> sample capture -> citizens -> settlements -> world session -> LRMS ingress.
         } finally {
             // Never retain a half-closed world or its queues after a failed shutdown.
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions = none();
+            transportSealing = null;
             transportOrders = null;
             transportArchive = null;
             foodRations = none();

@@ -136,6 +136,7 @@ public final class CitizenEntity extends PathfinderMob {
         private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing;
         private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Attempt attempt;
         private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selection;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Publication publication;
         private final ResidentStockTransfer.Plan plan;
         private final ItemStack sample;
 
@@ -144,25 +145,26 @@ public final class CitizenEntity extends PathfinderMob {
                 io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing,
                 io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Attempt attempt,
                 io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selection,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Publication publication,
                 ResidentStockTransfer.Plan plan, ItemStack sample) {
             this.worker = worker;
             this.ticket = ticket;
             this.sealing = sealing;
             this.attempt = attempt;
             this.selection = selection;
+            this.publication = publication;
             this.plan = plan;
             this.sample = sample.copy();
         }
     }
 
-    /** Host authenticates designation and arrival, and supplies a trusted unique journal path. */
+    /** Host authenticates designation and arrival; the world sealing service owns journal paths. */
     public java.util.Optional<PreparedTransport> prepareTransport(
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
             net.minecraft.world.level.block.entity.BarrelBlockEntity barrel, ItemStack sample,
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer transfer,
-            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing,
-            java.nio.file.Path journalPath) {
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing) {
         if (!transportEndpoint(ticket, barrel, sample, transfer)
                 || orders.current(ticket.order().id()).orElse(null) != ticket) return java.util.Optional.empty();
         var phase = ticket.phase();
@@ -181,8 +183,21 @@ public final class CitizenEntity extends PathfinderMob {
         var encoded = ResidentTransferEvidence.CODEC.encodeStart(ops, plan.orElseThrow().evidence()).result();
         if (encoded.isEmpty()) return java.util.Optional.empty();
         byte[] bytes = encoded.orElseThrow().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        return sealing.submit(journalPath, selected, bytes)
-                .map(attempt -> new PreparedTransport(this, ticket, sealing, attempt, selected, plan.orElseThrow(), sample));
+        var publication = orders.holdPublication(ticket, transfer).orElse(null);
+        if (publication == null) return java.util.Optional.empty();
+        try {
+            var attempt = sealing.submit(selected, bytes);
+            if (attempt.isEmpty()) {
+                orders.refuseUnstarted(publication);
+                return java.util.Optional.empty();
+            }
+            return java.util.Optional.of(new PreparedTransport(this, ticket, sealing, attempt.orElseThrow(),
+                    selected, publication, plan.orElseThrow(), sample));
+        } catch (RuntimeException | Error failure) {
+            orders.execute(publication, () ->
+                    io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN);
+            throw failure;
+        }
     }
 
     /**
@@ -204,10 +219,10 @@ public final class CitizenEntity extends PathfinderMob {
         var transfer = prepared.selection.transfer();
         if (status != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Status.SEALED
                 || !authorized || !transportEndpoint(ticket, barrel, prepared.sample, transfer)) {
-            return orders.execute(ticket, transfer,
+            return orders.execute(prepared.publication,
                     () -> io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN);
         }
-        return orders.execute(ticket, transfer, () -> {
+        return orders.execute(prepared.publication, () -> {
             var outcome = ResidentStockTransfer.apply(world, barrel, prepared.plan);
             // A sealed but stale before-image must be reconciled, not silently retried.
             return outcome == ResidentStockTransfer.Outcome.NO_EFFECT

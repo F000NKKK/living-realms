@@ -56,6 +56,26 @@ final class CitizenTransportSealingTest {
     }
 
     @Test
+    void worldLocalIntentNamesSeparateOrdersAndDirections() {
+        var chosen = selection(1, 10, 11, 90);
+        var deposit = new CitizenTransportJournal.Selection(chosen.order(), chosen.worker(),
+                CitizenTransportOrders.Transfer.DEPOSIT);
+        assertEquals(root, CitizenTransportSealing.intentPath(root, chosen).getParent());
+        assertNotEquals(CitizenTransportSealing.intentPath(root, chosen),
+                CitizenTransportSealing.intentPath(root, deposit));
+        assertNotEquals(CitizenTransportSealing.intentPath(root, chosen),
+                CitizenTransportSealing.intentPath(root, selection(2, 10, 11, 90)));
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1),
+                new MemoryBudget(40_000), directory -> DirectorySync.Outcome.FORCED, root)) {
+            var attempt = sealing.submit(chosen, new byte[]{1}).orElseThrow();
+            sealing.close();
+            assertEquals(CitizenTransportSealing.Status.STALE, sealing.poll(attempt));
+            assertTrue(java.nio.file.Files.exists(CitizenTransportSealing.intentPath(root, chosen)));
+            assertTrue(sealing.submit(deposit, new byte[]{1}).isEmpty());
+        }
+    }
+
+    @Test
     void failedWriteNeverGrantsReceiptAndMemoryRefusalDoesNotConsumeQuota() {
         var tasks = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(40_000);

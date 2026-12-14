@@ -224,6 +224,43 @@ public final class CitizenTransportOrders {
         return next;
     }
 
+    /** A single in-memory capability spanning detached preparation and native publication. */
+    public static final class Publication {
+        private final CitizenTransportOrders domain;
+        private final Ticket ticket;
+        private final Transfer transfer;
+        private boolean consumed;
+
+        private Publication(CitizenTransportOrders domain, Ticket ticket, Transfer transfer) {
+            this.domain = domain;
+            this.ticket = ticket;
+            this.transfer = transfer;
+        }
+    }
+
+    /** Hold worker and endpoints before starting any detached journal write. */
+    public synchronized Optional<Publication> holdPublication(Ticket expected, Transfer transfer) {
+        requireNonNull(expected);
+        requireNonNull(transfer);
+        return begin(expected, transfer) ? Optional.of(new Publication(this, expected, transfer)) : Optional.empty();
+    }
+
+    private synchronized boolean claimPublication(Publication publication) {
+        requireNonNull(publication);
+        if (publication.domain != this || publication.consumed
+                || entries.get(publication.ticket.order().id()) != publication.ticket
+                || !publishing.contains(publication.ticket.order().id())) return false;
+        publication.consumed = true;
+        return true;
+    }
+
+    /** Only for a refusal before any write was accepted; never for an admitted journal. */
+    public boolean refuseUnstarted(Publication publication) {
+        if (!claimPublication(publication)) return false;
+        finish(publication.ticket, publication.transfer, NativeOutcome.NO_EFFECT);
+        return true;
+    }
+
     private synchronized boolean begin(Ticket expected, Transfer transfer) {
         boolean ready = switch (transfer) {
             case PICKUP -> held(expected, Phase.TO_SOURCE);
@@ -262,14 +299,21 @@ public final class CitizenTransportOrders {
         requireNonNull(expected);
         requireNonNull(transfer);
         requireNonNull(nativeWork);
-        if (!begin(expected, transfer)) return Optional.empty();
+        var publication = holdPublication(expected, transfer);
+        return publication.isEmpty() ? Optional.empty() : execute(publication.orElseThrow(), nativeWork);
+    }
+
+    /** The held publication is consumed once, even if the native operation fails. */
+    public Optional<NativeOutcome> execute(Publication publication, Supplier<NativeOutcome> nativeWork) {
+        requireNonNull(nativeWork);
+        if (!claimPublication(publication)) return Optional.empty();
         NativeOutcome outcome = NativeOutcome.UNCERTAIN;
         try {
             outcome = requireNonNull(nativeWork.get());
         } catch (RuntimeException error) {
             outcome = NativeOutcome.UNCERTAIN;
         } finally {
-            finish(expected, transfer, outcome);
+            finish(publication.ticket, publication.transfer, outcome);
         }
         return Optional.of(outcome);
     }

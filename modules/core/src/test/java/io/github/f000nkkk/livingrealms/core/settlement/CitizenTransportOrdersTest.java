@@ -324,6 +324,34 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void detachedPublicationHoldsOnlyItsOrderUntilReceiptIsConsumed() {
+        var orders = new CitizenTransportOrders();
+        var other = new CitizenTransportOrders();
+        assertTrue(orders.submit(order(1, 0, 1, NORMAL)));
+        assertTrue(orders.submit(order(2, 2, 3, NORMAL)));
+        var ticket = orders.assign(id(1), id(90), 3, 3, 3).orElseThrow();
+        var pickup = CitizenTransportOrders.Transfer.PICKUP;
+        var hold = orders.holdPublication(ticket, pickup).orElseThrow();
+        assertTrue(orders.holdPublication(ticket, pickup).isEmpty());
+        assertFalse(orders.interrupt(ticket));
+        assertFalse(orders.uncertain(ticket));
+        assertTrue(orders.pickedUp(ticket, 3).isEmpty());
+        assertEquals(UNCERTAIN, orders.snapshot().getFirst().phase());
+        assertTrue(other.execute(hold, () -> fail("foreign hold")).isEmpty());
+        assertFalse(other.refuseUnstarted(hold));
+        assertTrue(orders.assign(id(2), id(91), 3, 3, 3).isPresent());
+        assertTrue(orders.refuseUnstarted(hold));
+        assertFalse(orders.refuseUnstarted(hold));
+        assertTrue(orders.execute(hold, () -> fail("consumed hold")).isEmpty());
+        assertSame(ticket, orders.current(id(1)).orElseThrow());
+        var next = orders.holdPublication(ticket, pickup).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(next, () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        assertTrue(orders.execute(next, () -> fail("replay")).isEmpty());
+        assertEquals(CARRYING, orders.current(id(1)).orElseThrow().phase());
+    }
+
+    @Test
     void inFlightSnapshotIsQuarantinedAndInconsistentArchivesAreRejected() {
         var limits = new ScopedWorkQuota.Limits(4, 4, 4, 1);
         var orders = new CitizenTransportOrders(limits);
