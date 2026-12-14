@@ -14,6 +14,14 @@ final class CitizenRouteTaskTest {
     private static final BlockPoint GOAL = new BlockPoint(2, 64, 0);
 
     @Test
+    void acceptsAPathAtTheRemainingBudgetButNotAnOverlongDetour() {
+        var task = new CitizenRouteTask(START, GOAL, 4);
+        assertTrue(task.fits(new CitizenPathSearch.Route(NEXT, 4)));
+        assertFalse(task.fits(new CitizenPathSearch.Route(NEXT, 5)));
+        assertEquals(4, task.remaining());
+    }
+
+    @Test
     void transientRouteFailuresUseAnIndependentDelayAndKeepProgress() {
         var first = new UUID(0, 1);
         var second = new UUID(0, 2);

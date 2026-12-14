@@ -681,13 +681,13 @@ public final class MinecraftRealmZones {
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt, MinecraftHomes.Home home,
-            boolean notifyOwner, long retryAt, CitizenWalkWitness witness) {
+            boolean notifyOwner, long retryAt, CitizenWalkWitness witness, boolean provisionalBuild) {
         ActiveCitizenRoute deferredUntil(long tick) {
-            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, tick, null);
+            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, tick, null, provisionalBuild);
         }
 
         ActiveCitizenRoute withWitness(CitizenWalkWitness path) {
-            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, retryAt, path);
+            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, retryAt, path, provisionalBuild);
         }
     }
 
@@ -2314,6 +2314,12 @@ public final class MinecraftRealmZones {
 
     private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner, MinecraftHomes.Home home) {
+        return enqueueCitizenRoute(player, settlement, anchor, citizen, task, notifyOwner, home, false);
+    }
+
+    private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner, MinecraftHomes.Home home,
+            boolean provisionalBuild) {
         if (studySeatBlocked(settlement.dimension(), citizen, task.goal())
                 || mealVisits.reserved(settlement.dimension(), citizen, task.goal())) {
             return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
@@ -2326,7 +2332,7 @@ public final class MinecraftRealmZones {
         }
         interruptIdleStep(citizen);
         stopCitizenRestVisual(player, citizen);
-        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, 0, null));
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, 0, null, provisionalBuild));
         if (notifyOwner) {
             settlementFeedback(player, "walk_started_normal");
         }
@@ -2773,6 +2779,12 @@ public final class MinecraftRealmZones {
                                     route.task().goal(), occupied, construction);
             var appliedRoute = witness == route.witness() ? route : route.withWitness(witness);
             if (appliedRoute != route) activeCitizenRoutes.replace(route.citizen(), route, appliedRoute);
+            if (route.provisionalBuild() && !result.ok().isSomeAnd(route.task()::fits)) {
+                // Refuse the candidate, not the order. The builder's usual
+                // stance/exit retry will pick another option without spending stock.
+                activeCitizenRoutes.remove(route.citizen(), appliedRoute);
+                continue;
+            }
             if (result.isErr()) {
                 var failure = result.err().toOptional().orElseThrow();
                 int delay = CitizenRouteTask.retryDelay(failure, route.citizen());
@@ -3018,7 +3030,7 @@ public final class MinecraftRealmZones {
             var witness = route.witness() == null ? null
                     : route.witness().afterCommitted(active.motion().start(), active.motion().end()).toOptional().orElse(null);
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
-                    route.anchor(), route.citizen(), task, route.startedAt(), route.home(), route.notifyOwner(), 0, witness));
+                    route.anchor(), route.citizen(), task, route.startedAt(), route.home(), route.notifyOwner(), 0, witness, false));
         }
     }
 
@@ -6787,8 +6799,12 @@ public final class MinecraftRealmZones {
         }
         if (!start.equals(stance)) {
             var destination = returning ? run.exit.destination(start, stance) : stance;
-            var route = findCitizenRoute(player, settlement, job.marker(), worker, destination, occupied, true);
-            boolean usable = route.ok().isSomeAnd(path -> path.distance() <= CitizenRouteTask.MAX_STEPS);
+            var task = CitizenRouteTask.start(start, destination);
+            boolean provisional = CitizenTravelPlanning.prefersInitialSnapshot(task);
+            // Long flat candidates get their first search through the existing
+            // resident scheduler. Other moves still preflight native scaffolds.
+            boolean usable = provisional || findCitizenRoute(player, settlement, job.marker(), worker,
+                    destination, occupied, true).ok().isSomeAnd(task::fits);
             if (returning && !usable) {
                 run.exit.rejected(destination, stance);
                 run.repairOnReturn = run.scaffold.isPresent();
@@ -6796,7 +6812,7 @@ public final class MinecraftRealmZones {
                 if (run.repairOnReturn && !buildScaffoldsStillPlaced(held, run)) return;
             }
             if (usable && enqueueCitizenRoute(player, settlement, job.marker(), job.worker(),
-                    CitizenRouteTask.start(start, destination), false) != 0) {
+                    task, false, null, provisional) != 0) {
                 run.stance = destination;
                 run.walking = true;
             } else {

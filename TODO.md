@@ -8,6 +8,11 @@ For each development increment, update this file in the same commit, split the a
 
 - Backward compatibility is not a requirement during alpha. Prefer the current authoritative schema and clean interfaces to migration adapters for obsolete alpha formats. Preserve validation, explicit failure on unsupported data, and normal save/reload within the current version. Do not silently erase incompatible world data.
 
+## Current increment: independent builder travel
+
+- [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
+- [ ] Verify on all loaders and with the scaffolded native build scenario. Detached flat proofs do not cover vertical scaffold edges; the live planner still handles these and unsuccessful flat proofs.
+
 ## Current increment: resident nutrition and persistence
 
 - [x] Bread work now withdraws three real wheat at the stock, replaces the resident's retained work cargo with one vanilla bread at the bench, and deposits it at the authorized stock on return. Unfinished ingredients or output remain in the UUID-owned saved slot and use bounded food cargo recovery on cancellation or reload. Reject changed ingredients, wrong cargo and full destination; allow delivery of an already-produced loaf if the reserve fills en route.

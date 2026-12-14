@@ -28,6 +28,11 @@ public record CitizenRouteTask(BlockPoint expected, BlockPoint goal, int remaini
         return new CitizenRouteTask(expected, goal, MAX_STEPS);
     }
 
+    /** A search may return a path longer than this resident's current walk budget. */
+    public boolean fits(CitizenPathSearch.Route route) {
+        return route.distance() <= remaining;
+    }
+
     /** Terrain availability and occupancy can change. Zero means the goal is outside the search window. */
     public static int retryDelay(CitizenPathSearch.Failure failure, UUID citizen) {
         return switch (failure) {
