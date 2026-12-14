@@ -246,6 +246,40 @@ final class CitizenTravelPlanningTest {
     }
 
     @Test
+    void reportedFailureFallsBackWithoutInterruptingAnotherResidentsPlan() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var reported = new java.util.ArrayList<UUID>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        var owner = Thread.currentThread();
+        var failWorker = new AtomicBoolean(true);
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> {
+            if (Thread.currentThread() != owner && failWorker.getAndSet(false)) {
+                throw new IllegalStateException("worker clock failed");
+            }
+            return 0L;
+        }, (resident, failure) -> {
+            assertSame(owner, Thread.currentThread());
+            reported.add(resident);
+        })) {
+            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+            assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+            while (!queue.isEmpty()) Thread.ofVirtual().start(queue.remove()).join();
+            var fallback = planning.pulse(FIRST, task, TERRITORY, memory, p -> true);
+            assertFalse(fallback.waiting());
+            assertTrue(fallback.witness().isEmpty());
+            assertEquals(task.goal(), planning.pulse(SECOND, task, TERRITORY, memory, p -> true)
+                    .witness().getLast());
+            var failedRead = planning.pulse(THIRD, task, TERRITORY, memory,
+                    p -> { throw new IllegalStateException("terrain unavailable"); });
+            assertFalse(failedRead.waiting());
+            assertTrue(failedRead.witness().isEmpty());
+            assertEquals(java.util.List.of(FIRST, THIRD), reported);
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void shutdownAlsoDrainsAnUnobservedSuccessfulWorker() throws Exception {
         var queue = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(64 * 1024);

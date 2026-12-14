@@ -840,7 +840,11 @@ public final class MinecraftRealmZones {
             scaffoldRepairSaves = new SingleFlight<>();
             buildWrites = new SingleFlight<>();
             buildRetreats = new SingleFlight<>();
-            recoveryTravel = new CitizenTravelPlanning();
+            recoveryTravel = new CitizenTravelPlanning((resident, failure) -> {
+                if (diagnostics.allow(DiagnosticRateLimit.Source.ROUTE)) {
+                    LOGGER.warn("Detached route failed for citizen {}", resident, failure);
+                }
+            });
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
             scaffoldSaveBudget = budgets.scaffoldProof();

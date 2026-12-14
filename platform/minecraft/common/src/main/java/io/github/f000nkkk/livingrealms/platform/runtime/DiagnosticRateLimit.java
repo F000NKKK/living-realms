@@ -4,7 +4,7 @@ import java.time.Duration;
 
 /** Fixed-size, thread-safe warning budget, independent of debug configuration. */
 public final class DiagnosticRateLimit {
-    public enum Source { AUTOSAVE, STEP, EXPERIENCE, LESSON, SCAFFOLD, RETREAT, CLEANUP, SUPPLY }
+    public enum Source { AUTOSAVE, STEP, EXPERIENCE, LESSON, SCAFFOLD, RETREAT, CLEANUP, SUPPLY, ROUTE }
 
     private static final long INTERVAL = Duration.ofMinutes(1).toNanos();
     private final long[] last = new long[Source.values().length];

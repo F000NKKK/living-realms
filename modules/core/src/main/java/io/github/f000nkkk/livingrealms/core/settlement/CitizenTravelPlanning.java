@@ -4,7 +4,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 import java.util.function.BiPredicate;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
@@ -26,6 +28,7 @@ public final class CitizenTravelPlanning implements AutoCloseable {
     private final Map<UUID, Search> active = new LinkedHashMap<>();
     private final Executor worker;
     private final LongSupplier clock;
+    private final BiConsumer<UUID, RuntimeException> onFailure;
 
     private static final class Search {
         final CitizenRouteTask task;
@@ -44,9 +47,19 @@ public final class CitizenTravelPlanning implements AutoCloseable {
         this(Thread::startVirtualThread, System::nanoTime);
     }
 
+    /** Reports one resident's failed detached optimization on the owner thread. */
+    public CitizenTravelPlanning(BiConsumer<UUID, RuntimeException> onFailure) {
+        this(Thread::startVirtualThread, System::nanoTime, onFailure);
+    }
+
     CitizenTravelPlanning(Executor worker, LongSupplier clock) {
+        this(worker, clock, (resident, failure) -> { throw failure; });
+    }
+
+    CitizenTravelPlanning(Executor worker, LongSupplier clock, BiConsumer<UUID, RuntimeException> onFailure) {
         this.worker = worker;
         this.clock = clock;
+        this.onFailure = java.util.Objects.requireNonNull(onFailure);
     }
 
     /** Prefer a worker before the first attempt when a flat route exceeds the ordinary walk radius. */
@@ -77,8 +90,10 @@ public final class CitizenTravelPlanning implements AutoCloseable {
                 } catch (RuntimeException | Error failure) {
                     // The worker has closed its snapshot. A consumed failure
                     // must not keep this resident's admission slot occupied.
+                    var resident = entry.getKey();
                     entries.remove();
-                    throw failure;
+                    reportFailure(resident, failure);
+                    continue;
                 }
             } else {
                 search.snapshot.close();
@@ -113,7 +128,8 @@ public final class CitizenTravelPlanning implements AutoCloseable {
                 return new Pulse(false, solved.orElseThrow());
             } catch (RuntimeException | Error failure) {
                 active.remove(resident);
-                throw failure;
+                reportFailure(resident, failure);
+                return FALLBACK;
             }
         }
         try {
@@ -132,9 +148,16 @@ public final class CitizenTravelPlanning implements AutoCloseable {
         } catch (RuntimeException | Error failure) {
             active.remove(resident);
             snapshot.close();
-            throw failure;
+            reportFailure(resident, failure);
+            return FALLBACK;
         }
         return WAIT;
+    }
+
+    private void reportFailure(UUID resident, Throwable failure) {
+        if (failure instanceof Error fatal) throw fatal;
+        if (failure instanceof CompletionException && failure.getCause() instanceof Error fatal) throw fatal;
+        onFailure.accept(resident, (RuntimeException) failure);
     }
 
     private static Cuboid localWindow(Cuboid territory, BlockPoint origin) {
