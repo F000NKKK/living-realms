@@ -138,6 +138,8 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private CitizenRestPose rest = CitizenRestPose.AWAKE;
         private float greetingArm;
         private float mealArm;
+        private float feedingArm;
+        private float carryingArm;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -161,7 +163,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         var workProp = entity.workProp();
         var prop = switch (workProp) {
             case NONE, BARE_HAND -> ItemStack.EMPTY;
-            case STOCK_ITEM, EATING -> entity.workItem();
+            case STOCK_ITEM, EATING, MEAL_CARRY, FEEDING -> entity.workItem();
             case BUILD_BLOCK -> {
                 if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
                 yield buildProp;
@@ -259,6 +261,21 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.xRot += 8F * state.mealArm;
             if (state.mainArm == HumanoidArm.RIGHT) state.rightElbow = -1.05F * state.mealArm;
             else state.leftElbow = -1.05F * state.mealArm;
+        }
+        state.feedingArm = 0F;
+        state.carryingArm = 0F;
+        if (!prop.isEmpty() && state.deathTime == 0 && state.hasPose(Pose.STANDING)
+                && !state.isPassenger && !state.isInWater && attention == null) {
+            if (workProp == CitizenEntity.WorkProp.MEAL_CARRY) {
+                state.carryingArm = 1F;
+                if (state.mainArm == HumanoidArm.RIGHT) state.rightElbow = -.85F;
+                else state.leftElbow = -.85F;
+            } else if (workProp == CitizenEntity.WorkProp.FEEDING && state.walkAnimationSpeed < .08F) {
+                state.feedingArm = .85F + .15F * (float) Math.sin((entity.tickCount + partialTicks) * .35);
+                state.xRot += 12F * state.feedingArm;
+                if (state.mainArm == HumanoidArm.RIGHT) state.rightElbow = -.35F * state.feedingArm;
+                else state.leftElbow = -.35F * state.feedingArm;
+            }
         }
         state.greetingArm = 0F;
         if (attention != null && !attention.hit() && state.hasPose(Pose.STANDING)
@@ -533,6 +550,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
                 var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
                 arm.xRot = -.85F * state.mealArm;
                 arm.yRot = (state.mainArm == HumanoidArm.RIGHT ? -.25F : .25F) * state.mealArm;
+            }
+            if (state.rehearsal == null && (state.carryingArm > 0 || state.feedingArm > 0)) {
+                var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
+                arm.xRot = state.carryingArm > 0 ? -.38F : -.95F * state.feedingArm;
+                arm.yRot = (state.mainArm == HumanoidArm.RIGHT ? -.12F : .12F);
             }
             if (state.greetingArm > 0 && state.rehearsal == null) {
                 var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
