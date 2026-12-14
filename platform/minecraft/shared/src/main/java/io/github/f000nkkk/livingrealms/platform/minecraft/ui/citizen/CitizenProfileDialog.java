@@ -40,7 +40,16 @@ public final class CitizenProfileDialog {
         requireNonNull(player).openDialog(Holder.direct(create(appearance, family)));
     }
 
+    public static void open(ServerPlayer player, Option<Appearance> appearance, Option<CitizenFamilySnapshot> family,
+            int rationUnits) {
+        requireNonNull(player).openDialog(Holder.direct(create(appearance, family, rationUnits)));
+    }
+
     static MultiActionDialog create(Option<Appearance> appearance, Option<CitizenFamilySnapshot> family) {
+        return create(appearance, family, -1);
+    }
+
+    static MultiActionDialog create(Option<Appearance> appearance, Option<CitizenFamilySnapshot> family, int rationUnits) {
         var profile = requireNonNull(appearance).match(value -> List.of(
                 line("age", Component.translatable(KEY + "stage." + label(value.stage()))),
                 line("sex", Component.translatable(KEY + "sex." + label(value.sex())))),
@@ -48,6 +57,10 @@ public final class CitizenProfileDialog {
         var body = new ArrayList<>(profile);
         body.addAll(requireNonNull(family).match(CitizenProfileDialog::familyLines,
                 () -> List.of(line("family.unavailable"))));
+        if (family.isSome() && rationUnits >= 0 && rationUnits <= 3) {
+            body.add(line("nutrition.ration", rationUnits, 3));
+            body.add(line(rationUnits == 3 ? "nutrition.fed" : rationUnits == 0 ? "nutrition.hungry" : "nutrition.partial"));
+        }
         var common = new CommonDialogData(Component.translatable(KEY + "title"), Optional.empty(),
                 true, false, DialogAction.CLOSE, List.copyOf(body), List.of());
         var close = new ActionButton(new CommonButtonData(Component.translatable("gui.done"), BUTTON_WIDTH),
