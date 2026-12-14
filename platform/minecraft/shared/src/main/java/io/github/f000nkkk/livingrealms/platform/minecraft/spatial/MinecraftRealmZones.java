@@ -1,6 +1,7 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTravelPlanning;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenWalkWitness;
 import io.github.f000nkkk.livingrealms.core.settlement.ConstructionRetreatSnapshot;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftShelterStaging.BuilderPhase;
 import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionSupplyDemand;
@@ -677,9 +678,13 @@ public final class MinecraftRealmZones {
 
     private record ActiveCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, long startedAt, MinecraftHomes.Home home,
-            boolean notifyOwner, long retryAt) {
+            boolean notifyOwner, long retryAt, CitizenWalkWitness witness) {
         ActiveCitizenRoute deferredUntil(long tick) {
-            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, tick);
+            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, tick, null);
+        }
+
+        ActiveCitizenRoute withWitness(CitizenWalkWitness path) {
+            return new ActiveCitizenRoute(player, settlement, anchor, citizen, task, startedAt, home, notifyOwner, retryAt, path);
         }
     }
 
@@ -2184,7 +2189,7 @@ public final class MinecraftRealmZones {
         }
         interruptIdleStep(citizen);
         stopCitizenRestVisual(player, citizen);
-        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, 0));
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, 0, null));
         if (notifyOwner) {
             settlementFeedback(player, "walk_started_normal");
         }
@@ -2476,7 +2481,7 @@ public final class MinecraftRealmZones {
     private void tickCitizenRoute(MinecraftServer server) {
         recoveryTravel.retain((resident, task) -> {
             var route = activeCitizenRoutes.get(resident);
-            return route != null && route.task() == task && route.retryAt() != 0;
+            return route != null && route.task() == task && (route.retryAt() != 0 || route.witness() != null);
         });
         for (var route : List.copyOf(activeCitizenRoutes.values())) {
             var player = route.player();
@@ -2602,42 +2607,49 @@ public final class MinecraftRealmZones {
                 blockRecoveryField(occupied, route.settlement(), route.task().expected());
             }
             Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> result;
-            if ((hauling || farming) && route.retryAt() != 0) {
+            var witness = route.witness();
+            if ((hauling || farming) && (route.retryAt() != 0 || witness != null)) {
                 var probe = new MinecraftCitizenPathProbe(player.level(), player, occupied);
                 var task = route.task();
-                var attempt = recoveryTravel.pulse(route.citizen(), task, route.settlement().territory(),
-                        activeWorldBudget.child(SHELTER_PREVIEW_BUDGET),
-                        point -> probe.standing(point) == CitizenPathSearch.Edge.PASSABLE);
-                if (attempt.waiting()) continue;
-                var path = attempt.witness();
-                // Only the first live edge is applied; later steps get their own world checks.
-                if (path.size() > 1 && path.size() - 1 <= task.remaining()
-                        && probe.read(task.expected(), path.get(1)) == CitizenPathSearch.Edge.PASSABLE) {
-                    result = ok(new CitizenPathSearch.Route(path.get(1), path.size() - 1));
-                } else {
-                    result = findWoodTravel(player, route.settlement(), task.expected(), task.goal(), occupied);
+                if (witness == null || !witness.applies(task)
+                        || probe.read(task.expected(), witness.next()) != CitizenPathSearch.Edge.PASSABLE) {
+                    var attempt = recoveryTravel.pulse(route.citizen(), task, route.settlement().territory(),
+                            activeWorldBudget.child(SHELTER_PREVIEW_BUDGET),
+                            point -> probe.standing(point) == CitizenPathSearch.Edge.PASSABLE);
+                    if (attempt.waiting()) continue;
+                    var path = attempt.witness();
+                    witness = path.size() > 1 && path.size() - 1 <= task.remaining()
+                            && probe.read(task.expected(), path.get(1)) == CitizenPathSearch.Edge.PASSABLE
+                            ? new CitizenWalkWitness(path, 0) : null;
                 }
+                // A stored witness avoids another search; every edge still uses the live terrain check above.
+                result = witness == null
+                        ? findWoodTravel(player, route.settlement(), task.expected(), task.goal(), occupied)
+                        : ok(new CitizenPathSearch.Route(witness.next(), witness.remaining()));
             } else {
+                witness = null;
                 result = hauling || farming
                         ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
                         : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
                                 route.task().goal(), occupied, construction);
             }
+            var appliedRoute = witness == route.witness() ? route : route.withWitness(witness);
+            if (appliedRoute != route) activeCitizenRoutes.replace(route.citizen(), route, appliedRoute);
             if (result.isErr()) {
                 var failure = result.err().toOptional().orElseThrow();
                 int delay = CitizenRouteTask.retryDelay(failure, route.citizen());
                 if (delay > 0) {
                     // Hold the goal and committed position. Other residents may use later ticks.
-                    activeCitizenRoutes.replace(route.citizen(), route, route.deferredUntil(uiTick + delay));
+                    activeCitizenRoutes.replace(route.citizen(), appliedRoute, appliedRoute.deferredUntil(uiTick + delay));
                 } else {
-                    activeCitizenRoutes.remove(route.citizen(), route);
+                    activeCitizenRoutes.remove(route.citizen(), appliedRoute);
                     if (route.notifyOwner()) settlementFeedback(player, "route_rejected", failure.toString());
                 }
                 continue;
             }
             if (moveCitizenStep(player, route.settlement(), route.anchor(), state.orElseThrow(),
                     route.task().expected(), result.ok().toOptional().orElseThrow(), false) == 0) {
-                activeCitizenRoutes.remove(route.citizen(), route);
+                activeCitizenRoutes.remove(route.citizen(), appliedRoute);
             }
         }
     }
@@ -2826,9 +2838,11 @@ public final class MinecraftRealmZones {
         }
         var advanced = route.task().advance(active.motion());
         if (advanced.isOk()) {
+            var task = advanced.ok().toOptional().orElseThrow();
+            var witness = route.witness() == null ? null
+                    : route.witness().afterCommitted(active.motion().start(), active.motion().end()).toOptional().orElse(null);
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
-                    route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt(), route.home(),
-                    route.notifyOwner(), 0));
+                    route.anchor(), route.citizen(), task, route.startedAt(), route.home(), route.notifyOwner(), 0, witness));
         }
     }
 
