@@ -11,6 +11,8 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenRationAllocation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
 import net.minecraft.core.BlockPos;
@@ -28,11 +30,21 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 /** Daily receipts persist on normal world saves, independent of supply-area reassignment. */
 final class MinecraftFoodRations extends SavedData {
     private static final int CAPACITY = 256;
+    static final int MAX_DAILY_RESIDENTS = 8192;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "food_rations");
     record Receipt(UUID settlement, UUID founder, Identifier dimension, BlockPos stock,
-            long day, long demand, int consumed) {
+            long day, long demand, int consumed, List<UUID> roster) {
+        Receipt { roster = List.copyOf(roster); }
         boolean valid() { return day >= -1 && demand >= 0 && consumed >= 0 && consumed <= demand
-                && (day != -1 || (demand == 0 && consumed == 0)); }
+                && (day != -1 || (demand == 0 && consumed == 0))
+                && roster.size() <= MAX_DAILY_RESIDENTS && CitizenRationAllocation.validRoster(roster)
+                && (roster.isEmpty() || (day >= 0 && demand == (long) roster.size() * CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN)); }
+        int units(UUID citizen, long currentDay) {
+            return day == currentDay ? CitizenRationAllocation.units(roster, day, consumed, citizen) : -1;
+        }
+        Receipt withoutRoster() {
+            return roster.isEmpty() ? this : new Receipt(settlement, founder, dimension, stock, day, demand, consumed, List.of());
+        }
         BlockPoint point() { return new BlockPoint(stock.getX(), stock.getY(), stock.getZ()); }
         boolean matches(Settlement value, BlockPoint source) {
             return settlement.equals(value.id()) && founder.equals(value.founder())
@@ -47,7 +59,8 @@ final class MinecraftFoodRations extends SavedData {
             BlockPos.CODEC.fieldOf("stock").forGetter(Receipt::stock),
             Codec.LONG.fieldOf("day").forGetter(Receipt::day),
             Codec.LONG.fieldOf("demand").forGetter(Receipt::demand),
-            Codec.INT.fieldOf("consumed").forGetter(Receipt::consumed)
+            Codec.INT.fieldOf("consumed").forGetter(Receipt::consumed),
+            UUIDUtil.CODEC.listOf(0, MAX_DAILY_RESIDENTS).optionalFieldOf("roster", List.of()).forGetter(Receipt::roster)
     ).apply(instance, Receipt::new));
 
     static final Codec<MinecraftFoodRations> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -63,6 +76,8 @@ final class MinecraftFoodRations extends SavedData {
             if (!entry.valid() || registry.entries.putIfAbsent(entry.settlement(), entry) != null)
                 return DataResult.error(() -> "Invalid or duplicate ration receipt");
         }
+        if (registry.entries.values().stream().mapToLong(entry -> entry.roster().size()).sum() > MAX_DAILY_RESIDENTS)
+            return DataResult.error(() -> "Ration roster capacity exceeded");
         return DataResult.success(registry);
     }
 
@@ -80,7 +95,7 @@ final class MinecraftFoodRations extends SavedData {
         entries.put(settlement.id(), new Receipt(settlement.id(), settlement.founder(),
                 Identifier.parse(settlement.dimension().toString()), new BlockPos(stock.x(), stock.y(), stock.z()),
                 previous == null ? -1 : previous.day(), previous == null ? 0 : previous.demand(),
-                previous == null ? 0 : previous.consumed()));
+                previous == null ? 0 : previous.consumed(), previous == null ? List.of() : previous.roster()));
         return true;
     }
 
@@ -89,9 +104,21 @@ final class MinecraftFoodRations extends SavedData {
     }
 
     void record(Receipt receipt, long day, long demand, int consumed) {
+        record(receipt, day, demand, consumed, List.of());
+    }
+
+    boolean canAllocate(Receipt receipt, long day, List<UUID> roster) {
+        if (!due(receipt, day) || roster.size() > MAX_DAILY_RESIDENTS || !CitizenRationAllocation.validRoster(roster)) return false;
+        long retained = entries.values().stream().filter(entry -> entry.day() >= day
+                && !entry.settlement().equals(receipt.settlement())).mapToLong(entry -> entry.roster().size()).sum();
+        return retained + roster.size() <= MAX_DAILY_RESIDENTS;
+    }
+
+    void record(Receipt receipt, long day, long demand, int consumed, List<UUID> roster) {
         var next = new Receipt(receipt.settlement(), receipt.founder(), receipt.dimension(), receipt.stock(),
-                day, demand, consumed);
-        if (!due(receipt, day) || !next.valid()) throw new IllegalArgumentException("Invalid ration transition");
+                day, demand, consumed, roster);
+        if (!canAllocate(receipt, day, roster) || !next.valid()) throw new IllegalArgumentException("Invalid ration transition");
+        entries.replaceAll((id, old) -> old.day() < day ? old.withoutRoster() : old);
         entries.put(receipt.settlement(), next);
     }
 
