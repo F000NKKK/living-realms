@@ -65,6 +65,33 @@ final class MinecraftSupplyRegionsTest {
     }
 
     @Test
+    void bakeryPolicyPausesWhenFoodStockMovesOrLosesAuthorization() {
+        var registry = new MinecraftSupplyRegions();
+        var ledger = new MinecraftFoodRations();
+        var home = settlement(0);
+        var construction = new BlockPoint(4, 64, 4);
+        var food = new BlockPoint(5, 64, 4);
+        var bench = new net.minecraft.core.BlockPos(6, 64, 4);
+        assertTrue(registry.assign(home, MARKER, true, area(4)));
+        var initial = new MinecraftSupplyRegions.Bakery(new net.minecraft.core.BlockPos(4, 64, 4), bench, 32);
+        assertTrue(registry.configureBakery(home, MARKER, java.util.Optional.of(initial)));
+        assertTrue(initial.usesStock(ledger.productionStock(home, null, construction)));
+        assertTrue(ledger.enable(home, food));
+        var authorized = ledger.get(home.id());
+        assertFalse(initial.usesStock(ledger.productionStock(home, authorized, construction)));
+        var updated = new MinecraftSupplyRegions.Bakery(new net.minecraft.core.BlockPos(5, 64, 4), bench, 32);
+        assertTrue(registry.configureBakery(home, MARKER, java.util.Optional.of(updated)));
+        assertTrue(updated.usesStock(ledger.productionStock(home, authorized, null)));
+        assertFalse(updated.usesStock(ledger.productionStock(home, null, construction)));
+        var json = MinecraftSupplyRegions.CODEC.encodeStart(JsonOps.INSTANCE, registry).getOrThrow();
+        var restored = MinecraftSupplyRegions.CODEC.parse(JsonOps.INSTANCE, json).getOrThrow();
+        assertTrue(restored.get(home.id()).bakery().orElseThrow().usesStock(food));
+        assertTrue(ledger.enable(home, construction));
+        assertFalse(updated.usesStock(ledger.productionStock(home, authorized, construction)));
+        assertFalse(updated.usesStock(ledger.productionStock(home, ledger.get(home.id()), construction)));
+    }
+
+    @Test
     void bakeryPolicyBindsRealSupplyAndDisablesOnRegionReplacement() {
         var registry = new MinecraftSupplyRegions();
         var home = settlement(0);

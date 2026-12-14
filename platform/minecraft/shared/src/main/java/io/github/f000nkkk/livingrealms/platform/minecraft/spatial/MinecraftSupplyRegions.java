@@ -37,6 +37,7 @@ final class MinecraftSupplyRegions extends SavedData {
     record Bakery(BlockPos stock, BlockPos bench, int target) {
         BlockPoint source() { return point(stock); }
         BlockPoint workplace() { return point(bench); }
+        boolean usesStock(BlockPoint current) { return source().equals(current); }
         boolean valid() { return (target == 16 || target == 32 || target == 64)
                 && !stock.equals(bench) && MinecraftStarterWorkshop.sameChunk(source(), workplace()); }
     }
