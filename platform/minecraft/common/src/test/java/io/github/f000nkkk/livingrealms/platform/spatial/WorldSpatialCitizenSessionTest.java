@@ -220,10 +220,10 @@ final class WorldSpatialCitizenSessionTest {
                 long baseline = budget.reservedBytes();
                 var mother = new CitizenPosition.State(new CitizenPopulation.Identity(MOTHER, HOME), none(),
                         some(CitizenGenetics.founder(123, MOTHER)), some(new CitizenLifeProfile(
-                        CitizenLifeProfile.Sex.FEMALE, -25L * 365)), some(new CitizenLineage.Founder()));
+                        CitizenLifeProfile.Sex.FEMALE, -25L * 365)), some(new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Founder()));
                 var father = new CitizenPosition.State(new CitizenPopulation.Identity(FATHER, HOME), none(),
                         some(CitizenGenetics.founder(123, FATHER)), some(new CitizenLifeProfile(
-                        CitizenLifeProfile.Sex.MALE, -25L * 365)), some(new CitizenLineage.Founder()));
+                        CitizenLifeProfile.Sex.MALE, -25L * 365)), some(new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Founder()));
                 var initial = new CitizenSpatialArchive.Snapshot(16, List.of(
                         new CitizenSpatialArchive.Partition(none(), List.of(mother)),
                         new CitizenSpatialArchive.Partition(none(), List.of(father))));
@@ -584,7 +584,7 @@ final class WorldSpatialCitizenSessionTest {
                 assertTrue(settlements.found(HOME, MOTHER, WORLD, CENTER).isOk());
                 assertTrue(settlements.found(other, FATHER, WORLD, new BlockPoint(240, 64, 0)).isOk());
                 var split = folder.resolve("split.lrsp");
-                var founder = some((CitizenLineage) new CitizenLineage.Founder());
+                var founder = some((CitizenLineage) new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Founder());
                 CitizenSpatialArchive.save(split, new CitizenSpatialArchive.Snapshot(16,
                         List.of(new CitizenSpatialArchive.Partition(none(), List.of(
                                 new CitizenPosition.State(new CitizenPopulation.Identity(MOTHER, HOME), none(),
@@ -957,7 +957,7 @@ final class WorldSpatialCitizenSessionTest {
                 var ancient = new UUID(3, 6);
                 int adult = CitizenLifeProfile.ADULT_AGE_DAYS;
                 int old = CitizenLifeProfile.ELDER_AGE_DAYS;
-                var lineage = some((CitizenLineage) new CitizenLineage.Founder());
+                var lineage = some((CitizenLineage) new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Founder());
                 java.util.function.BiFunction<UUID, CitizenLifeProfile, CitizenPosition.State> row = (id, life) ->
                         new CitizenPosition.State(new CitizenPopulation.Identity(id, HOME), none(),
                                 some(CitizenGenetics.founder(42, id)), some(life), lineage);
@@ -1031,7 +1031,7 @@ final class WorldSpatialCitizenSessionTest {
                 long baseline = budget.reservedBytes();
                 var adult = some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, -25L * 365));
                 var future = some(new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 1));
-                var lineage = some((CitizenLineage) new CitizenLineage.Founder());
+                var lineage = some((CitizenLineage) new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Founder());
                 UUID noLife = new UUID(2, 1);
                 UUID noGenome = new UUID(2, 2);
                 UUID noLineage = new UUID(2, 3);
@@ -1697,8 +1697,8 @@ final class WorldSpatialCitizenSessionTest {
                     var child = session.family(HOME, event.id()).toOptional().orElseThrow();
                     assertEquals(some(mother), child.mother());
                     assertEquals(some(father), child.father());
-                    assertEquals(some(new CitizenLineage.Parents(mother, father)), session.lineage(event.id()));
-                    assertEquals(some(new CitizenLineage.Founder()), session.lineage(mother));
+                    assertEquals(some(new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Parents(mother, father)), session.lineage(event.id()));
+                    assertEquals(some(new io.github.f000nkkk.livingrealms.core.settlement.CitizenLineage.Founder()), session.lineage(mother));
                     assertTrue(session.lineage(new UUID(9, 10)).isNone());
                     assertEquals(1, session.family(HOME, mother).toOptional().orElseThrow().knownChildren());
                     assertTrue(session.checkpoint());
