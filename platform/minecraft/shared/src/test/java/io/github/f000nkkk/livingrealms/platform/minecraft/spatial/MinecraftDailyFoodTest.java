@@ -369,4 +369,73 @@ final class MinecraftDailyFoodTest {
         missing.remove("uncertain_returns");
         assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, missing).error().isPresent());
     }
+
+    @Test
+    void transactionalPickupRetiresKnownRefusalAndQuarantinesUncertainDebitAcrossReload() {
+        var home = new UUID(0, 1);
+        var parent = new UUID(0, 2);
+        var infant = new UUID(0, 3);
+        var other = new UUID(0, 4);
+        var settlement = new Settlement(home, parent, new NamespacedId("minecraft", "overworld"),
+                new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(32, 80, 32)), new Revision(1));
+        var ledger = new MinecraftFoodRations();
+        assertTrue(ledger.enable(settlement, new BlockPoint(3, 64, 4)));
+        var receipt = ledger.get(home);
+        var stock = new SimpleContainer(stack(Items.BREAD, 4));
+        var stale = ledger.preparePickup(receipt, 1, parent, infant, MinecraftDailyFood.planMeal(stock, 3));
+        stock.setItem(0, stack(Items.BREAD, 5));
+        assertFalse(stale.transfer(stock, items -> fail("Changed stock")));
+        assertNull(ledger.cargo(parent));
+        assertTrue(ledger.due(receipt, 1, infant));
+        assertFalse(stale.transfer(stock, items -> fail("Retired pickup")));
+        var uncertain = ledger.preparePickup(receipt, 1, parent, infant, MinecraftDailyFood.planMeal(stock, 3));
+        assertThrows(IllegalStateException.class, () -> uncertain.transfer(stock, items -> {
+            assertTrue(ledger.returnBlocked(parent));
+            assertFalse(ledger.pickupAllowed(receipt, 1, other, infant));
+            stock.setItem(0, items.get(0));
+            throw new IllegalStateException("Uncertain stock publication");
+        }));
+        assertEquals(2, stock.getItem(0).getCount());
+        assertTrue(ledger.returnBlocked(parent));
+        assertFalse(ledger.due(receipt, 1, infant));
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertTrue(restored.returnBlocked(parent));
+        assertNotNull(restored.cargo(parent));
+        assertThrows(IllegalArgumentException.class,
+                () -> restored.prepareDelivery(restored.get(home), 1, restored.cargo(parent)));
+        assertFalse(restored.returnCargo(restored.get(home), restored.cargo(parent), stock,
+                items -> fail("Quarantined pickup"), food -> stack(food.item(), 1)));
+        assertEquals(-1, restored.get(home).units(infant, 1));
+        var duplicate = saved.deepCopy();
+        var rows = duplicate.getAsJsonArray("uncertain_pickups");
+        rows.add(rows.get(0).deepCopy());
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, duplicate).error().isPresent());
+        var missing = saved.deepCopy();
+        missing.remove("uncertain_pickups");
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, missing).error().isPresent());
+    }
+
+    @Test
+    void successfulTransactionalPickupReleasesQuarantineButNotBeneficiaryReservation() {
+        var home = new UUID(0, 1);
+        var parent = new UUID(0, 2);
+        var infant = new UUID(0, 3);
+        var settlement = new Settlement(home, parent, new NamespacedId("minecraft", "overworld"),
+                new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(32, 80, 32)), new Revision(1));
+        var ledger = new MinecraftFoodRations();
+        assertTrue(ledger.enable(settlement, new BlockPoint(3, 64, 4)));
+        var stock = new SimpleContainer(stack(Items.BREAD, 4));
+        var receipt = ledger.get(home);
+        var pickup = ledger.preparePickup(receipt, 1, parent, infant, MinecraftDailyFood.planMeal(stock, 3));
+        assertTrue(pickup.transfer(stock, items -> stock.setItem(0, items.get(0))));
+        assertFalse(ledger.returnBlocked(parent));
+        assertEquals(1, stock.getItem(0).getCount());
+        assertFalse(ledger.due(receipt, 1, infant));
+        assertEquals(-1, receipt.units(infant, 1));
+        ledger.prepareDelivery(receipt, 1, ledger.cargo(parent)).publish();
+        assertEquals(3, ledger.get(home).units(infant, 1));
+        assertNull(ledger.cargo(parent));
+        assertFalse(pickup.transfer(stock, items -> fail("Repeated pickup")));
+    }
 }
