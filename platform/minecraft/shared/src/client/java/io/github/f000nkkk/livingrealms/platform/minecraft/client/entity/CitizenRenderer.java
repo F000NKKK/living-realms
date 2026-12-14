@@ -137,6 +137,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         private Vec3 recoilOffset = Vec3.ZERO;
         private CitizenRestPose rest = CitizenRestPose.AWAKE;
         private float greetingArm;
+        private float mealArm;
     }
 
     public CitizenRenderer(EntityRendererProvider.Context context) {
@@ -160,7 +161,7 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
         var workProp = entity.workProp();
         var prop = switch (workProp) {
             case NONE, BARE_HAND -> ItemStack.EMPTY;
-            case STOCK_ITEM -> entity.workItem();
+            case STOCK_ITEM, EATING -> entity.workItem();
             case BUILD_BLOCK -> {
                 if (buildProp == null) buildProp = new ItemStack(Items.COBBLESTONE);
                 yield buildProp;
@@ -248,6 +249,16 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             state.eyes = CitizenIdleGaze.Eyes.CENTER;
             if (weight >= .75F) state.blink = CitizenBlink.CLOSED;
             else if (weight >= .25F) state.blink = CitizenBlink.HALF;
+        }
+        state.mealArm = 0F;
+        if (workProp == CitizenEntity.WorkProp.EATING && !prop.isEmpty()
+                && state.deathTime == 0 && state.hasPose(Pose.STANDING)
+                && !state.isPassenger && !state.isInWater && attention == null
+                && state.walkAnimationSpeed < .08F) {
+            state.mealArm = .85F + .15F * (float) Math.sin((entity.tickCount + partialTicks) * .65);
+            state.xRot += 8F * state.mealArm;
+            if (state.mainArm == HumanoidArm.RIGHT) state.rightElbow = -1.05F * state.mealArm;
+            else state.leftElbow = -1.05F * state.mealArm;
         }
         state.greetingArm = 0F;
         if (attention != null && !attention.hit() && state.hasPose(Pose.STANDING)
@@ -518,6 +529,11 @@ public final class CitizenRenderer extends HumanoidMobRenderer<CitizenEntity, Ci
             Joint.apply(rightKnee, state.rightKnee);
             Joint.apply(leftElbow, state.leftElbow);
             Joint.apply(rightElbow, state.rightElbow);
+            if (state.mealArm > 0 && state.rehearsal == null) {
+                var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
+                arm.xRot = -.85F * state.mealArm;
+                arm.yRot = (state.mainArm == HumanoidArm.RIGHT ? -.25F : .25F) * state.mealArm;
+            }
             if (state.greetingArm > 0 && state.rehearsal == null) {
                 var arm = state.mainArm == HumanoidArm.RIGHT ? rightArm : leftArm;
                 arm.xRot -= .45F * state.greetingArm;
