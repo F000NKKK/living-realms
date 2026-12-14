@@ -48,6 +48,44 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void playerSizedInventoryStoresThirtySixIndependentStacksAndReloads() {
+        var pockets = new CitizenPocketInventory();
+        assertEquals(9, CitizenPocketInventory.HOTBAR_SLOTS);
+        assertEquals(27, CitizenPocketInventory.STORAGE_SLOTS);
+        assertEquals(36, CitizenPocketInventory.SLOTS);
+        for (int i = 0; i < 36; i++) {
+            assertTrue(pockets.insert(FIRST, new ItemStack(Items.COBBLESTONE, 64)).isEmpty());
+        }
+        assertEquals(36, pockets.contents(FIRST).size());
+        assertEquals(2304, pockets.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertFalse(pockets.canAccept(FIRST, new ItemStack(Items.COBBLESTONE, 1)));
+        assertTrue(pockets.insert(SECOND, new ItemStack(Items.COBBLESTONE, 1)).isEmpty());
+        var encoded = CitizenPocketInventory.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,
+                pockets).getOrThrow();
+        var restored = CitizenPocketInventory.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
+                encoded).getOrThrow();
+        assertEquals(36, restored.contents(FIRST).size());
+        assertEquals(2304, restored.contents(FIRST).stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(1, restored.contents(SECOND).getFirst().getCount());
+        assertFalse(restored.canAccept(FIRST, new ItemStack(Items.COBBLESTONE, 1)));
+    }
+
+    @Test
+    void previousNineStackArchiveRemainsReadableWithRoomForMore() {
+        var pockets = new CitizenPocketInventory();
+        for (int i = 0; i < 9; i++) {
+            assertTrue(pockets.insert(FIRST, new ItemStack(Items.COBBLESTONE, 64)).isEmpty());
+        }
+        var encoded = CitizenPocketInventory.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,
+                pockets).getOrThrow();
+        var restored = CitizenPocketInventory.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE,
+                encoded).getOrThrow();
+        assertEquals(9, restored.contents(FIRST).size());
+        assertTrue(restored.insert(FIRST, new ItemStack(Items.APPLE, 3)).isEmpty());
+        assertEquals(10, restored.contents(FIRST).size());
+    }
+
+    @Test
     void fullInventoryLeavesAllUnacceptedItemsInTheWorld() {
         var pockets = new CitizenPocketInventory();
         for (int i = 1; i < CitizenPocketInventory.SLOTS; i++) {

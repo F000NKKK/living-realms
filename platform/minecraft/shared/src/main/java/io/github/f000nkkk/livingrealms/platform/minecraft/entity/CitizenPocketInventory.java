@@ -21,9 +21,11 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.LevelResource;
 
-/** Personal loose finds belong to the resident UUID, not its disposable render projection. */
+/** Player-sized personal storage belongs to the resident UUID, not its disposable render projection. */
 final class CitizenPocketInventory extends SavedData {
-    static final int SLOTS = 9;
+    static final int HOTBAR_SLOTS = 9;
+    static final int STORAGE_SLOTS = 27;
+    static final int SLOTS = HOTBAR_SLOTS + STORAGE_SLOTS;
     private static final int MAX_RESIDENTS = 65_536;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets");
 

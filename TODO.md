@@ -17,7 +17,8 @@ For each development increment, update this file in the same commit, split the a
 
 - [x] Establish world / kingdom / settlement / resident quota policy. Add concurrent quota bookkeeping and migrate core transport to configurable scoped admission and indexed settlement queues. See docs/specifications/scoped-simulation-limits.md.
 - [ ] Integrate authoritative polity membership, world lifecycle and partition dispatch. Migrate global native job fields (farm, workshop, construction, cargo recovery), meal and motion limits, designation registries, ration/cargo inventories and settlement/population limits. Audit codecs and per-tick budgets; add independent instance execution and measured throughput tests.
-- [ ] Player-like resident inventory: 36 main slots (including 9 hotbar), 4 armor, offhand; integrate personal and reserved work items in a single authoritative inventory, with several stacks per job and exact per-order slot claims. Preserve saved items, reject stale claims and prevent duplicate transfers. One legacy active route/job is temporary, not a physical cargo limit. No separate invisible additional stock.
+- [x] Expand existing persisted personal inventory to 36 native stack slots (9 + 27), preserving the existing compact archive format. Add full-capacity, independent residents and reload regression tests.
+- [ ] Player-like resident inventory: actual hotbar selection, 4 armor, offhand; integrate personal and reserved work items in a single authoritative 36-slot inventory, with several stacks per job and exact per-order slot claims. Preserve saved items, reject stale claims and prevent duplicate transfers. One legacy active route/job is temporary, not a physical cargo limit. No separate invisible additional stock.
 - [ ] Verify CI, native integration, persistence and concurrent contention.
 
 ## Current increment: generic resident transport orders
