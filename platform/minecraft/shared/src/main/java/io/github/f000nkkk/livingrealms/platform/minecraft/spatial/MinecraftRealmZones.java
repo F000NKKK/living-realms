@@ -290,6 +290,7 @@ public final class MinecraftRealmZones {
     private Option<MinecraftConstructionStocks> constructionStocks = none();
     private long uiTick;
     private int citizenProjectionCursor;
+    private int mealAdmissionPhase;
     private static final int IDLE_OFFER_CAPACITY = 4;
     private CitizenIdleSchedule<PendingIdleStep> idleSteps;
     private record PendingIdleStep(ServerPlayer player, WorldSpatialCitizenSession.ProjectionCandidate candidate,
@@ -977,6 +978,7 @@ public final class MinecraftRealmZones {
             supplyRegions = none();
             foodRations = none();
             mealDebitUncertain = false;
+            mealAdmissionPhase = 0;
             farmRegions = none();
             studyAreas = none();
             completedHomes = none();
@@ -3280,7 +3282,7 @@ public final class MinecraftRealmZones {
         return new HomeCapacity(count, beds, unknown);
     }
 
-    /** One global logical row per second, even when many settlements or players exist. */
+    /** Bounded global projection batch per second, even when many settlements or players exist. */
     private void tickCitizenProjection(MinecraftServer server) {
         if (server != activeServer || settlements == null || citizens == null
                 || uiTick % CITIZEN_PROJECTION_INTERVAL_TICKS != 0
@@ -3297,6 +3299,7 @@ public final class MinecraftRealmZones {
             requestSave();
             return; // Publish the new partition layout before reconciling native entities.
         }
+        var ready = new ArrayList<PendingIdleStep>(CITIZEN_PROJECTION_BUDGET);
         turn.candidates().forEach(candidate -> {
             if (citizens.isDirty() || settlements.isDirty() || !citizens.projectionLocationCurrent(candidate)) return;
             var value = candidate.settlement();
@@ -3346,10 +3349,8 @@ public final class MinecraftRealmZones {
                             }
                             adapter.refreshAppearance(projection, value.id(), rest);
                             if (offerCargoRecovery(player, value, member.anchor(), candidate.state(), projection, rest)) return;
-                            if (offerMealVisit(player, value, member.anchor(), candidate.state(), projection, rest)) return;
-                            tryStartLesson(player, value, member.anchor(), candidate.state(), projection, rest);
-                            offerIdleCitizenStep(player, candidate, member.anchor(),
-                                    members.getFirst().id().equals(value.id()), projection);
+                            ready.add(new PendingIdleStep(player, candidate, member.anchor(),
+                                    members.getFirst().id().equals(value.id()), projection));
                         }
                     } else {
                         var report = CitizenProjectionBatch.reconcile(List.of(candidate.state()), value.id(), 0, adapter)
@@ -3360,6 +3361,49 @@ public final class MinecraftRealmZones {
                 }
             }
         });
+        if (citizens.isDirty() || settlements.isDirty()) return;
+        // First arbitrate meals among this already reconciled batch. No population scan
+        // or additional native projections; preserve ordinary order for other activities.
+        PendingIdleStep admittedMeal = null;
+        if (!mealVisits.full() && lastCitizenPathTick != uiTick && !mealDebitUncertain) {
+            var ordered = io.github.f000nkkk.livingrealms.core.settlement.CitizenMealPolicy.orderCandidates(
+                    ready, this::mealPriorityDebt, mealAdmissionPhase);
+            for (var offer : ordered) {
+                if (lastCitizenPathTick == uiTick || citizens.isDirty() || settlements.isDirty()) break;
+                if (!liveProjectionOffer(offer)) continue;
+                var candidate = offer.candidate();
+                if (offerMealVisit(offer.player(), candidate.settlement(), offer.anchor(), candidate.state(),
+                        offer.projection(), candidate.state().rest().toOptional().orElseThrow())) {
+                    mealAdmissionPhase = io.github.f000nkkk.livingrealms.core.settlement.CitizenMealPolicy.nextPhase(mealAdmissionPhase);
+                    admittedMeal = offer;
+                    break;
+                }
+            }
+        }
+        for (var offer : ready) {
+            if (offer == admittedMeal || citizens.isDirty() || settlements.isDirty() || !liveProjectionOffer(offer)) continue;
+            var candidate = offer.candidate();
+            tryStartLesson(offer.player(), candidate.settlement(), offer.anchor(), candidate.state(),
+                    offer.projection(), candidate.state().rest().toOptional().orElseThrow());
+            offerIdleCitizenStep(offer.player(), candidate, offer.anchor(), offer.capital(), offer.projection());
+        }
+    }
+
+    private boolean liveProjectionOffer(PendingIdleStep offer) {
+        var candidate = offer.candidate();
+        var projection = offer.projection();
+        return citizens.projectionLocationCurrent(candidate) && currentUiPlayer(offer.player())
+                && projection.isAlive() && projection.level() == offer.player().level()
+                && projection.belongsToProjection(candidate.settlement().id())
+                && !activeCitizenSteps.containsKey(projection.getUUID())
+                && candidate.state().rest().isSomeAnd(rest -> MinecraftCitizenProjection.atFeet(projection, rest.feet()));
+    }
+
+    private int mealPriorityDebt(PendingIdleStep offer) {
+        var candidate = offer.candidate();
+        var id = candidate.state().identity().citizen();
+        var receipt = foodRations.toOptional().map(ledger -> ledger.get(candidate.settlement().id())).orElse(null);
+        return receipt == null ? 0 : receipt.debt(id);
     }
 
     /** Search only the loaded local entities around a projected adolescent,
