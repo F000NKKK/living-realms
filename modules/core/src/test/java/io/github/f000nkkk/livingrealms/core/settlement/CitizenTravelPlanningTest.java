@@ -7,6 +7,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -199,6 +200,48 @@ final class CitizenTravelPlanningTest {
             assertThrows(RejectedExecutionException.class,
                     () -> planning.pulse(FIRST, task, TERRITORY, memory, p -> true));
             assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
+    void aFailedTerrainReadReleasesItsReservationImmediately() {
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        try (var planning = new CitizenTravelPlanning(Thread::startVirtualThread, () -> 0L)) {
+            assertThrows(IllegalStateException.class, () -> planning.pulse(FIRST, task, TERRITORY, memory,
+                    p -> { throw new IllegalStateException("terrain unavailable"); }));
+            assertEquals(0, memory.reservedBytes());
+            assertEquals(task.goal(), await(planning, FIRST, task, memory, p -> true).witness().getLast());
+        }
+    }
+
+    @Test
+    void aFailedWorkerClearsItsSlotBothWhenPollingAndWhenRetiring() throws Exception {
+        for (boolean retire : new boolean[] {false, true}) {
+            var queue = new ArrayDeque<Runnable>();
+            var owner = Thread.currentThread();
+            var fail = new AtomicBoolean(true);
+            var memory = new MemoryBudget(64 * 1024);
+            var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+            var changed = CitizenRouteTask.start(task.expected(), point(3, 64));
+            try (var planning = new CitizenTravelPlanning(queue::add, () -> {
+                if (Thread.currentThread() != owner && fail.getAndSet(false)) {
+                    throw new IllegalStateException("worker clock failed");
+                }
+                return 0L;
+            })) {
+                assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+                Thread.ofVirtual().start(queue.remove()).join();
+                assertThrows(java.util.concurrent.CompletionException.class, () -> {
+                    if (retire) planning.retain((resident, current) -> false);
+                    else planning.pulse(FIRST, task, TERRITORY, memory, p -> true);
+                });
+                assertEquals(0, memory.reservedBytes());
+                assertTrue(planning.pulse(FIRST, changed, TERRITORY, memory, p -> true).waiting());
+                Thread.ofVirtual().start(queue.remove()).join();
+                assertEquals(changed.goal(),
+                        planning.pulse(FIRST, changed, TERRITORY, memory, p -> true).witness().getLast());
+            }
         }
     }
 

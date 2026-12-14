@@ -72,7 +72,14 @@ public final class CitizenTravelPlanning implements AutoCloseable {
             search.retired = true;
             if (search.flight.isOccupied()) {
                 search.snapshot.cancel();
-                if (search.flight.poll().isNone()) continue;
+                try {
+                    if (search.flight.poll().isNone()) continue;
+                } catch (RuntimeException | Error failure) {
+                    // The worker has closed its snapshot. A consumed failure
+                    // must not keep this resident's admission slot occupied.
+                    entries.remove();
+                    throw failure;
+                }
             } else {
                 search.snapshot.close();
             }
@@ -99,28 +106,33 @@ public final class CitizenTravelPlanning implements AutoCloseable {
         }
         var snapshot = search.snapshot;
         if (search.flight.isOccupied()) {
-            var solved = search.flight.poll().toOptional();
-            if (solved.isEmpty()) return WAIT;
-            active.remove(resident);
-            return new Pulse(false, solved.orElseThrow());
-        }
-        if (snapshot.expired()) {
-            active.remove(resident);
-            snapshot.close();
-            return FALLBACK;
-        }
-        if (snapshot.capture(standing)) {
             try {
+                var solved = search.flight.poll().toOptional();
+                if (solved.isEmpty()) return WAIT;
+                active.remove(resident);
+                return new Pulse(false, solved.orElseThrow());
+            } catch (RuntimeException | Error failure) {
+                active.remove(resident);
+                throw failure;
+            }
+        }
+        try {
+            if (snapshot.expired()) {
+                active.remove(resident);
+                snapshot.close();
+                return FALLBACK;
+            }
+            if (snapshot.capture(standing)) {
                 search.flight.submit(() -> {
                     try (snapshot) {
                         return snapshot.solve();
                     }
                 });
-            } catch (RuntimeException failure) {
-                active.remove(resident);
-                snapshot.close();
-                throw failure;
             }
+        } catch (RuntimeException | Error failure) {
+            active.remove(resident);
+            snapshot.close();
+            throw failure;
         }
         return WAIT;
     }
