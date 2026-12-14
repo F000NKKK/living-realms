@@ -10,6 +10,13 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] CI 49193396757 at 7583458: all three loader builds, all three host integrations and population/routing passed for nutrition inspection. Shared quality gate remains failed; no in-game acceptance.
+- [x] Prepare exact stock-bound, single-use food debit with immutable private snapshots, refuse changed or substituted inventories, preserve planting reserves and add bounded one-resident meal planning (bbd1667, 081c92f).
+- [x] Prepare the complete validated nutrition receipt before applying the existing native daily debit; publish only after confirmed application and reject repeated/stale prepared receipt publication (f3bbf5a, 7c5e1f6, 5eb7afc).
+- [ ] Verify these changes on all loaders. Native inventory and SavedData are not crash-atomic; an exception after native publication but before receipt publication remains an uncertain outcome. Do not claim exactly-once durability.
+- [ ] Physical meals: replace aggregate daily debit (do not run both), persist bounded per-resident confirmed daily meal observations, distinguish observed shortage from unobserved visits, close days without retroactive debit, then dispatch a bounded arrival-validated route using existing projection scheduler and owner/stock authorization. Native meal debit must occur only at verified arrival; test cancellation, contention, restart, day rollover and no double debit before enabling. Add meal animation only after the actual debit; no fabricated consumption.
+
+
 - [x] CI 49191377344 at 9bf1ca7: all loader builds, all three host integrations and population/routing passed with the strict alpha schema and Core nutrition policy. Shared quality gate remains red for WorldCheckpoint, WorldSpatialCitizenSession and AgeIndex coverage.
 - [x] Expose accumulated nutrition deficit and recovery separately from today's ration in authorized read-only resident profile; do not infer zero debt from absent current evidence. Add EN/RU labels and dialog/ledger tests (17e881f through 96974f1).
 - [ ] Verify updated profile in all loaders and the actual client UI; check recovery status, stale-day display, denial of inspection and localization. Physical meals remain unimplemented.
