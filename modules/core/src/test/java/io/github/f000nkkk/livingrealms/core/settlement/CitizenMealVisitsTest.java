@@ -57,6 +57,37 @@ final class CitizenMealVisitsTest {
     }
 
     @Test
+    void failedCleanupStillReleasesEachIndependentMealVisit() {
+        var visits = new CitizenMealVisits<Integer>();
+        for (int i = 1; i <= 4; i++) {
+            assertTrue(visits.admit(id(i), WORLD, berth(i), i));
+        }
+        var firstFailure = new IllegalStateException("first cleanup failed");
+        var laterFailure = new IllegalArgumentException("third cleanup failed");
+        var released = new ArrayList<Integer>();
+
+        var failure = assertThrows(IllegalStateException.class, () -> visits.clear(job -> {
+            released.add(job);
+            if (job == 1 || job == 2) throw firstFailure;
+            if (job == 3) throw laterFailure;
+        }));
+        assertSame(firstFailure, failure);
+        assertArrayEquals(new Throwable[]{laterFailure}, failure.getSuppressed());
+        assertEquals(List.of(1, 2, 3, 4), released);
+        assertTrue(visits.snapshot().isEmpty());
+        assertTrue(visits.admit(id(5), WORLD, berth(1), 5));
+    }
+
+    @Test
+    void nullCleanupDoesNotLoseAnExistingReservation() {
+        var visits = new CitizenMealVisits<Integer>();
+        assertTrue(visits.admit(id(1), WORLD, berth(1), 1));
+        assertThrows(NullPointerException.class, () -> visits.clear(null));
+        assertEquals(List.of(1), visits.snapshot());
+        assertTrue(visits.reserved(WORLD, id(2), berth(1)));
+    }
+
+    @Test
     void invalidAdmissionDoesNotAcquireCapacity() {
         var visits = new CitizenMealVisits<Object>();
         var job = new Object();

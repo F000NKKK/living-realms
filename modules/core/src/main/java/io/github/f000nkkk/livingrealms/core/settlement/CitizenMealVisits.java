@@ -52,9 +52,23 @@ public final class CitizenMealVisits<T> {
         return List.copyOf(result);
     }
 
+    /** Releases every held job before propagating callback failures. */
     public void clear(Consumer<T> release) {
+        requireNonNull(release);
         var snapshot = snapshot();
         entries.clear();
-        for (var job : snapshot) release.accept(job);
+        RuntimeException failure = null;
+        for (var job : snapshot) {
+            try {
+                release.accept(job);
+            } catch (RuntimeException error) {
+                if (failure == null) {
+                    failure = error;
+                } else if (failure != error) {
+                    failure.addSuppressed(error);
+                }
+            }
+        }
+        if (failure != null) throw failure;
     }
 }
