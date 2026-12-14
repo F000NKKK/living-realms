@@ -352,5 +352,21 @@ final class MinecraftDailyFoodTest {
         assertThrows(IllegalArgumentException.class, () -> ledger.prepareDelivery(receipt, 1, meal.held()));
         assertThrows(IllegalStateException.class, pendingDelivery::publish);
         assertFalse(ledger.due(receipt, 1, meal.infant()));
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertTrue(restored.returnBlocked(meal.parent()));
+        var restoredHeld = restored.cargo(meal.parent());
+        assertEquals(meal.held(), restoredHeld);
+        assertFalse(restored.returnCargo(restored.get(meal.home()), restoredHeld, stock,
+                items -> fail("Quarantined after restart")));
+        assertThrows(IllegalArgumentException.class,
+                () -> restored.prepareDelivery(restored.get(meal.home()), 1, restoredHeld));
+        var corrupt = saved.deepCopy();
+        var rows = corrupt.getAsJsonArray("uncertain_returns");
+        rows.add(rows.get(0).deepCopy());
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, corrupt).error().isPresent());
+        var missing = saved.deepCopy();
+        missing.remove("uncertain_returns");
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, missing).error().isPresent());
     }
 }
