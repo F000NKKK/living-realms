@@ -1,0 +1,171 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.ArrayDeque;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenTravelPlanningTest {
+    private static final UUID FIRST = new UUID(0, 1);
+    private static final UUID SECOND = new UUID(0, 2);
+    private static final UUID THIRD = new UUID(0, 3);
+    private static final Cuboid TERRITORY = new Cuboid(point(-4, 60), point(4, 68));
+
+    private static BlockPoint point(int x, int y) { return new BlockPoint(x, y, 0); }
+
+    @Test
+    void twoResidentsCanSolveIndependentlyAndCancellationDoesNotOverAdmit() throws Exception {
+        var owner = Thread.currentThread();
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        var memory = new MemoryBudget(64 * 1024);
+        var first = CitizenRouteTask.start(point(-3, 64), point(3, 64));
+        var second = CitizenRouteTask.start(point(3, 64), point(-3, 64));
+        var third = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        Predicate<BlockPoint> standing = position -> {
+            assertSame(owner, Thread.currentThread());
+            return true;
+        };
+        var workerThread = new AtomicReference<Thread>();
+        try (var planning = new CitizenTravelPlanning(operation -> Thread.ofVirtual().start(() -> {
+            workerThread.set(Thread.currentThread());
+            entered.countDown();
+            try {
+                release.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                operation.run();
+            }
+        }), System::nanoTime)) {
+            try {
+                for (int i = 0; i < 10 && entered.getCount() != 0; i++) {
+                    assertTrue(planning.pulse(FIRST, first, TERRITORY, memory, standing).waiting());
+                    assertTrue(planning.pulse(SECOND, second, TERRITORY, memory, standing).waiting());
+                    Thread.sleep(2);
+                }
+                assertTrue(entered.await(1, TimeUnit.SECONDS));
+                assertNotSame(owner, workerThread.get());
+                planning.retain((resident, task) -> true);
+                planning.retain((resident, task) -> resident.equals(SECOND));
+                assertTrue(planning.pulse(FIRST, first, TERRITORY, memory, standing).waiting());
+                planning.retain((resident, task) -> resident.equals(SECOND));
+                long beforeThird = memory.reservedBytes();
+                assertTrue(planning.pulse(THIRD, third, TERRITORY, memory, standing).waiting());
+                assertEquals(beforeThird, memory.reservedBytes());
+            } finally {
+                release.countDown();
+            }
+            var completed = await(planning, SECOND, second, memory, standing);
+            assertEquals(second.expected(), completed.witness().getFirst());
+            assertEquals(second.goal(), completed.witness().getLast());
+            planning.retain((resident, task) -> false);
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void sameResidentUsesOnlyItsCurrentRouteAndOutsideRoutesFallBack() {
+        var memory = new MemoryBudget(64 * 1024);
+        try (var planning = new CitizenTravelPlanning()) {
+            var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+            var changed = CitizenRouteTask.start(task.expected(), point(3, 64));
+            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> false).waiting());
+            assertTrue(planning.pulse(FIRST, changed, TERRITORY, memory, p -> false).waiting());
+            var none = await(planning, FIRST, task, memory, p -> false);
+            assertTrue(none.witness().isEmpty());
+            assertFalse(planning.pulse(FIRST, CitizenRouteTask.start(point(0, 64), point(0, 65)),
+                    TERRITORY, memory, p -> false).waiting());
+            assertFalse(planning.pulse(FIRST, changed, TERRITORY, new MemoryBudget(0), p -> false).waiting());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void releasesUnsubmittedCapturesOnExpiryReplacementAndShutdown() {
+        var clock = new AtomicLong();
+        var wide = new Cuboid(new BlockPoint(-8, 60, -8), new BlockPoint(8, 68, 8));
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        try (var planning = new CitizenTravelPlanning(Thread::startVirtualThread, clock::get)) {
+            assertFalse(planning.pulse(FIRST, CitizenRouteTask.start(point(0, 64), point(0, 64)),
+                    wide, memory, p -> true).waiting());
+            assertFalse(planning.pulse(FIRST, CitizenRouteTask.start(point(-10, 64), point(0, 64)),
+                    wide, memory, p -> true).waiting());
+            assertTrue(planning.pulse(FIRST, task, wide, memory, p -> true).waiting());
+            planning.retain((resident, current) -> false);
+            assertEquals(0, memory.reservedBytes());
+            assertTrue(planning.pulse(FIRST, task, wide, memory, p -> true).waiting());
+            clock.set(TimeUnit.SECONDS.toNanos(6));
+            assertFalse(planning.pulse(FIRST, task, wide, memory, p -> true).waiting());
+            assertEquals(0, memory.reservedBytes());
+            assertTrue(planning.pulse(FIRST, task, wide, memory, p -> true).waiting());
+            assertTrue(memory.reservedBytes() > 0);
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void aRejectedWorkerDoesNotRetainTheSnapshot() {
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        try (var planning = new CitizenTravelPlanning(
+                operation -> { throw new RejectedExecutionException(); }, () -> 0L)) {
+            assertThrows(RejectedExecutionException.class,
+                    () -> planning.pulse(FIRST, task, TERRITORY, memory, p -> true));
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
+    void shutdownAlsoDrainsAnUnobservedSuccessfulWorker() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> 0L)) {
+            assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+            Thread.ofVirtual().start(queue.remove()).join();
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
+    void drainsAllWorkersEvenIfBothFail() throws Exception {
+        var owner = Thread.currentThread();
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var task = CitizenRouteTask.start(point(-2, 64), point(2, 64));
+        var planning = new CitizenTravelPlanning(queue::add, () -> {
+            if (Thread.currentThread() != owner) throw new IllegalStateException("worker clock failed");
+            return 0L;
+        });
+        assertTrue(planning.pulse(FIRST, task, TERRITORY, memory, p -> true).waiting());
+        assertTrue(planning.pulse(SECOND, task, TERRITORY, memory, p -> true).waiting());
+        while (!queue.isEmpty()) Thread.ofVirtual().start(queue.remove()).join();
+        var failure = assertThrows(java.util.concurrent.CompletionException.class, planning::close);
+        assertEquals(1, failure.getSuppressed().length);
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    private static CitizenTravelPlanning.Pulse await(CitizenTravelPlanning planning, UUID resident,
+            CitizenRouteTask task, MemoryBudget memory, Predicate<BlockPoint> standing) {
+        long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        while (System.nanoTime() < timeout) {
+            var result = planning.pulse(resident, task, TERRITORY, memory, standing);
+            if (!result.waiting()) return result;
+            Thread.yield();
+        }
+        throw new AssertionError("detached route was never returned");
+    }
+}

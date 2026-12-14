@@ -1,5 +1,6 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTravelPlanning;
 import io.github.f000nkkk.livingrealms.core.settlement.ConstructionRetreatSnapshot;
 import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftShelterStaging.BuilderPhase;
 import io.github.f000nkkk.livingrealms.core.knowledge.ConstructionSupplyDemand;
@@ -156,6 +157,7 @@ import io.github.f000nkkk.livingrealms.foundation.config.ExperimentalFeatures;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBackend;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.fromNullable;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.none;
+import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.ok;
 import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 import io.github.f000nkkk.livingrealms.platform.spatial.ZoneAutosave;
 import org.slf4j.Logger;
@@ -366,6 +368,7 @@ public final class MinecraftRealmZones {
     };
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
+    private CitizenTravelPlanning recoveryTravel;
     private static final long ROUTE_TIMEOUT_TICKS = 1200;
     private static final long SHELTER_WAIT_TICKS = 2400;
     private static final long SHELTER_BUILD_TICKS = 6000;
@@ -829,6 +832,7 @@ public final class MinecraftRealmZones {
             scaffoldRepairSaves = new SingleFlight<>();
             buildWrites = new SingleFlight<>();
             buildRetreats = new SingleFlight<>();
+            recoveryTravel = new CitizenTravelPlanning();
             autosave = new ZoneAutosave(ZoneAutosave.DEFAULT_INTERVAL_TICKS);
             activeWorldBudget = worldBudget;
             scaffoldSaveBudget = budgets.scaffoldProof();
@@ -1004,6 +1008,14 @@ public final class MinecraftRealmZones {
                 citizenMotionReservations.release(step.lease());
             }
             activeCitizenSteps.clear();
+            if (recoveryTravel != null) {
+                try {
+                    recoveryTravel.close();
+                } catch (RuntimeException failure) {
+                    LOGGER.warn("Cannot drain detached citizen route searches", failure);
+                }
+                recoveryTravel = null;
+            }
             activeCitizenRoutes.clear();
             if (shelterPlanning != null) shelterPlanning.close();
             shelterPlanning = null;
@@ -2172,7 +2184,7 @@ public final class MinecraftRealmZones {
         }
         interruptIdleStep(citizen);
         stopCitizenRestVisual(player, citizen);
-        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, uiTick));
+        activeCitizenRoutes.put(citizen, new ActiveCitizenRoute(player, settlement, anchor, citizen, task, uiTick, home, notifyOwner, 0));
         if (notifyOwner) {
             settlementFeedback(player, "walk_started_normal");
         }
@@ -2462,6 +2474,10 @@ public final class MinecraftRealmZones {
 
     /** Bounded round robin; at most one terrain search per server tick across all routes. */
     private void tickCitizenRoute(MinecraftServer server) {
+        recoveryTravel.retain((resident, task) -> {
+            var route = activeCitizenRoutes.get(resident);
+            return route != null && route.task() == task && route.retryAt() != 0;
+        });
         for (var route : List.copyOf(activeCitizenRoutes.values())) {
             var player = route.player();
             if (server != activeServer || !currentUiPlayer(player) || player.isSpectator() || !player.mayBuild()
@@ -2585,10 +2601,28 @@ public final class MinecraftRealmZones {
                 avoidBuilderOwner(occupied, player, route.task().expected());
                 blockRecoveryField(occupied, route.settlement(), route.task().expected());
             }
-            var result = hauling || farming
-                    ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
-                    : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                            route.task().goal(), occupied, construction);
+            Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> result;
+            if ((hauling || farming) && route.retryAt() != 0) {
+                var probe = new MinecraftCitizenPathProbe(player.level(), player, occupied);
+                var task = route.task();
+                var attempt = recoveryTravel.pulse(route.citizen(), task, route.settlement().territory(),
+                        activeWorldBudget.child(SHELTER_PREVIEW_BUDGET),
+                        point -> probe.standing(point) == CitizenPathSearch.Edge.PASSABLE);
+                if (attempt.waiting()) continue;
+                var path = attempt.witness();
+                // Only the first live edge is applied; later steps get their own world checks.
+                if (path.size() > 1 && path.size() - 1 <= task.remaining()
+                        && probe.read(task.expected(), path.get(1)) == CitizenPathSearch.Edge.PASSABLE) {
+                    result = ok(new CitizenPathSearch.Route(path.get(1), path.size() - 1));
+                } else {
+                    result = findWoodTravel(player, route.settlement(), task.expected(), task.goal(), occupied);
+                }
+            } else {
+                result = hauling || farming
+                        ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
+                        : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
+                                route.task().goal(), occupied, construction);
+            }
             if (result.isErr()) {
                 var failure = result.err().toOptional().orElseThrow();
                 int delay = CitizenRouteTask.retryDelay(failure, route.citizen());
@@ -2794,7 +2828,7 @@ public final class MinecraftRealmZones {
         if (advanced.isOk()) {
             activeCitizenRoutes.put(route.citizen(), new ActiveCitizenRoute(route.player(), route.settlement(),
                     route.anchor(), route.citizen(), advanced.ok().toOptional().orElseThrow(), route.startedAt(), route.home(),
-                    route.notifyOwner(), uiTick));
+                    route.notifyOwner(), 0));
         }
     }
 

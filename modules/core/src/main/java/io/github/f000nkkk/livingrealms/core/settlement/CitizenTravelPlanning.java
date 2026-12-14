@@ -1,0 +1,139 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Executor;
+import java.util.function.BiPredicate;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
+import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
+import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
+
+/** Small, owner-thread admission queue for independent retries of flat work routes. */
+public final class CitizenTravelPlanning implements AutoCloseable {
+    private static final int CAPACITY = 2;
+    private static final Pulse WAIT = new Pulse(true, List.of());
+    private static final Pulse FALLBACK = new Pulse(false, List.of());
+
+    /** Empty and not waiting leaves the normal live search available to the caller. */
+    public record Pulse(boolean waiting, List<BlockPoint> witness) {}
+
+    private final Map<UUID, Search> active = new LinkedHashMap<>();
+    private final Executor worker;
+    private final LongSupplier clock;
+
+    private static final class Search {
+        final CitizenRouteTask task;
+        final ConstructionRetreatSnapshot snapshot;
+        final SingleFlight<List<BlockPoint>> flight;
+        boolean retired;
+
+        Search(CitizenRouteTask task, ConstructionRetreatSnapshot snapshot, Executor worker) {
+            this.task = task;
+            this.snapshot = snapshot;
+            flight = new SingleFlight<>(worker);
+        }
+    }
+
+    public CitizenTravelPlanning() {
+        this(Thread::startVirtualThread, System::nanoTime);
+    }
+
+    CitizenTravelPlanning(Executor worker, LongSupplier clock) {
+        this.worker = worker;
+        this.clock = clock;
+    }
+
+    /** Retire cancelled, advanced or superseded routes without freeing a running worker slot early. */
+    public void retain(BiPredicate<UUID, CitizenRouteTask> current) {
+        var entries = active.entrySet().iterator();
+        while (entries.hasNext()) {
+            var entry = entries.next();
+            var search = entry.getValue();
+            if (!search.retired && current.test(entry.getKey(), search.task)) continue;
+            search.retired = true;
+            if (search.flight.isOccupied()) {
+                search.snapshot.cancel();
+                if (search.flight.poll().isNone()) continue;
+            } else {
+                search.snapshot.close();
+            }
+            entries.remove();
+        }
+    }
+
+    /** Capture one bounded slice on the owner, or poll only this resident's immutable result. */
+    public Pulse pulse(UUID resident, CitizenRouteTask task, Cuboid territory,
+            MemoryBudget memory, Predicate<BlockPoint> standing) {
+        var search = active.get(resident);
+        if (search != null && (search.retired || search.task != task)) return WAIT;
+        if (search == null) {
+            var start = task.expected();
+            var goal = task.goal();
+            if (start.y() != goal.y() || start.equals(goal) || !territory.contains(start)) return FALLBACK;
+            if (active.size() == CAPACITY) return WAIT;
+            var bounds = localWindow(territory, start);
+            var captured = ConstructionRetreatSnapshot.start(bounds, start, goal, 1, memory, clock).toOptional();
+            if (captured.isEmpty()) return FALLBACK;
+            search = new Search(task, captured.orElseThrow(), worker);
+            active.put(resident, search);
+        }
+        var snapshot = search.snapshot;
+        if (search.flight.isOccupied()) {
+            var solved = search.flight.poll().toOptional();
+            if (solved.isEmpty()) return WAIT;
+            active.remove(resident);
+            return new Pulse(false, solved.orElseThrow());
+        }
+        if (snapshot.expired()) {
+            active.remove(resident);
+            snapshot.close();
+            return FALLBACK;
+        }
+        if (snapshot.capture(standing)) {
+            try {
+                search.flight.submit(() -> {
+                    try (snapshot) {
+                        return snapshot.solve();
+                    }
+                });
+            } catch (RuntimeException failure) {
+                active.remove(resident);
+                snapshot.close();
+                throw failure;
+            }
+        }
+        return WAIT;
+    }
+
+    private static Cuboid localWindow(Cuboid territory, BlockPoint origin) {
+        int radius = CitizenPathSearch.CONSTRUCTION_RADIUS;
+        return new Cuboid(
+                new BlockPoint((int) Math.max(territory.min().x(), (long) origin.x() - radius),
+                        territory.min().y(), (int) Math.max(territory.min().z(), (long) origin.z() - radius)),
+                new BlockPoint((int) Math.min(territory.max().x(), (long) origin.x() + radius),
+                        territory.max().y(), (int) Math.min(territory.max().z(), (long) origin.z() + radius)));
+    }
+
+    @Override public void close() {
+        // Cancel all before draining, so a slow early search does not hold a later one open.
+        active.values().forEach(search -> search.snapshot.cancel());
+        RuntimeException failure = null;
+        for (var search : active.values()) {
+            try {
+                if (search.flight.isOccupied()) search.flight.await();
+                else search.snapshot.close();
+            } catch (RuntimeException error) {
+                if (failure == null) failure = error;
+                else failure.addSuppressed(error);
+            }
+        }
+        active.clear();
+        if (failure != null) throw failure;
+    }
+}
