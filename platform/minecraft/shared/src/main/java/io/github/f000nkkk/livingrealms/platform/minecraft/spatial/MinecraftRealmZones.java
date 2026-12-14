@@ -526,7 +526,8 @@ public final class MinecraftRealmZones {
     private record MealVisit(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
             long day, long expires, MemoryReservation memory) {}
-    private MealVisit mealVisit;
+    private final io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<MealVisit> mealVisits =
+            new io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<>();
     private boolean mealDebitUncertain;
     private FarmOrder farmOrder;
     private long farmStrikeAt;
@@ -1060,10 +1061,7 @@ public final class MinecraftRealmZones {
                 starterCraft = null;
             }
             starterToolFollowup = null;
-            if (mealVisit != null) {
-                mealVisit.memory().close();
-                mealVisit = null;
-            }
+            mealVisits.clear(job -> job.memory().close());
             if (cargoRecovery != null) {
                 cargoRecovery.memory().close();
                 cargoRecovery = null; // Cargo remains in the citizen's persisted inventory.
@@ -2147,7 +2145,8 @@ public final class MinecraftRealmZones {
 
     private int enqueueCitizenRoute(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint anchor, UUID citizen, CitizenRouteTask task, boolean notifyOwner, MinecraftHomes.Home home) {
-        if (studySeatBlocked(settlement.dimension(), citizen, task.goal())) {
+        if (studySeatBlocked(settlement.dimension(), citizen, task.goal())
+                || mealVisits.reserved(settlement.dimension(), citizen, task.goal())) {
             return notifyOwner ? settlementFeedback(player, "dispatch_reserved") : 0;
         }
         for (var route : activeCitizenRoutes.values()) {
@@ -2205,7 +2204,7 @@ public final class MinecraftRealmZones {
         var step = activeCitizenSteps.get(citizen);
         return (step != null && !step.idle()) || activeCitizenRoutes.containsKey(citizen)
                 || publicWorksCitizen(citizen)
-                || (mealVisit != null && mealVisit.worker().equals(citizen))
+                || mealVisits.busy(citizen)
                 || stagedShelters.values().stream().anyMatch(held -> held.phase().holdsWorker()
                         && held.job().worker().equals(citizen));
     }
@@ -2539,7 +2538,7 @@ public final class MinecraftRealmZones {
                     || (starterCraft != null && starterCraft.worker().equals(route.citizen()))
                     || (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen()))
                     || (cargoRecovery != null && cargoRecovery.worker().equals(route.citizen()))
-                    || (mealVisit != null && mealVisit.worker().equals(route.citizen()));
+                    || mealVisits.busy(route.citizen());
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
                     construction || hauling ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
             if (publicWorksCitizen(route.citizen())
@@ -2556,7 +2555,7 @@ public final class MinecraftRealmZones {
                 blockFarmCells(occupied, farmOrder.field().bounds());
             }
             if ((cargoRecovery != null && cargoRecovery.worker().equals(route.citizen()))
-                    || (mealVisit != null && mealVisit.worker().equals(route.citizen()))) {
+                    || mealVisits.busy(route.citizen())) {
                 avoidBuilderOwner(occupied, player, route.task().expected());
                 blockRecoveryField(occupied, route.settlement(), route.task().expected());
             }
@@ -4597,11 +4596,11 @@ public final class MinecraftRealmZones {
         return receipt;
     }
 
-    /** One bounded physical meal order, reusing the normal projection scheduler. */
+    /** Bounded physical meal orders, sharing the normal projection scheduler. */
     private boolean offerMealVisit(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
             CitizenPosition.State state, CitizenEntity worker, CitizenPosition.Rest rest) {
         UUID id = state.identity().citizen();
-        if (mealVisit != null || lastCitizenPathTick == uiTick || busyForWork(id)
+        if (mealVisits.full() || lastCitizenPathTick == uiTick || busyForWork(id)
                 || !MinecraftCitizenProjection.atFeet(worker, rest.feet())
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return false;
         long day = citizens.day();
@@ -4613,6 +4612,7 @@ public final class MinecraftRealmZones {
         var start = rest.point();
         var memory = activeWorldBudget.reserve(CRAFT_RETAINED_BYTES);
         if (!(memory instanceof Ok<MemoryReservation, ?> admitted)) return false;
+        boolean retained = false;
         try {
             var occupied = occupiedRouteCells(citizens.positionedCitizens(settlement.id()), id, start,
                     CitizenPathSearch.CONSTRUCTION_RADIUS);
@@ -4622,29 +4622,43 @@ public final class MinecraftRealmZones {
             for (int dy : new int[]{0, 1, -1}) {
                 for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL) {
                     var berth = new BlockPoint(stock.x() + side.getStepX(), stock.y() + dy, stock.z() + side.getStepZ());
-                    if (occupied.contains(berth) || !survey.safeBerth(berth)) continue;
+                    if (occupied.contains(berth) || !survey.safeBerth(berth)
+                            || studySeatBlocked(settlement.dimension(), id, berth)
+                            || mealVisits.reserved(settlement.dimension(), id, berth)
+                            || activeCitizenRoutes.values().stream().anyMatch(route ->
+                                route.settlement().dimension().equals(settlement.dimension())
+                                        && route.task().goal().equals(berth))) continue;
                     var route = findWoodTravel(player, settlement, start, berth, occupied);
                     if (route.isErr() || !workshopFirstStep(player, settlement, marker, id, start,
                             route.ok().toOptional().orElseThrow())) continue;
-                    if (!start.equals(berth) && enqueueCitizenRoute(player, settlement, marker, id,
-                            CitizenRouteTask.start(start, berth), false) == 0) continue;
-                    if (start.equals(berth)) interruptIdleStep(id);
-                    mealVisit = new MealVisit(player, settlement, marker, stock, berth, id,
+                    var job = new MealVisit(player, settlement, marker, stock, berth, id,
                             day, uiTick + CRAFT_TIMEOUT_TICKS, admitted.value());
-                    return true;
+                    if (!mealVisits.admit(id, settlement.dimension(), berth, job)) continue;
+                    try {
+                        if (!start.equals(berth) && enqueueCitizenRoute(player, settlement, marker, id,
+                                CitizenRouteTask.start(start, berth), false) == 0) continue;
+                        if (start.equals(berth)) interruptIdleStep(id);
+                        retained = true;
+                        return true;
+                    } finally {
+                        if (!retained) mealVisits.remove(id, job);
+                    }
                 }
             }
         } catch (RuntimeException error) {
             if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot dispatch meal visit", error);
         } finally {
-            if (mealVisit == null) admitted.value().close();
+            if (!retained) admitted.value().close();
         }
         return false;
     }
 
     private void tickMealVisit() {
-        var job = mealVisit;
-        if (job == null) return;
+        // Sequential owner-thread commits: every arrival observes the latest real stock.
+        for (var job : mealVisits.snapshot()) tickMealVisit(job);
+    }
+
+    private void tickMealVisit(MealVisit job) {
         var player = job.owner();
         var settlement = job.settlement();
         var receipt = mealReceipt(player, settlement, job.marker(), job.worker(), job.day());
@@ -4690,7 +4704,7 @@ public final class MinecraftRealmZones {
     }
 
     private void finishMealVisit(MealVisit job) {
-        mealVisit = null;
+        if (!mealVisits.remove(job.worker(), job)) return;
         try {
             var route = activeCitizenRoutes.get(job.worker());
             if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
