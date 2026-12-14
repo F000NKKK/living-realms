@@ -1,6 +1,6 @@
 # Resident transport orders
 
-The core CitizenTransportOrders domain models bounded, owner-thread-confined orders without Minecraft dependencies. A request identifies settlement, dimension, two different stock positions, resource, amount (1–64), and priority. At most 32 orders are retained. The pending view is immutable and stable in priority/FIFO order.
+The core CitizenTransportOrders domain models bounded, owner-thread-confined orders without Minecraft dependencies. A request identifies kingdom, settlement, dimension, two different stock positions, resource, amount (1–64), and priority. Each world owns a domain with configurable world/kingdom/settlement/resident quotas (32768/4096/256/1 by default). Queued orders charge their three ancestors; assignment also charges the resident. Local pending views use a kingdom/settlement index. Physical work runs outside the short metadata lock. The pending view is immutable and stable in priority/FIFO order.
 
 A host supplies fresh stock availability and destination room for the exact resource. Assigning a worker exclusively reserves both whole physical endpoints within this domain, independent of resource or settlement. This conservative policy avoids allocating the same free slots to different items. Assignment does not reserve native inventory against players, hoppers, or other job systems; the host must revalidate and coordinate those mutations separately. No routes or inventory changes are performed by the core.
 

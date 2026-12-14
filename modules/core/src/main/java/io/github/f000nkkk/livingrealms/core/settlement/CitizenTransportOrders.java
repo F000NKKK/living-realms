@@ -3,6 +3,9 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,22 +16,23 @@ import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import static java.util.Objects.requireNonNull;
 
 /**
- * Bounded, owner-thread-confined transfer order domain. No world access, native
+ * Bounded, per-world transfer order domain with short synchronized metadata operations. No world access, native
  * inventory mutation or persistence. The host must authenticate endpoints,
  * worker, physical arrival and current inventory before confirming any effect.
  * One domain must be shared by all competing transfer orders.
  */
 public final class CitizenTransportOrders {
-    public static final int CAPACITY = 32;
+    public static final ScopedWorkQuota.Limits DEFAULT_LIMITS = new ScopedWorkQuota.Limits(32768, 4096, 256, 1);
     public static final int MAX_UNITS = 64;
 
     public enum Priority { URGENT, NORMAL, LOW }
     public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN }
 
-    public record Order(UUID id, UUID settlement, NamespacedId dimension, BlockPoint source,
+    public record Order(UUID id, UUID kingdom, UUID settlement, NamespacedId dimension, BlockPoint source,
             BlockPoint destination, NamespacedId resource, int units, Priority priority) {
         public Order {
             requireNonNull(id);
+            requireNonNull(kingdom);
             requireNonNull(settlement);
             requireNonNull(dimension);
             requireNonNull(source);
@@ -43,17 +47,41 @@ public final class CitizenTransportOrders {
     /** Identity is a capability for this domain and phase only, not native authority. */
     public record Ticket(Order order, UUID worker, Phase phase) {}
 
+    private record Endpoint(NamespacedId dimension, BlockPoint point) {}
     private final LinkedHashMap<UUID, Ticket> entries = new LinkedHashMap<>();
+    private final Map<UUID, ScopedWorkQuota.Lease> leases = new HashMap<>();
+    private final Map<ScopedWorkQuota.Scope, LinkedHashSet<UUID>> scopes = new HashMap<>();
+    private final Map<Endpoint, UUID> endpoints = new HashMap<>();
+    private final Map<UUID, UUID> workers = new HashMap<>();
+    private final ScopedWorkQuota quota;
 
-    public boolean submit(Order order) {
+    public CitizenTransportOrders() { this(DEFAULT_LIMITS); }
+
+    public CitizenTransportOrders(ScopedWorkQuota.Limits limits) {
+        quota = new ScopedWorkQuota(limits);
+    }
+
+    private static ScopedWorkQuota.Scope scope(Order order) {
+        return new ScopedWorkQuota.Scope(order.kingdom(), order.settlement());
+    }
+
+    private static Endpoint endpoint(Order order, BlockPoint point) {
+        return new Endpoint(order.dimension(), point);
+    }
+
+    public synchronized boolean submit(Order order) {
         requireNonNull(order);
-        if (entries.size() >= CAPACITY || entries.containsKey(order.id())) return false;
+        if (entries.containsKey(order.id())) return false;
+        var lease = quota.acquire(scope(order));
+        if (lease.isEmpty()) return false;
+        leases.put(order.id(), lease.orElseThrow());
         entries.put(order.id(), new Ticket(order, null, Phase.QUEUED));
+        scopes.computeIfAbsent(scope(order), ignored -> new LinkedHashSet<>()).add(order.id());
         return true;
     }
 
     /** Priority then insertion order; a blocked order need not prevent later candidates. */
-    public List<Order> pending() {
+    public synchronized List<Order> pending() {
         var result = new ArrayList<Order>();
         for (var entry : entries.values()) {
             if (entry.phase() == Phase.QUEUED) result.add(entry.order());
@@ -62,33 +90,58 @@ public final class CitizenTransportOrders {
         return List.copyOf(result);
     }
 
-    public Optional<Ticket> current(UUID id) {
+    /** Indexed local queue; independent settlements need not traverse the whole world. */
+    public synchronized List<Order> pending(ScopedWorkQuota.Scope scope) {
+        var ids = scopes.get(requireNonNull(scope));
+        if (ids == null) return List.of();
+        var result = new ArrayList<Order>();
+        for (var id : ids) {
+            var entry = entries.get(id);
+            if (entry.phase() == Phase.QUEUED) result.add(entry.order());
+        }
+        result.sort(Comparator.comparing(Order::priority));
+        return List.copyOf(result);
+    }
+
+    public synchronized Optional<Ticket> current(UUID id) {
         return Optional.ofNullable(entries.get(id));
     }
 
-    /** Whole-endpoint exclusion is conservative even for unlike resources sharing slots. */
+    /** Physical exclusion is shared across every kingdom and settlement in this world. */
     private boolean conflicts(Order order, UUID worker) {
-        for (var entry : entries.values()) {
-            if (entry.phase() == Phase.QUEUED) continue;
-            if (worker.equals(entry.worker())) return true;
-            var other = entry.order();
-            if (order.dimension().equals(other.dimension())
-                    && (touches(other, order.source()) || touches(other, order.destination()))) return true;
-        }
-        return false;
+        return workers.containsKey(worker) || endpoints.containsKey(endpoint(order, order.source()))
+                || endpoints.containsKey(endpoint(order, order.destination()));
     }
 
-    private static boolean touches(Order order, BlockPoint point) {
-        return order.source().equals(point) || order.destination().equals(point);
+    private void releaseAssignment(Ticket ticket) {
+        var order = ticket.order();
+        workers.remove(ticket.worker());
+        endpoints.remove(endpoint(order, order.source()));
+        endpoints.remove(endpoint(order, order.destination()));
+        leases.get(order.id()).unbindResident();
+    }
+
+    private void retire(Ticket ticket) {
+        var order = ticket.order();
+        entries.remove(order.id());
+        var key = scope(order);
+        var ids = scopes.get(key);
+        ids.remove(order.id());
+        if (ids.isEmpty()) scopes.remove(key);
+        leases.remove(order.id()).close();
     }
 
     /** Fresh exact-resource counts from the host; not a native inventory lock. */
-    public Optional<Ticket> assign(UUID id, UUID worker, int available, int room) {
+    public synchronized Optional<Ticket> assign(UUID id, UUID worker, int available, int room) {
         requireNonNull(worker);
         var entry = entries.get(id);
         if (entry == null || entry.phase() != Phase.QUEUED
                 || available < entry.order().units() || room < entry.order().units()
-                || conflicts(entry.order(), worker)) return Optional.empty();
+                || conflicts(entry.order(), worker) || !leases.get(id).bindResident(worker)) return Optional.empty();
+        var order = entry.order();
+        workers.put(worker, id);
+        endpoints.put(endpoint(order, order.source()), id);
+        endpoints.put(endpoint(order, order.destination()), id);
         return Optional.of(replace(entry, worker, Phase.TO_SOURCE));
     }
 
@@ -104,23 +157,25 @@ public final class CitizenTransportOrders {
     }
 
     /** Report only a fully confirmed physical withdrawal into the assigned resident slot. */
-    public Optional<Ticket> pickedUp(Ticket expected, int confirmedUnits) {
+    public synchronized Optional<Ticket> pickedUp(Ticket expected, int confirmedUnits) {
         if (!held(expected, Phase.TO_SOURCE) || confirmedUnits != expected.order().units())
             return Optional.empty();
         return Optional.of(replace(expected, expected.worker(), Phase.CARRYING));
     }
 
     /** A delivery or recovery may retire only after the entire real cargo is deposited. */
-    public boolean deposited(Ticket expected, int confirmedUnits) {
+    public synchronized boolean deposited(Ticket expected, int confirmedUnits) {
         if (!(held(expected, Phase.CARRYING) || held(expected, Phase.RECOVERY))
                 || confirmedUnits != expected.order().units()) return false;
-        entries.remove(expected.order().id());
+        releaseAssignment(expected);
+        retire(expected);
         return true;
     }
 
     /** Before pickup the host must prove no effect. After pickup retain worker and endpoints. */
-    public boolean interrupt(Ticket expected) {
+    public synchronized boolean interrupt(Ticket expected) {
         if (held(expected, Phase.TO_SOURCE)) {
+            releaseAssignment(expected);
             replace(expected, null, Phase.QUEUED);
             return true;
         }
@@ -132,16 +187,16 @@ public final class CitizenTransportOrders {
     }
 
     /** Ambiguous native mutation never permits replay, reassignment or automatic release. */
-    public boolean uncertain(Ticket expected) {
+    public synchronized boolean uncertain(Ticket expected) {
         if (!(held(expected, Phase.TO_SOURCE) || held(expected, Phase.CARRYING)
                 || held(expected, Phase.RECOVERY))) return false;
         replace(expected, expected.worker(), Phase.UNCERTAIN);
         return true;
     }
 
-    public boolean cancelQueued(Ticket expected) {
+    public synchronized boolean cancelQueued(Ticket expected) {
         if (!held(expected, Phase.QUEUED)) return false;
-        entries.remove(expected.order().id());
+        retire(expected);
         return true;
     }
 }

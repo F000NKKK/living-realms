@@ -13,6 +13,13 @@ For each development increment, update this file in the same commit, split the a
 - [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
 - [ ] Verify on all loaders and with the scaffolded native build scenario. Detached flat proofs do not cover vertical scaffold edges; the live planner still handles these and unsuccessful flat proofs.
 
+## Current increment: four-level simulation limits and resident inventory
+
+- [x] Establish world / kingdom / settlement / resident quota policy. Add concurrent quota bookkeeping and migrate core transport to configurable scoped admission and indexed settlement queues. See docs/specifications/scoped-simulation-limits.md.
+- [ ] Integrate authoritative polity membership, world lifecycle and partition dispatch. Migrate global native job fields (farm, workshop, construction, cargo recovery), meal and motion limits, designation registries, ration/cargo inventories and settlement/population limits. Audit codecs and per-tick budgets; add independent instance execution and measured throughput tests.
+- [ ] Player-like resident inventory: 36 main slots (including 9 hotbar), 4 armor, offhand; integrate personal and reserved work items in a single authoritative inventory, with several stacks per job and exact per-order slot claims. Preserve saved items, reject stale claims and prevent duplicate transfers. One legacy active route/job is temporary, not a physical cargo limit. No separate invisible additional stock.
+- [ ] Verify CI, native integration, persistence and concurrent contention.
+
 ## Current increment: generic resident transport orders
 
 - [x] Add Minecraft-independent bounded transport order domain with stable priority/FIFO queue, explicit resource and endpoints, exclusive worker and whole-endpoint claims, phase-specific identity tickets, confirmed full pickup/deposit, pre-pickup retry, retained recovery and uncertain-effect quarantine.

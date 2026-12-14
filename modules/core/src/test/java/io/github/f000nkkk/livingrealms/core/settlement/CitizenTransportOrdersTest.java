@@ -20,7 +20,7 @@ final class CitizenTransportOrdersTest {
 
     private static CitizenTransportOrders.Order order(int n, int from, int to,
             CitizenTransportOrders.Priority priority) {
-        return new CitizenTransportOrders.Order(id(n), id(100), WORLD, point(from), point(to), WHEAT, 3, priority);
+        return new CitizenTransportOrders.Order(id(n), id(10), id(100), WORLD, point(from), point(to), WHEAT, 3, priority);
     }
 
     @Test
@@ -28,9 +28,9 @@ final class CitizenTransportOrdersTest {
         assertThrows(IllegalArgumentException.class, () -> order(1, 0, 0, NORMAL));
         for (int count : new int[]{0, 65}) {
             assertThrows(IllegalArgumentException.class, () -> new CitizenTransportOrders.Order(
-                    id(1), id(100), WORLD, point(0), point(1), WHEAT, count, NORMAL));
+                    id(1), id(10), id(100), WORLD, point(0), point(1), WHEAT, count, NORMAL));
         }
-        var orders = new CitizenTransportOrders();
+        var orders = new CitizenTransportOrders(new ScopedWorkQuota.Limits(32, 32, 32, 1));
         var low = order(1, 0, 1, LOW);
         var high = order(2, 2, 3, URGENT);
         var normal = order(3, 4, 5, NORMAL);
@@ -45,7 +45,7 @@ final class CitizenTransportOrdersTest {
         assertThrows(UnsupportedOperationException.class, pending::clear);
         assertTrue(orders.assign(high.id(), id(90), 3, 3).isPresent());
         assertEquals(List.of(secondHigh, normal, low), orders.pending());
-        for (int n = 5; n <= CitizenTransportOrders.CAPACITY; n++)
+        for (int n = 5; n <= 32; n++)
             assertTrue(orders.submit(order(n, 2*n, 2*n+1, LOW)));
         assertFalse(orders.submit(order(33, 80, 81, LOW)));
         assertEquals(4, pending.size());
@@ -56,15 +56,47 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void localQueuesAndFourLevelQuotasAllowIndependentSettlements() {
+        var limits = new ScopedWorkQuota.Limits(4, 2, 1, 1);
+        var orders = new CitizenTransportOrders(limits);
+        var a = order(1, 0, 1, NORMAL);
+        var b = new CitizenTransportOrders.Order(id(2), id(10), id(101), WORLD,
+                point(2), point(3), WHEAT, 3, URGENT);
+        var c = new CitizenTransportOrders.Order(id(3), id(11), id(102), WORLD,
+                point(4), point(5), WHEAT, 3, NORMAL);
+        assertTrue(orders.submit(a));
+        assertFalse(orders.submit(order(4, 6, 7, LOW)));
+        assertTrue(orders.submit(b));
+        assertFalse(orders.submit(new CitizenTransportOrders.Order(id(5), id(10), id(103), WORLD,
+                point(8), point(9), WHEAT, 3, NORMAL)));
+        assertTrue(orders.submit(c));
+        var local = new ScopedWorkQuota.Scope(id(10), id(100));
+        assertEquals(List.of(a), orders.pending(local));
+        assertTrue(orders.pending(new ScopedWorkQuota.Scope(id(99), id(999))).isEmpty());
+        var first = orders.assign(a.id(), id(90), 3, 3).orElseThrow();
+        assertTrue(orders.pending(local).isEmpty());
+        assertTrue(orders.assign(b.id(), id(91), 3, 3).isPresent());
+        assertTrue(orders.assign(c.id(), id(92), 3, 3).isPresent());
+        assertTrue(orders.interrupt(first));
+        assertEquals(List.of(a), orders.pending(local));
+        assertTrue(orders.cancelQueued(orders.current(a.id()).orElseThrow()));
+        assertTrue(orders.pending(local).isEmpty());
+        assertTrue(orders.submit(order(4, 6, 7, LOW)));
+        var independent = new CitizenTransportOrders(limits);
+        assertTrue(independent.submit(a));
+        assertTrue(independent.assign(a.id(), id(90), 3, 3).isPresent());
+    }
+
+    @Test
     void reservesBothPhysicalEndpointsAcrossResourcesAndSettlements() {
         var orders = new CitizenTransportOrders();
         var a = order(1, 0, 1, NORMAL);
         var sourceConflict = order(2, 0, 2, NORMAL);
-        var destinationConflict = new CitizenTransportOrders.Order(id(3), id(101), WORLD,
+        var destinationConflict = new CitizenTransportOrders.Order(id(3), id(11), id(101), WORLD,
                 point(3), point(1), STONE, 3, NORMAL);
         var reversed = order(4, 1, 0, NORMAL);
         var free = order(5, 5, 6, NORMAL);
-        var differentDimension = new CitizenTransportOrders.Order(id(6), id(100), OTHER,
+        var differentDimension = new CitizenTransportOrders.Order(id(6), id(10), id(100), OTHER,
                 point(0), point(1), WHEAT, 3, NORMAL);
         for (var order : List.of(a, sourceConflict, destinationConflict, reversed, free, differentDimension))
             assertTrue(orders.submit(order));
