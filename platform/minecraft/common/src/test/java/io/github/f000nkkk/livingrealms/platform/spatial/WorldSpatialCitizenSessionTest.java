@@ -693,6 +693,7 @@ final class WorldSpatialCitizenSessionTest {
                 var learner = new UUID(3, 32);
                 var elder = new UUID(3, 33);
                 var child = new UUID(3, 34);
+                var unprofiled = new UUID(3, 35);
                 var trade = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.Trade.BUILDER;
                 var mining = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.Trade.MINER;
                 var empty = io.github.f000nkkk.livingrealms.core.settlement.CitizenSkills.EMPTY;
@@ -707,9 +708,11 @@ final class WorldSpatialCitizenSessionTest {
                         none(), some(new CitizenLifeProfile(sex, -adolescent)));
                 var younger = new CitizenPosition.State(new CitizenPopulation.Identity(child, HOME), none(),
                         none(), some(new CitizenLifeProfile(sex, 1L - adolescent)));
+                var incomplete = new CitizenPosition.State(new CitizenPopulation.Identity(unprofiled, HOME), none());
                 CitizenSpatialArchive.save(file, new CitizenSpatialArchive.Snapshot(16,
-                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(teacher, retired)),
+                        List.of(new CitizenSpatialArchive.Partition(none(), List.of(teacher, retired, incomplete)),
                                 new CitizenSpatialArchive.Partition(none(), List.of(student, younger)))));
+                var initial = Files.readAllBytes(file);
                 try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
                     assertTrue(session.isResident(HOME, learner));
                     assertFalse(session.isResident(new UUID(9, 9), learner));
@@ -719,6 +722,12 @@ final class WorldSpatialCitizenSessionTest {
                     assertTrue(session.teachSkill(new UUID(9, 9), mentor, learner, trade).isErr());
                     assertTrue(session.teachSkill(HOME, mentor, child, trade).isErr());
                     assertTrue(session.teachSkill(HOME, mentor, learner, mining).isErr());
+                    var beforeRefusal = session.skills(learner);
+                    assertEquals(CitizenSkillStorage.Admission.INVALID_MENTOR,
+                            session.teachSkill(HOME, unprofiled, learner, trade).err().toOptional().orElseThrow());
+                    assertEquals(beforeRefusal, session.skills(learner));
+                    assertFalse(session.checkpoint());
+                    assertArrayEquals(initial, Files.readAllBytes(file));
                     assertTrue(session.teachSkill(HOME, mentor, new UUID(9, 10), trade).isErr());
                     assertFalse(session.isDirty());
                     assertTrue(session.awardWork(HOME, learner, trade, 1).isErr());
@@ -1515,6 +1524,11 @@ final class WorldSpatialCitizenSessionTest {
                     assertFalse(session.projectionLocationCurrent(before));
                     var old = session.projectionBatch(0, 1).candidates().getFirst();
                     assertTrue(session.projectionLocationCurrent(old));
+                    var home = old.settlement();
+                    var wrongDimension = new SettlementRegistry.Settlement(home.id(), home.founder(),
+                            new NamespacedId("minecraft", "the_nether"), home.territory(), home.revision());
+                    assertFalse(session.projectionLocationCurrent(new WorldSpatialCitizenSession.ProjectionCandidate(
+                            wrongDimension, old.state())));
                     assertEquals(new CitizenWorldContracts.PlacementReport(4, 0),
                             session.placeUnassigned(HOME, CENTER, p -> {
                                 assertNotEquals(west, p);
