@@ -150,6 +150,8 @@ final class MinecraftFoodRations extends SavedData {
     private final Set<UUID> pickingUp = new HashSet<>();
     private final Set<UUID> uncertainReturns = new HashSet<>();
     private final Set<UUID> uncertainPickups = new HashSet<>();
+    // Owner-thread, bounded by the quarantine set. New incidents receive new review identities.
+    private final Map<UUID, Review> reviewIncidents = new LinkedHashMap<>();
 
     private static DataResult<MinecraftFoodRations> decode(Archive saved) {
         var registry = new MinecraftFoodRations();
@@ -252,8 +254,10 @@ final class MinecraftFoodRations extends SavedData {
     Review review(UUID carrier) {
         var held = cargo.get(carrier);
         if (held == null || returning.contains(carrier) || pickingUp.contains(carrier)) return null;
-        if (uncertainPickups.contains(carrier)) return new Review(held, Uncertainty.PICKUP);
-        if (uncertainReturns.contains(carrier)) return new Review(held, Uncertainty.RETURN);
+        if (uncertainPickups.contains(carrier))
+            return reviewIncidents.computeIfAbsent(carrier, ignored -> new Review(held, Uncertainty.PICKUP));
+        if (uncertainReturns.contains(carrier))
+            return reviewIncidents.computeIfAbsent(carrier, ignored -> new Review(held, Uncertainty.RETURN));
         return null;
     }
 
@@ -264,11 +268,11 @@ final class MinecraftFoodRations extends SavedData {
         if (expected == null || decision == null) return false;
         var held = expected.held();
         var current = review(held.carrier());
-        if (current == null || current.held() != held || current.uncertainty() != expected.uncertainty())
-            return false;
+        if (current != expected) return false;
         if (decision == Reconciliation.NOT_IN_CUSTODY) cargo.remove(held.carrier());
         uncertainPickups.remove(held.carrier());
         uncertainReturns.remove(held.carrier());
+        reviewIncidents.remove(held.carrier());
         setDirty();
         return true;
     }
