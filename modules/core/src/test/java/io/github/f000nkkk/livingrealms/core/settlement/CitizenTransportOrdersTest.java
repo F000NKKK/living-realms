@@ -291,6 +291,39 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void changeOnlyCheckpointTracksPublicationAndRetirementWithoutScanningCleanQueues() {
+        var orders = new CitizenTransportOrders();
+        var initial = orders.checkpointAfter(-1).orElseThrow();
+        assertTrue(initial.rows().isEmpty());
+        assertTrue(orders.checkpointAfter(initial.revision()).isEmpty());
+        assertFalse(orders.ownsWorker(id(90)));
+        assertTrue(orders.submit(order(1, 0, 1, NORMAL)));
+        var queued = orders.checkpointAfter(initial.revision()).orElseThrow();
+        assertEquals(QUEUED, queued.rows().getFirst().phase());
+        assertFalse(orders.submit(order(1, 0, 1, NORMAL)));
+        assertTrue(orders.checkpointAfter(queued.revision()).isEmpty());
+        var ticket = orders.assign(id(1), id(90), 3, 3, 3).orElseThrow();
+        assertTrue(orders.ownsWorker(id(90)));
+        var assigned = orders.checkpointAfter(queued.revision()).orElseThrow();
+        var inFlight = new java.util.concurrent.atomic.AtomicReference<CitizenTransportOrders.Checkpoint>();
+        assertEquals(CitizenTransportOrders.NativeOutcome.NO_EFFECT,
+                orders.execute(ticket, CitizenTransportOrders.Transfer.PICKUP, () -> {
+                    inFlight.set(orders.checkpointAfter(assigned.revision()).orElseThrow());
+                    assertEquals(UNCERTAIN, inFlight.get().rows().getFirst().phase());
+                    return CitizenTransportOrders.NativeOutcome.NO_EFFECT;
+                }).orElseThrow());
+        var returned = orders.checkpointAfter(inFlight.get().revision()).orElseThrow();
+        assertEquals(TO_SOURCE, returned.rows().getFirst().phase());
+        assertTrue(orders.interrupt(ticket));
+        assertFalse(orders.ownsWorker(id(90)));
+        assertTrue(orders.cancelQueued(orders.current(id(1)).orElseThrow()));
+        var retired = orders.checkpointAfter(returned.revision()).orElseThrow();
+        assertTrue(retired.rows().isEmpty());
+        assertTrue(orders.checkpointAfter(retired.revision()).isEmpty());
+        assertEquals(QUEUED, queued.rows().getFirst().phase());
+    }
+
+    @Test
     void inFlightSnapshotIsQuarantinedAndInconsistentArchivesAreRejected() {
         var limits = new ScopedWorkQuota.Limits(4, 4, 4, 1);
         var orders = new CitizenTransportOrders(limits);

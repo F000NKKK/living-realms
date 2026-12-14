@@ -112,6 +112,15 @@ public final class WorldSettlementSession implements AutoCloseable {
         return registry.namesFor(actor, id);
     }
 
+    /** Read authoritative settlement and polity identity for cold workload authentication. */
+    public Option<SettlementRegistry.Settlement> find(UUID id) {
+        return registry.find(id);
+    }
+
+    public Option<UUID> polityOf(UUID settlement) {
+        return registry.polityOf(settlement);
+    }
+
     public Option<SettlementRegistry.Settlement> at(NamespacedId dimension, BlockPoint position) {
         return registry.at(dimension, position);
     }

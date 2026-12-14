@@ -289,6 +289,8 @@ public final class MinecraftRealmZones {
     // At most one undelivered result per live ticket scope; owner thread only.
     private UiPendingFeedback<WandRefreshContext> uiFeedback;
     private Option<MinecraftSupplyRegions> supplyRegions = none();
+    private MinecraftTransportArchive transportArchive;
+    private io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders transportOrders;
     private Option<MinecraftFoodRations> foodRations = none();
     private Option<MinecraftFarmRegions> farmRegions = none();
     private Option<MinecraftConstructionStocks> constructionStocks = none();
@@ -789,6 +791,7 @@ public final class MinecraftRealmZones {
             if (studyAreas.isNone()) LOGGER.error("Cannot restore study areas; mentorship is disabled until the saved data can be read.");
             citizens = WorldSpatialCitizenSession.openRuntime(server.getWorldPath(LevelResource.ROOT),
                     settlements, worldBudget.child(WorldSpatialCitizenSession.RUNTIME_MEMORY_BYTES), MemoryBackend.HEAP);
+            openTransport(server);
             var knowledgePath = server.getWorldPath(LevelResource.ROOT).resolve(KNOWLEDGE_ARCHIVE);
             var knowledge = SampleCaptureService.open(knowledgePath, session,
                     worldBudget.child(SAMPLE_MEMORY_BYTES), SAMPLE_BLOCKS_PER_TICK);
@@ -940,6 +943,7 @@ public final class MinecraftRealmZones {
                 }
             });
             overlay.tick(server, this);
+            captureTransport();
             if (autosave.tick(checkpoint) instanceof Err(var failure)) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.AUTOSAVE)) {
                     LOGGER.error("Living Realms world checkpoint failed; unsaved changes remain dirty: {}", failure);
@@ -960,8 +964,37 @@ public final class MinecraftRealmZones {
                 activeServer.getPlayerList().getPlayer(player.getUUID()));
     }
 
+    private void openTransport(MinecraftServer server) {
+        transportArchive = MinecraftTransportArchive.open(server).orElse(null);
+        if (transportArchive == null) {
+            LOGGER.error("Cannot restore transport archive; universal dispatch is disabled.");
+            return;
+        }
+        transportOrders = transportArchive.restore(this::transportRowAuthorized).orElse(null);
+        if (transportOrders == null) {
+            LOGGER.error("Transport archive membership or quota validation failed; original archive retained.");
+        }
+    }
+
+    /** Cold authentication only; native marker, stock designation and arrival are checked again at dispatch. */
+    private boolean transportRowAuthorized(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.SavedOrder row) {
+        var order = row.order();
+        var settlement = settlements.find(order.settlement()).toOptional().orElse(null);
+        return settlement != null && settlement.dimension().equals(order.dimension())
+                && settlement.territory().contains(order.source())
+                && settlement.territory().contains(order.destination())
+                && settlements.polityOf(order.settlement()).isSomeAnd(order.kingdom()::equals)
+                && (row.worker() == null || citizens.isResident(order.settlement(), row.worker()));
+    }
+
+    private void captureTransport() {
+        if (transportArchive != null && transportOrders != null) transportArchive.capture(transportOrders);
+    }
+
     /** Save event on the server owner: coalesce with any active periodic checkpoint. */
     public void requestSave() {
+        captureTransport();
         if (checkpoint != null && checkpoint.requestLatest() instanceof Err(var failure)) {
             LOGGER.error("Living Realms explicit checkpoint failed; unsaved changes remain dirty: {}", failure);
         }
@@ -973,6 +1006,7 @@ public final class MinecraftRealmZones {
         }
         var budget = activeWorldBudget;
         try {
+            captureTransport();
             checkpoint.finish();
         } catch (IOException failure) {
             throw new IllegalStateException("Cannot save Living Realms world data", failure);
@@ -998,6 +1032,8 @@ public final class MinecraftRealmZones {
             foundingPlacements.clear();
             foundingPreviews.clear();
             supplyRegions = none();
+            transportOrders = null;
+            transportArchive = null;
             foodRations = none();
             mealDebitUncertain = false;
             mealReviewTicket = null;
@@ -2389,6 +2425,7 @@ public final class MinecraftRealmZones {
     private boolean busyOutsideMealCargo(UUID citizen) {
         var step = activeCitizenSteps.get(citizen);
         return (step != null && !step.idle()) || activeCitizenRoutes.containsKey(citizen)
+                || (transportOrders != null && transportOrders.ownsWorker(citizen))
                 || publicWorksCitizen(citizen)
                 || mealVisits.busy(citizen)
                 || stagedShelters.values().stream().anyMatch(held -> held.phase().holdsWorker()

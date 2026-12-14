@@ -94,6 +94,8 @@ final class MinecraftTransportArchive extends SavedData {
 
     private ScopedWorkQuota.Limits limits = CitizenTransportOrders.DEFAULT_LIMITS;
     private List<CitizenTransportOrders.SavedOrder> rows = List.of();
+    private CitizenTransportOrders capturedDomain;
+    private long capturedRevision = -1;
 
     private static DataResult<MinecraftTransportArchive> decode(Archive archive) {
         if (archive.version() != VERSION) return DataResult.error(() -> "Unsupported transport archive");
@@ -119,11 +121,22 @@ final class MinecraftTransportArchive extends SavedData {
         return Optional.of(storage.computeIfAbsent(TYPE));
     }
 
-    /** Host calls at a coordinated checkpoint, not from a physical effect callback. */
-    void capture(CitizenTransportOrders domain) {
+    /** Owner tick/save hook; clean queues do not allocate snapshots or dirty SavedData. */
+    boolean capture(CitizenTransportOrders domain) {
+        var checkpoint = domain.checkpointAfter(capturedDomain == domain ? capturedRevision : -1);
+        if (checkpoint.isEmpty()) return false;
+        var current = checkpoint.orElseThrow();
         limits = domain.limits();
-        rows = domain.snapshot();
+        rows = current.rows();
+        capturedDomain = domain;
+        capturedRevision = current.revision();
         setDirty();
+        return true;
+    }
+
+    /** Authenticate all restored rows before exposing any live domain to the host. */
+    Optional<CitizenTransportOrders> restore(java.util.function.Predicate<CitizenTransportOrders.SavedOrder> authorized) {
+        return rows.stream().allMatch(authorized) ? restore(limits) : Optional.empty();
     }
 
     /** Host must authenticate polity and resident membership and reconcile actual cargo before dispatch. */

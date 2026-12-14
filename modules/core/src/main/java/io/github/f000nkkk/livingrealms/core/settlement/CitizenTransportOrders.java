@@ -70,6 +70,7 @@ public final class CitizenTransportOrders {
     private final ScopedWorkQuota quota;
     private final ScopedWorkQuota.Limits limits;
     private final Set<UUID> publishing = new HashSet<>();
+    private long revision;
 
     public CitizenTransportOrders() { this(DEFAULT_LIMITS); }
 
@@ -79,6 +80,18 @@ public final class CitizenTransportOrders {
     }
 
     public ScopedWorkQuota.Limits limits() { return limits; }
+
+    /** Owner-independent immutable capture, allocated only after a metadata change. */
+    public record Checkpoint(long revision, List<SavedOrder> rows) {}
+
+    public synchronized Optional<Checkpoint> checkpointAfter(long previous) {
+        return previous == revision ? Optional.empty() : Optional.of(new Checkpoint(revision, snapshot()));
+    }
+
+    /** Includes quarantined workers; they cannot be reused for another native job. */
+    public synchronized boolean ownsWorker(UUID worker) {
+        return workers.containsKey(worker);
+    }
 
     /** Stable insertion order. In-flight native effects are never persisted as retryable. */
     public synchronized List<SavedOrder> snapshot() {
@@ -127,6 +140,7 @@ public final class CitizenTransportOrders {
         leases.put(order.id(), lease.orElseThrow());
         entries.put(order.id(), new Ticket(order, null, Phase.QUEUED));
         scopes.computeIfAbsent(scope(order), ignored -> new LinkedHashSet<>()).add(order.id());
+        revision++;
         return true;
     }
 
@@ -179,6 +193,7 @@ public final class CitizenTransportOrders {
         ids.remove(order.id());
         if (ids.isEmpty()) scopes.remove(key);
         leases.remove(order.id()).close();
+        revision++;
     }
 
     /** Fresh exact-resource stock, destination and resident capacity from the host; not a native inventory lock. */
@@ -205,6 +220,7 @@ public final class CitizenTransportOrders {
     private Ticket replace(Ticket previous, UUID worker, Phase phase) {
         var next = new Ticket(previous.order(), worker, phase);
         entries.put(previous.order().id(), next);
+        revision++;
         return next;
     }
 
@@ -213,11 +229,14 @@ public final class CitizenTransportOrders {
             case PICKUP -> held(expected, Phase.TO_SOURCE);
             case DEPOSIT -> held(expected, Phase.CARRYING) || held(expected, Phase.RECOVERY);
         };
-        return ready && publishing.add(expected.order().id());
+        if (!ready || !publishing.add(expected.order().id())) return false;
+        revision++;
+        return true;
     }
 
     private synchronized void finish(Ticket expected, Transfer transfer, NativeOutcome outcome) {
         publishing.remove(expected.order().id());
+        revision++;
         switch (outcome) {
             case NO_EFFECT -> { }
             case UNCERTAIN -> replace(expected, expected.worker(), Phase.UNCERTAIN);
