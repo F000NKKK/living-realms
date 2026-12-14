@@ -14,7 +14,7 @@ import io.github.f000nkkk.livingrealms.core.spatial.Cuboid;
 import io.github.f000nkkk.livingrealms.foundation.async.SingleFlight;
 import io.github.f000nkkk.livingrealms.foundation.memory.MemoryBudget;
 
-/** Small, owner-thread admission queue for independent retries of flat work routes. */
+/** Small, owner-thread admission queue for independent plans of flat work routes. */
 public final class CitizenTravelPlanning implements AutoCloseable {
     private static final int CAPACITY = 2;
     private static final Pulse WAIT = new Pulse(true, List.of());
@@ -47,6 +47,15 @@ public final class CitizenTravelPlanning implements AutoCloseable {
     CitizenTravelPlanning(Executor worker, LongSupplier clock) {
         this.worker = worker;
         this.clock = clock;
+    }
+
+    /** Prefer a worker before the first attempt when a flat route exceeds the ordinary walk radius. */
+    public static boolean prefersInitialSnapshot(CitizenRouteTask task) {
+        var start = task.expected();
+        var goal = task.goal();
+        long distance = Math.abs((long) start.x() - goal.x()) + Math.abs((long) start.z() - goal.z());
+        return start.y() == goal.y() && distance > CitizenPathSearch.HORIZONTAL_RADIUS
+                && distance <= task.remaining();
     }
 
     /** Retire cancelled, advanced or superseded routes without freeing a running worker slot early. */

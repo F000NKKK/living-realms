@@ -2481,7 +2481,8 @@ public final class MinecraftRealmZones {
     private void tickCitizenRoute(MinecraftServer server) {
         recoveryTravel.retain((resident, task) -> {
             var route = activeCitizenRoutes.get(resident);
-            return route != null && route.task() == task && (route.retryAt() != 0 || route.witness() != null);
+            return route != null && route.task() == task && needsDetachedWorkPlan(route)
+                    && (haulingCitizen(resident) || farmingCitizen(resident));
         });
         for (var route : List.copyOf(activeCitizenRoutes.values())) {
             var player = route.player();
@@ -2580,12 +2581,7 @@ public final class MinecraftRealmZones {
             boolean construction = held != null
                     && (held.phase() == BuilderPhase.BUILDING_HOME || held.phase() == BuilderPhase.APPROACHING)
                     && held.job().worker().equals(route.citizen());
-            boolean hauling = (woodHaul != null && woodHaul.order.worker().equals(route.citizen()))
-                    || (wood != null && wood.tool().isSome() && wood.worker().equals(route.citizen()))
-                    || (starterCraft != null && starterCraft.worker().equals(route.citizen()))
-                    || (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen()))
-                    || (cargoRecovery != null && cargoRecovery.worker().equals(route.citizen()))
-                    || mealVisits.busy(route.citizen());
+            boolean hauling = haulingCitizen(route.citizen());
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
                     construction || hauling ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
             if (publicWorksCitizen(route.citizen())
@@ -2596,7 +2592,7 @@ public final class MinecraftRealmZones {
             if (starterWorkshop != null && starterWorkshop.worker().equals(route.citizen())) {
                 occupied.add(starterWorkshop.target());
             }
-            boolean farming = farmOrder != null && farmOrder.worker().equals(route.citizen());
+            boolean farming = farmingCitizen(route.citizen());
             if (farming) {
                 avoidBuilderOwner(occupied, player, route.task().expected());
                 blockFarmCells(occupied, farmOrder.field().bounds());
@@ -2608,7 +2604,7 @@ public final class MinecraftRealmZones {
             }
             Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> result;
             var witness = route.witness();
-            if ((hauling || farming) && (route.retryAt() != 0 || witness != null)) {
+            if ((hauling || farming) && needsDetachedWorkPlan(route)) {
                 var probe = new MinecraftCitizenPathProbe(player.level(), player, occupied);
                 var task = route.task();
                 if (witness == null || !witness.applies(task)
@@ -2653,6 +2649,24 @@ public final class MinecraftRealmZones {
                 activeCitizenRoutes.remove(route.citizen(), appliedRoute);
             }
         }
+    }
+
+    private boolean haulingCitizen(UUID citizen) {
+        return (woodHaul != null && woodHaul.order.worker().equals(citizen))
+                || (wood != null && wood.tool().isSome() && wood.worker().equals(citizen))
+                || (starterCraft != null && starterCraft.worker().equals(citizen))
+                || (starterWorkshop != null && starterWorkshop.worker().equals(citizen))
+                || (cargoRecovery != null && cargoRecovery.worker().equals(citizen))
+                || mealVisits.busy(citizen);
+    }
+
+    private boolean farmingCitizen(UUID citizen) {
+        return farmOrder != null && farmOrder.worker().equals(citizen);
+    }
+
+    private static boolean needsDetachedWorkPlan(ActiveCitizenRoute route) {
+        return route.retryAt() != 0 || route.witness() != null
+                || CitizenTravelPlanning.prefersInitialSnapshot(route.task());
     }
 
     private boolean deferUncommittedCitizenStep(ActiveCitizenRoute route, BlockPoint source) {

@@ -25,6 +25,46 @@ final class CitizenTravelPlanningTest {
     private static BlockPoint point(int x, int y) { return new BlockPoint(x, y, 0); }
 
     @Test
+    void shortCrossLevelAndOutOfBudgetGoalsDoNotPreferAFirstSnapshot() {
+        var origin = point(-3, 64);
+        assertFalse(CitizenTravelPlanning.prefersInitialSnapshot(CitizenRouteTask.start(origin, point(1, 64))));
+        assertFalse(CitizenTravelPlanning.prefersInitialSnapshot(CitizenRouteTask.start(origin, point(3, 65))));
+        assertFalse(CitizenTravelPlanning.prefersInitialSnapshot(new CitizenRouteTask(origin, point(3, 64), 5)));
+        assertFalse(CitizenTravelPlanning.prefersInitialSnapshot(CitizenRouteTask.start(
+                new BlockPoint(Integer.MIN_VALUE, 64, Integer.MIN_VALUE),
+                new BlockPoint(Integer.MAX_VALUE, 64, Integer.MAX_VALUE))));
+        assertTrue(CitizenTravelPlanning.prefersInitialSnapshot(new CitizenRouteTask(origin, point(3, 64), 6)));
+    }
+
+    @Test
+    void twoFirstPlansRemainAdmittedAndTheSecondCanFinishBeforeTheFirst() throws Exception {
+        var queue = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64 * 1024);
+        var first = CitizenRouteTask.start(point(-3, 64), point(3, 64));
+        var second = CitizenRouteTask.start(point(3, 64), point(-3, 64));
+        assertTrue(CitizenTravelPlanning.prefersInitialSnapshot(first));
+        assertTrue(CitizenTravelPlanning.prefersInitialSnapshot(second));
+        try (var planning = new CitizenTravelPlanning(queue::add, () -> 0L)) {
+            assertTrue(planning.pulse(FIRST, first, TERRITORY, memory, p -> true).waiting());
+            assertTrue(planning.pulse(SECOND, second, TERRITORY, memory, p -> true).waiting());
+            planning.retain((resident, task) -> CitizenTravelPlanning.prefersInitialSnapshot(task));
+            assertEquals(2, queue.size());
+            Thread.ofVirtual().start(queue.removeLast()).join();
+            var solved = planning.pulse(SECOND, second, TERRITORY, memory, p -> {
+                throw new AssertionError("an already captured route must not reread the world");
+            });
+            assertFalse(solved.waiting());
+            assertEquals(second.expected(), solved.witness().getFirst());
+            assertEquals(second.goal(), solved.witness().getLast());
+            assertTrue(planning.pulse(FIRST, first, TERRITORY, memory, p -> true).waiting());
+            Thread.ofVirtual().start(queue.removeFirst()).join();
+            assertEquals(first.goal(), planning.pulse(FIRST, first, TERRITORY, memory, p -> true)
+                    .witness().getLast());
+        }
+        assertEquals(0, memory.reservedBytes());
+    }
+
+    @Test
     void twoResidentsCanSolveIndependentlyAndCancellationDoesNotOverAdmit() throws Exception {
         var owner = Thread.currentThread();
         var entered = new CountDownLatch(2);
