@@ -112,7 +112,9 @@ final class MinecraftFarmCargoTest {
             assertFalse(MinecraftWorkCargo.recoverable(stack(item, 6)));
         }
         assertFalse(MinecraftWorkCargo.recoverable(ItemStack.EMPTY));
-        assertFalse(MinecraftWorkCargo.recoverable(stack(Items.BREAD, 1)));
+        assertTrue(MinecraftWorkCargo.recoverable(stack(Items.BREAD, 1)));
+        assertFalse(MinecraftFarmCargo.ordinary(stack(Items.BREAD, 1)));
+        assertFalse(MinecraftWorkCargo.recoverable(stack(Items.STICK, 1)));
         assertTrue(MinecraftWorkCargo.recoverable(stack(Items.CARROT, 64)));
         var carrier = new SimpleContainer(stack(Items.OAK_LOG, 3));
         var stock = new SimpleContainer(stack(Items.OAK_LOG, 62));
