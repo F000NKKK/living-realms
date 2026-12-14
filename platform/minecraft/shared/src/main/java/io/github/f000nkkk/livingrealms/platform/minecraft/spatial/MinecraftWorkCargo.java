@@ -8,10 +8,10 @@ import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.phys.Vec3;
 
 /** Owner-thread transfers of the one reserved work stack, shared by resource jobs. */
-final class MinecraftWorkCargo {
+public final class MinecraftWorkCargo {
     private MinecraftWorkCargo() {}
 
-    static boolean recoverable(ItemStack stack) {
+    public static boolean recoverable(ItemStack stack) {
         return MinecraftFarmCrops.cargo(stack)
                 || (!stack.isEmpty() && stack.getCount() <= 5 && stack.getComponentsPatch().isEmpty()
                     && (stack.is(net.minecraft.world.item.Items.OAK_LOG)
