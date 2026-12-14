@@ -523,9 +523,13 @@ public final class MinecraftRealmZones {
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
             net.minecraft.world.item.ItemStack expected, long expires, MemoryReservation memory) {}
     private CargoRecovery cargoRecovery;
+    private static final long MEAL_VISUAL_TICKS = 32;
+    private static final class MealVisual {
+        long until = -1;
+    }
     private record MealVisit(ServerPlayer owner, SettlementRegistry.Settlement settlement,
             BlockPoint marker, BlockPoint stock, BlockPoint berth, UUID worker,
-            long day, long expires, MemoryReservation memory) {}
+            long day, long expires, MemoryReservation memory, MealVisual visual) {}
     private final io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<MealVisit> mealVisits =
             new io.github.f000nkkk.livingrealms.core.settlement.CitizenMealVisits<>();
     private boolean mealDebitUncertain;
@@ -1061,7 +1065,10 @@ public final class MinecraftRealmZones {
                 starterCraft = null;
             }
             starterToolFollowup = null;
-            mealVisits.clear(job -> job.memory().close());
+            mealVisits.clear(job -> {
+                try { clearMealVisual(job); }
+                finally { job.memory().close(); }
+            });
             if (cargoRecovery != null) {
                 cargoRecovery.memory().close();
                 cargoRecovery = null; // Cargo remains in the citizen's persisted inventory.
@@ -4635,7 +4642,7 @@ public final class MinecraftRealmZones {
                     if (route.isErr() || !workshopFirstStep(player, settlement, marker, id, start,
                             route.ok().toOptional().orElseThrow())) continue;
                     var job = new MealVisit(player, settlement, marker, stock, berth, id,
-                            day, uiTick + CRAFT_TIMEOUT_TICKS, admitted.value());
+                            day, uiTick + CRAFT_TIMEOUT_TICKS, admitted.value(), new MealVisual());
                     if (!mealVisits.admit(id, settlement.dimension(), berth, job)) continue;
                     try {
                         if (!start.equals(berth) && enqueueCitizenRoute(player, settlement, marker, id,
@@ -4664,6 +4671,17 @@ public final class MinecraftRealmZones {
     private void tickMealVisit(MealVisit job) {
         var player = job.owner();
         var settlement = job.settlement();
+        if (job.visual().until >= 0) {
+            // A confirmed meal is never debited again. Hold the berth only for the short visual.
+            if (uiTick >= job.visual().until || !privateScaffoldOwner(player)
+                    || job.day() != citizens.day()
+                    || !(player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity eating)
+                    || !eating.isAlive() || !eating.belongsToProjection(settlement.id())
+                    || eating.level() != player.level()
+                    || !MinecraftCitizenProjection.atFeet(eating, new CitizenPosition.Rest(job.berth(), 0).feet())
+                    || eating.workProp() != CitizenEntity.WorkProp.EATING) finishMealVisit(job);
+            return;
+        }
         var receipt = mealReceipt(player, settlement, job.marker(), job.worker(), job.day());
         if (uiTick >= job.expires() || job.day() != citizens.day() || receipt == null
                 || !receipt.point().equals(job.stock())
@@ -4693,6 +4711,12 @@ public final class MinecraftRealmZones {
             if (MinecraftDailyFood.apply(barrel, plan)) {
                 prepared.publish();
                 ledger.queueSave(activeServer);
+                mutationAttempted = false; // Consumption has already been confirmed; visuals cannot replay it.
+                var food = plan.firstFood();
+                if (!food.isEmpty()) {
+                    worker.showMealItem(food);
+                    job.visual().until = uiTick + MEAL_VISUAL_TICKS;
+                }
             }
         } catch (RuntimeException error) {
             // A native callback may have changed stock before throwing. Never retry
@@ -4702,13 +4726,19 @@ public final class MinecraftRealmZones {
                 LOGGER.error("Uncertain meal debit; physical food service suspended for this session", error);
             } else if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot prepare meal visit", error);
         } finally {
-            finishMealVisit(job);
+            if (job.visual().until < 0) finishMealVisit(job);
         }
+    }
+
+    private static void clearMealVisual(MealVisit job) {
+        if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker
+                && worker.belongsToProjection(job.settlement().id())) worker.stopMealVisual();
     }
 
     private void finishMealVisit(MealVisit job) {
         if (!mealVisits.remove(job.worker(), job)) return;
         try {
+            clearMealVisual(job);
             var route = activeCitizenRoutes.get(job.worker());
             if (route != null && route.player() == job.owner()
                     && route.settlement().id().equals(job.settlement().id())
