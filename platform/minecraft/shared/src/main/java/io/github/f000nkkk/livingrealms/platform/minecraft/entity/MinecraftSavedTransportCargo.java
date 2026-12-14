@@ -36,14 +36,21 @@ public final class MinecraftSavedTransportCargo {
     public static final class PhysicalEvidence {
         private final CitizenTransportJournal.Selection selected;
         private final String evidenceIdentity;
+        private final Path journal;
+        private final int dataVersion;
 
-        private PhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity) {
+        private PhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity,
+                Path journal, int dataVersion) {
             this.selected = selected;
             this.evidenceIdentity = evidenceIdentity;
+            this.journal = journal.toAbsolutePath().normalize();
+            this.dataVersion = dataVersion;
         }
 
         public CitizenTransportJournal.Selection selected() { return selected; }
         public String evidenceIdentity() { return evidenceIdentity; }
+        public Path journal() { return journal; }
+        public int dataVersion() { return dataVersion; }
     }
 
     /**
@@ -73,7 +80,8 @@ public final class MinecraftSavedTransportCargo {
         if (!Arrays.equals(before, after) || !matches(file, dataVersion, selected, evidence, registries)) {
             return Optional.empty();
         }
-        return Optional.of(new PhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before)));
+        return Optional.of(new PhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before),
+                journal, dataVersion));
     }
 
     private static boolean matches(Path file, int version, CitizenTransportJournal.Selection selected,

@@ -2,6 +2,9 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -13,6 +16,12 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRecovery;
 import io.github.f000nkkk.livingrealms.core.settlement.ScopedWorkQuota;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
@@ -30,6 +39,8 @@ import net.minecraft.world.level.storage.LevelResource;
 final class MinecraftTransportArchive extends SavedData {
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "transport_orders");
     private static final int VERSION = 1;
+    private static final long FILE_LIMIT = 32L * 1024 * 1024;
+    private static final long NBT_LIMIT = 32L * 1024 * 1024;
 
     private static final Codec<NamespacedId> NAME = Identifier.CODEC.xmap(
             id -> new NamespacedId(id.getNamespace(), id.getPath()),
@@ -131,6 +142,72 @@ final class MinecraftTransportArchive extends SavedData {
         }
         existing.recoveryRoot = server.getWorldPath(LevelResource.ROOT);
         return Optional.of(existing);
+    }
+
+    /** Checkpoint-only persistence proof, not a grant to release custody. */
+    static final class PhysicalEvidence {
+        private final CitizenTransportJournal.Selection selected;
+        private final String evidenceIdentity;
+        private final Path journal;
+        private final int dataVersion;
+
+        private PhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity,
+                Path journal, int dataVersion) {
+            this.selected = selected;
+            this.evidenceIdentity = evidenceIdentity;
+            this.journal = journal.toAbsolutePath().normalize();
+            this.dataVersion = dataVersion;
+        }
+
+        CitizenTransportJournal.Selection selected() { return selected; }
+        String evidenceIdentity() { return evidenceIdentity; }
+        Path journal() { return journal; }
+        int dataVersion() { return dataVersion; }
+    }
+
+    /**
+     * Cold observation in an authenticated, quiescent native SavedData write lane.
+     * The caller reserves memory and excludes all native writes/replaces until
+     * completion. Check the original saved phase before restore transforms it.
+     */
+    static Optional<PhysicalEvidence> forceConfirmedDelivery(Path dataDirectory, int dataVersion,
+            Path journal, CitizenTransportJournal.Selection selected, DirectorySync host) throws IOException {
+        if (selected.transfer() != CitizenTransportOrders.Transfer.DEPOSIT) return Optional.empty();
+        var file = ID.withSuffix(".dat").resolveAgainst(dataDirectory);
+        byte[] before = CitizenTransportJournal.loadForReview(journal, selected);
+        if (!matchesConfirmedDelivery(file, dataVersion, selected)) return Optional.empty();
+        try (var channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE,
+                LinkOption.NOFOLLOW_LINKS)) {
+            channel.force(true);
+        }
+        if (host.force(file.getParent()) != DirectorySync.Outcome.FORCED) {
+            throw new IOException("Transport checkpoint directory durability is unsupported");
+        }
+        byte[] after = CitizenTransportJournal.loadForReview(journal, selected);
+        if (!Arrays.equals(before, after) || !matchesConfirmedDelivery(file, dataVersion, selected)) {
+            return Optional.empty();
+        }
+        return Optional.of(new PhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before),
+                journal, dataVersion));
+    }
+
+    private static boolean matchesConfirmedDelivery(Path file, int version,
+            CitizenTransportJournal.Selection selected) throws IOException {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) || Files.size(file) > FILE_LIMIT) {
+            return false;
+        }
+        try (var input = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+            var root = NbtIo.readCompressed(input, NbtAccounter.create(NBT_LIMIT));
+            if (!(root.get("DataVersion") instanceof IntTag marker) || marker.value() != version) return false;
+            var data = root.getCompound("data").orElse(null);
+            if (data == null) return false;
+            var archive = CODEC.parse(NbtOps.INSTANCE, data).result().orElse(null);
+            var expected = new CitizenTransportOrders.SavedOrder(selected.order(), selected.worker(),
+                    CitizenTransportOrders.Phase.DELIVERY_CONFIRMED);
+            return archive != null && archive.rows.contains(expected);
+        } catch (RuntimeException failure) {
+            throw new IOException("Cannot decode saved transport checkpoint", failure);
+        }
     }
 
     /** Owner tick/save hook; clean queues do not allocate snapshots or dirty SavedData. */

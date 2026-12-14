@@ -256,14 +256,21 @@ final class MinecraftSavedShelterObservation {
     static final class TransportStockPhysicalEvidence {
         private final CitizenTransportJournal.Selection selected;
         private final String evidenceIdentity;
+        private final Path journal;
+        private final int dataVersion;
 
-        private TransportStockPhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity) {
+        private TransportStockPhysicalEvidence(CitizenTransportJournal.Selection selected, String evidenceIdentity,
+                Path journal, int dataVersion) {
             this.selected = selected;
             this.evidenceIdentity = evidenceIdentity;
+            this.journal = journal.toAbsolutePath().normalize();
+            this.dataVersion = dataVersion;
         }
 
         CitizenTransportJournal.Selection selected() { return selected; }
         String evidenceIdentity() { return evidenceIdentity; }
+        Path journal() { return journal; }
+        int dataVersion() { return dataVersion; }
     }
 
     /**
@@ -288,7 +295,8 @@ final class MinecraftSavedShelterObservation {
         byte[] after = CitizenTransportJournal.loadForReview(journal, selected);
         if (!Arrays.equals(before, after)
                 || !savedTransportStockMatches(regions, dataVersion, selected, evidence, registries)) return none();
-        return some(new TransportStockPhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before)));
+        return some(new TransportStockPhysicalEvidence(selected, CitizenTransportJournal.evidenceIdentity(before),
+                journal, dataVersion));
     }
 
     private static boolean savedTransportStockMatches(Path regions, int dataVersion,

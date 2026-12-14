@@ -1664,8 +1664,68 @@ final class MinecraftSavedShelterObservationTest {
         io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.seal(receipt, selected,
                 java.security.MessageDigest.getInstance("SHA-256").digest(bytes), sync);
         write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 32))))));
-        assertEquals(selected, MinecraftSavedShelterObservation.forceTransportStock(directory, VERSION, WORLD,
-                journal, selected, registries, sync).toOptional().orElseThrow().selected());
+        var stockProof = MinecraftSavedShelterObservation.forceTransportStock(directory, VERSION, WORLD,
+                journal, selected, registries, sync).toOptional().orElseThrow();
+        assertEquals(selected, stockProof.selected());
+        var domain = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders();
+        assertTrue(domain.submit(order));
+        var assigned = domain.assign(order.id(), selected.worker(), 32, 32, 32).orElseThrow();
+        var carrying = domain.pickedUp(assigned, 32).orElseThrow();
+        var archive = new MinecraftTransportArchive();
+        var checkpointFile = net.minecraft.resources.Identifier.fromNamespaceAndPath("livingrealms", "transport_orders")
+                .withSuffix(".dat").resolveAgainst(directory);
+        Files.createDirectories(checkpointFile.getParent());
+        assertTrue(MinecraftTransportArchive.forceConfirmedDelivery(directory, VERSION, journal, selected, sync).isEmpty());
+        archive.capture(domain);
+        writeTransportSavedData(checkpointFile, MinecraftTransportArchive.CODEC.encodeStart(NbtOps.INSTANCE, archive)
+                .getOrThrow());
+        assertTrue(MinecraftTransportArchive.forceConfirmedDelivery(directory, VERSION, journal, selected, sync).isEmpty());
+        assertTrue(domain.abandonPublication(domain.holdPublication(carrying, selected.transfer()).orElseThrow()));
+        var confirmed = domain.recoverConfirmedDeposit(domain.current(order.id()).orElseThrow(), selected).orElseThrow();
+        archive.capture(domain);
+        var confirmedData = MinecraftTransportArchive.CODEC.encodeStart(NbtOps.INSTANCE, archive).getOrThrow();
+        writeTransportSavedData(checkpointFile, confirmedData);
+        var checkpoint = MinecraftTransportArchive.forceConfirmedDelivery(directory, VERSION, journal, selected, sync)
+                .orElseThrow();
+        assertEquals(stockProof.evidenceIdentity(), checkpoint.evidenceIdentity());
+        assertTrue(MinecraftTransportArchive.forceConfirmedDelivery(directory, VERSION + 1, journal, selected, sync).isEmpty());
+        assertThrows(IOException.class, () -> MinecraftTransportArchive.forceConfirmedDelivery(
+                directory, VERSION, journal, selected, ignored -> DirectorySync.Outcome.UNSUPPORTED));
+
+        var pocketFile = net.minecraft.resources.Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets")
+                .withSuffix(".dat").resolveAgainst(directory);
+        var reserved = new CompoundTag();
+        reserved.putInt("index", 0);
+        reserved.put("claim", net.minecraft.core.UUIDUtil.CODEC.encodeStart(NbtOps.INSTANCE, order.id()).getOrThrow());
+        var resident = new CompoundTag();
+        resident.put("resident", net.minecraft.core.UUIDUtil.CODEC.encodeStart(NbtOps.INSTANCE, selected.worker()).getOrThrow());
+        resident.put("slots", list(reserved));
+        var pockets = new CompoundTag();
+        pockets.put("residents", list(resident));
+        writeTransportSavedData(pocketFile, pockets);
+        var cargo = io.github.f000nkkk.livingrealms.platform.minecraft.entity.MinecraftSavedTransportCargo.forceDeposit(
+                directory, VERSION, journal, selected, registries, sync).orElseThrow();
+        var joined = MinecraftTransportDeliveryEvidence.join(directory, VERSION, domain, confirmed, stockProof, cargo, checkpoint)
+                .orElseThrow();
+        assertEquals(selected, joined.selected());
+        assertTrue(joined.isCurrent(domain));
+        assertTrue(domain.ownsWorker(selected.worker()));
+        assertTrue(MinecraftTransportDeliveryEvidence.join(directory.resolve("other"), VERSION, domain, confirmed,
+                stockProof, cargo, checkpoint).isEmpty());
+        assertTrue(MinecraftTransportDeliveryEvidence.join(directory, VERSION + 1, domain, confirmed,
+                stockProof, cargo, checkpoint).isEmpty());
+        var restored = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.restore(
+                domain.limits(), domain.snapshot()).orElseThrow();
+        assertFalse(joined.isCurrent(restored));
+        assertTrue(MinecraftTransportDeliveryEvidence.join(directory, VERSION, restored, confirmed,
+                stockProof, cargo, checkpoint).isEmpty());
+        assertTrue(MinecraftTransportDeliveryEvidence.join(directory, VERSION, domain, carrying,
+                stockProof, cargo, checkpoint).isEmpty());
+        assertTrue(MinecraftTransportArchive.forceConfirmedDelivery(directory, VERSION, journal, selected, ignored -> {
+            writeTransportSavedData(checkpointFile, new CompoundTag());
+            return DirectorySync.Outcome.FORCED;
+        }).isEmpty());
+        writeTransportSavedData(checkpointFile, confirmedData);
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceTransportStock(
                 directory, VERSION, WORLD, journal, selected, registries, ignored -> DirectorySync.Outcome.UNSUPPORTED));
         write(0, 0, chunk(0, 0, barrelState(), null, list(barrel(point, list(stack(3, 32), stack(7, 1))))));
@@ -1684,6 +1744,13 @@ final class MinecraftSavedShelterObservationTest {
         Files.delete(receipt);
         assertThrows(IOException.class, () -> MinecraftSavedShelterObservation.forceTransportStock(
                 directory, VERSION, WORLD, journal, selected, registries, sync));
+    }
+
+    private static void writeTransportSavedData(Path file, Tag data) throws IOException {
+        var root = new CompoundTag();
+        root.putInt("DataVersion", VERSION);
+        root.put("data", data);
+        NbtIo.writeCompressed(root, file);
     }
 
     @Test
