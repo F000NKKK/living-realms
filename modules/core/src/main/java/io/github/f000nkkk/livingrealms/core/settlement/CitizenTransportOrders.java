@@ -28,7 +28,7 @@ public final class CitizenTransportOrders {
     public static final ScopedWorkQuota.Limits DEFAULT_LIMITS = new ScopedWorkQuota.Limits(32768, 4096, 256, 1);
 
     public enum Priority { URGENT, NORMAL, LOW }
-    public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN }
+    public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN, DELIVERY_CONFIRMED }
     public enum Transfer { PICKUP, DEPOSIT }
     public enum NativeOutcome { APPLIED, NO_EFFECT, UNCERTAIN }
 
@@ -118,7 +118,23 @@ public final class CitizenTransportOrders {
         return Optional.of(replace(expected, expected.worker(), Phase.CARRYING));
     }
 
-    /** Includes quarantined workers; they cannot be reused for another native job. */
+    /**
+     * Record exact confirmed deposit after-images on the same native owner turn.
+     * Hold all claims until a separate durable retirement protocol can prove that
+     * stock, resident inventory and order metadata have been saved. This is not
+     * retirement, and no new transfer is executable from DELIVERY_CONFIRMED.
+     */
+    public synchronized Optional<Ticket> recoverConfirmedDeposit(Ticket expected,
+            CitizenTransportJournal.Selection selected) {
+        if (selected == null || selected.transfer() != Transfer.DEPOSIT
+                || !recoverySelection(expected).filter(selected::equals).isPresent()) {
+            return Optional.empty();
+        }
+        uncertainTransfers.remove(expected.order().id());
+        return Optional.of(replace(expected, expected.worker(), Phase.DELIVERY_CONFIRMED));
+    }
+
+    /** Includes quarantined and confirmed-but-not-retired workers. */
     public synchronized boolean ownsWorker(UUID worker) {
         return workers.containsKey(worker);
     }
@@ -151,7 +167,13 @@ public final class CitizenTransportOrders {
             var ticket = domain.assign(order.id(), row.worker(), order.units(), order.units(), order.units());
             if (ticket.isEmpty()) return Optional.empty();
             domain.replace(ticket.orElseThrow(), row.worker(), Phase.UNCERTAIN);
-            row.uncertainTransfer().ifPresent(transfer -> domain.uncertainTransfers.put(order.id(), transfer));
+            // A confirmed in-memory delivery is not proof of durable native custody.
+            // Re-observe the independently selected deposit after cold restore.
+            if (row.phase() == Phase.DELIVERY_CONFIRMED) {
+                domain.uncertainTransfers.put(order.id(), Transfer.DEPOSIT);
+            } else {
+                row.uncertainTransfer().ifPresent(transfer -> domain.uncertainTransfers.put(order.id(), transfer));
+            }
         }
         return Optional.of(domain);
     }

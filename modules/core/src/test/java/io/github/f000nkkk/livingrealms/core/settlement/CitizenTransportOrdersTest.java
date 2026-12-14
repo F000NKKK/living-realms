@@ -390,6 +390,49 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void confirmedDepositHoldsCustodyUntilDurableRetirementAndRequiresReobservationOnRestart() {
+        var orders = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var overlap = order(2, 1, 2, NORMAL);
+        var independent = order(3, 3, 4, NORMAL);
+        assertTrue(orders.submit(a));
+        assertTrue(orders.submit(overlap));
+        assertTrue(orders.submit(independent));
+        var worker = id(90);
+        var pickup = CitizenTransportOrders.Transfer.PICKUP;
+        var deposit = CitizenTransportOrders.Transfer.DEPOSIT;
+        var assigned = orders.assign(a.id(), worker, 3, 3, 3).orElseThrow();
+        var carrying = orders.pickedUp(assigned, 3).orElseThrow();
+        var selected = new CitizenTransportJournal.Selection(a, worker, deposit);
+        assertTrue(orders.recoverConfirmedDeposit(carrying, selected).isEmpty());
+        assertTrue(orders.abandonPublication(orders.holdPublication(carrying, deposit).orElseThrow()));
+        var uncertain = orders.current(a.id()).orElseThrow();
+        assertTrue(orders.recoverConfirmedDeposit(uncertain,
+                new CitizenTransportJournal.Selection(a, worker, pickup)).isEmpty());
+        assertTrue(orders.recoverConfirmedDeposit(uncertain,
+                new CitizenTransportJournal.Selection(a, id(91), deposit)).isEmpty());
+        var confirmed = orders.recoverConfirmedDeposit(uncertain, selected).orElseThrow();
+        assertEquals(CitizenTransportOrders.Phase.DELIVERY_CONFIRMED, confirmed.phase());
+        assertTrue(orders.recoverConfirmedDeposit(uncertain, selected).isEmpty());
+        assertTrue(orders.ownsWorker(worker));
+        assertFalse(orders.deposited(confirmed, 3));
+        assertFalse(orders.interrupt(confirmed));
+        assertFalse(orders.cancelQueued(confirmed));
+        assertTrue(orders.holdPublication(confirmed, pickup).isEmpty());
+        assertTrue(orders.holdPublication(confirmed, deposit).isEmpty());
+        assertTrue(orders.assign(overlap.id(), id(91), 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(independent.id(), worker, 3, 3, 3).isEmpty());
+        assertTrue(orders.assign(independent.id(), id(91), 3, 3, 3).isPresent());
+        var restored = CitizenTransportOrders.restore(orders.limits(), orders.snapshot()).orElseThrow();
+        var reopened = restored.current(a.id()).orElseThrow();
+        assertEquals(UNCERTAIN, reopened.phase());
+        assertEquals(selected, restored.recoverySelection(reopened).orElseThrow());
+        assertTrue(restored.ownsWorker(worker));
+        assertTrue(restored.recoverConfirmedDeposit(confirmed, selected).isEmpty());
+        assertTrue(restored.recoverConfirmedDeposit(reopened, selected).isPresent());
+    }
+
+    @Test
     void unknownOrDepositUncertaintyCannotBecomeRecoveredPickup() {
         var a = order(1, 0, 1, NORMAL);
         var worker = id(90);

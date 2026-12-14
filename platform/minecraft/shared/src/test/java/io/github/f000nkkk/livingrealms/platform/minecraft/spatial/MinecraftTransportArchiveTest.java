@@ -39,6 +39,31 @@ final class MinecraftTransportArchiveTest {
     }
 
     @Test
+    void archiveRoundTripRequiresConfirmedDeliveryReobservation() {
+        var orders = new CitizenTransportOrders(LIMITS);
+        var a = order(1);
+        assertTrue(orders.submit(a));
+        var worker = id(90);
+        var assigned = orders.assign(a.id(), worker, 180, 180, 180).orElseThrow();
+        var carrying = orders.pickedUp(assigned, 180).orElseThrow();
+        var deposit = CitizenTransportOrders.Transfer.DEPOSIT;
+        assertTrue(orders.abandonPublication(orders.holdPublication(carrying, deposit).orElseThrow()));
+        var selected = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                a, worker, deposit);
+        assertTrue(orders.recoverConfirmedDeposit(orders.current(a.id()).orElseThrow(), selected).isPresent());
+        var archive = new MinecraftTransportArchive();
+        assertTrue(archive.capture(orders));
+        var encoded = MinecraftTransportArchive.CODEC.encodeStart(JsonOps.INSTANCE, archive).getOrThrow();
+        var restored = MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow()
+                .restore(LIMITS).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, ticket.phase());
+        assertEquals(selected, restored.recoverySelection(ticket).orElseThrow());
+        assertTrue(restored.ownsWorker(worker));
+        assertTrue(restored.holdPublication(ticket, deposit).isEmpty());
+    }
+
+    @Test
     void archiveRoundTripRetainsOrderIdentityAndQuarantinesActiveCustody() {
         var orders = new CitizenTransportOrders(LIMITS);
         assertTrue(orders.submit(order(1)));

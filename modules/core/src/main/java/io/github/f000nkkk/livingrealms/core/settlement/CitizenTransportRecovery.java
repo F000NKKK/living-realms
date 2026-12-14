@@ -135,6 +135,18 @@ public final class CitizenTransportRecovery {
         }
         var candidate = pickup == null ? deposit : pickup;
         Optional<CitizenTransportOrders.Transfer> direction = Optional.empty();
+        // A confirmed delivery checkpoint is a selection for re-observation, not a
+        // proof of persisted stock or permission to retire. Never reinterpret it as pickup.
+        if (row.phase() == DELIVERY_CONFIRMED) {
+            return new CitizenTransportOrders.SavedOrder(row.order(), candidate.worker(), UNCERTAIN,
+                    deposit == null ? Optional.empty() : Optional.of(deposit.transfer()));
+        }
+        // Retain a known independently checkpointed direction when both matching
+        // admissions exist; no direction is inferred from the file enumeration.
+        if (directions.size() == 2 && row.uncertainTransfer().isPresent()) {
+            return new CitizenTransportOrders.SavedOrder(row.order(), candidate.worker(), UNCERTAIN,
+                    row.uncertainTransfer());
+        }
         // A disagreement about direction alone does not affect the worker or endpoint claims.
         // Keep this order isolated rather than refusing startup for independent orders.
         // Persist unknown as unknown: a later restart with fewer records is not new custody evidence.

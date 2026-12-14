@@ -175,6 +175,31 @@ final class CitizenTransportRecoveryTest {
     }
 
     @Test
+    void confirmedDepositCheckpointSelectsReobservationButNeverRetiresOrReplays() throws IOException {
+        var a = order(1);
+        write(a, 90, PICKUP);
+        var deposit = write(a, 90, DEPOSIT);
+        var confirmed = new CitizenTransportOrders.SavedOrder(a, id(90),
+                CitizenTransportOrders.Phase.DELIVERY_CONFIRMED);
+        var first = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(confirmed));
+        assertEquals(UNCERTAIN, first.getFirst().phase());
+        assertEquals(Optional.of(DEPOSIT), first.getFirst().uncertainTransfer());
+        assertEquals(first, CitizenTransportRecovery.reconcile(root, LIMITS, first));
+        var restored = CitizenTransportOrders.restore(LIMITS, first).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertEquals(deposit, restored.recoverySelection(ticket).orElseThrow());
+        assertTrue(restored.ownsWorker(id(90)));
+        assertTrue(restored.holdPublication(ticket, DEPOSIT).isEmpty());
+        var path = CitizenTransportSealing.intentPath(root, deposit);
+        Files.delete(CitizenTransportJournal.receiptPath(path));
+        Files.delete(path);
+        Files.delete(CitizenTransportJournal.admissionPath(path));
+        var missing = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(confirmed));
+        assertTrue(missing.getFirst().uncertainTransfer().isEmpty());
+        assertEquals(UNCERTAIN, missing.getFirst().phase());
+    }
+
+    @Test
     void disappearingDirectionRecordDoesNotResolvePriorAmbiguity() throws IOException {
         var a = order(1);
         var pickup = write(a, 90, PICKUP);

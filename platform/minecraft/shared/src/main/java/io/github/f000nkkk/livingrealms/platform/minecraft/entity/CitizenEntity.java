@@ -285,7 +285,7 @@ public final class CitizenEntity extends PathfinderMob {
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
             boolean authorized) {
-        return finishTransportObservation(orders, review, barrel, authorized, false);
+        return finishTransportObservation(orders, review, barrel, authorized, null);
     }
 
     /**
@@ -297,13 +297,28 @@ public final class CitizenEntity extends PathfinderMob {
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
             boolean authorized) {
-        return finishTransportObservation(orders, review, barrel, authorized, true);
+        return finishTransportObservation(orders, review, barrel, authorized,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP);
+    }
+
+    /**
+     * Confirm a completed deposit without applying the transfer again or releasing
+     * empty cargo reservations before durable retirement. Host authenticates the
+     * designated destination stock and current worker on this owner turn.
+     */
+    public TransportReviewState recoverTransportDeposit(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
+            boolean authorized) {
+        return finishTransportObservation(orders, review, barrel, authorized,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT);
     }
 
     private TransportReviewState finishTransportObservation(
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
             TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
-            boolean authorized, boolean resumePickup) {
+            boolean authorized,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer recoveryDirection) {
         if (review.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread()
                 || orders.current(review.ticket.order().id()).orElse(null) != review.ticket)
             return TransportReviewState.UNAVAILABLE;
@@ -330,13 +345,14 @@ public final class CitizenEntity extends PathfinderMob {
         var evidence = ResidentTransferEvidence.decode(result.evidence(), ops, review.selected).orElse(null);
         if (evidence == null) return TransportReviewState.INVALID;
         var observed = evidence.observe(barrel, pockets, getUUID(), review.selected.order().id());
-        if (resumePickup && observed == ResidentTransferEvidence.State.AFTER
-                && review.selected.transfer()
-                    == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP) {
+        if (recoveryDirection != null && observed == ResidentTransferEvidence.State.AFTER) {
+            if (review.selected.transfer() != recoveryDirection) return TransportReviewState.UNAVAILABLE;
             // Same owner turn, no deferred authorization and no replay of the native transfer.
-            if (orders.recoverConfirmedPickup(review.ticket, review.selected).isEmpty()) {
-                return TransportReviewState.UNAVAILABLE;
-            }
+            var confirmed = switch (recoveryDirection) {
+                case PICKUP -> orders.recoverConfirmedPickup(review.ticket, review.selected);
+                case DEPOSIT -> orders.recoverConfirmedDeposit(review.ticket, review.selected);
+            };
+            if (confirmed.isEmpty()) return TransportReviewState.UNAVAILABLE;
         }
         return TransportReviewState.valueOf(observed.name());
     }
