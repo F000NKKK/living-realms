@@ -86,6 +86,9 @@ final class CitizenPopulationTest {
                 assertTrue(population.identity(other).isNone());
                 var counts = population.countBySettlement().ok().toOptional().orElseThrow();
                 assertEquals(Map.of(SETTLEMENT, 3), counts);
+                assertEquals(List.of(CITIZEN, SECOND, THIRD), population.residentIds(SETTLEMENT).ok().toOptional().orElseThrow());
+                assertEquals(List.of(), population.residentIds(UNKNOWN).ok().toOptional().orElseThrow());
+                assertThrows(NullPointerException.class, () -> population.residentIds(null));
                 var index = population.referenceIndex().ok().toOptional().orElseThrow();
                 assertEquals(Map.of(CITIZEN, first, SECOND, second, THIRD, third), index);
                 assertThrows(UnsupportedOperationException.class, () -> index.remove(CITIZEN));
@@ -142,6 +145,7 @@ final class CitizenPopulationTest {
                     List.of(CitizenPopulation.SCHEMA.id()))), 1).ok().toOptional().orElseThrow();
             assertTrue(population.countBySettlement().isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
             assertTrue(population.referenceIndex().isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
+            assertTrue(population.residentIds(SETTLEMENT).isErrAnd(CitizenPopulation.Admission.CAPACITY::equals));
         }
         assertEquals(0, budget.reservedBytes());
     }
