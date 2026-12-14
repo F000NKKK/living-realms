@@ -18,6 +18,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.player.Player;
+import io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftWorkCargo;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
@@ -34,7 +37,7 @@ final class CitizenPocketInventory extends SavedData {
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "citizen_pockets");
 
     private record Cell(int index, Optional<ItemStack> stack, Optional<UUID> claim) {}
-    private record Row(UUID resident, List<ItemStack> legacy, List<Cell> slots, int selected) {}
+    private record Row(UUID resident, List<ItemStack> legacy, List<Cell> slots, int selected, Optional<UUID> workSettlement) {}
 
     private static final Codec<Cell> CELL = RecordCodecBuilder.create(instance -> instance.group(
             Codec.INT.fieldOf("index").forGetter(Cell::index),
@@ -45,7 +48,8 @@ final class CitizenPocketInventory extends SavedData {
             UUIDUtil.CODEC.fieldOf("resident").forGetter(Row::resident),
             ItemStack.CODEC.listOf(0, SLOTS).optionalFieldOf("stacks", List.of()).forGetter(Row::legacy),
             CELL.listOf(0, SLOTS).optionalFieldOf("slots", List.of()).forGetter(Row::slots),
-            Codec.INT.optionalFieldOf("selected", 0).forGetter(Row::selected)
+            Codec.INT.optionalFieldOf("selected", 0).forGetter(Row::selected),
+            UUIDUtil.CODEC.optionalFieldOf("work_settlement").forGetter(Row::workSettlement)
     ).apply(instance, Row::new));
     static final Codec<CitizenPocketInventory> CODEC = ROW.listOf(0, MAX_RESIDENTS)
             .fieldOf("residents").codec().comapFlatMap(CitizenPocketInventory::decode,
@@ -57,6 +61,7 @@ final class CitizenPocketInventory extends SavedData {
         final SimpleContainer slots = new SimpleContainer(SLOTS);
         final UUID[] claims = new UUID[SLOTS];
         int selected;
+        UUID workSettlement;
     }
 
     private final Map<UUID, Inventory> rows = new LinkedHashMap<>();
@@ -81,7 +86,8 @@ final class CitizenPocketInventory extends SavedData {
                 }
             }
             if (!cells.isEmpty() || inventory.selected != 0)
-                result.add(new Row(entry.getKey(), List.of(), List.copyOf(cells), inventory.selected));
+                result.add(new Row(entry.getKey(), List.of(), List.copyOf(cells), inventory.selected,
+                        Optional.ofNullable(inventory.workSettlement)));
         }
         return List.copyOf(result);
     }
@@ -107,6 +113,18 @@ final class CitizenPocketInventory extends SavedData {
                 inventory.slots.setItem(cell.index(), cell.stack().map(ItemStack::copy).orElse(ItemStack.EMPTY));
                 inventory.claims[cell.index()] = cell.claim().orElse(null);
             }
+            inventory.workSettlement = row.workSettlement().orElse(null);
+            var workClaim = workClaim(row.resident());
+            int workCount = 0;
+            for (int index = 0; index < SLOTS; index++) {
+                if (!workClaim.equals(inventory.claims[index])) continue;
+                workCount++;
+                var stack = inventory.slots.getItem(index);
+                if (!stack.isEmpty() && !MinecraftWorkCargo.recoverable(stack))
+                    return DataResult.error(() -> "Invalid resident work stack");
+            }
+            if (workCount != (inventory.workSettlement == null ? 0 : 1))
+                return DataResult.error(() -> "Invalid resident work claim");
             if (pockets.rows.putIfAbsent(row.resident(), inventory) != null)
                 return DataResult.error(() -> "Duplicate resident pocket inventory");
         }
@@ -200,7 +218,7 @@ final class CitizenPocketInventory extends SavedData {
      */
     boolean reserve(UUID resident, UUID order, List<Integer> indexes) {
         requireNonNull(order);
-        if (indexes.isEmpty() || indexes.size() > SLOTS) return false;
+        if (workClaim(resident).equals(order) || indexes.isEmpty() || indexes.size() > SLOTS) return false;
         var unique = new HashSet<Integer>();
         for (int index : indexes) {
             if (!indexValid(index) || !unique.add(index)) return false;
@@ -231,7 +249,7 @@ final class CitizenPocketInventory extends SavedData {
     boolean replaceClaimed(UUID resident, UUID order, List<Change> changes) {
         requireNonNull(order);
         var inventory = rows.get(resident);
-        if (inventory == null || changes.isEmpty() || changes.size() > SLOTS) return false;
+        if (workClaim(resident).equals(order) || inventory == null || changes.isEmpty() || changes.size() > SLOTS) return false;
         var seen = new HashSet<Integer>();
         for (var change : changes) {
             int index = change.index();
@@ -248,7 +266,7 @@ final class CitizenPocketInventory extends SavedData {
     int release(UUID resident, UUID order) {
         requireNonNull(order);
         var inventory = rows.get(resident);
-        if (inventory == null) return 0;
+        if (workClaim(resident).equals(order) || inventory == null) return 0;
         int released = 0;
         for (int i = 0; i < SLOTS; i++) {
             if (order.equals(inventory.claims[i])) {
@@ -258,6 +276,104 @@ final class CitizenPocketInventory extends SavedData {
         }
         if (released > 0) setDirty();
         return released;
+    }
+
+    private static UUID workClaim(UUID resident) {
+        return UUID.nameUUIDFromBytes(("livingrealms:legacy_work:" + resident)
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** The old job API sees one actual reserved main slot, never additional storage. */
+    WorkView workView(UUID resident, UUID settlement) {
+        requireNonNull(resident);
+        requireNonNull(settlement);
+        var inventory = rows.get(resident);
+        if (inventory != null && inventory.workSettlement != null
+                && !settlement.equals(inventory.workSettlement)) return null;
+        return new WorkView(resident, settlement);
+    }
+
+    final class WorkView implements Container {
+        private final UUID resident;
+        private final UUID settlement;
+        private final UUID claim;
+
+        private WorkView(UUID resident, UUID settlement) {
+            this.resident = resident;
+            this.settlement = settlement;
+            claim = workClaim(resident);
+        }
+
+        private int index(Inventory inventory) {
+            if (inventory == null || !settlement.equals(inventory.workSettlement)) return -1;
+            for (int i = 0; i < SLOTS; i++) if (claim.equals(inventory.claims[i])) return i;
+            return -1;
+        }
+
+        /** Call before any native source debit, harvest or loose item pickup. */
+        boolean prepare() {
+            var inventory = admit(resident);
+            if (inventory == null) return false;
+            if (index(inventory) >= 0) return true;
+            if (inventory.workSettlement != null) return false;
+            for (int i = 0; i < SLOTS; i++) {
+                if (inventory.claims[i] == null && inventory.slots.getItem(i).isEmpty()) {
+                    inventory.claims[i] = claim;
+                    inventory.workSettlement = settlement;
+                    setDirty();
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void releaseEmpty() {
+            var inventory = rows.get(resident);
+            int index = index(inventory);
+            if (index < 0 || !inventory.slots.getItem(index).isEmpty()) return;
+            inventory.claims[index] = null;
+            inventory.workSettlement = null;
+            setDirty();
+        }
+
+        @Override public int getContainerSize() { return 1; }
+        @Override public boolean isEmpty() { return getItem(0).isEmpty(); }
+        @Override public ItemStack getItem(int slot) {
+            var inventory = rows.get(resident);
+            int index = index(inventory);
+            return slot == 0 && index >= 0 ? inventory.slots.getItem(index) : ItemStack.EMPTY;
+        }
+        @Override public ItemStack removeItem(int slot, int amount) {
+            if (slot != 0 || amount <= 0) return ItemStack.EMPTY;
+            var held = getItem(0);
+            if (held.isEmpty()) return ItemStack.EMPTY;
+            var removed = held.split(amount);
+            if (held.isEmpty()) setItem(0, ItemStack.EMPTY);
+            else setChanged();
+            return removed;
+        }
+        @Override public ItemStack removeItemNoUpdate(int slot) {
+            var held = getItem(slot);
+            if (!held.isEmpty()) setItem(0, ItemStack.EMPTY);
+            return held;
+        }
+        @Override public void setItem(int slot, ItemStack stack) {
+            var inventory = rows.get(resident);
+            int index = index(inventory);
+            if (slot != 0 || index < 0) {
+                if (!stack.isEmpty()) throw new IllegalStateException("Work slot not prepared");
+                return;
+            }
+            if (!stack.isEmpty() && !validStack(stack)) throw new IllegalArgumentException("Invalid work stack");
+            inventory.slots.setItem(index, stack);
+            setChanged();
+        }
+        @Override public void setChanged() { setDirty(); }
+        @Override public boolean stillValid(Player player) { return false; }
+        @Override public void clearContent() { setItem(0, ItemStack.EMPTY); }
+        @Override public boolean canPlaceItem(int slot, ItemStack stack) {
+            return slot == 0 && index(rows.get(resident)) >= 0 && MinecraftWorkCargo.recoverable(stack);
+        }
     }
 
     List<ItemStack> contents(UUID resident) {

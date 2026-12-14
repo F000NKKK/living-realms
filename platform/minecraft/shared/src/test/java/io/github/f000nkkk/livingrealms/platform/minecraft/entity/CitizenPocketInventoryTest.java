@@ -27,7 +27,7 @@ final class CitizenPocketInventoryTest {
     static void bootstrap() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        for (var item : new Item[]{Items.COBBLESTONE, Items.APPLE}) {
+        for (var item : new Item[]{Items.COBBLESTONE, Items.APPLE, Items.WHEAT}) {
             var holder = item.builtInRegistryHolder();
             if (!holder.areComponentsBound()) {
                 holder.bindComponents(DataComponentMap.builder().set(DataComponents.MAX_STACK_SIZE, 64).build());
@@ -187,6 +187,53 @@ final class CitizenPocketInventoryTest {
         assertEquals(36, restored.release(FIRST, order));
         assertTrue(restored.insert(FIRST, item).isEmpty());
         assertEquals(1, restored.slot(FIRST, 0).getCount());
+    }
+
+    @Test
+    void legacyJobViewUsesRealMainCapacityAndRetainsCargoAfterReload() {
+        var inventory = new CitizenPocketInventory();
+        var home = new UUID(0, 80);
+        var foreign = new UUID(0, 81);
+        var work = inventory.workView(FIRST, home);
+        assertTrue(work.isEmpty());
+        assertTrue(work.prepare());
+        work.setItem(0, new ItemStack(Items.WHEAT, 3));
+        assertEquals(3, inventory.slot(FIRST, 0).getCount());
+        assertTrue(inventory.claim(FIRST, 0).isPresent());
+        assertTrue(inventory.insert(FIRST, new ItemStack(Items.WHEAT, 5)).isEmpty());
+        assertEquals(3, work.getItem(0).getCount());
+        assertEquals(5, inventory.slot(FIRST, 1).getCount());
+        work.releaseEmpty();
+        assertNull(inventory.workView(FIRST, foreign));
+        var restored = roundTrip(inventory);
+        assertNull(restored.workView(FIRST, foreign));
+        var recreated = restored.workView(FIRST, home);
+        assertEquals(3, recreated.getItem(0).getCount());
+        assertEquals(2, recreated.removeItem(0, 2).getCount());
+        assertEquals(1, restored.slot(FIRST, 0).getCount());
+        assertEquals(1, recreated.removeItemNoUpdate(0).getCount());
+        recreated.releaseEmpty();
+        assertTrue(restored.claim(FIRST, 0).isEmpty());
+        assertNotNull(restored.workView(FIRST, foreign));
+        assertTrue(restored.insert(FIRST, new ItemStack(Items.APPLE, 1)).isEmpty());
+        assertTrue(restored.slot(FIRST, 0).is(Items.APPLE));
+    }
+
+    @Test
+    void fullMainInventoryRefusesNewWorkWithoutCreatingExtraSlot() {
+        var inventory = new CitizenPocketInventory();
+        var work = inventory.workView(FIRST, new UUID(0, 80));
+        for (int i = 0; i < 36; i++)
+            assertTrue(inventory.insert(FIRST, new ItemStack(Items.COBBLESTONE, 64)).isEmpty());
+        assertFalse(work.prepare());
+        assertTrue(work.isEmpty());
+        assertFalse(work.canPlaceItem(0, new ItemStack(Items.WHEAT, 1)));
+        assertThrows(IllegalStateException.class, () -> work.setItem(0, new ItemStack(Items.WHEAT, 1)));
+        assertEquals(36, inventory.contents(FIRST).size());
+        var independent = inventory.workView(SECOND, new UUID(0, 80));
+        assertTrue(independent.prepare());
+        independent.releaseEmpty();
+        assertTrue(inventory.claim(SECOND, 0).isEmpty());
     }
 
     @Test

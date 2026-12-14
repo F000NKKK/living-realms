@@ -74,6 +74,17 @@ final class CitizenWorkInventory extends SavedData {
         return storage.computeIfAbsent(TYPE);
     }
 
+    /** Read the old archive without admitting a new legacy slot. */
+    boolean accepts(UUID resident, UUID settlement) {
+        var slot = slots.get(resident);
+        return slot == null || slot.settlement().equals(settlement);
+    }
+
+    SimpleContainer existing(UUID resident) {
+        var slot = slots.get(resident);
+        return slot == null ? null : slot.container();
+    }
+
     /** Recreated projections borrow the same authoritative slot, never a copy. */
     SimpleContainer bind(UUID resident, UUID settlement) {
         var slot = slots.get(resident);

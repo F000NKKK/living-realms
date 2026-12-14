@@ -4829,7 +4829,8 @@ public final class MinecraftRealmZones {
                 finishFarmOrder(job, false);
                 return;
             }
-            if (!MinecraftStarterSeeding.pickup(survey.barrel(seed.stock()), seed.slot(), worker.workCargo())) {
+            if (!worker.prepareWorkCargo()
+                    || !MinecraftStarterSeeding.pickup(survey.barrel(seed.stock()), seed.slot(), worker.workCargo())) {
                 finishFarmOrder(job, false);
                 return;
             }
@@ -5451,6 +5452,7 @@ public final class MinecraftRealmZones {
             }
             if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
+                worker.releaseEmptyWorkCargo();
         } finally {
             job.memory().close();
         }
@@ -5503,7 +5505,7 @@ public final class MinecraftRealmZones {
         farmCarrier = worker;
         boolean picked = false;
         try {
-            picked = MinecraftFarmCargo.pickup(worker.workCargo(), item);
+            picked = worker.prepareWorkCargo() && MinecraftFarmCargo.pickup(worker.workCargo(), item);
         } catch (RuntimeException error) {
             if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm crop pickup", error);
         }
@@ -5535,6 +5537,7 @@ public final class MinecraftRealmZones {
             }
             if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
+                worker.releaseEmptyWorkCargo();
             }
             releaseFarmCargo(job);
             if (!automatic && currentUiPlayer(job.owner())) settlementFeedback(job.owner(), job.delivery() != null
@@ -7787,6 +7790,10 @@ public final class MinecraftRealmZones {
             return;
         }
         // Pick up everything within reach at this stance. Walk to other drops before unloading.
+        if (!worker.prepareWorkCargo()) {
+            finishWoodHaul(haul, false);
+            return;
+        }
         for (var id : haul.looseLogs) {
             var nearby = heldWoodLog(player, id, survey);
             if (nearby == null || !nearby.onGround() || nearby.distanceToSqr(worker) > WOOD_REACH_SQUARED) continue;
@@ -7869,12 +7876,16 @@ public final class MinecraftRealmZones {
         woodHaul = null;
         var job = haul.order;
         try {
-            woodWorker(job).ifPresent(worker -> worker.showWorkProp(CitizenEntity.WorkProp.NONE));
+            woodWorker(job).ifPresent(worker -> {
+                worker.showWorkProp(CitizenEntity.WorkProp.NONE);
+                worker.releaseEmptyWorkCargo();
+            });
             var route = activeCitizenRoutes.get(job.worker());
             if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
                 cancelCitizenRouteStep(activeServer, job.worker());
             }
             releaseCarriedWood(haul);
+            if (haul.carrier != null) haul.carrier.releaseEmptyWorkCargo();
             releaseWoodDrops(haul);
             if (arrived && haul.stored == job.work().logCount() && !job.followup()
                     && liveWoodScope(job.owner(), job.settlement(), job.marker(), job.grove())) {
@@ -8258,7 +8269,8 @@ public final class MinecraftRealmZones {
                 return;
             }
             if (job.materials() instanceof BreadMaterials bread) {
-                if (!MinecraftStarterBread.pickup(player.level(), barrel, bread.plan(), worker.workCargo())) {
+                if (!worker.prepareWorkCargo()
+                        || !MinecraftStarterBread.pickup(player.level(), barrel, bread.plan(), worker.workCargo())) {
                     finishStarterWorkshop(job, false);
                     return;
                 }
@@ -8389,7 +8401,7 @@ public final class MinecraftRealmZones {
         }
         boolean mined;
         try {
-            if (!worker.workCargo().getItem(0).isEmpty()) {
+            if (!worker.workCargo().getItem(0).isEmpty() || !worker.prepareWorkCargo()) {
                 finishStarterWorkshop(job, false);
                 return;
             }
@@ -8450,6 +8462,7 @@ public final class MinecraftRealmZones {
             }
             if (job.owner().level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker) {
                 worker.showWorkProp(CitizenEntity.WorkProp.NONE);
+                worker.releaseEmptyWorkCargo();
             }
             if (!automaticBakery && job.supplyOrder() == null && currentUiPlayer(job.owner())) {
                 var task = switch (job.materials()) {

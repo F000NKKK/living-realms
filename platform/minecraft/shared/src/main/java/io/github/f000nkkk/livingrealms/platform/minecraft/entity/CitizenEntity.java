@@ -34,6 +34,7 @@ import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.Container;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -94,11 +95,22 @@ public final class CitizenEntity extends PathfinderMob {
     private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
     private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
 
-    private SimpleContainer workCargo = new SimpleContainer(1);
+    private CitizenPocketInventory.WorkView mainWork;
+    private SimpleContainer legacyWork = new SimpleContainer(1);
+    private CitizenPocketInventory pockets;
 
-    /** Bound projections borrow the authoritative resident work slot. */
-    public SimpleContainer workCargo() {
-        return workCargo;
+    /** Old nonempty cargo is recovered in place; new work uses reserved main inventory capacity. */
+    public Container workCargo() {
+        if (mainWork == null || (legacyWork != null && !legacyWork.isEmpty())) return legacyWork;
+        return mainWork;
+    }
+
+    public boolean prepareWorkCargo() {
+        return (legacyWork == null || legacyWork.isEmpty()) && mainWork != null && mainWork.prepare();
+    }
+
+    public void releaseEmptyWorkCargo() {
+        if (mainWork != null) mainWork.releaseEmpty();
     }
 
     // Transient server-only context of the last successfully published style.
@@ -144,9 +156,16 @@ public final class CitizenEntity extends PathfinderMob {
         requireNonNull(lookup);
         if (!(level() instanceof ServerLevel world)) return false;
         var inventory = CitizenWorkInventory.open(world.getServer());
-        var slot = inventory == null ? null : inventory.bind(getUUID(), settlement);
-        if (slot == null) return false;
-        workCargo = slot;
+        var personal = CitizenPocketInventory.open(world.getServer());
+        if (inventory == null || personal == null || !inventory.accepts(getUUID(), settlement)) return false;
+        var view = personal.workView(getUUID(), settlement);
+        if (view == null) return false;
+        var old = inventory.existing(getUUID());
+        if (old != null && !old.isEmpty() && !view.isEmpty()) return false;
+        legacyWork = old;
+        mainWork = view;
+        pockets = personal;
+        mainWork.releaseEmpty();
         familyLookup = lookup;
         projectionSettlement = settlement;
         return true;
@@ -167,7 +186,6 @@ public final class CitizenEntity extends PathfinderMob {
                 && item instanceof StarterTimberDrop eligibility && eligibility.livingRealms$isOrdinaryLooseItem(),
                 nearby, PICKUP_LIMIT);
         if (nearby.isEmpty()) return;
-        var pockets = CitizenPocketInventory.open(serverLevel.getServer());
         if (pockets == null) return;
         for (var item : nearby) {
             var stack = item.getItem();
