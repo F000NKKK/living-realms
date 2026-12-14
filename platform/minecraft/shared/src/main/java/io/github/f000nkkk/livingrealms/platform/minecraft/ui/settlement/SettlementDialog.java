@@ -197,7 +197,8 @@ public final class SettlementDialog {
     public static void development(ServerPlayer player, String root, UUID settlement, long revision,
             SettlementDevelopment.Housing housing, SettlementDevelopment.Food food, boolean constructionAvailable,
             boolean supplyAllowed, Optional<Cuboid> supplySelection, Optional<StarterFarm.Survey> farm,
-            Optional<Cuboid> farmSelection, Optional<Cuboid> breadBench, Optional<BlockPoint> rationStock,
+            Optional<Cuboid> farmSelection, Optional<Cuboid> breadBench, Optional<BlockPoint> bakeryStock,
+            Optional<BlockPoint> assignedRationStock, Optional<BlockPoint> rationSelection,
             boolean rationEnabled, long dailyDemand, long rationDay, long lastDemand, int lastConsumed, int bakeryTarget) {
         var body = new ArrayList<PlainMessage>();
         body.add(line("development_objective"));
@@ -219,6 +220,8 @@ public final class SettlementDialog {
         }
         body.add(line("ration_demand", dailyDemand));
         body.add(line(rationEnabled ? "ration_active" : "ration_inactive"));
+        assignedRationStock.ifPresent(stock -> body.add(line("ration_stock_location", stock.x(), stock.y(), stock.z())));
+        rationSelection.ifPresent(stock -> body.add(line("ration_selected_location", stock.x(), stock.y(), stock.z())));
         if (rationDay >= 0) body.add(line("ration_result", rationDay, lastConsumed, lastDemand, lastDemand - lastConsumed));
         body.add(line("bread_hint"));
         body.add(bakeryTarget > 0 ? line("bakery_active", bakeryTarget) : line("bakery_inactive"));
@@ -265,7 +268,7 @@ public final class SettlementDialog {
         }
         if (constructionAvailable) breadBench.ifPresent(bounds -> {
             actions.add(action("bread_craft", command + " bread_craft " + trailArgument(bounds)));
-            rationStock.ifPresent(stock -> {
+            bakeryStock.ifPresent(stock -> {
                 for (int target : new int[]{16, 32, 64}) {
                     actions.add(action("bakery_target_" + target, command + " bakery_set "
                             + trailArgument(bounds) + " " + stockArgument(stock) + " " + target));
@@ -273,8 +276,9 @@ public final class SettlementDialog {
             });
         });
         if (constructionAvailable && bakeryTarget > 0) actions.add(action("bakery_stop", command + " bakery_stop"));
-        if (constructionAvailable && !rationEnabled) rationStock.ifPresent(stock ->
-                actions.add(action("ration_enable", command + " ration_enable " + stockArgument(stock))));
+        if (constructionAvailable) rationSelection.ifPresent(stock ->
+                actions.add(action(assignedRationStock.isPresent() ? "ration_reassign" : "ration_enable",
+                        command + " ration_enable " + stockArgument(stock))));
         actions.add(action("development", command + " development"));
         player.openDialog(Holder.direct(new MultiActionDialog(common, List.copyOf(actions),
                 Optional.of(NoticeDialog.DEFAULT_ACTION), 1)));
