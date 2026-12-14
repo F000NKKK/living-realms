@@ -2839,6 +2839,9 @@ public final class MinecraftRealmZones {
         citizens.simulateDay(seed, nextDay,
                 DEMOGRAPHY_EVENT_BUDGET, DEMOGRAPHY_PAIR_BUDGET,
                 this::demographicResources, (mother, father) -> true); // Family exclusivity is enforced by the session.
+        if (foodRations instanceof Some<MinecraftFoodRations>(var ledger)) {
+            if (ledger.advanceDay(citizens.day())) ledger.queueSave(server);
+        }
     }
 
     /** Explicit operator and founder opt-in to a bounded, dedicated supply area.
@@ -4707,7 +4710,11 @@ public final class MinecraftRealmZones {
         if (!mealVisits.remove(job.worker(), job)) return;
         try {
             var route = activeCitizenRoutes.get(job.worker());
-            if (route != null && route.player() == job.owner() && activeCitizenRoutes.remove(job.worker(), route)) {
+            if (route != null && route.player() == job.owner()
+                    && route.settlement().id().equals(job.settlement().id())
+                    && route.task().goal().equals(job.berth())
+                    && route.startedAt() == job.expires() - CRAFT_TIMEOUT_TICKS
+                    && activeCitizenRoutes.remove(job.worker(), route)) {
                 cancelCitizenRouteStep(activeServer, job.worker());
             }
         } finally {
