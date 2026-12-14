@@ -190,6 +190,19 @@ final class MinecraftFoodRations extends SavedData {
     }
 
     Receipt get(UUID settlement) { return entries.get(settlement); }
+
+    /** Farm production uses the consumption stock once explicitly assigned.
+     * An unavailable or stale assignment must not silently redirect food to construction.
+     * Before the first assignment only, allow the existing construction stock bootstrap.
+     */
+    BlockPoint productionStock(Settlement settlement, Receipt authorized, BlockPoint construction) {
+        var assigned = get(settlement.id());
+        if (assigned == null)
+            return construction != null && settlement.territory().contains(construction) ? construction : null;
+        return assigned == authorized && assigned.matches(settlement, assigned.point())
+                && settlement.territory().contains(assigned.point()) ? assigned.point() : null;
+    }
+
     boolean enable(Settlement settlement, BlockPoint stock) {
         if (stock == null || !settlement.territory().contains(stock)) return false;
         var previous = get(settlement.id());
