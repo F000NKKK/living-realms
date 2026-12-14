@@ -191,7 +191,7 @@ public final class CitizenPopulation {
     /** Filter identity columns before detaching only the requested resident IDs. */
     public Result<List<UUID>, Admission> residentIds(UUID settlement) {
         return snapshotSettlementRows(settlement, (chunk, row) -> true,
-                (identity, chunk, row) -> identity.citizen(), Comparator.naturalOrder());
+                (identity, chunk, row) -> identity.citizen(), Comparator.<UUID>naturalOrder());
     }
 
     /** Bounded cold metadata snapshot, in stable UUID order; never contains ECS handles. */
