@@ -26,6 +26,24 @@ public final class MinecraftWorkCargo {
                         || stack.is(net.minecraft.world.item.Items.RAW_IRON)));
     }
 
+    /** Exact single-slot pickup, shared by jobs that carry ordinary persisted resources.
+     * Call only after owner-thread, source and physical arrival checks. */
+    static boolean pickup(Container stock, int index, ItemStack expected, int amount, Container carrier) {
+        if (stock == null || carrier == null || stock == carrier || carrier.getContainerSize() != 1
+                || !carrier.getItem(0).isEmpty() || index < 0 || index >= stock.getContainerSize()
+                || amount <= 0 || expected.isEmpty() || amount > expected.getCount()
+                || expected.getCount() > expected.getMaxStackSize()
+                || !ItemStack.matches(stock.getItem(index), expected)) return false;
+        var held = expected.copyWithCount(amount);
+        if (!recoverable(held)) return false;
+        var remainder = expected.copy();
+        remainder.shrink(amount);
+        stock.setItem(index, remainder.isEmpty() ? ItemStack.EMPTY : remainder);
+        stock.setChanged();
+        carrier.setItem(0, held);
+        return true;
+    }
+
     static boolean room(Container stock, ItemStack held) {
         if (stock == null || !recoverable(held)) return false;
         int remaining = held.getCount();

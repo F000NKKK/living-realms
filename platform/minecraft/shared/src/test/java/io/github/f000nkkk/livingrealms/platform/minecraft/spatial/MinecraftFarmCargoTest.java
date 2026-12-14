@@ -106,6 +106,47 @@ final class MinecraftFarmCargoTest {
     }
 
     @Test
+    void exactPickupRejectsStaleStockAndOccupiedCarrierWithoutMutation() {
+        var stock = new SimpleContainer(stack(Items.WHEAT_SEEDS, 8), stack(Items.OAK_LOG, 5));
+        var cargo = new SimpleContainer(1);
+        var expected = stock.getItem(0).copy();
+        stock.getItem(0).shrink(1);
+        assertFalse(MinecraftWorkCargo.pickup(stock, 0, expected, 1, cargo));
+        assertEquals(7, stock.getItem(0).getCount());
+        assertTrue(cargo.getItem(0).isEmpty());
+        cargo.setItem(0, stack(Items.BREAD, 1));
+        assertFalse(MinecraftWorkCargo.pickup(stock, 0, stock.getItem(0).copy(), 1, cargo));
+        assertEquals(7, stock.getItem(0).getCount());
+        cargo.setItem(0, ItemStack.EMPTY);
+        assertFalse(MinecraftWorkCargo.pickup(stock, 0, stock.getItem(0).copy(), 0, cargo));
+        assertFalse(MinecraftWorkCargo.pickup(stock, 0, stock.getItem(0).copy(), 8, cargo));
+        assertTrue(MinecraftWorkCargo.pickup(stock, 1, stock.getItem(1).copy(), 3, cargo));
+        assertEquals(2, stock.getItem(1).getCount());
+        assertEquals(3, cargo.getItem(0).getCount());
+        assertTrue(cargo.getItem(0).is(Items.OAK_LOG));
+    }
+
+    @Test
+    void eachSeedIsPhysicallyTakenAndCanBeReturnedAfterInterruption() {
+        for (var crop : io.github.f000nkkk.livingrealms.core.settlement.StarterFarm.Crop.values()) {
+            var item = MinecraftFarmCrops.seed(crop);
+            var stock = new SimpleContainer(stack(item, 2));
+            var cargo = new SimpleContainer(1);
+            var slot = MinecraftStarterSeeding.reserve(stock, crop).orElseThrow();
+            assertTrue(MinecraftStarterSeeding.pickup(stock, slot, cargo));
+            assertEquals(1, stock.getItem(0).getCount());
+            assertTrue(MinecraftStarterSeeding.carried(cargo, crop));
+            assertFalse(MinecraftStarterSeeding.pickup(stock, slot, cargo));
+            assertTrue(MinecraftWorkCargo.food(cargo.getItem(0)));
+            assertEquals(1, MinecraftWorkCargo.deposit(cargo, stock));
+            assertEquals(2, stock.getItem(0).getCount());
+            assertTrue(cargo.getItem(0).isEmpty());
+            assertTrue(MinecraftStarterSeeding.pickup(stock, slot, cargo));
+            assertTrue(MinecraftStarterSeeding.carried(cargo, crop));
+        }
+    }
+
+    @Test
     void recoveryAcceptsOnlySavedCargoAndChecksFullStackCapacity() {
         for (var item : new Item[]{Items.OAK_LOG, Items.COBBLESTONE, Items.COAL, Items.RAW_IRON}) {
             assertTrue(MinecraftWorkCargo.recoverable(stack(item, 5)));

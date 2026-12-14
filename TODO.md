@@ -15,6 +15,10 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] Add reusable exact single-slot work cargo pickup (ordinary recoverable items, exact before image, empty carrier, bounded count); use it for all seven planting materials. Planting now physically withdraws one seed at the stock and consumes the carried item via native placement at the field. A changed source before pickup cancels; after pickup no remote inventory debit occurs. Interrupted seeds remain in saved cargo and use existing food recovery.
+- [x] Add regression coverage for stale stock, occupied carrier, count bounds, construction resource pickup and all seven seed pickup/return cycles.
+- [ ] Verify all loaders and native seed placement, failure, cancellation and reload. Same-chunk planting admission and cross-file durability limitations remain. Generic transfer order scheduler, separate source/destination designations and logistics profession remain open.
+
 - [x] Bread work now withdraws three real wheat at the stock, replaces the resident's retained work cargo with one vanilla bread at the bench, and deposits it at the authorized stock on return. Unfinished ingredients or output remain in the UUID-owned saved slot and use bounded food cargo recovery on cancellation or reload. Reject changed ingredients, wrong cargo and full destination; allow delivery of an already-produced loaf if the reserve fills en route.
 - [x] Add pickup, one-time crafting, full destination and work cargo archive regression tests.
 - [x] Bind real registry item components in the archive fixture and cover baked bread as recoverable work cargo but not a raw crop. Both failing loader scenarios reproduced, then 10/10 targeted tests passed on verified Minecraft 26.3 server classes and Java 25.

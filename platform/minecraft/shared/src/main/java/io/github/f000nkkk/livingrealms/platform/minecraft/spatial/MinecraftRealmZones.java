@@ -4807,7 +4807,9 @@ public final class MinecraftRealmZones {
         var seed = job.seed();
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         if (seed != null && (!seed.stock().equals(foodProductionStock(player, settlement, job.marker()))
-                || !MinecraftStarterSeeding.current(survey.barrel(seed.stock()), seed.slot()))) {
+                || (farmFetchingSeed
+                        ? !MinecraftStarterSeeding.current(survey.barrel(seed.stock()), seed.slot())
+                        : !MinecraftStarterSeeding.carried(worker.workCargo(), seed.slot().crop())))) {
             finishFarmOrder(job, false);
             return;
         }
@@ -4827,9 +4829,11 @@ public final class MinecraftRealmZones {
                 finishFarmOrder(job, false);
                 return;
             }
-            var display = seed.slot().expected().copy();
-            display.setCount(1);
-            worker.showWorkItem(display);
+            if (!MinecraftStarterSeeding.pickup(survey.barrel(seed.stock()), seed.slot(), worker.workCargo())) {
+                finishFarmOrder(job, false);
+                return;
+            }
+            worker.showWorkItem(worker.workCargo().getItem(0));
             return;
         }
         if (farmStrikeAt == 0) {
@@ -4846,7 +4850,7 @@ public final class MinecraftRealmZones {
         try {
             harvested = seed == null ? MinecraftDemographicSupplyReader.harvestCrop(player, job.field().bounds(),
                     settlement.territory(), job.work()) : MinecraftStarterSeeding.plant(player, settlement.territory(),
-                    job.field().bounds(), job.work(), seed.stock(), seed.slot());
+                    job.field().bounds(), job.work(), seed.stock(), seed.slot(), worker.workCargo());
         } catch (RuntimeException error) {
             if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm farm work at {}", job.work().crop(), error);
         } finally {

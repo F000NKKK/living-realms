@@ -37,25 +37,38 @@ final class MinecraftStarterSeeding {
                 && ItemStack.matches(barrel.getItem(slot.index()), slot.expected());
     }
 
-    /** Vanilla placement consumes the exact borrowed stock stack; same chunk limits save divergence. */
+    static boolean pickup(Container barrel, SeedSlot slot, Container carrier) {
+        return current(barrel, slot)
+                && MinecraftWorkCargo.pickup(barrel, slot.index(), slot.expected(), 1, carrier);
+    }
+
+    static boolean carried(Container carrier, StarterFarm.Crop crop) {
+        return MinecraftWorkCargo.ordinary(carrier.getItem(0), MinecraftFarmCrops.seed(crop), 1);
+    }
+
+    /** Vanilla placement consumes the physical carried seed, never a remote stock slot. */
     static boolean plant(ServerPlayer owner, Cuboid territory, Cuboid field, StarterFarm.Work work,
-            BlockPoint stock, SeedSlot slot) {
+            BlockPoint stock, SeedSlot slot, Container carrier) {
         var world = owner.level();
         if (!world.getServer().isSameThread() || owner.isSpectator() || !owner.mayBuild()
                 || !MinecraftStarterWorkshop.sameChunk(stock, work.crop())
                 || !MinecraftDemographicSupplyReader.plantingOffers(owner, field, territory, slot.crop()).contains(work)) return false;
-        var barrel = new MinecraftStarterWoodSurvey(owner, territory).barrel(stock);
-        if (!current(barrel, slot)) return false;
-        var stack = barrel.getItem(slot.index());
+        if (!carried(carrier, slot.crop())) return false;
+        var stack = carrier.getItem(0);
         if (!(stack.getItem() instanceof BlockItem seed) || seed.getBlock() != MinecraftFarmCrops.block(slot.crop())) return false;
         var crop = work.crop();
         var target = new BlockPos(crop.x(), crop.y(), crop.z());
         var context = new SeedUse(world, stack, target);
         if (!context.getClickedPos().equals(target)) return false;
-        var result = seed.place(context);
-        barrel.setChanged();
-        return result.consumesAction() && world.getBlockState(target).is(MinecraftFarmCrops.block(slot.crop()))
-                && barrel.getItem(slot.index()).getCount() == slot.expected().getCount() - 1;
+        try {
+            var result = seed.place(context);
+            return result.consumesAction() && world.getBlockState(target).is(MinecraftFarmCrops.block(slot.crop()))
+                    && stack.isEmpty();
+        } finally {
+            // Vanilla mutates the borrowed stack directly; mark saved cargo dirty even on failure.
+            if (stack.isEmpty()) carrier.setItem(0, ItemStack.EMPTY);
+            else carrier.setChanged();
+        }
     }
 
     private static final class SeedUse extends BlockPlaceContext {
