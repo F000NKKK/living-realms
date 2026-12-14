@@ -71,6 +71,25 @@ final class CitizenProfileDialogTest {
         assertEquals("87654321", ((Component) lines.get(4).getArgs()[0]).getString());
     }
 
+    @Test
+    void displaysNutritionOnlyForAuthorizedKnownRations() {
+        var family = new CitizenFamilySnapshot(CitizenFamilySnapshot.Parentage.UNRECORDED, none(), none(),
+                0, java.util.List.of());
+        for (int units = 0; units <= 3; units++) {
+            var body = CitizenProfileDialog.create(none(), some(family), units).common().body();
+            var ration = translated(((PlainMessage) body.get(body.size() - 2)).contents());
+            assertEquals(CitizenProfileDialog.KEY + "nutrition.ration", ration.getKey());
+            assertEquals(units, ration.getArgs()[0]);
+            assertEquals(3, ration.getArgs()[1]);
+            assertEquals(CitizenProfileDialog.KEY + (units == 3 ? "nutrition.fed" : units == 0
+                    ? "nutrition.hungry" : "nutrition.partial"),
+                    translated(((PlainMessage) body.getLast()).contents()).getKey());
+        }
+        assertEquals(2, CitizenProfileDialog.create(none(), none(), 0).common().body().size());
+        assertEquals(CitizenProfileDialog.create(none(), some(family)).common().body(),
+                CitizenProfileDialog.create(none(), some(family), -1).common().body());
+    }
+
     private static void assertLine(PlainMessage message, String line, String value) {
         var contents = translated(message.contents());
         assertEquals(CitizenProfileDialog.KEY + line, contents.getKey());
