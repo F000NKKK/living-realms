@@ -112,4 +112,24 @@ final class MinecraftDailyFoodTest {
         }));
         assertFalse(partial.commit(stock, items -> fail("Do not replay after unknown outcome")));
     }
+
+    @Test
+    void twoArrivalsAtOneStockCannotBothConsumeTheSameFood() {
+        var stock = new SimpleContainer(stack(Items.BREAD, 4), stack(Items.POTATO, 4));
+        var first = MinecraftDailyFood.planMeal(stock, 3);
+        var staleSecond = MinecraftDailyFood.planMeal(stock, 3);
+        assertEquals(3, first.consumed());
+        assertTrue(first.commit(stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        assertFalse(staleSecond.commit(stock, items -> fail("Already consumed by first arrival")));
+        var second = MinecraftDailyFood.planMeal(stock, 3);
+        assertEquals(1, second.consumed());
+        assertTrue(second.commit(stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        assertTrue(stock.getItem(0).isEmpty());
+        assertEquals(4, stock.getItem(1).getCount());
+        assertEquals(4, first.consumed() + second.consumed());
+    }
 }
