@@ -87,4 +87,77 @@ final class MinecraftFoodRationsTest {
         assertEquals(2, restored.get(ID).units(b, 3));
         assertFalse(restored.due(restored.get(ID), 3));
     }
+
+    @Test
+    void cumulativeDeficitPersistsAndRecoversOnlyOnConfirmedRations() {
+        var ledger = new MinecraftFoodRations();
+        var resident = new UUID(0, 10);
+        var roster = java.util.List.of(resident);
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        ledger.record(ledger.get(ID), 1, 3, 0, roster);
+        assertEquals(3, ledger.get(ID).debt(resident));
+        assertEquals(0, ledger.get(ID).workUnits(resident, 1));
+        assertEquals(-1, ledger.get(ID).workUnits(resident, 2));
+        ledger.record(ledger.get(ID), 10, 3, 0, roster);
+        assertEquals(6, ledger.get(ID).debt(resident), "unobserved days must not accrue");
+        for (long day = 11; day <= 15; day++) {
+            ledger.record(ledger.get(ID), day, 3, 0, roster);
+        }
+        assertEquals(12, ledger.get(ID).debt(resident));
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertEquals(12, restored.get(ID).debt(resident));
+        assertTrue(restored.enable(SETTLEMENT, SECOND));
+        assertEquals(12, restored.get(ID).debt(resident));
+        assertThrows(IllegalArgumentException.class, () -> restored.record(restored.get(ID), 15, 3, 3, roster));
+        for (int step = 1; step <= 4; step++) {
+            long day = 15 + step;
+            restored.record(restored.get(ID), day, 3, 3, roster);
+            assertEquals(12 - step * 3, restored.get(ID).debt(resident));
+            assertEquals(3, restored.get(ID).units(resident, day), "actual allocation remains unchanged");
+            assertEquals(step - 1, restored.get(ID).workUnits(resident, day));
+        }
+        assertTrue(restored.get(ID).nutrition().isEmpty());
+    }
+
+    @Test
+    void nutritionSurvivesOtherSettlementRosterPruningAndClearsDepartedResidents() {
+        var ledger = new MinecraftFoodRations();
+        var resident = new UUID(0, 10);
+        var otherResident = new UUID(0, 11);
+        var other = new Settlement(new UUID(0, 20), OWNER,
+                new NamespacedId("minecraft", "overworld"), PLOT, new Revision(1));
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        assertTrue(ledger.enable(other, SECOND));
+        ledger.record(ledger.get(ID), 1, 3, 0, java.util.List.of(resident));
+        ledger.record(ledger.get(other.id()), 2, 3, 3, java.util.List.of(otherResident));
+        assertTrue(ledger.get(ID).roster().isEmpty());
+        assertEquals(3, ledger.get(ID).debt(resident));
+        assertEquals(-1, ledger.get(ID).workUnits(resident, 2));
+        var newcomer = new UUID(0, 12);
+        ledger.record(ledger.get(ID), 3, 3, 2, java.util.List.of(newcomer));
+        assertEquals(0, ledger.get(ID).debt(resident));
+        assertEquals(1, ledger.get(ID).debt(newcomer));
+    }
+
+    @Test
+    void rejectsCorruptNutritionAndReadsLegacyRationReceipt() {
+        var ledger = new MinecraftFoodRations();
+        var resident = new UUID(0, 10);
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        ledger.record(ledger.get(ID), 1, 3, 0, java.util.List.of(resident));
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
+        var entry = saved.getAsJsonArray("rations").get(0).getAsJsonObject();
+        var nutrition = entry.getAsJsonArray("nutrition");
+        var row = nutrition.get(0).getAsJsonObject();
+        row.addProperty("debt", 13);
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
+        row.addProperty("debt", 3);
+        nutrition.add(row.deepCopy());
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
+        entry.remove("nutrition");
+        var legacy = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertEquals(0, legacy.get(ID).debt(resident));
+        assertEquals(0, legacy.get(ID).units(resident, 1));
+    }
 }
