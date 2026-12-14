@@ -383,6 +383,58 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void sealedLiveDeliveryRetainsEmptyClaimsForCrashReobservation() {
+        var pockets = new CitizenPocketInventory();
+        var orders = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders();
+        var order = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
+                new UUID(0, 100), new UUID(0, 200), new UUID(0, 300),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("test", "world"),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 64, 0),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(1, 64, 0),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("minecraft", "cobblestone"),
+                65, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        assertTrue(orders.submit(order));
+        var ticket = orders.assign(order.id(), FIRST, 128, 128, pockets.transportRoom(FIRST, sample)).orElseThrow();
+        assertTrue(pockets.reserveTransport(FIRST, order.id(), sample, 65));
+        var source = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64), sample.copyWithCount(64));
+        var pickup = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP;
+        var deposit = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT;
+        var load = ResidentStockTransfer.prepare(source, pockets, FIRST, order.id(), sample, 65,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.executeRetainingDelivery(orders.holdPublication(ticket, pickup).orElseThrow(),
+                        () -> ResidentStockTransfer.sealedOutcome(load.publish(items -> publishStock(source, items))))
+                        .orElseThrow());
+        var carrying = orders.current(order.id()).orElseThrow();
+        var destination = new net.minecraft.world.SimpleContainer(2);
+        var unload = ResidentStockTransfer.prepare(destination, pockets, FIRST, order.id(), sample, 65,
+                ResidentStockTransfer.Direction.DEPOSIT).orElseThrow();
+        var evidence = unload.evidence();
+        var publication = orders.holdPublication(carrying, deposit).orElseThrow();
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.executeRetainingDelivery(publication, () -> ResidentStockTransfer.sealedOutcome(
+                        unload.publish(items -> publishStock(destination, items)))).orElseThrow());
+        var confirmed = orders.current(order.id()).orElseThrow();
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.DELIVERY_CONFIRMED,
+                confirmed.phase());
+        assertTrue(orders.ownsWorker(FIRST));
+        assertTrue(pockets.claim(FIRST, 0).isPresent());
+        assertTrue(pockets.claim(FIRST, 1).isPresent());
+        assertEquals(65, destination.getItems().stream().mapToInt(ItemStack::getCount).sum());
+        assertEquals(ResidentTransferEvidence.State.AFTER,
+                evidence.observe(destination, roundTrip(pockets), FIRST, order.id()));
+        var restored = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.restore(
+                orders.limits(), orders.snapshot()).orElseThrow();
+        assertEquals(deposit, restored.recoverySelection(restored.current(order.id()).orElseThrow())
+                .orElseThrow().transfer());
+        assertTrue(orders.executeRetainingDelivery(publication, () -> fail("replay")).isEmpty());
+        assertTrue(orders.holdPublication(confirmed, deposit).isEmpty());
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                ResidentStockTransfer.sealedOutcome(ResidentStockTransfer.Outcome.NO_EFFECT));
+    }
+
+    @Test
     void detachedTransferEvidenceSurvivesCodecAndDistinguishesBothSidesOfPublication() {
         var pockets = new CitizenPocketInventory();
         var order = new UUID(0, 100);

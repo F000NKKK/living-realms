@@ -342,7 +342,12 @@ public final class CitizenTransportOrders {
         return true;
     }
 
-    private synchronized void finish(Ticket expected, Transfer transfer, NativeOutcome outcome) {
+    private void finish(Ticket expected, Transfer transfer, NativeOutcome outcome) {
+        finish(expected, transfer, outcome, false);
+    }
+
+    private synchronized void finish(Ticket expected, Transfer transfer, NativeOutcome outcome,
+            boolean retainDelivery) {
         publishing.remove(expected.order().id());
         if (outcome != NativeOutcome.UNCERTAIN) uncertainTransfers.remove(expected.order().id());
         revision++;
@@ -350,8 +355,11 @@ public final class CitizenTransportOrders {
             case NO_EFFECT -> { }
             case UNCERTAIN -> replace(expected, expected.worker(), Phase.UNCERTAIN);
             case APPLIED -> {
-                if (transfer == Transfer.PICKUP) replace(expected, expected.worker(), Phase.CARRYING);
-                else {
+                if (transfer == Transfer.PICKUP) {
+                    replace(expected, expected.worker(), Phase.CARRYING);
+                } else if (retainDelivery) {
+                    replace(expected, expected.worker(), Phase.DELIVERY_CONFIRMED);
+                } else {
                     releaseAssignment(expected);
                     retire(expected);
                 }
@@ -375,8 +383,19 @@ public final class CitizenTransportOrders {
         return publication.isEmpty() ? Optional.empty() : execute(publication.orElseThrow(), nativeWork);
     }
 
-    /** The held publication is consumed once, even if the native operation fails. */
+    /** Immediate retirement requires a host that has already established durable custody. */
     public Optional<NativeOutcome> execute(Publication publication, Supplier<NativeOutcome> nativeWork) {
+        return execute(publication, nativeWork, false);
+    }
+
+    /** Native deposit retains all claims until durable retirement, just as recovery does. */
+    public Optional<NativeOutcome> executeRetainingDelivery(Publication publication,
+            Supplier<NativeOutcome> nativeWork) {
+        return execute(publication, nativeWork, true);
+    }
+
+    private Optional<NativeOutcome> execute(Publication publication, Supplier<NativeOutcome> nativeWork,
+            boolean retainDelivery) {
         requireNonNull(nativeWork);
         if (!claimPublication(publication)) return Optional.empty();
         NativeOutcome outcome = NativeOutcome.UNCERTAIN;
@@ -385,7 +404,7 @@ public final class CitizenTransportOrders {
         } catch (RuntimeException error) {
             outcome = NativeOutcome.UNCERTAIN;
         } finally {
-            finish(publication.ticket, publication.transfer, outcome);
+            finish(publication.ticket, publication.transfer, outcome, retainDelivery);
         }
         return Optional.of(outcome);
     }

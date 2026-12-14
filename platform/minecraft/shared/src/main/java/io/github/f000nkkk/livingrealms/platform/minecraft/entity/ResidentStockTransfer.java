@@ -112,6 +112,13 @@ final class ResidentStockTransfer {
         return Optional.of(new Plan(stock, inventory, resident, order, before, after, cargo.orElseThrow()));
     }
 
+    /** Sealed native publication never releases claims or permits a blind retry. */
+    static CitizenTransportOrders.NativeOutcome sealedOutcome(Outcome outcome) {
+        return outcome == Outcome.APPLIED ? CitizenTransportOrders.NativeOutcome.APPLIED
+                : CitizenTransportOrders.NativeOutcome.UNCERTAIN;
+    }
+
+    // Legacy immediate retirement adapter, used by the existing isolated tests only.
     static CitizenTransportOrders.NativeOutcome complete(Outcome outcome, CitizenPocketInventory inventory,
             CitizenTransportOrders.Ticket ticket, CitizenTransportOrders.Transfer transfer) {
         return switch (outcome) {

@@ -230,12 +230,11 @@ public final class CitizenEntity extends PathfinderMob {
             return orders.execute(prepared.publication,
                     () -> io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN);
         }
-        return orders.execute(prepared.publication, () -> {
+        return orders.executeRetainingDelivery(prepared.publication, () -> {
             var outcome = ResidentStockTransfer.apply(world, barrel, prepared.plan);
             // A sealed but stale before-image must be reconciled, not silently retried.
-            return outcome == ResidentStockTransfer.Outcome.NO_EFFECT
-                    ? io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.UNCERTAIN
-                    : ResidentStockTransfer.complete(outcome, pockets, ticket, transfer);
+            // Successful deposit retains native reservations until durable retirement.
+            return ResidentStockTransfer.sealedOutcome(outcome);
         });
     }
 
