@@ -61,4 +61,30 @@ final class MinecraftFoodRationsTest {
         entries.add(entries.get(0).deepCopy());
         assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, encoded).error().isPresent());
     }
+
+    @Test
+    void savedRationRosterPreservesIndividualSharesAndExpiresWithDay() {
+        var ledger = new MinecraftFoodRations();
+        var a = new UUID(0, 10);
+        var b = new UUID(0, 11);
+        var roster = java.util.List.of(a, b);
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        var receipt = ledger.get(ID);
+        assertTrue(ledger.canAllocate(receipt, 2, roster));
+        assertFalse(ledger.canAllocate(receipt, 2, java.util.List.of(b, a)));
+        ledger.record(receipt, 2, 6, 3, roster);
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        var result = restored.get(ID);
+        assertEquals(2, result.units(a, 2));
+        assertEquals(1, result.units(b, 2));
+        assertEquals(-1, result.units(new UUID(0, 12), 2));
+        assertEquals(-1, result.units(a, 3));
+        assertTrue(restored.enable(SETTLEMENT, SECOND));
+        assertEquals(2, restored.get(ID).units(a, 2));
+        restored.record(restored.get(ID), 3, 6, 3, roster);
+        assertEquals(1, restored.get(ID).units(a, 3));
+        assertEquals(2, restored.get(ID).units(b, 3));
+        assertFalse(restored.due(restored.get(ID), 3));
+    }
 }
