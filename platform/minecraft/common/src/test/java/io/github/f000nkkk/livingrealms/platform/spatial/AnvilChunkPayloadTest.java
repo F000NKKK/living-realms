@@ -80,6 +80,14 @@ final class AnvilChunkPayloadTest {
         assertThrows(IOException.class, () -> AnvilChunkPayload.read(directory, 0, 0));
         Files.write(path, new byte[2 * SECTOR + 1]);
         assertThrows(IOException.class, () -> AnvilChunkPayload.read(directory, 0, 0));
+        // Location is valid in sector units, but the live file ends before the
+        // four-byte length and one-byte compression header can be read.
+        var shortHeader = ByteBuffer.allocate(2 * SECTOR + 4);
+        shortHeader.putInt(0, (2 << 8) | 1);
+        shortHeader.putInt(2 * SECTOR, 2);
+        Files.write(path, shortHeader.array());
+        var failure = assertThrows(IOException.class, () -> AnvilChunkPayload.read(directory, 0, 0));
+        assertEquals("Missing or invalid Anvil chunk location", failure.getMessage());
         for (int location : new int[]{(1 << 8) | 1, 2 << 8, (3 << 8) | 1, (2 << 8) | 2}) {
             var bytes = ByteBuffer.allocate(3 * SECTOR);
             bytes.putInt(0, location);
