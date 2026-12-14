@@ -141,7 +141,7 @@ final class MinecraftFoodRationsTest {
     }
 
     @Test
-    void rejectsCorruptNutritionAndReadsLegacyRationReceipt() {
+    void rejectsCorruptNutritionAndIncompleteAlphaSchema() {
         var ledger = new MinecraftFoodRations();
         var resident = new UUID(0, 10);
         assertTrue(ledger.enable(SETTLEMENT, FIRST));
@@ -156,8 +156,11 @@ final class MinecraftFoodRationsTest {
         nutrition.add(row.deepCopy());
         assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
         entry.remove("nutrition");
-        var legacy = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
-        assertEquals(0, legacy.get(ID).debt(resident));
-        assertEquals(0, legacy.get(ID).units(resident, 1));
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
+        nutrition.remove(1);
+        entry.add("nutrition", nutrition);
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).result().isPresent());
+        entry.remove("roster");
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).error().isPresent());
     }
 }
