@@ -178,4 +178,26 @@ final class MinecraftFoodRationsTest {
         assertFalse(restored.due(restored.get(ID), 1, infant));
         assertEquals(4, restored.get(ID).consumed());
     }
+
+    @Test
+    void farmProductionUsesBootstrapOnlyBeforeExplicitFoodAssignment() {
+        var ledger = new MinecraftFoodRations();
+        var outside = new BlockPoint(33, 64, 4);
+        assertEquals(FIRST, ledger.productionStock(SETTLEMENT, null, FIRST));
+        assertNull(ledger.productionStock(SETTLEMENT, null, outside));
+        assertNull(ledger.productionStock(SETTLEMENT, null, null));
+        assertTrue(ledger.enable(SETTLEMENT, SECOND));
+        var authorized = ledger.get(ID);
+        assertEquals(SECOND, ledger.productionStock(SETTLEMENT, authorized, FIRST));
+        assertEquals(SECOND, ledger.productionStock(SETTLEMENT, authorized, null));
+        assertNull(ledger.productionStock(SETTLEMENT, null, FIRST));
+        var foreign = new Settlement(ID, B, SETTLEMENT.dimension(), PLOT, new Revision(1));
+        assertNull(ledger.productionStock(foreign, authorized, FIRST));
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        assertNull(ledger.productionStock(SETTLEMENT, authorized, SECOND));
+        assertEquals(FIRST, ledger.productionStock(SETTLEMENT, ledger.get(ID), SECOND));
+        var restored = roundTrip(ledger);
+        assertNull(restored.productionStock(SETTLEMENT, ledger.get(ID), SECOND));
+        assertEquals(FIRST, restored.productionStock(SETTLEMENT, restored.get(ID), SECOND));
+    }
 }
