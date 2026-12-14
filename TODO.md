@@ -13,6 +13,12 @@ For each development increment, update this file in the same commit, split the a
 - [x] Send long flat starter-house work/return candidates to the existing resident route scheduler before searching. A first plan beyond the walk budget or a failed live fallback releases just the candidate; normal stance/exit retry keeps the order. Revalidate each move on the owner thread. Preserve live scaffold routing for short and vertical paths.
 - [ ] Verify on all loaders and with the scaffolded native build scenario. Detached flat proofs do not cover vertical scaffold edges; the live planner still handles these and unsuccessful flat proofs.
 
+## Current increment: generic resident transport orders
+
+- [x] Add Minecraft-independent bounded transport order domain with stable priority/FIFO queue, explicit resource and endpoints, exclusive worker and whole-endpoint claims, phase-specific identity tickets, confirmed full pickup/deposit, pre-pickup retry, retained recovery and uncertain-effect quarantine.
+- [x] Add core regression tests for capacity, conflicts across resources/settlements, dimensions, stale tickets, recovery and quarantine.
+- [ ] Verify core tests and strict coverage in CI. Integrate native stock designations, authorization, route scheduler and saved cargo; no active generic transport order in the Minecraft runtime yet. Implement persisted order/uncertainty reconciliation and partial-effect accounting before enabling native generic transfers. Coordinate with existing independent job systems, add logistics skill and UI. See docs/resident-transport.md.
+
 ## Current increment: resident nutrition and persistence
 
 - [x] Add reusable exact single-slot work cargo pickup (ordinary recoverable items, exact before image, empty carrier, bounded count); use it for all seven planting materials. Planting now physically withdraws one seed at the stock and consumes the carried item via native placement at the field. A changed source before pickup cancels; after pickup no remote inventory debit occurs. Interrupted seeds remain in saved cargo and use existing food recovery.

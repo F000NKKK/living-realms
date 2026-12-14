@@ -1,0 +1,9 @@
+# Resident transport orders
+
+The core CitizenTransportOrders domain models bounded, owner-thread-confined orders without Minecraft dependencies. A request identifies settlement, dimension, two different stock positions, resource, amount (1–64), and priority. At most 32 orders are retained. The pending view is immutable and stable in priority/FIFO order.
+
+A host supplies fresh stock availability and destination room for the exact resource. Assigning a worker exclusively reserves both whole physical endpoints within this domain, independent of resource or settlement. This conservative policy avoids allocating the same free slots to different items. Assignment does not reserve native inventory against players, hoppers, or other job systems; the host must revalidate and coordinate those mutations separately. No routes or inventory changes are performed by the core.
+
+The current ticket is identity-checked, not value-checked. A confirmed complete pickup moves TO_SOURCE to CARRYING. A verified no-effect interruption before pickup requeues the order; after pickup it moves to RECOVERY while retaining the worker and both endpoints. A complete confirmed delivery retires the order. Uncertain native effects quarantine the ticket with its claims; partial effects must be treated as uncertain, not as a clean refusal. No automatic release or replay is allowed. Reconciliation, persisted order identity, crash-safe native custody and runtime scheduling are subsequent work.
+
+This is a logical scheduling foundation, not a player-accessible transport job yet. Integrate with the existing resident route scheduler and persisted work cargo before enabling any new native transfer. Use a single shared domain for competing jobs and apply current settlement, stock, owner, worker and actual arrival checks on each native effect.

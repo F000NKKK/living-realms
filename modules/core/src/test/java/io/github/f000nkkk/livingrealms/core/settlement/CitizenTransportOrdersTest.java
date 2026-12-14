@@ -1,0 +1,147 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.util.List;
+import java.util.UUID;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import org.junit.jupiter.api.Test;
+
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.*;
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenTransportOrdersTest {
+    private static final NamespacedId WORLD = new NamespacedId("test", "world");
+    private static final NamespacedId OTHER = new NamespacedId("test", "other");
+    private static final NamespacedId WHEAT = new NamespacedId("test", "wheat");
+    private static final NamespacedId STONE = new NamespacedId("test", "stone");
+    private static UUID id(int n) { return new UUID(0, n); }
+    private static BlockPoint point(int x) { return new BlockPoint(x, 64, 0); }
+
+    private static CitizenTransportOrders.Order order(int n, int from, int to,
+            CitizenTransportOrders.Priority priority) {
+        return new CitizenTransportOrders.Order(id(n), id(100), WORLD, point(from), point(to), WHEAT, 3, priority);
+    }
+
+    @Test
+    void validatesRequestAndBoundsQueueWithStablePriority() {
+        assertThrows(IllegalArgumentException.class, () -> order(1, 0, 0, NORMAL));
+        for (int count : new int[]{0, 65}) {
+            assertThrows(IllegalArgumentException.class, () -> new CitizenTransportOrders.Order(
+                    id(1), id(100), WORLD, point(0), point(1), WHEAT, count, NORMAL));
+        }
+        var orders = new CitizenTransportOrders();
+        var low = order(1, 0, 1, LOW);
+        var high = order(2, 2, 3, URGENT);
+        var normal = order(3, 4, 5, NORMAL);
+        var secondHigh = order(4, 6, 7, URGENT);
+        assertTrue(orders.submit(low));
+        assertTrue(orders.submit(high));
+        assertFalse(orders.submit(high));
+        assertTrue(orders.submit(normal));
+        assertTrue(orders.submit(secondHigh));
+        var pending = orders.pending();
+        assertEquals(List.of(high, secondHigh, normal, low), pending);
+        assertThrows(UnsupportedOperationException.class, pending::clear);
+        assertTrue(orders.assign(high.id(), id(90), 3, 3).isPresent());
+        assertEquals(List.of(secondHigh, normal, low), orders.pending());
+        for (int n = 5; n <= CitizenTransportOrders.CAPACITY; n++)
+            assertTrue(orders.submit(order(n, 2*n, 2*n+1, LOW)));
+        assertFalse(orders.submit(order(33, 80, 81, LOW)));
+        assertEquals(4, pending.size());
+        var queued = orders.current(low.id()).orElseThrow();
+        assertTrue(orders.cancelQueued(queued));
+        assertFalse(orders.cancelQueued(queued));
+        assertTrue(orders.submit(order(33, 80, 81, LOW)));
+    }
+
+    @Test
+    void reservesBothPhysicalEndpointsAcrossResourcesAndSettlements() {
+        var orders = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var sourceConflict = order(2, 0, 2, NORMAL);
+        var destinationConflict = new CitizenTransportOrders.Order(id(3), id(101), WORLD,
+                point(3), point(1), STONE, 3, NORMAL);
+        var reversed = order(4, 1, 0, NORMAL);
+        var free = order(5, 5, 6, NORMAL);
+        var differentDimension = new CitizenTransportOrders.Order(id(6), id(100), OTHER,
+                point(0), point(1), WHEAT, 3, NORMAL);
+        for (var order : List.of(a, sourceConflict, destinationConflict, reversed, free, differentDimension))
+            assertTrue(orders.submit(order));
+        assertTrue(orders.assign(id(99), id(20), 3, 3).isEmpty());
+        assertTrue(orders.assign(a.id(), id(20), 2, 3).isEmpty());
+        assertTrue(orders.assign(a.id(), id(20), 3, 2).isEmpty());
+        var ticket = orders.assign(a.id(), id(20), 3, 3).orElseThrow();
+        assertTrue(orders.assign(a.id(), id(21), 3, 3).isEmpty());
+        assertTrue(orders.assign(sourceConflict.id(), id(21), 3, 3).isEmpty());
+        assertTrue(orders.assign(destinationConflict.id(), id(21), 3, 3).isEmpty());
+        assertTrue(orders.assign(reversed.id(), id(21), 3, 3).isEmpty());
+        assertTrue(orders.assign(free.id(), id(20), 3, 3).isEmpty());
+        assertTrue(orders.assign(free.id(), id(22), 3, 3).isPresent());
+        assertTrue(orders.assign(differentDimension.id(), id(23), 3, 3).isPresent());
+        assertFalse(orders.cancelQueued(ticket));
+        assertTrue(orders.interrupt(ticket));
+        assertTrue(orders.assign(sourceConflict.id(), id(20), 3, 3).isPresent());
+    }
+
+    @Test
+    void exactPhaseTicketsPreventReplayAndRetainInterruptedCargo() {
+        var orders = new CitizenTransportOrders();
+        var order = order(1, 0, 1, NORMAL);
+        assertTrue(orders.submit(order));
+        var queued = orders.current(order.id()).orElseThrow();
+        assertFalse(orders.interrupt(queued));
+        assertFalse(orders.uncertain(queued));
+        assertFalse(orders.deposited(queued, 3));
+        var first = orders.assign(order.id(), id(20), 3, 3).orElseThrow();
+        assertEquals(TO_SOURCE, first.phase());
+        assertTrue(orders.interrupt(first));
+        var next = orders.assign(order.id(), id(20), 3, 3).orElseThrow();
+        assertNotSame(first, next);
+        assertEquals(first, next);
+        assertTrue(orders.pickedUp(first, 3).isEmpty());
+        assertTrue(orders.pickedUp(next, 2).isEmpty());
+        assertFalse(orders.deposited(next, 3));
+        var carrying = orders.pickedUp(next, 3).orElseThrow();
+        assertEquals(CARRYING, carrying.phase());
+        assertTrue(orders.pickedUp(next, 3).isEmpty());
+        assertFalse(orders.deposited(carrying, 2));
+        assertTrue(orders.interrupt(carrying));
+        var recovery = orders.current(order.id()).orElseThrow();
+        assertEquals(RECOVERY, recovery.phase());
+        assertEquals(id(20), recovery.worker());
+        assertFalse(orders.interrupt(recovery));
+        assertFalse(orders.deposited(carrying, 3));
+        assertTrue(orders.submit(order(2, 0, 2, LOW)));
+        assertTrue(orders.assign(id(2), id(21), 3, 3).isEmpty());
+        assertTrue(orders.deposited(recovery, 3));
+        assertFalse(orders.deposited(recovery, 3));
+        assertTrue(orders.current(order.id()).isEmpty());
+        var another = orders.assign(id(2), id(20), 3, 3).orElseThrow();
+        assertTrue(orders.deposited(orders.pickedUp(another, 3).orElseThrow(), 3));
+    }
+
+    @Test
+    void uncertainEffectsQuarantineEveryActivePhaseWithoutReleasingClaims() {
+        for (var phase : List.of(TO_SOURCE, CARRYING, RECOVERY)) {
+            var orders = new CitizenTransportOrders();
+            assertTrue(orders.submit(order(1, 0, 1, NORMAL)));
+            var ticket = orders.assign(id(1), id(20), 3, 3).orElseThrow();
+            if (phase != TO_SOURCE) ticket = orders.pickedUp(ticket, 3).orElseThrow();
+            if (phase == RECOVERY) {
+                assertTrue(orders.interrupt(ticket));
+                ticket = orders.current(id(1)).orElseThrow();
+            }
+            assertTrue(orders.uncertain(ticket));
+            var held = orders.current(id(1)).orElseThrow();
+            assertEquals(UNCERTAIN, held.phase());
+            assertFalse(orders.uncertain(held));
+            assertFalse(orders.interrupt(held));
+            assertFalse(orders.cancelQueued(held));
+            assertFalse(orders.deposited(held, 3));
+            assertTrue(orders.pickedUp(held, 3).isEmpty());
+            assertTrue(orders.submit(order(2, 0, 2, NORMAL)));
+            assertTrue(orders.assign(id(2), id(21), 3, 3).isEmpty());
+        }
+    }
+}
