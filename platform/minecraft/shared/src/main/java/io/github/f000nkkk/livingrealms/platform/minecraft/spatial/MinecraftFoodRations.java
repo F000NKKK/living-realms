@@ -127,20 +127,24 @@ final class MinecraftFoodRations extends SavedData {
             NUTRITION.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("nutrition").forGetter(Receipt::nutrition)
     ).apply(instance, Receipt::new));
 
-    private record Archive(List<Receipt> rations, List<MinecraftMealCargo> cargo) {}
+    private record Archive(List<Receipt> rations, List<MinecraftMealCargo> cargo, List<UUID> uncertainReturns) {}
     private static final Codec<Archive> ARCHIVE = RecordCodecBuilder.create(instance -> instance.group(
             ENTRY.listOf(0, CAPACITY).fieldOf("rations").forGetter(Archive::rations),
             MinecraftMealCargo.CODEC.listOf(0, MinecraftMealCargo.CAPACITY)
-                    .fieldOf("meal_cargo").forGetter(Archive::cargo)
+                    .fieldOf("meal_cargo").forGetter(Archive::cargo),
+            UUIDUtil.CODEC.listOf(0, MinecraftMealCargo.CAPACITY)
+                    .fieldOf("uncertain_returns").forGetter(Archive::uncertainReturns)
     ).apply(instance, Archive::new));
     static final Codec<MinecraftFoodRations> CODEC = ARCHIVE.comapFlatMap(MinecraftFoodRations::decode,
-            registry -> new Archive(new ArrayList<>(registry.entries.values()), new ArrayList<>(registry.cargo.values())));
+            registry -> new Archive(new ArrayList<>(registry.entries.values()), new ArrayList<>(registry.cargo.values()),
+                    registry.uncertainReturns.stream().sorted().toList()));
     private static final SavedDataType<MinecraftFoodRations> TYPE =
             new SavedDataType<>(ID, MinecraftFoodRations::new, CODEC, DataFixTypes.SAVED_DATA_COMMAND_STORAGE);
     private final Map<UUID, Receipt> entries = new LinkedHashMap<>();
     private final Map<UUID, MinecraftMealCargo> cargo = new LinkedHashMap<>();
-    // In-flight or uncertain returns cannot be delivered or replayed in this session.
-    private final Set<UUID> blockedReturns = new HashSet<>();
+    // Temporary reentrancy guard; known uncertain outcomes persist across normal saves.
+    private final Set<UUID> returning = new HashSet<>();
+    private final Set<UUID> uncertainReturns = new HashSet<>();
 
     private static DataResult<MinecraftFoodRations> decode(Archive saved) {
         var registry = new MinecraftFoodRations();
@@ -158,6 +162,10 @@ final class MinecraftFoodRations extends SavedData {
                     || (receipt.day() >= held.pickupDay() && receipt.units(held.beneficiary(), receipt.day()) >= 0))
                 return DataResult.error(() -> "Invalid or duplicate portable meal cargo");
             registry.cargo.put(held.carrier(), held);
+        }
+        for (var carrier : saved.uncertainReturns()) {
+            if (!registry.cargo.containsKey(carrier) || !registry.uncertainReturns.add(carrier))
+                return DataResult.error(() -> "Invalid or duplicate uncertain meal return");
         }
         return DataResult.success(registry);
     }
@@ -215,7 +223,9 @@ final class MinecraftFoodRations extends SavedData {
     /** Detached bounded recovery candidates; physical authorization is not implied. */
     List<MinecraftMealCargo> cargoSnapshot() { return List.copyOf(cargo.values()); }
 
-    boolean returnBlocked(UUID carrier) { return blockedReturns.contains(carrier); }
+    boolean returnBlocked(UUID carrier) {
+        return returning.contains(carrier) || uncertainReturns.contains(carrier);
+    }
 
     private boolean hasCargoFor(UUID beneficiary) {
         return cargo.values().stream().anyMatch(held -> held.beneficiary().equals(beneficiary));
@@ -272,25 +282,29 @@ final class MinecraftFoodRations extends SavedData {
     }
 
     /** Owner-thread transaction. Test seam for the exact native inventory publication.
-     * A throwing callback has an uncertain outcome; retain cargo and quarantine it for this session.
+     * A throwing callback has an uncertain outcome; retain cargo and persist quarantine.
      */
     boolean returnCargo(Receipt receipt, MinecraftMealCargo held, Container stock,
             Consumer<NonNullList<ItemStack>> publish) {
         if (held == null || receipt == null || cargo.get(held.carrier()) != held
                 || !receipt.settlement().equals(held.settlement()) || get(held.settlement()) != receipt
-                || blockedReturns.contains(held.carrier())) return false;
+                || returnBlocked(held.carrier())) return false;
         var plan = MinecraftMealReturn.prepare(stock, held);
         if (plan == null) return false;
-        blockedReturns.add(held.carrier());
-        // Intentionally keep the block on exception: native publication may have occurred.
-        if (!plan.commit(stock, publish)) {
-            blockedReturns.remove(held.carrier());
-            return false;
+        returning.add(held.carrier());
+        try {
+            if (!plan.commit(stock, publish)) return false;
+            cargo.remove(held.carrier());
+            setDirty();
+            return true;
+        } catch (RuntimeException failure) {
+            // Native publication may have occurred. Do not retry even after a normal reload.
+            uncertainReturns.add(held.carrier());
+            setDirty();
+            throw failure;
+        } finally {
+            returning.remove(held.carrier());
         }
-        cargo.remove(held.carrier());
-        setDirty();
-        blockedReturns.remove(held.carrier());
-        return true;
     }
 
     /** Caller verifies live caregiver, recipient, membership and actual delivery reach. */
