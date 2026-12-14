@@ -23,6 +23,9 @@ final class MinecraftDailyFood {
         private final NonNullList<ItemStack> observed;
         private final NonNullList<ItemStack> replacement;
         private boolean attempted;
+        private boolean committed;
+        private boolean cargoReserved;
+        private boolean cargoClaimed;
 
         private Plan(Container source, long demand, int consumed, NonNullList<ItemStack> observed,
                 NonNullList<ItemStack> replacement, ItemStack firstFood, List<MinecraftMealCargo.Portion> portions) {
@@ -42,6 +45,20 @@ final class MinecraftDailyFood {
         List<MinecraftMealCargo.Portion> portions() { return portions; }
         NonNullList<ItemStack> replacement() { return copy(replacement); }
 
+        /** Reserve this exact debit for one cargo preparation, before native mutation. */
+        boolean reserveCargo() {
+            if (attempted || cargoReserved) return false;
+            cargoReserved = true;
+            return true;
+        }
+
+        /** Only a successful native debit can yield custody, and only once. */
+        boolean claimCargo() {
+            if (!committed || !cargoReserved || cargoClaimed) return false;
+            cargoClaimed = true;
+            return true;
+        }
+
         /** Owner-thread only. Refusal and callback failure both retire the plan. */
         boolean commit(Container stock, Consumer<NonNullList<ItemStack>> publish) {
             if (attempted) return false;
@@ -51,6 +68,7 @@ final class MinecraftDailyFood {
                 if (!ItemStack.matches(observed.get(i), stock.getItem(i))) return false;
             }
             if (consumed != 0) publish.accept(copy(replacement));
+            committed = true;
             return true;
         }
 
