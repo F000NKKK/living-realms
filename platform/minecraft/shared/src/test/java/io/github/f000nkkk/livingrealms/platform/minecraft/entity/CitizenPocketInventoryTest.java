@@ -383,6 +383,36 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void detachedTransferEvidenceSurvivesCodecAndDistinguishesBothSidesOfPublication() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        var stock = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64), sample.copyWithCount(64),
+                new ItemStack(Items.APPLE, 7));
+        assertTrue(pockets.reserveTransport(FIRST, order, sample, 100));
+        var plan = ResidentStockTransfer.prepare(stock, pockets, FIRST, order, sample, 100,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+                RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
+        var encoded = ResidentTransferEvidence.CODEC.encodeStart(ops, plan.evidence()).getOrThrow();
+        var evidence = ResidentTransferEvidence.CODEC.parse(ops, encoded).getOrThrow();
+        assertEquals(ResidentTransferEvidence.State.BEFORE, evidence.observe(stock, pockets, FIRST, order));
+        assertEquals(ResidentTransferEvidence.State.DIVERGED, evidence.observe(stock, pockets, SECOND, order));
+        assertEquals(ResidentStockTransfer.Outcome.APPLIED, plan.publish(items -> {
+            publishStock(stock, items);
+            assertEquals(ResidentTransferEvidence.State.SPLIT, evidence.observe(stock, pockets, FIRST, order));
+        }));
+        assertEquals(ResidentTransferEvidence.State.AFTER, evidence.observe(stock, pockets, FIRST, order));
+        assertEquals(ResidentTransferEvidence.State.AFTER, evidence.observe(stock, roundTrip(pockets), FIRST, order));
+        stock.getItem(2).shrink(1);
+        assertEquals(ResidentTransferEvidence.State.DIVERGED, evidence.observe(stock, pockets, FIRST, order));
+        var bad = encoded.getAsJsonObject().deepCopy();
+        var cargo = bad.getAsJsonArray("cargo");
+        cargo.add(cargo.get(0).deepCopy());
+        assertTrue(ResidentTransferEvidence.CODEC.parse(ops, bad).error().isPresent());
+    }
+
+    @Test
     void stockTransferRejectsFullDestinationAndChangedCarrierBeforeAnyWrite() {
         var pockets = new CitizenPocketInventory();
         var order = new UUID(0, 100);

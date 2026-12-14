@@ -48,6 +48,11 @@ final class ResidentStockTransfer {
             this.cargo = cargo;
         }
 
+        /** Capture before publication on the owner thread; encode with native registry ops before cold I/O. */
+        ResidentTransferEvidence evidence() {
+            return ResidentTransferEvidence.capture(before, after, cargo);
+        }
+
         /** Call on the owner thread; a refused or uncertain attempt cannot be replayed. */
         Outcome publish(Publisher publisher) {
             if (attempted) return Outcome.NO_EFFECT;

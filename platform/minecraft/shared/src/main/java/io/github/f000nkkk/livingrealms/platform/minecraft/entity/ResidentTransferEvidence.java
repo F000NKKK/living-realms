@@ -1,0 +1,110 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+
+/** Detached exact evidence; observation only, never permission to replay or repair. */
+final class ResidentTransferEvidence {
+    private static final int BARREL_SLOTS = 27;
+
+    enum State { BEFORE, AFTER, SPLIT, DIVERGED }
+
+    private record Stack(Optional<ItemStack> item) {
+        static Stack of(ItemStack stack) {
+            return new Stack(stack.isEmpty() ? Optional.empty() : Optional.of(stack.copy()));
+        }
+        ItemStack value() { return item.map(ItemStack::copy).orElse(ItemStack.EMPTY); }
+        boolean valid() {
+            return item.map(stack -> !stack.isEmpty() && stack.getCount() <= stack.getMaxStackSize()).orElse(true);
+        }
+    }
+
+    private static final Codec<Stack> STACK = ItemStack.CODEC.optionalFieldOf("item").codec()
+            .xmap(Stack::new, Stack::item);
+
+    private record Cell(int index, Stack before, Stack after) {}
+    private static final Codec<Cell> CELL = RecordCodecBuilder.create(instance -> instance.group(
+            Codec.INT.fieldOf("index").forGetter(Cell::index),
+            STACK.fieldOf("before").forGetter(Cell::before),
+            STACK.fieldOf("after").forGetter(Cell::after)
+    ).apply(instance, Cell::new));
+
+    private record Image(List<Stack> before, List<Stack> after, List<Cell> cargo) {}
+    private static final Codec<Image> IMAGE = RecordCodecBuilder.create(instance -> instance.group(
+            STACK.listOf(1, BARREL_SLOTS).fieldOf("stock_before").forGetter(Image::before),
+            STACK.listOf(1, BARREL_SLOTS).fieldOf("stock_after").forGetter(Image::after),
+            CELL.listOf(1, CitizenPocketInventory.SLOTS).fieldOf("cargo").forGetter(Image::cargo)
+    ).apply(instance, Image::new));
+
+    static final Codec<ResidentTransferEvidence> CODEC = IMAGE.comapFlatMap(image ->
+            valid(image) ? DataResult.success(new ResidentTransferEvidence(image))
+                    : DataResult.error(() -> "Invalid resident transfer evidence"), evidence -> evidence.image);
+
+    private final Image image;
+
+    private ResidentTransferEvidence(Image image) { this.image = image; }
+
+    static ResidentTransferEvidence capture(List<ItemStack> before, List<ItemStack> after,
+            List<CitizenPocketInventory.Change> changes) {
+        var image = new Image(before.stream().map(Stack::of).toList(), after.stream().map(Stack::of).toList(),
+                changes.stream().map(c -> new Cell(c.index(), Stack.of(c.expected()), Stack.of(c.replacement()))).toList());
+        if (!valid(image)) throw new IllegalArgumentException("Invalid transfer evidence");
+        return new ResidentTransferEvidence(image);
+    }
+
+    private static boolean valid(Image image) {
+        if (image.before().isEmpty() || image.before().size() > BARREL_SLOTS
+                || image.before().size() != image.after().size()
+                || image.cargo().isEmpty() || image.cargo().size() > CitizenPocketInventory.SLOTS
+                || image.before().stream().anyMatch(s -> !s.valid()) || image.after().stream().anyMatch(s -> !s.valid()))
+            return false;
+        boolean stockChanged = false;
+        for (int i = 0; i < image.before().size(); i++)
+            stockChanged |= !ItemStack.matches(image.before().get(i).value(), image.after().get(i).value());
+        var seen = new HashSet<Integer>();
+        for (var cell : image.cargo()) {
+            if (cell.index() < 0 || cell.index() >= CitizenPocketInventory.SLOTS || !seen.add(cell.index())
+                    || !cell.before().valid() || !cell.after().valid()
+                    || ItemStack.matches(cell.before().value(), cell.after().value())) return false;
+        }
+        return stockChanged;
+    }
+
+    /**
+     * Whole stock and all exact reserved cargo slots must agree. A missing claim
+     * (including a previously released claim) is deliberately not proof of delivery.
+     */
+    State observe(Container stock, CitizenPocketInventory inventory, UUID resident, UUID order) {
+        if (stock == null || inventory == null) return State.DIVERGED;
+        boolean stockBefore = matches(stock, image.before());
+        boolean stockAfter = matches(stock, image.after());
+        var forward = new ArrayList<CitizenPocketInventory.Change>(image.cargo().size());
+        var reverse = new ArrayList<CitizenPocketInventory.Change>(image.cargo().size());
+        for (var cell : image.cargo()) {
+            forward.add(new CitizenPocketInventory.Change(cell.index(), cell.before().value(), cell.after().value()));
+            reverse.add(new CitizenPocketInventory.Change(cell.index(), cell.after().value(), cell.before().value()));
+        }
+        boolean cargoBefore = inventory.matchesClaimed(resident, order, forward);
+        boolean cargoAfter = inventory.matchesClaimed(resident, order, reverse);
+        if (stockBefore && cargoBefore) return State.BEFORE;
+        if (stockAfter && cargoAfter) return State.AFTER;
+        if ((stockBefore && cargoAfter) || (stockAfter && cargoBefore)) return State.SPLIT;
+        return State.DIVERGED;
+    }
+
+    private static boolean matches(Container stock, List<Stack> expected) {
+        if (stock.getContainerSize() != expected.size()) return false;
+        for (int i = 0; i < expected.size(); i++)
+            if (!ItemStack.matches(stock.getItem(i), expected.get(i).value())) return false;
+        return true;
+    }
+}
