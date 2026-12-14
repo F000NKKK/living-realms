@@ -70,6 +70,12 @@ final class MinecraftFoodRations extends SavedData {
         int units(UUID citizen, long currentDay) {
             return day == currentDay ? CitizenRationAllocation.units(roster, day, consumed, citizen) : -1;
         }
+        /** Positive persisted debt is evidence even on an unobserved day.
+         * A missing sparse entry establishes zero only for a confirmed current member. */
+        int knownDebt(UUID citizen, long currentDay) {
+            int value = debt(citizen);
+            return value > 0 || units(citizen, currentDay) >= 0 ? value : -1;
+        }
         /** Preserve the daily fatigue floor, and allow accumulated debt to prolong recovery. */
         int workUnits(UUID citizen, long currentDay) {
             return CitizenNutritionPolicy.workUnits(debt(citizen), units(citizen, currentDay));
