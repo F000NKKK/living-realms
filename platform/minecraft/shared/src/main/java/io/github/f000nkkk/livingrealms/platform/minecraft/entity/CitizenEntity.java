@@ -111,6 +111,7 @@ public final class CitizenEntity extends PathfinderMob {
     public interface FamilyLookup {
         Option<CitizenFamilySnapshot> read(ServerPlayer visitor, UUID settlement, UUID citizen);
         default int rationUnits(UUID settlement, UUID citizen) { return -1; }
+        default int nutritionDebt(UUID settlement, UUID citizen) { return -1; }
     }
     private long nextSoundTick;
     private long idleRoamAfter;
@@ -195,7 +196,8 @@ public final class CitizenEntity extends PathfinderMob {
             var family = familyLookup.read(visitor, projectionSettlement, getUUID());
             CitizenProfileDialog.open(visitor, hasAppearance()
                     ? some(new CitizenProfileDialog.Appearance(visualStage(), visualSex())) : none(),
-                    family, family.isSome() ? familyLookup.rationUnits(projectionSettlement, getUUID()) : -1);
+                    family, family.isSome() ? familyLookup.rationUnits(projectionSettlement, getUUID()) : -1,
+                    family.isSome() ? familyLookup.nutritionDebt(projectionSettlement, getUUID()) : -1);
         }
         // Never allow generic held-item fallback (names, leads, spawn eggs or
         // equipment), including on the predicting client or a second hand.
