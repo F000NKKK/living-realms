@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
 import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +36,38 @@ final class CitizenTravelPlanningTest {
                 new BlockPoint(Integer.MIN_VALUE, 64, Integer.MIN_VALUE),
                 new BlockPoint(Integer.MAX_VALUE, 64, Integer.MAX_VALUE))));
         assertTrue(CitizenTravelPlanning.prefersInitialSnapshot(new CitizenRouteTask(origin, point(3, 64), 6)));
+    }
+
+    @Test
+    void retryCapturesOnlyCellsThatStillFitItsRemainingSteps() {
+        var wide = new Cuboid(new BlockPoint(-16, 60, -16), new BlockPoint(16, 68, 16));
+        var memory = new MemoryBudget(64 * 1024);
+        var start = point(0, 64);
+        var goal = point(2, 64);
+        var visited = new HashSet<BlockPoint>();
+        Predicate<BlockPoint> standing = position -> {
+            visited.add(position);
+            return !position.equals(point(1, 64));
+        };
+        try (var planning = new CitizenTravelPlanning(Thread::startVirtualThread, () -> 0L)) {
+            var impossible = new CitizenRouteTask(start, goal, 1);
+            assertFalse(planning.pulse(FIRST, impossible, wide, memory, standing).waiting());
+            assertTrue(visited.isEmpty());
+            assertEquals(0, memory.reservedBytes());
+
+            var noRoomToDetour = new CitizenRouteTask(start, goal, 3);
+            assertTrue(await(planning, FIRST, noRoomToDetour, wide, memory, standing).witness().isEmpty());
+            assertEquals(Set.of(start, point(1, 64), goal), visited);
+
+            visited.clear();
+            var possible = new CitizenRouteTask(start, goal, 4);
+            var witness = await(planning, FIRST, possible, wide, memory, standing).witness();
+            assertEquals(5, witness.size());
+            assertEquals(start, witness.getFirst());
+            assertEquals(goal, witness.getLast());
+            assertFalse(witness.contains(point(1, 64)));
+        }
+        assertEquals(0, memory.reservedBytes());
     }
 
     @Test
@@ -200,9 +234,14 @@ final class CitizenTravelPlanningTest {
 
     private static CitizenTravelPlanning.Pulse await(CitizenTravelPlanning planning, UUID resident,
             CitizenRouteTask task, MemoryBudget memory, Predicate<BlockPoint> standing) {
+        return await(planning, resident, task, TERRITORY, memory, standing);
+    }
+
+    private static CitizenTravelPlanning.Pulse await(CitizenTravelPlanning planning, UUID resident,
+            CitizenRouteTask task, Cuboid territory, MemoryBudget memory, Predicate<BlockPoint> standing) {
         long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         while (System.nanoTime() < timeout) {
-            var result = planning.pulse(resident, task, TERRITORY, memory, standing);
+            var result = planning.pulse(resident, task, territory, memory, standing);
             if (!result.waiting()) return result;
             Thread.yield();
         }

@@ -30,6 +30,7 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
     private final BlockPoint refuge;
     private final Cuboid area;
     private final int width;
+    private final int stepLimit;
     private final byte[] open;
     private final MemoryBudget budget;
     private final MemoryReservation lease;
@@ -40,11 +41,12 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
     private int captured;
 
     private ConstructionRetreatSnapshot(BlockPoint start, BlockPoint refuge, Cuboid area, int width, int cells,
-            MemoryBudget budget, MemoryReservation lease, long allowance, LongSupplier time) {
+            int stepLimit, MemoryBudget budget, MemoryReservation lease, long allowance, LongSupplier time) {
         this.start = start;
         this.refuge = refuge;
         this.area = area;
         this.width = width;
+        this.stepLimit = stepLimit;
         this.open = new byte[cells];
         this.budget = budget;
         this.lease = lease;
@@ -61,13 +63,23 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
 
     static Option<ConstructionRetreatSnapshot> start(Cuboid territory, BlockPoint start,
             BlockPoint refuge, int placements, MemoryBudget budget, LongSupplier time) {
+        return start(territory, start, refuge, placements, MAX_RADIUS, budget, time);
+    }
+
+    static Option<ConstructionRetreatSnapshot> startWalk(Cuboid territory, CitizenRouteTask task,
+            MemoryBudget budget, LongSupplier time) {
+        return start(territory, task.expected(), task.goal(), 1, task.remaining(), budget, time);
+    }
+
+    private static Option<ConstructionRetreatSnapshot> start(Cuboid territory, BlockPoint start,
+            BlockPoint refuge, int placements, int stepLimit, MemoryBudget budget, LongSupplier time) {
         long distance = distance(start.x(), start.z(), refuge);
         if (placements <= 0 || !territory.contains(start) || !territory.contains(refuge) || start.y() != refuge.y()
                 || start.y() <= territory.min().y() || start.y() >= territory.max().y()
-                || distance > MAX_RADIUS) return none();
+                || distance > stepLimit) return none();
         // A complete path via any candidate requires at least the endpoint
         // distance, plus twice the distance outside their bounding rectangle.
-        long margin = (MAX_RADIUS - distance) / 2;
+        long margin = (stepLimit - distance) / 2;
         int x0 = (int) Math.max(territory.min().x(), Math.min(start.x(), refuge.x()) - margin);
         int x1 = (int) Math.min(territory.max().x(), Math.max(start.x(), refuge.x()) + margin);
         int z0 = (int) Math.max(territory.min().z(), Math.min(start.z(), refuge.z()) - margin);
@@ -80,7 +92,8 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
         if (admitted.isEmpty()) return none();
         var lease = admitted.orElseThrow();
         try {
-            return some(new ConstructionRetreatSnapshot(start, refuge, area, width, cells, budget, lease, allowance(placements), time));
+            return some(new ConstructionRetreatSnapshot(start, refuge, area, width, cells,
+                    stepLimit, budget, lease, allowance(placements), time));
         } catch (RuntimeException | Error failure) {
             lease.close();
             throw failure;
@@ -107,7 +120,7 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
                 && time.getAsLong() - pulse < CAPTURE_SLICE_NS; i++, captured++) {
             int x = area.min().x() + captured % width;
             int z = area.min().z() + captured / width;
-            if (distance(x, z, start) + distance(x, z, refuge) <= MAX_RADIUS
+            if (distance(x, z, start) + distance(x, z, refuge) <= stepLimit
                     && passable.test(new BlockPoint(x, start.y(), z))) open[captured] = 1;
         }
         return captured == open.length;
@@ -143,7 +156,7 @@ public final class ConstructionRetreatSnapshot implements AutoCloseable {
         int rows = open.length / width;
         for (int head = 0; head < tail && !expired(); head++) {
             int cell = queue[head];
-            if (depth < MAX_RADIUS) {
+            if (depth < stepLimit) {
                 int x = cell % width, z = cell / width;
                 for (int i = 0; i < DIRECTIONS.length; i++) {
                     int nx = x + DIRECTIONS[i][0], nz = z + DIRECTIONS[i][1];

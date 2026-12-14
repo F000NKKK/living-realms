@@ -53,9 +53,13 @@ public final class CitizenTravelPlanning implements AutoCloseable {
     public static boolean prefersInitialSnapshot(CitizenRouteTask task) {
         var start = task.expected();
         var goal = task.goal();
-        long distance = Math.abs((long) start.x() - goal.x()) + Math.abs((long) start.z() - goal.z());
+        long distance = flatDistance(start, goal);
         return start.y() == goal.y() && distance > CitizenPathSearch.HORIZONTAL_RADIUS
                 && distance <= task.remaining();
+    }
+
+    private static long flatDistance(BlockPoint start, BlockPoint goal) {
+        return Math.abs((long) start.x() - goal.x()) + Math.abs((long) start.z() - goal.z());
     }
 
     /** Retire cancelled, advanced or superseded routes without freeing a running worker slot early. */
@@ -84,10 +88,11 @@ public final class CitizenTravelPlanning implements AutoCloseable {
         if (search == null) {
             var start = task.expected();
             var goal = task.goal();
-            if (start.y() != goal.y() || start.equals(goal) || !territory.contains(start)) return FALLBACK;
+            if (start.y() != goal.y() || start.equals(goal) || !territory.contains(start)
+                    || flatDistance(start, goal) > task.remaining()) return FALLBACK;
             if (active.size() == CAPACITY) return WAIT;
             var bounds = localWindow(territory, start);
-            var captured = ConstructionRetreatSnapshot.start(bounds, start, goal, 1, memory, clock).toOptional();
+            var captured = ConstructionRetreatSnapshot.startWalk(bounds, task, memory, clock).toOptional();
             if (captured.isEmpty()) return FALLBACK;
             search = new Search(task, captured.orElseThrow(), worker);
             active.put(resident, search);
