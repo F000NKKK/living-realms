@@ -758,6 +758,37 @@ final class WorldSpatialCitizenSessionTest {
     }
 
     @Test
+    void directLifeProfileSurvivesReloadAndInvalidWorkNeverDirtiesTheWorld() throws IOException {
+        for (var backend : MemoryBackend.values()) {
+            var budget = new MemoryBudget(1 << 20);
+            var file = directory.resolve("profile-" + backend + ".lrsp");
+            try (var settlements = settlements(budget)) {
+                var citizen = CitizenWorldContracts.initialIdentity(HOME, 0);
+                CitizenLifeProfile original;
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertTrue(session.ensureInitialCrew(HOME).isOk());
+                    original = session.lifeProfile(citizen).toOptional().orElseThrow();
+                    assertEquals(CitizenLifeProfile.Sex.FEMALE, original.sex());
+                    assertEquals(CitizenLifeProfile.Stage.ADULT, original.stage(session.day()));
+                    assertTrue(session.lifeProfile(MOTHER).isNone());
+                    assertTrue(session.checkpoint());
+                }
+                try (var session = WorldSpatialCitizenSession.open(file, settlements, budget, backend, config(8))) {
+                    assertEquals(some(original), session.lifeProfile(citizen));
+                    var before = session.skills(citizen);
+                    assertThrows(IllegalArgumentException.class,
+                            () -> session.awardWork(HOME, citizen, CitizenSkills.Trade.BUILDER, 0));
+                    assertThrows(IllegalArgumentException.class,
+                            () -> session.awardWork(HOME, citizen, CitizenSkills.Trade.BUILDER, -1));
+                    assertEquals(before, session.skills(citizen));
+                    assertFalse(session.isDirty());
+                }
+            }
+            assertEquals(0, budget.reservedBytes());
+        }
+    }
+
+    @Test
     void learnedSkillsFollowCitizenAcrossMigrationAndCheckpoint() throws IOException {
         for (var backend : MemoryBackend.values()) {
             var budget = new MemoryBudget(1 << 20);
