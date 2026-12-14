@@ -1007,6 +1007,15 @@ final class WorldSpatialCitizenSessionTest {
                     visited.clear();
                     assertEquals(0, session.planFamilies(42, 16, reject, id -> true).inspected());
                     assertTrue(visited.isEmpty());
+
+                    // The last representable birth day has no representable
+                    // later age boundary: wrapping it must not make an adult.
+                    session.advanceDemography(42, Long.MAX_VALUE - 1, 0, id -> true);
+                    assertEquals(1, session.agePopulationBySettlement().get(HOME).notYetBorn());
+                    session.advanceDemography(42, Long.MAX_VALUE, 0, id -> true);
+                    var finalDay = session.agePopulationBySettlement().get(HOME);
+                    assertEquals(new WorldSpatialCitizenSession.AgePopulation(1, 0, 0, 0, 5, 0, 0), finalDay);
+                    assertEquals(0, session.planFamilies(42, 16, reject, id -> true).inspected());
                 }
             }
             assertEquals(0, budget.reservedBytes());
