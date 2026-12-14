@@ -4681,14 +4681,18 @@ public final class MinecraftRealmZones {
         return receipt;
     }
 
-    /** Existing durable custody takes precedence over new work, even after restart. */
+    /** Reconcile visual-only carry cue from confirmed custody, including recreated projections. */
     private void syncMealCarryVisual(CitizenEntity carrier, UUID settlement) {
-        var ledger = foodRations.toOptional().orElse(null);
-        var held = ledger == null ? null : ledger.cargo(carrier.getUUID());
-        if (held == null || !held.settlement().equals(settlement) || ledger.returnBlocked(carrier.getUUID())) {
-            carrier.stopCarriedMeal();
-        } else if (carrier.workCargo().getItem(0).isEmpty()) {
-            carrier.showCarriedMeal(new ItemStack(held.portions().getFirst().food().item()));
+        try {
+            var ledger = foodRations.toOptional().orElse(null);
+            var held = ledger == null ? null : ledger.visibleCargo(carrier.getUUID(), settlement);
+            if (held == null || !carrier.workCargo().getItem(0).isEmpty()) {
+                carrier.stopCarriedMeal();
+            } else {
+                carrier.showCarriedMeal(new ItemStack(held.portions().getFirst().food().item()));
+            }
+        } catch (RuntimeException error) {
+            if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot show carried food", error);
         }
     }
 
@@ -4696,6 +4700,8 @@ public final class MinecraftRealmZones {
     private void showConfirmedFeeding(CitizenEntity parent, CitizenEntity child, ItemStack food) {
         if (food.isEmpty()) return;
         try {
+            parent.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, child.getEyePosition());
+            child.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, parent.getEyePosition());
             parent.showFeedingMeal(food);
             child.showMealItem(food);
         } catch (RuntimeException error) {
@@ -4703,6 +4709,7 @@ public final class MinecraftRealmZones {
         }
     }
 
+    /** Existing durable custody takes precedence over new work, even after restart. */
     private boolean offerMealRecovery(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker,
             CitizenPosition.State state, CitizenEntity carrier, CitizenPosition.Rest rest) {
         UUID id = state.identity().citizen();
