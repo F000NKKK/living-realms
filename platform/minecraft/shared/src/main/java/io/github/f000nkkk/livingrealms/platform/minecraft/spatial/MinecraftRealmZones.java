@@ -3185,8 +3185,9 @@ public final class MinecraftRealmZones {
                 var roster = citizens.residentIds(value.id());
                 if (!ledger.canAllocate(receipt, day, roster)) continue;
                 var plan = MinecraftDailyFood.plan(barrel, roster.size());
+                var prepared = ledger.prepare(receipt, day, plan.demand(), plan.consumed(), roster);
                 if (!MinecraftDailyFood.apply(barrel, plan)) continue;
-                ledger.record(receipt, day, plan.demand(), plan.consumed(), roster);
+                prepared.publish();
                 ledger.queueSave(server);
             } catch (RuntimeException error) {
                 if (diagnostics.allow(DiagnosticRateLimit.Source.SUPPLY)) LOGGER.warn("Cannot confirm daily food debit", error);
