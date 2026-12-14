@@ -180,7 +180,9 @@ public final class CitizenEntity extends PathfinderMob {
                 ticket.order(), getUUID(), transfer);
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
                 ((ServerLevel) level()).registryAccess());
-        var encoded = ResidentTransferEvidence.CODEC.encodeStart(ops, plan.orElseThrow().evidence()).result();
+        var evidence = plan.orElseThrow().evidence();
+        if (!evidence.authenticates(selected)) return java.util.Optional.empty();
+        var encoded = ResidentTransferEvidence.CODEC.encodeStart(ops, evidence).result();
         if (encoded.isEmpty()) return java.util.Optional.empty();
         byte[] bytes = encoded.orElseThrow().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         var publication = orders.holdPublication(ticket, transfer).orElse(null);

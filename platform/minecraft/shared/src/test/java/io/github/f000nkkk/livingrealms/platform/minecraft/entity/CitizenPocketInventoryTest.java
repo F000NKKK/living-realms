@@ -396,6 +396,22 @@ final class CitizenPocketInventoryTest {
                 RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
         var encoded = ResidentTransferEvidence.CODEC.encodeStart(ops, plan.evidence()).getOrThrow();
         var evidence = ResidentTransferEvidence.CODEC.parse(ops, encoded).getOrThrow();
+        var selectedOrder = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
+                order, new UUID(0, 200), new UUID(0, 300),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("minecraft", "overworld"),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 64, 0),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(1, 64, 0),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("minecraft", "cobblestone"),
+                100, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
+        var pickup = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP;
+        var deposit = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT;
+        assertTrue(evidence.authenticates(new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                selectedOrder, FIRST, pickup)));
+        assertFalse(evidence.authenticates(new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                selectedOrder, FIRST, deposit)));
+        var extra = roundTrip(pockets);
+        assertTrue(extra.reserve(FIRST, order, java.util.List.of(5)));
+        assertEquals(ResidentTransferEvidence.State.DIVERGED, evidence.observe(stock, extra, FIRST, order));
         assertEquals(ResidentTransferEvidence.State.BEFORE, evidence.observe(stock, pockets, FIRST, order));
         assertEquals(ResidentTransferEvidence.State.DIVERGED, evidence.observe(stock, pockets, SECOND, order));
         assertEquals(ResidentStockTransfer.Outcome.APPLIED, plan.publish(items -> {

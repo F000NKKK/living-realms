@@ -324,6 +324,33 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void ambiguousDirectionSurvivesColdRestoreWithoutAuthorizingReplay() {
+        var orders = new CitizenTransportOrders();
+        assertTrue(orders.submit(order(1, 0, 1, NORMAL)));
+        var ticket = orders.assign(id(1), id(90), 3, 3, 3).orElseThrow();
+        var pickup = CitizenTransportOrders.Transfer.PICKUP;
+        var hold = orders.holdPublication(ticket, pickup).orElseThrow();
+        var saved = orders.snapshot();
+        assertEquals(java.util.Optional.of(pickup), saved.getFirst().uncertainTransfer());
+        assertTrue(orders.recoverySelection(ticket).isEmpty());
+        var restored = CitizenTransportOrders.restore(orders.limits(), saved).orElseThrow();
+        var quarantined = restored.current(id(1)).orElseThrow();
+        assertEquals(pickup, restored.recoverySelection(quarantined).orElseThrow().transfer());
+        assertTrue(restored.holdPublication(quarantined, pickup).isEmpty());
+        assertTrue(restored.recoverySelection(ticket).isEmpty());
+        assertTrue(orders.refuseUnstarted(hold));
+        assertTrue(orders.snapshot().getFirst().uncertainTransfer().isEmpty());
+        assertTrue(orders.pickedUp(ticket, 3).isPresent());
+        var carrying = orders.current(id(1)).orElseThrow();
+        var deposit = CitizenTransportOrders.Transfer.DEPOSIT;
+        assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                orders.execute(carrying, deposit, () -> CitizenTransportOrders.NativeOutcome.UNCERTAIN).orElseThrow());
+        assertEquals(deposit, orders.recoverySelection(orders.current(id(1)).orElseThrow()).orElseThrow().transfer());
+        assertThrows(IllegalArgumentException.class, () -> new CitizenTransportOrders.SavedOrder(
+                carrying.order(), carrying.worker(), CARRYING, java.util.Optional.of(deposit)));
+    }
+
+    @Test
     void detachedPublicationHoldsOnlyItsOrderUntilReceiptIsConsumed() {
         var orders = new CitizenTransportOrders();
         var other = new CitizenTransportOrders();

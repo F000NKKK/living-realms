@@ -335,6 +335,14 @@ final class CitizenPocketInventory extends SavedData {
         return true;
     }
 
+    /** Evidence must cover every reserved cell; extra claims are a divergent custody state. */
+    boolean matchesAllClaimed(UUID resident, UUID order, List<Change> changes) {
+        if (!matchesClaimed(resident, order, changes)) return false;
+        int count = 0;
+        for (var claim : rows.get(resident).claims) if (order.equals(claim)) count++;
+        return count == changes.size();
+    }
+
     /** Validate every changed slot before publishing any change to the resident inventory. */
     boolean replaceClaimed(UUID resident, UUID order, List<Change> changes) {
         if (!matchesClaimed(resident, order, changes)) return false;

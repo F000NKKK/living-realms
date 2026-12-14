@@ -20,6 +20,25 @@ final class MinecraftTransportArchiveTest {
     }
 
     @Test
+    void archiveRoundTripRetainsIndependentRecoveryDirection() {
+        var orders = new CitizenTransportOrders(LIMITS);
+        assertTrue(orders.submit(order(1)));
+        var ticket = orders.assign(id(1), id(90), 180, 180, 180).orElseThrow();
+        assertTrue(orders.holdPublication(ticket, CitizenTransportOrders.Transfer.PICKUP).isPresent());
+        var archive = new MinecraftTransportArchive();
+        archive.capture(orders);
+        var encoded = MinecraftTransportArchive.CODEC.encodeStart(JsonOps.INSTANCE, archive).getOrThrow();
+        var restored = MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow()
+                .restore(LIMITS).orElseThrow();
+        var selection = restored.recoverySelection(restored.current(id(1)).orElseThrow()).orElseThrow();
+        assertEquals(CitizenTransportOrders.Transfer.PICKUP, selection.transfer());
+        assertEquals(id(90), selection.worker());
+        var bad = encoded.getAsJsonObject().deepCopy();
+        bad.getAsJsonArray("orders").get(0).getAsJsonObject().addProperty("uncertain_transfer", "UNKNOWN");
+        assertTrue(MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, bad).error().isPresent());
+    }
+
+    @Test
     void archiveRoundTripRetainsOrderIdentityAndQuarantinesActiveCustody() {
         var orders = new CitizenTransportOrders(LIMITS);
         assertTrue(orders.submit(order(1)));

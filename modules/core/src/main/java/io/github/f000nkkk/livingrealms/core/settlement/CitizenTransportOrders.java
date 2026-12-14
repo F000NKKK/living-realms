@@ -52,10 +52,16 @@ public final class CitizenTransportOrders {
     public record Ticket(Order order, UUID worker, Phase phase) {}
 
     /** Detached persistence row, never an executable phase capability. */
-    public record SavedOrder(Order order, UUID worker, Phase phase) {
+    public record SavedOrder(Order order, UUID worker, Phase phase, Optional<Transfer> uncertainTransfer) {
+        public SavedOrder(Order order, UUID worker, Phase phase) {
+            this(order, worker, phase, Optional.empty());
+        }
         public SavedOrder {
             requireNonNull(order);
             requireNonNull(phase);
+            requireNonNull(uncertainTransfer);
+            if (uncertainTransfer.isPresent() && phase != Phase.UNCERTAIN)
+                throw new IllegalArgumentException("Transfer direction requires quarantine");
             if ((phase == Phase.QUEUED) != (worker == null))
                 throw new IllegalArgumentException("Invalid saved transport worker");
         }
@@ -70,6 +76,7 @@ public final class CitizenTransportOrders {
     private final ScopedWorkQuota quota;
     private final ScopedWorkQuota.Limits limits;
     private final Set<UUID> publishing = new HashSet<>();
+    private final Map<UUID, Transfer> uncertainTransfers = new HashMap<>();
     private long revision;
 
     public CitizenTransportOrders() { this(DEFAULT_LIMITS); }
@@ -88,6 +95,13 @@ public final class CitizenTransportOrders {
         return previous == revision ? Optional.empty() : Optional.of(new Checkpoint(revision, snapshot()));
     }
 
+    /** Selection is retained independently of the journal; unknown direction never grants a guess. */
+    public synchronized Optional<CitizenTransportJournal.Selection> recoverySelection(Ticket ticket) {
+        if (!held(ticket, Phase.UNCERTAIN)) return Optional.empty();
+        return Optional.ofNullable(uncertainTransfers.get(ticket.order().id()))
+                .map(transfer -> new CitizenTransportJournal.Selection(ticket.order(), ticket.worker(), transfer));
+    }
+
     /** Includes quarantined workers; they cannot be reused for another native job. */
     public synchronized boolean ownsWorker(UUID worker) {
         return workers.containsKey(worker);
@@ -98,7 +112,8 @@ public final class CitizenTransportOrders {
         var result = new ArrayList<SavedOrder>(entries.size());
         for (var entry : entries.values()) {
             var phase = publishing.contains(entry.order().id()) ? Phase.UNCERTAIN : entry.phase();
-            result.add(new SavedOrder(entry.order(), entry.worker(), phase));
+            result.add(new SavedOrder(entry.order(), entry.worker(), phase,
+                    Optional.ofNullable(uncertainTransfers.get(entry.order().id()))));
         }
         return List.copyOf(result);
     }
@@ -120,6 +135,7 @@ public final class CitizenTransportOrders {
             var ticket = domain.assign(order.id(), row.worker(), order.units(), order.units(), order.units());
             if (ticket.isEmpty()) return Optional.empty();
             domain.replace(ticket.orElseThrow(), row.worker(), Phase.UNCERTAIN);
+            row.uncertainTransfer().ifPresent(transfer -> domain.uncertainTransfers.put(order.id(), transfer));
         }
         return Optional.of(domain);
     }
@@ -267,12 +283,14 @@ public final class CitizenTransportOrders {
             case DEPOSIT -> held(expected, Phase.CARRYING) || held(expected, Phase.RECOVERY);
         };
         if (!ready || !publishing.add(expected.order().id())) return false;
+        uncertainTransfers.put(expected.order().id(), transfer);
         revision++;
         return true;
     }
 
     private synchronized void finish(Ticket expected, Transfer transfer, NativeOutcome outcome) {
         publishing.remove(expected.order().id());
+        if (outcome != NativeOutcome.UNCERTAIN) uncertainTransfers.remove(expected.order().id());
         revision++;
         switch (outcome) {
             case NO_EFFECT -> { }

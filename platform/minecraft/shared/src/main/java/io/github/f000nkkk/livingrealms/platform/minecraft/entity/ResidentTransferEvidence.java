@@ -79,6 +79,39 @@ final class ResidentTransferEvidence {
         return stockChanged;
     }
 
+    /** Every changed slot must conserve the exact ordinary resource in the selected direction. */
+    boolean authenticates(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected) {
+        var resource = selected.order().resource().toString();
+        boolean pickup = selected.transfer()
+                == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP;
+        long stockDelta = 0;
+        long cargoDelta = 0;
+        for (int i = 0; i < image.before().size(); i++) {
+            var before = image.before().get(i).value();
+            var after = image.after().get(i).value();
+            if (ItemStack.matches(before, after)) continue;
+            if (!ordinary(before, resource) || !ordinary(after, resource)) return false;
+            int delta = after.getCount() - before.getCount();
+            if (pickup ? delta >= 0 : delta <= 0) return false;
+            stockDelta += delta;
+        }
+        for (var cell : image.cargo()) {
+            var before = cell.before().value();
+            var after = cell.after().value();
+            if (!ordinary(before, resource) || !ordinary(after, resource)) return false;
+            if (pickup ? !before.isEmpty() || after.isEmpty() : before.isEmpty() || !after.isEmpty()) return false;
+            cargoDelta += after.getCount() - before.getCount();
+        }
+        long expected = pickup ? selected.order().units() : -(long) selected.order().units();
+        return cargoDelta == expected && stockDelta == -expected;
+    }
+
+    private static boolean ordinary(ItemStack stack, String resource) {
+        if (stack.isEmpty()) return true;
+        var key = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+        return key != null && resource.equals(key.toString()) && stack.getComponentsPatch().isEmpty();
+    }
+
     /**
      * Whole stock and all exact reserved cargo slots must agree. A missing claim
      * (including a previously released claim) is deliberately not proof of delivery.
@@ -93,8 +126,8 @@ final class ResidentTransferEvidence {
             forward.add(new CitizenPocketInventory.Change(cell.index(), cell.before().value(), cell.after().value()));
             reverse.add(new CitizenPocketInventory.Change(cell.index(), cell.after().value(), cell.before().value()));
         }
-        boolean cargoBefore = inventory.matchesClaimed(resident, order, forward);
-        boolean cargoAfter = inventory.matchesClaimed(resident, order, reverse);
+        boolean cargoBefore = inventory.matchesAllClaimed(resident, order, forward);
+        boolean cargoAfter = inventory.matchesAllClaimed(resident, order, reverse);
         if (stockBefore && cargoBefore) return State.BEFORE;
         if (stockAfter && cargoAfter) return State.AFTER;
         if ((stockBefore && cargoAfter) || (stockAfter && cargoBefore)) return State.SPLIT;

@@ -65,20 +65,22 @@ final class MinecraftTransportArchive extends SavedData {
             Codec.STRING.fieldOf("priority").forGetter(OrderRow::priority)
     ).apply(instance, OrderRow::new));
 
-    private record Row(OrderRow order, Optional<UUID> worker, String phase) {
+    private record Row(OrderRow order, Optional<UUID> worker, String phase, Optional<String> uncertainTransfer) {
         static Row from(CitizenTransportOrders.SavedOrder saved) {
-            return new Row(OrderRow.from(saved.order()), Optional.ofNullable(saved.worker()), saved.phase().name());
+            return new Row(OrderRow.from(saved.order()), Optional.ofNullable(saved.worker()), saved.phase().name(),
+                    saved.uncertainTransfer().map(Enum::name));
         }
         CitizenTransportOrders.SavedOrder saved() {
             return new CitizenTransportOrders.SavedOrder(order.order(), worker.orElse(null),
-                    CitizenTransportOrders.Phase.valueOf(phase));
+                    CitizenTransportOrders.Phase.valueOf(phase), uncertainTransfer.map(CitizenTransportOrders.Transfer::valueOf));
         }
     }
 
     private static final Codec<Row> ROW = RecordCodecBuilder.create(instance -> instance.group(
             ORDER.fieldOf("order").forGetter(Row::order),
             UUIDUtil.CODEC.optionalFieldOf("worker").forGetter(Row::worker),
-            Codec.STRING.fieldOf("phase").forGetter(Row::phase)
+            Codec.STRING.fieldOf("phase").forGetter(Row::phase),
+            Codec.STRING.optionalFieldOf("uncertain_transfer").forGetter(Row::uncertainTransfer)
     ).apply(instance, Row::new));
 
     private record Archive(int version, ScopedWorkQuota.Limits limits, List<Row> rows) {}
