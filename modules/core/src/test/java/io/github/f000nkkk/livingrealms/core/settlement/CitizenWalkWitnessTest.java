@@ -41,6 +41,19 @@ final class CitizenWalkWitnessTest {
     }
 
     @Test
+    void onlyAFlatLowerBoundCanSkipTheBuildersScaffoldSearch() {
+        var direct = new CitizenWalkWitness(List.of(START, FIRST, GOAL), 0);
+        assertTrue(direct.atFlatLowerBound());
+        var detour = new CitizenWalkWitness(List.of(START, new BlockPoint(0, 64, 1),
+                new BlockPoint(1, 64, 1), FIRST, GOAL), 0);
+        assertFalse(detour.atFlatLowerBound());
+        var remaining = new CitizenWalkWitness(detour.cells(), 3);
+        assertTrue(remaining.atFlatLowerBound());
+        var changingHeight = new CitizenWalkWitness(List.of(START, new BlockPoint(1, 65, 0)), 0);
+        assertFalse(changingHeight.atFlatLowerBound());
+    }
+
+    @Test
     void rejectsShortOverlongAndExhaustedPaths() {
         assertThrows(IllegalArgumentException.class, () -> new CitizenWalkWitness(List.of(START), 0));
         assertThrows(IllegalArgumentException.class,

@@ -2482,7 +2482,8 @@ public final class MinecraftRealmZones {
         recoveryTravel.retain((resident, task) -> {
             var route = activeCitizenRoutes.get(resident);
             return route != null && route.task() == task && needsDetachedWorkPlan(route)
-                    && (haulingCitizen(resident) || farmingCitizen(resident));
+                    && (haulingCitizen(resident) || farmingCitizen(resident)
+                        || constructionRoute(stagedShelters.get(route.settlement().id()), resident));
         });
         for (var route : List.copyOf(activeCitizenRoutes.values())) {
             var player = route.player();
@@ -2578,9 +2579,7 @@ public final class MinecraftRealmZones {
                 continue;
             }
             var held = stagedShelters.get(route.settlement().id());
-            boolean construction = held != null
-                    && (held.phase() == BuilderPhase.BUILDING_HOME || held.phase() == BuilderPhase.APPROACHING)
-                    && held.job().worker().equals(route.citizen());
+            boolean construction = constructionRoute(held, route.citizen());
             boolean hauling = haulingCitizen(route.citizen());
             var occupied = occupiedRouteCells(snapshot, route.citizen(), route.task().expected(),
                     construction || hauling ? CitizenPathSearch.CONSTRUCTION_RADIUS : CitizenPathSearch.HORIZONTAL_RADIUS);
@@ -2602,12 +2601,14 @@ public final class MinecraftRealmZones {
                 avoidBuilderOwner(occupied, player, route.task().expected());
                 blockRecoveryField(occupied, route.settlement(), route.task().expected());
             }
-            Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> result;
+            boolean flatWork = hauling || farming;
             var witness = route.witness();
-            if ((hauling || farming) && needsDetachedWorkPlan(route)) {
+            if ((flatWork || construction) && needsDetachedWorkPlan(route)) {
+                if (!flatWork) addStudySeats(route.settlement().dimension(), route.citizen(), occupied);
                 var probe = new MinecraftCitizenPathProbe(player.level(), player, occupied);
                 var task = route.task();
                 if (witness == null || !witness.applies(task)
+                        || (!flatWork && !witness.atFlatLowerBound())
                         || probe.read(task.expected(), witness.next()) != CitizenPathSearch.Edge.PASSABLE) {
                     var attempt = recoveryTravel.pulse(route.citizen(), task, route.settlement().territory(),
                             activeWorldBudget.child(SHELTER_PREVIEW_BUDGET),
@@ -2615,20 +2616,24 @@ public final class MinecraftRealmZones {
                     if (attempt.waiting()) continue;
                     var path = attempt.witness();
                     witness = path.size() > 1 && path.size() - 1 <= task.remaining()
-                            && probe.read(task.expected(), path.get(1)) == CitizenPathSearch.Edge.PASSABLE
                             ? new CitizenWalkWitness(path, 0) : null;
+                    if (witness != null && (!witness.applies(task)
+                            || (!flatWork && !witness.atFlatLowerBound())
+                            || probe.read(task.expected(), witness.next()) != CitizenPathSearch.Edge.PASSABLE)) {
+                        witness = null;
+                    }
                 }
-                // A stored witness avoids another search; every edge still uses the live terrain check above.
-                result = witness == null
-                        ? findWoodTravel(player, route.settlement(), task.expected(), task.goal(), occupied)
-                        : ok(new CitizenPathSearch.Route(witness.next(), witness.remaining()));
             } else {
                 witness = null;
-                result = hauling || farming
-                        ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
-                        : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
-                                route.task().goal(), occupied, construction);
             }
+            // Only a shortest-possible flat route may replace a builder's live
+            // search: a longer detached route must not hide a scaffold shortcut.
+            Result<CitizenPathSearch.Route, CitizenPathSearch.Failure> result = witness != null
+                    ? ok(new CitizenPathSearch.Route(witness.next(), witness.remaining()))
+                    : flatWork
+                            ? findWoodTravel(player, route.settlement(), route.task().expected(), route.task().goal(), occupied)
+                            : findCitizenRoute(player, route.settlement(), route.anchor(), state.orElseThrow(),
+                                    route.task().goal(), occupied, construction);
             var appliedRoute = witness == route.witness() ? route : route.withWitness(witness);
             if (appliedRoute != route) activeCitizenRoutes.replace(route.citizen(), route, appliedRoute);
             if (result.isErr()) {
@@ -2649,6 +2654,12 @@ public final class MinecraftRealmZones {
                 activeCitizenRoutes.remove(route.citizen(), appliedRoute);
             }
         }
+    }
+
+    private static boolean constructionRoute(HeldShelter held, UUID citizen) {
+        return held != null
+                && (held.phase() == BuilderPhase.BUILDING_HOME || held.phase() == BuilderPhase.APPROACHING)
+                && held.job().worker().equals(citizen);
     }
 
     private boolean haulingCitizen(UUID citizen) {

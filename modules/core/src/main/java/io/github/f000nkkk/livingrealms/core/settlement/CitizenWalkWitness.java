@@ -22,6 +22,14 @@ public record CitizenWalkWitness(List<BlockPoint> cells, int cursor) {
     public BlockPoint next() { return cells.get(cursor + 1); }
     public int remaining() { return cells.size() - cursor - 1; }
 
+    /** A flat witness at the horizontal lower bound cannot hide a shorter scaffold route. */
+    public boolean atFlatLowerBound() {
+        var source = current();
+        var goal = cells.getLast();
+        long distance = Math.abs((long) source.x() - goal.x()) + Math.abs((long) source.z() - goal.z());
+        return source.y() == goal.y() && remaining() == distance;
+    }
+
     public boolean applies(CitizenRouteTask route) {
         return current().equals(route.expected()) && cells.getLast().equals(route.goal())
                 && remaining() <= route.remaining();
