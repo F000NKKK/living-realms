@@ -11,6 +11,29 @@ import net.minecraft.world.phys.Vec3;
 final class MinecraftWorkCargo {
     private MinecraftWorkCargo() {}
 
+    static boolean recoverable(ItemStack stack) {
+        return MinecraftFarmCrops.cargo(stack)
+                || (!stack.isEmpty() && stack.getCount() <= 5 && stack.getComponentsPatch().isEmpty()
+                    && (stack.is(net.minecraft.world.item.Items.OAK_LOG)
+                        || stack.is(net.minecraft.world.item.Items.COBBLESTONE)
+                        || stack.is(net.minecraft.world.item.Items.COAL)
+                        || stack.is(net.minecraft.world.item.Items.RAW_IRON)));
+    }
+
+    static boolean room(Container stock, ItemStack held) {
+        if (stock == null || !recoverable(held)) return false;
+        int remaining = held.getCount();
+        for (int i = 0; i < stock.getContainerSize(); i++) {
+            var current = stock.getItem(i);
+            if (current.isEmpty()) remaining -= held.getMaxStackSize();
+            else if (current.is(held.getItem()) && current.getComponentsPatch().isEmpty()) {
+                remaining -= Math.max(0, current.getMaxStackSize() - current.getCount());
+            }
+            if (remaining <= 0) return true;
+        }
+        return false;
+    }
+
     static int deposit(Container carrier, Container stock) {
         var held = carrier.getItem(0);
         if (held.isEmpty()) return 0;
