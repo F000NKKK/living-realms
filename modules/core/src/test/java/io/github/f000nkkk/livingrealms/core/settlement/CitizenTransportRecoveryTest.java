@@ -1,0 +1,128 @@
+package io.github.f000nkkk.livingrealms.core.settlement;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.*;
+import static io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+final class CitizenTransportRecoveryTest {
+    @TempDir Path root;
+    private static final ScopedWorkQuota.Limits LIMITS = new ScopedWorkQuota.Limits(4, 4, 4, 1);
+    private static UUID id(int n) { return new UUID(0, n); }
+    private static CitizenTransportOrders.Order order(int n) {
+        return new CitizenTransportOrders.Order(id(n), id(10), id(11),
+                new NamespacedId("minecraft", "overworld"), new BlockPoint(n * 2, 64, 0),
+                new BlockPoint(n * 2 + 1, 64, 0), new NamespacedId("minecraft", "wheat"), 180,
+                CitizenTransportOrders.Priority.NORMAL);
+    }
+    private static CitizenTransportOrders.SavedOrder queued(CitizenTransportOrders.Order order) {
+        return new CitizenTransportOrders.SavedOrder(order, null, QUEUED);
+    }
+    private CitizenTransportJournal.Selection write(CitizenTransportOrders.Order order, int worker,
+            CitizenTransportOrders.Transfer direction) throws IOException {
+        var selection = new CitizenTransportJournal.Selection(order, id(worker), direction);
+        var path = CitizenTransportSealing.intentPath(root, selection);
+        CitizenTransportJournal.sealForPublication(path, selection, new byte[]{1, 2},
+                directory -> DirectorySync.Outcome.FORCED);
+        return selection;
+    }
+
+    @Test
+    void staleQueuedCheckpointCannotDispatchBeforeCustodyReconciliation() throws IOException {
+        var a = order(1);
+        var b = order(2);
+        var selected = write(a, 90, PICKUP);
+        var initial = List.of(queued(b), queued(a));
+        var result = CitizenTransportRecovery.reconcile(root, LIMITS, initial);
+        assertEquals(queued(b), result.getFirst());
+        assertEquals(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP)),
+                result.getLast());
+        assertEquals(initial, List.of(queued(b), queued(a)));
+        var restored = CitizenTransportOrders.restore(LIMITS, result).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertEquals(selected, restored.recoverySelection(ticket).orElseThrow());
+        assertTrue(restored.ownsWorker(id(90)));
+        assertTrue(restored.assign(b.id(), id(90), 180, 180, 180).isEmpty());
+        assertTrue(restored.holdPublication(ticket, PICKUP).isEmpty());
+        assertArrayEquals(new byte[]{1, 2}, CitizenTransportJournal.loadForReview(
+                CitizenTransportSealing.intentPath(root, selected), selected));
+    }
+
+    @Test
+    void retainedPickupAndDepositDoNotInventCurrentDirection() throws IOException {
+        var a = order(1);
+        write(a, 90, PICKUP);
+        var carrying = new CitizenTransportOrders.SavedOrder(a, id(90), CARRYING);
+        var result = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(carrying));
+        assertEquals(UNCERTAIN, result.getFirst().phase());
+        assertTrue(result.getFirst().uncertainTransfer().isEmpty());
+        write(a, 90, DEPOSIT);
+        result = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(carrying));
+        assertTrue(result.getFirst().uncertainTransfer().isEmpty());
+        assertEquals(id(90), result.getFirst().worker());
+    }
+
+    @Test
+    void orphanAndConflictingWorkersFailWithoutDeletingRecords() throws IOException {
+        var a = order(1);
+        var selected = write(a, 90, PICKUP);
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of()));
+        var path = CitizenTransportSealing.intentPath(root, selected);
+        assertTrue(Files.exists(path));
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(
+                new CitizenTransportOrders.SavedOrder(a, id(91), TO_SOURCE))));
+        write(a, 91, DEPOSIT);
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
+        assertTrue(Files.exists(CitizenTransportJournal.admissionPath(path)));
+    }
+
+    @Test
+    void interruptedAdmissionQuarantinesButIntentWithoutAdmissionRefuses() throws IOException {
+        var a = order(1);
+        var selected = new CitizenTransportJournal.Selection(a, id(90), PICKUP);
+        var path = CitizenTransportSealing.intentPath(root, selected);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(path, selected,
+                new byte[]{1}, directory -> DirectorySync.Outcome.UNSUPPORTED));
+        assertEquals(UNCERTAIN, CitizenTransportRecovery.reconcile(root, LIMITS,
+                List.of(queued(a))).getFirst().phase());
+        Files.delete(CitizenTransportJournal.admissionPath(path));
+        CitizenTransportJournal.seal(path, selected, new byte[]{1}, directory -> DirectorySync.Outcome.FORCED);
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a))));
+    }
+
+    @Test
+    void untouchedCheckpointRemainsOrderedAndInvalidMetadataRefuses() throws IOException {
+        var a = queued(order(1));
+        var b = queued(order(2));
+        Files.writeString(root.resolve("unrelated.dat"), "unchanged");
+        assertEquals(List.of(b, a), CitizenTransportRecovery.reconcile(root, LIMITS, List.of(b, a)));
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(a, a)));
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root,
+                new ScopedWorkQuota.Limits(1, 1, 1, 1), List.of(a, b)));
+        Files.writeString(root.resolve(CitizenTransportSealing.INTENT_PREFIX + "invalid"), "invalid");
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS, List.of(a)));
+    }
+
+    @Test
+    void depositAdmissionCanStrengthenMatchingCheckpointButNotContradictKnownDirection() throws IOException {
+        var a = order(1);
+        write(a, 90, DEPOSIT);
+        var carrying = new CitizenTransportOrders.SavedOrder(a, id(90), CARRYING);
+        var recovered = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(carrying)).getFirst();
+        assertEquals(Optional.of(DEPOSIT), recovered.uncertainTransfer());
+        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS,
+                List.of(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP)))));
+    }
+}

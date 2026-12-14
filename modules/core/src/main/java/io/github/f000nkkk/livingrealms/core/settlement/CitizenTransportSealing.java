@@ -108,10 +108,17 @@ public final class CitizenTransportSealing implements AutoCloseable {
     }
 
     /** Deterministic world-local identity: retained evidence prevents reusing an order/direction. */
+    static final String INTENT_PREFIX = "livingrealms-transport-";
+    static final String INTENT_SUFFIX = ".intent";
+
     public static Path intentPath(Path worldRoot, CitizenTransportJournal.Selection selection) {
         requireNonNull(selection);
-        return requireNonNull(worldRoot).resolve("livingrealms-transport-" + selection.order().id()
-                + "-" + selection.transfer().name() + ".intent");
+        return intentPath(worldRoot, selection.order().id(), selection.transfer());
+    }
+
+    static Path intentPath(Path worldRoot, UUID order, CitizenTransportOrders.Transfer transfer) {
+        return requireNonNull(worldRoot).resolve(INTENT_PREFIX + requireNonNull(order)
+                + "-" + requireNonNull(transfer).name() + INTENT_SUFFIX);
     }
 
     public Optional<Attempt> submit(CitizenTransportJournal.Selection selection, byte[] evidence) {

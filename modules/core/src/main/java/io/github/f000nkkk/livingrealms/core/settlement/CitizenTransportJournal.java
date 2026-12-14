@@ -28,8 +28,8 @@ public final class CitizenTransportJournal {
     public static final int MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_HEADER_BYTES = 4096;
     private static final int DIGEST_BYTES = 32;
-    private static final String RECEIPT_SUFFIX = ".receipt";
-    private static final String ADMISSION_SUFFIX = ".admission";
+    static final String RECEIPT_SUFFIX = ".receipt";
+    static final String ADMISSION_SUFFIX = ".admission";
     private static final byte ADMISSION_MARKER = 1;
     private static final int MAGIC = 0x4c52544a; // LRTJ
     private static final int VERSION = 1;

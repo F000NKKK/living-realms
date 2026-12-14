@@ -1,7 +1,10 @@
 package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -10,6 +13,7 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportRecovery;
 import io.github.f000nkkk.livingrealms.core.settlement.ScopedWorkQuota;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
@@ -96,6 +100,7 @@ final class MinecraftTransportArchive extends SavedData {
 
     private ScopedWorkQuota.Limits limits = CitizenTransportOrders.DEFAULT_LIMITS;
     private List<CitizenTransportOrders.SavedOrder> rows = List.of();
+    private Path recoveryRoot;
     private CitizenTransportOrders capturedDomain;
     private long capturedRevision = -1;
 
@@ -117,10 +122,15 @@ final class MinecraftTransportArchive extends SavedData {
     static Optional<MinecraftTransportArchive> open(MinecraftServer server) {
         var storage = server.getDataStorage();
         var existing = storage.get(TYPE);
-        if (existing != null) return Optional.of(existing);
-        var path = ID.withSuffix(".dat").resolveAgainst(server.getWorldPath(LevelResource.DATA));
-        if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
-        return Optional.of(storage.computeIfAbsent(TYPE));
+        if (existing == null) {
+            var path = ID.withSuffix(".dat").resolveAgainst(server.getWorldPath(LevelResource.DATA));
+            if (!Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalStateException("Unreadable transport archive; refusing worker dispatch");
+            }
+            existing = storage.computeIfAbsent(TYPE);
+        }
+        existing.recoveryRoot = server.getWorldPath(LevelResource.ROOT);
+        return Optional.of(existing);
     }
 
     /** Owner tick/save hook; clean queues do not allocate snapshots or dirty SavedData. */
@@ -138,7 +148,23 @@ final class MinecraftTransportArchive extends SavedData {
 
     /** Authenticate all restored rows before exposing any live domain to the host. */
     Optional<CitizenTransportOrders> restore(java.util.function.Predicate<CitizenTransportOrders.SavedOrder> authorized) {
-        return rows.stream().allMatch(authorized) ? restore(limits) : Optional.empty();
+        if (recoveryRoot == null) {
+            return rows.stream().allMatch(authorized) ? restore(limits) : Optional.empty();
+        }
+        // Real startup must fail closed: dropping the entire domain would release workers
+        // to other jobs while a durable admission may still own their cargo.
+        try {
+            var reconciled = CitizenTransportRecovery.reconcile(recoveryRoot, limits, rows);
+            if (!reconciled.stream().allMatch(authorized)) {
+                throw new IllegalStateException("Transport recovery membership validation failed");
+            }
+            var restored = CitizenTransportOrders.restore(limits, reconciled)
+                    .orElseThrow(() -> new IllegalStateException("Transport recovery quota or claim conflict"));
+            recoveryRoot = null;
+            return Optional.of(restored);
+        } catch (IOException failure) {
+            throw new UncheckedIOException("Transport recovery refused; records retained", failure);
+        }
     }
 
     /** Host must authenticate polity and resident membership and reconcile actual cargo before dispatch. */
