@@ -56,4 +56,36 @@ final class CitizenMealPolicyTest {
         assertThrows(IllegalArgumentException.class, () -> CitizenMealPolicy.nextPhase(4));
         assertEquals(8, CitizenMealPolicy.orderCandidates(java.util.Collections.nCopies(8, 0), n -> n, 0).size());
     }
+
+    @Test
+    void infantAndCaregiverAgeBoundariesAreIndependentOfEmployment() {
+        var life = new CitizenLifeProfile(CitizenLifeProfile.Sex.FEMALE, 0);
+        assertFalse(CitizenMealPolicy.requiresCare(life, -1));
+        assertTrue(CitizenMealPolicy.requiresCare(life, 0));
+        assertTrue(CitizenMealPolicy.requiresCare(life, CitizenLifeProfile.CHILD_AGE_DAYS - 1));
+        assertFalse(CitizenMealPolicy.requiresCare(life, CitizenLifeProfile.CHILD_AGE_DAYS));
+        assertFalse(CitizenMealPolicy.requiresCare(new CitizenLifeProfile(life.sex(), 1), 0));
+        assertFalse(CitizenMealPolicy.caregiverAge(life, -1));
+        assertFalse(CitizenMealPolicy.caregiverAge(life, CitizenLifeProfile.ADULT_AGE_DAYS - 1));
+        assertTrue(CitizenMealPolicy.caregiverAge(life, CitizenLifeProfile.ADULT_AGE_DAYS));
+        assertTrue(CitizenMealPolicy.caregiverAge(life, CitizenLifeProfile.ELDER_AGE_DAYS));
+        assertTrue(CitizenMealPolicy.caregiverAge(new CitizenLifeProfile(life.sex(), Long.MIN_VALUE), 0));
+    }
+
+    @Test
+    void caregiverSelectionAlternatesParentsAndNeverInventsUnknownKinship() {
+        var infant = new java.util.UUID(0, 1);
+        var mother = new java.util.UUID(0, 2);
+        var father = new java.util.UUID(0, 3);
+        var parents = new CitizenLineage.Parents(mother, father);
+        assertEquals(mother, CitizenMealPolicy.caregiver(infant, parents, 0, id -> true).orElseThrow());
+        assertEquals(father, CitizenMealPolicy.caregiver(infant, parents, 1, id -> true).orElseThrow());
+        assertEquals(father, CitizenMealPolicy.caregiver(infant, parents, 0, father::equals).orElseThrow());
+        assertEquals(mother, CitizenMealPolicy.caregiver(infant, parents, 1, mother::equals).orElseThrow());
+        assertTrue(CitizenMealPolicy.caregiver(infant, parents, 0, id -> false).isEmpty());
+        assertTrue(CitizenMealPolicy.caregiver(infant, parents, -1, id -> fail("negative day")).isEmpty());
+        assertTrue(CitizenMealPolicy.caregiver(infant, new CitizenLineage.Founder(), 0, id -> fail("unknown parents")).isEmpty());
+        assertTrue(CitizenMealPolicy.caregiver(mother, parents, 0, id -> fail("self parent")).isEmpty());
+        assertTrue(CitizenMealPolicy.caregiver(father, parents, 0, id -> fail("self parent")).isEmpty());
+    }
 }
