@@ -93,7 +93,7 @@ public final class CitizenTransportRecovery {
         var result = new ArrayList<CitizenTransportOrders.SavedOrder>(uniqueOrders);
         for (var row : rows.values()) {
             var directions = admissions.get(row.order().id());
-            result.add(directions == null ? row : quarantine(row, directions));
+            result.add(directions == null ? row : quarantine(row, directions, false));
         }
         // Stable order for missing checkpoint rows, regardless of filesystem enumeration.
         for (var entry : admissions.entrySet()) {
@@ -103,7 +103,7 @@ public final class CitizenTransportRecovery {
             var directions = entry.getValue();
             var candidate = directions.values().iterator().next();
             var missing = new CitizenTransportOrders.SavedOrder(candidate.order(), candidate.worker(), UNCERTAIN);
-            result.add(quarantine(missing, directions));
+            result.add(quarantine(missing, directions, true));
         }
         return List.copyOf(result);
     }
@@ -125,7 +125,8 @@ public final class CitizenTransportRecovery {
     }
 
     private static CitizenTransportOrders.SavedOrder quarantine(CitizenTransportOrders.SavedOrder row,
-            Map<CitizenTransportOrders.Transfer, CitizenTransportJournal.Selection> directions) throws IOException {
+            Map<CitizenTransportOrders.Transfer, CitizenTransportJournal.Selection> directions,
+            boolean missingCheckpoint) throws IOException {
         var pickup = directions.get(CitizenTransportOrders.Transfer.PICKUP);
         var deposit = directions.get(CitizenTransportOrders.Transfer.DEPOSIT);
         if (pickup != null && deposit != null
@@ -134,14 +135,17 @@ public final class CitizenTransportRecovery {
         }
         var candidate = pickup == null ? deposit : pickup;
         Optional<CitizenTransportOrders.Transfer> direction = Optional.empty();
-        // Both directions can be retained after a successful pickup. Never guess which is current.
+        // A disagreement about direction alone does not affect the worker or endpoint claims.
+        // Keep this order isolated rather than refusing startup for independent orders.
+        // Persist unknown as unknown: a later restart with fewer records is not new custody evidence.
         if (directions.size() == 1) {
-            if (row.uncertainTransfer().isPresent() && !row.uncertainTransfer().get().equals(candidate.transfer())) {
-                throw new IOException("Transport direction conflicts with checkpoint");
-            }
+            boolean previouslyUnknown = !missingCheckpoint && row.phase() == UNCERTAIN
+                    && row.uncertainTransfer().isEmpty();
+            boolean conflictingDirection = row.uncertainTransfer().isPresent()
+                    && row.uncertainTransfer().get() != candidate.transfer();
             boolean pickupAlreadyRecorded = candidate.transfer() == CitizenTransportOrders.Transfer.PICKUP
                     && (row.phase() == CARRYING || row.phase() == RECOVERY);
-            if (!pickupAlreadyRecorded) {
+            if (!previouslyUnknown && !conflictingDirection && !pickupAlreadyRecorded) {
                 direction = Optional.of(candidate.transfer());
             }
         }

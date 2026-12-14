@@ -142,13 +142,49 @@ final class CitizenTransportRecoveryTest {
     }
 
     @Test
-    void depositAdmissionCanStrengthenMatchingCheckpointButNotContradictKnownDirection() throws IOException {
+    void directionOnlyConflictIsLocalAndUnknownRemainsUnknownAcrossRestart() throws IOException {
         var a = order(1);
+        var b = order(2);
+        var independent = new CitizenTransportOrders.Order(b.id(), id(12), id(13), b.dimension(),
+                b.source(), b.destination(), b.resource(), b.units(), b.priority());
         write(a, 90, DEPOSIT);
         var carrying = new CitizenTransportOrders.SavedOrder(a, id(90), CARRYING);
         var recovered = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(carrying)).getFirst();
         assertEquals(Optional.of(DEPOSIT), recovered.uncertainTransfer());
-        assertThrows(IOException.class, () -> CitizenTransportRecovery.reconcile(root, LIMITS,
-                List.of(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP)))));
+        var conflicting = new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN, Optional.of(PICKUP));
+        var result = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(conflicting, queued(independent)));
+        assertEquals(new CitizenTransportOrders.SavedOrder(a, id(90), UNCERTAIN), result.getFirst());
+        assertEquals(queued(independent), result.getLast());
+        var restored = CitizenTransportOrders.restore(LIMITS, result).orElseThrow();
+        var ticket = restored.current(a.id()).orElseThrow();
+        assertTrue(restored.ownsWorker(id(90)));
+        assertTrue(restored.recoverySelection(ticket).isEmpty());
+        assertTrue(restored.holdPublication(ticket, PICKUP).isEmpty());
+        assertTrue(restored.holdPublication(ticket, DEPOSIT).isEmpty());
+        assertTrue(restored.assign(independent.id(), id(90), 180, 180, 180).isEmpty());
+        var overlap = new CitizenTransportOrders.Order(id(3), id(12), id(13), a.dimension(),
+                a.source(), independent.destination(), a.resource(), a.units(), a.priority());
+        assertTrue(restored.submit(overlap));
+        assertTrue(restored.assign(overlap.id(), id(92), 180, 180, 180).isEmpty());
+        var other = restored.assign(independent.id(), id(91), 180, 180, 180).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                restored.execute(other, PICKUP, () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        var again = CitizenTransportRecovery.reconcile(root, LIMITS, restored.snapshot());
+        assertTrue(again.getFirst().uncertainTransfer().isEmpty());
+        assertEquals(id(90), again.getFirst().worker());
+    }
+
+    @Test
+    void disappearingDirectionRecordDoesNotResolvePriorAmbiguity() throws IOException {
+        var a = order(1);
+        var pickup = write(a, 90, PICKUP);
+        write(a, 90, DEPOSIT);
+        var first = CitizenTransportRecovery.reconcile(root, LIMITS, List.of(queued(a)));
+        var path = CitizenTransportSealing.intentPath(root, pickup);
+        Files.delete(CitizenTransportJournal.receiptPath(path));
+        Files.delete(path);
+        Files.delete(CitizenTransportJournal.admissionPath(path));
+        var next = CitizenTransportRecovery.reconcile(root, LIMITS, first);
+        assertEquals(first, next);
     }
 }
