@@ -10,6 +10,12 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] CI 49197474128 at f4c4597: age-inclusive food visits build on Fabric/NeoForge/Forge; all three host integrations and population/routing pass. Strict coverage still fails WorldSpatialCitizenSession, AgeIndex and WorldCheckpoint.
+- [x] Add bounded Core meal admission preference: descending confirmed cumulative debt, stable ties in projection order, one ordinary-order admission after three prioritized admissions. Advance phase only on actual admission; validate phase and bound candidates to eight (82e5715, 95357ab).
+- [x] Arbitrate meal offers within the existing reconciled projection batch before idle/lesson fallback; revalidate live projection, maintain shared route-search gate, retain cargo recovery precedence and ordinary fallback order (a2b8400).
+- [ ] Verify priority dispatch and fallback in CI and in game. Priority is local to the current batch, not a population-wide queue; the ordinary turn reduces priority bias but does not guarantee eventual service under congestion, conflicting duties or unreachable stock. Four visits and the 3:1 admission cycle remain provisional. Add caregiver delivery for infants and bounded nutrition cleanup.
+
+
 - [x] CI 49196002178 at 18d8528: animation and independent meal cleanup builds pass on Fabric/NeoForge/Forge; all three host integrations and population/routing pass. Shared coverage gate remains red.
 - [x] Decouple independent meal mobility from adult work eligibility using Core CitizenMealPolicy, authoritative resident membership and biological profile. Children, adolescents, adults and elders can independently visit food stock; infants require a future caregiver delivery mechanism (f4afbe7, 2283727, dd9aa49). Employment and reproduction gates are unchanged.
 - [x] Reject a food berth with an active motion reservation; prevent unrelated ordinary steps into reserved meal berths (dd9aa49). Update EN/RU food-service labels (790fa05, 1ba5eed).
