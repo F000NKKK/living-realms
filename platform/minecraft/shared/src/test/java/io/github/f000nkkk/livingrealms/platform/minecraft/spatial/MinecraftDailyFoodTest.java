@@ -132,4 +132,26 @@ final class MinecraftDailyFoodTest {
         assertEquals(4, stock.getItem(1).getCount());
         assertEquals(4, first.consumed() + second.consumed());
     }
+
+    @Test
+    void mealCueRepresentsActualDebitedFoodAndCannotModifyTheDebit() {
+        var stock = new SimpleContainer(stack(Items.CARROT, 8), stack(Items.BREAD, 1));
+        var plan = MinecraftDailyFood.planMeal(stock, 3);
+        assertEquals(3, plan.consumed());
+        assertTrue(plan.firstFood().is(Items.BREAD));
+        assertEquals(1, plan.firstFood().getCount());
+        plan.firstFood().shrink(1);
+        assertEquals(1, plan.firstFood().getCount());
+        assertTrue(plan.commit(stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        assertTrue(stock.getItem(1).isEmpty());
+        assertEquals(6, stock.getItem(0).getCount());
+        var reserveOnly = new SimpleContainer(stack(Items.POTATO, 4));
+        var empty = MinecraftDailyFood.planMeal(reserveOnly, 3);
+        assertEquals(0, empty.consumed());
+        assertTrue(empty.firstFood().isEmpty());
+        var vegetable = MinecraftDailyFood.planMeal(stock, 3);
+        assertTrue(vegetable.firstFood().is(Items.CARROT));
+    }
 }
