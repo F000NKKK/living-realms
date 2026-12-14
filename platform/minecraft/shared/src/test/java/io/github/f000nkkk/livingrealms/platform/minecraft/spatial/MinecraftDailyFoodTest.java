@@ -63,4 +63,53 @@ final class MinecraftDailyFoodTest {
         assertEquals(3L * Integer.MAX_VALUE, MinecraftDailyFood.demand(Integer.MAX_VALUE));
         assertThrows(IllegalArgumentException.class, () -> MinecraftDailyFood.demand(-1));
     }
+
+    @Test
+    void individualMealUsesOnlyConfirmedStockAndCannotBeReplayed() {
+        var stock = new SimpleContainer(stack(Items.BREAD, 2), stack(Items.CARROT, 6));
+        var plan = MinecraftDailyFood.planMeal(stock, 3);
+        assertEquals(3, plan.demand());
+        assertEquals(3, plan.consumed());
+        // Diagnostic access to a replacement must not permit editing the real plan.
+        plan.replacement().set(1, ItemStack.EMPTY);
+        assertTrue(plan.commit(stock, items -> {
+            for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
+        }));
+        assertTrue(stock.getItem(0).isEmpty());
+        assertEquals(5, stock.getItem(1).getCount());
+        assertFalse(plan.commit(stock, items -> fail("No repeated debit")));
+        assertThrows(IllegalArgumentException.class, () -> MinecraftDailyFood.planMeal(stock, 0));
+        assertThrows(IllegalArgumentException.class, () -> MinecraftDailyFood.planMeal(stock, 4));
+    }
+
+    @Test
+    void changedInventoryOrDifferentContainerRetiresMealPlanWithoutDebit() {
+        var stock = new SimpleContainer(stack(Items.BREAD, 5), stack(Items.WHEAT_SEEDS, 8));
+        var plan = MinecraftDailyFood.planMeal(stock, 2);
+        stock.setItem(1, stack(Items.WHEAT_SEEDS, 9));
+        assertFalse(plan.commit(stock, items -> fail("Stale plan")));
+        assertEquals(5, stock.getItem(0).getCount());
+        stock.setItem(1, stack(Items.WHEAT_SEEDS, 8));
+        assertFalse(plan.commit(stock, items -> fail("Retired plan")));
+        var foreign = new SimpleContainer(stack(Items.BREAD, 5), stack(Items.WHEAT_SEEDS, 8));
+        var fresh = MinecraftDailyFood.planMeal(stock, 2);
+        assertFalse(fresh.commit(foreign, items -> fail("Wrong source")));
+        assertFalse(fresh.commit(stock, items -> fail("Retired plan")));
+    }
+
+    @Test
+    void shortageAndPublicationFailureCannotReplayThePlan() {
+        var stock = new SimpleContainer(stack(Items.POTATO, 4));
+        var empty = MinecraftDailyFood.planMeal(stock, 3);
+        assertEquals(0, empty.consumed());
+        assertTrue(empty.commit(stock, items -> fail("Zero debit must not write")));
+        assertFalse(empty.commit(stock, items -> fail("Repeated zero debit")));
+        stock.setItem(0, stack(Items.BREAD, 1));
+        var partial = MinecraftDailyFood.planMeal(stock, 3);
+        assertEquals(1, partial.consumed());
+        assertThrows(IllegalStateException.class, () -> partial.commit(stock, items -> {
+            throw new IllegalStateException("Publication failed");
+        }));
+        assertFalse(partial.commit(stock, items -> fail("Do not replay after unknown outcome")));
+    }
 }
