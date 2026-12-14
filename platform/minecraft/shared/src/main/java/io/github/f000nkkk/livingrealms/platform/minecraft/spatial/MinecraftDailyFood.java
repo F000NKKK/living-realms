@@ -16,21 +16,25 @@ final class MinecraftDailyFood {
         private final Container source;
         private final long demand;
         private final int consumed;
+        private final ItemStack firstFood;
         private final NonNullList<ItemStack> observed;
         private final NonNullList<ItemStack> replacement;
         private boolean attempted;
 
         private Plan(Container source, long demand, int consumed, NonNullList<ItemStack> observed,
-                NonNullList<ItemStack> replacement) {
+                NonNullList<ItemStack> replacement, ItemStack firstFood) {
             this.source = source;
             this.demand = demand;
             this.consumed = consumed;
             this.observed = observed;
             this.replacement = replacement;
+            this.firstFood = firstFood;
         }
 
         long demand() { return demand; }
         int consumed() { return consumed; }
+        /** Representative actual debit, for a renderer cue only after successful publication. */
+        ItemStack firstFood() { return firstFood.copy(); }
         NonNullList<ItemStack> replacement() { return copy(replacement); }
 
         /** Owner-thread only. Refusal and callback failure both retire the plan. */
@@ -82,6 +86,7 @@ final class MinecraftDailyFood {
             if (stack.is(Items.POTATO)) potatoes += stack.getCount();
         }
         int consumed = 0;
+        ItemStack firstFood = ItemStack.EMPTY;
         // Prefer finished food, then vegetables; keep replanting stock.
         for (var item : new net.minecraft.world.item.Item[]{Items.BREAD, Items.BAKED_POTATO,
                 Items.APPLE, Items.MELON_SLICE, Items.BEETROOT, Items.CARROT, Items.POTATO}) {
@@ -91,12 +96,13 @@ final class MinecraftDailyFood {
                 var stack = replacement.get(i);
                 if (!stack.is(item) || !ordinary(stack)) continue;
                 int debit = (int) Math.min(Math.min(demand - consumed, available), stack.getCount());
+                if (debit > 0 && firstFood.isEmpty()) firstFood = stack.copyWithCount(1);
                 stack.shrink(debit);
                 consumed += debit;
                 available -= debit;
             }
         }
-        return new Plan(stock, demand, consumed, observed, replacement);
+        return new Plan(stock, demand, consumed, observed, replacement, firstFood);
     }
 
     private static boolean ordinary(ItemStack stack) {
