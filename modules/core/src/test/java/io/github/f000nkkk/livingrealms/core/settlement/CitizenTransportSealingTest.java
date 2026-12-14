@@ -71,6 +71,8 @@ final class CitizenTransportSealingTest {
             sealing.close();
             assertEquals(CitizenTransportSealing.Status.STALE, sealing.poll(attempt));
             assertTrue(java.nio.file.Files.exists(CitizenTransportSealing.intentPath(root, chosen)));
+            assertTrue(java.nio.file.Files.exists(CitizenTransportJournal.receiptPath(
+                    CitizenTransportSealing.intentPath(root, chosen))));
             assertTrue(sealing.submit(deposit, new byte[]{1}).isEmpty());
         }
     }
@@ -82,7 +84,7 @@ final class CitizenTransportSealingTest {
         var a = selection(1, 10, 11, 90);
         var b = selection(2, 20, 21, 91);
         var path = root.resolve("intent");
-        CitizenTransportJournal.seal(path, a, new byte[]{1, 2, 3}, directory -> DirectorySync.Outcome.FORCED);
+        CitizenTransportJournal.sealForPublication(path, a, new byte[]{1, 2, 3}, directory -> DirectorySync.Outcome.FORCED);
         try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(2, 2, 2, 1),
                 memory, directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
             var review = sealing.review(path, a).orElseThrow();
@@ -101,6 +103,23 @@ final class CitizenTransportSealingTest {
             var missing = sealing.review(root.resolve("missing"), b).orElseThrow();
             tasks.removeFirst().run();
             assertEquals(CitizenTransportSealing.ReviewStatus.FAILED, sealing.takeReview(missing, b).status());
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
+    void secondDurabilityBarrierFailureNeverGrantsPublication() {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(40_000);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(1, 1, 1, 1), memory,
+                directory -> calls.incrementAndGet() == 1
+                        ? DirectorySync.Outcome.FORCED : DirectorySync.Outcome.UNSUPPORTED, tasks::add)) {
+            var a = selection(1, 10, 11, 90);
+            var attempt = sealing.submit(root.resolve("intent"), a, new byte[]{1}).orElseThrow();
+            tasks.removeFirst().run();
+            assertEquals(CitizenTransportSealing.Status.FAILED, sealing.take(attempt, a));
+            assertEquals(CitizenTransportSealing.Status.STALE, sealing.take(attempt, a));
             assertEquals(0, memory.reservedBytes());
         }
     }

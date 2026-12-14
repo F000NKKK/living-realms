@@ -25,6 +25,7 @@ public final class CitizenTransportJournal {
     public static final int MAX_EVIDENCE_BYTES = 4 * 1024 * 1024;
     private static final int MAX_HEADER_BYTES = 4096;
     private static final int DIGEST_BYTES = 32;
+    private static final String RECEIPT_SUFFIX = ".receipt";
     private static final int MAGIC = 0x4c52544a; // LRTJ
     private static final int VERSION = 1;
 
@@ -63,6 +64,41 @@ public final class CitizenTransportJournal {
             throw new IOException("Transport journal directory durability unavailable");
         if (!Arrays.equals(payload, load(target, selection)))
             throw new IOException("Transport journal readback differs");
+    }
+
+    /**
+     * Seal both the intent and its separately retained, selection-bound payload digest
+     * before permitting publication. Neither record may be overwritten on retry.
+     * Failure leaves any created records in place for conservative reconciliation.
+     */
+    static void sealForPublication(Path path, Selection selection, byte[] evidence, DirectorySync host)
+            throws IOException {
+        // The queue owns this detached payload; no native state is read here.
+        seal(path, selection, evidence, host);
+        seal(receiptPath(path), selection, digest().digest(evidence), host);
+        if (!Arrays.equals(evidence, loadForReview(path, selection))) {
+            throw new IOException("Transport publication evidence differs");
+        }
+    }
+
+    /**
+     * Read-only evidence requires both records and the independently supplied selection.
+     * A valid pair cannot establish that a native effect actually happened.
+     */
+    static byte[] loadForReview(Path path, Selection selection) throws IOException {
+        byte[] receipt = load(receiptPath(path), selection);
+        if (receipt.length != DIGEST_BYTES) {
+            throw new IOException("Invalid transport publication receipt");
+        }
+        byte[] evidence = load(path, selection);
+        if (!MessageDigest.isEqual(receipt, digest().digest(evidence))) {
+            throw new IOException("Transport publication receipt differs");
+        }
+        return evidence;
+    }
+
+    static Path receiptPath(Path path) {
+        return path.resolveSibling(path.getFileName() + RECEIPT_SUFFIX);
     }
 
     /** Integrity and selection checks, not authorization inferred from disk. */

@@ -149,7 +149,7 @@ public final class CitizenTransportSealing implements AutoCloseable {
             var host = sync;
             pending.flight.submit(() -> {
                 try {
-                    CitizenTransportJournal.seal(target, selection, bytes, host);
+                    CitizenTransportJournal.sealForPublication(target, selection, bytes, host);
                     return Status.SEALED;
                 } catch (IOException | RuntimeException error) {
                     return Status.FAILED;
@@ -226,7 +226,7 @@ public final class CitizenTransportSealing implements AutoCloseable {
             var target = path.toAbsolutePath();
             pending.flight.submit(() -> {
                 try {
-                    return new ReviewResult(ReviewStatus.LOADED, CitizenTransportJournal.load(target, selection));
+                    return new ReviewResult(ReviewStatus.LOADED, CitizenTransportJournal.loadForReview(target, selection));
                 } catch (IOException | RuntimeException error) {
                     return new ReviewResult(ReviewStatus.FAILED, new byte[0]);
                 }

@@ -43,6 +43,50 @@ final class CitizenTransportJournalTest {
     }
 
     @Test
+    void publicationPairRejectsMissingForeignAndReplacedEvidence() throws IOException {
+        var path = root.resolve("intent");
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        byte[] evidence = {1, 2, 3};
+        CitizenTransportJournal.seal(path, chosen, evidence, sync);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+        Files.delete(path);
+        CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync);
+        var receipt = CitizenTransportJournal.receiptPath(path);
+        assertArrayEquals(evidence, CitizenTransportJournal.loadForReview(path, chosen));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path,
+                selection(5, CitizenTransportOrders.Transfer.PICKUP)));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync));
+        Files.delete(path);
+        CitizenTransportJournal.seal(path, chosen, new byte[]{3, 2, 1}, sync);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+        Files.delete(receipt);
+        CitizenTransportJournal.seal(receipt, chosen, new byte[]{1}, sync);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+    }
+
+    @Test
+    void publicationRefusalRetainsBothRecordsAndNeverOverwritesReceipt() throws IOException {
+        var path = root.resolve("intent");
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        DirectorySync sync = directory -> calls.incrementAndGet() == 1
+                ? DirectorySync.Outcome.FORCED : DirectorySync.Outcome.UNSUPPORTED;
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                path, chosen, new byte[]{1}, sync));
+        assertEquals(2, calls.get());
+        assertTrue(Files.exists(path));
+        var receipt = CitizenTransportJournal.receiptPath(path);
+        assertTrue(Files.exists(receipt));
+        byte[] originalReceipt = Files.readAllBytes(receipt);
+        Files.delete(path);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                path, chosen, new byte[]{2}, directory -> DirectorySync.Outcome.FORCED));
+        assertArrayEquals(originalReceipt, Files.readAllBytes(receipt));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+    }
+
+    @Test
     void tornOrTamperedRecordFailsAndUnsupportedForceRetainsIntent() throws IOException {
         var path = root.resolve("intent");
         var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
