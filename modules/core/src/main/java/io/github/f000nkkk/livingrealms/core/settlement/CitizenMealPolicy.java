@@ -34,6 +34,16 @@ public final class CitizenMealPolicy {
         return day >= 0 && life.birthDay() <= day - CitizenLifeProfile.ADULT_AGE_DAYS;
     }
 
+    /** Handoff must still be authorized by the child's current recorded lineage. */
+    public static boolean recordedParent(UUID infant, CitizenLineage lineage, UUID carrier) {
+        requireNonNull(infant);
+        requireNonNull(lineage);
+        requireNonNull(carrier);
+        return !infant.equals(carrier) && lineage instanceof CitizenLineage.Parents parents
+                && !infant.equals(parents.mother()) && !infant.equals(parents.father())
+                && (carrier.equals(parents.mother()) || carrier.equals(parents.father()));
+    }
+
     /** At most two authoritative lineage lookups. Alternate preferred parent by day.
      * The predicate must verify membership, age, physical presence and availability.
      */
