@@ -280,6 +280,9 @@ final class MinecraftDailyFoodTest {
         var held = meal.held();
         var stock = new SimpleContainer(stack(Items.BREAD, 63), stack(Items.CARROT, 63), ItemStack.EMPTY);
         assertEquals(List.of(held), ledger.cargoSnapshot());
+        assertSame(held, ledger.visibleCargo(meal.parent(), meal.home()));
+        assertNull(ledger.visibleCargo(meal.parent(), new UUID(9, 9)));
+        assertNull(ledger.visibleCargo(meal.infant(), meal.home()));
         var pendingDelivery = ledger.prepareDelivery(ledger.get(meal.home()), 1, held);
         assertTrue(ledger.returnCargo(ledger.get(meal.home()), held, stock, items -> {
             for (int i = 0; i < items.size(); i++) stock.setItem(i, items.get(i));
@@ -355,6 +358,7 @@ final class MinecraftDailyFoodTest {
         var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
         var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
         assertTrue(restored.returnBlocked(meal.parent()));
+        assertNull(restored.visibleCargo(meal.parent(), meal.home()));
         var restoredHeld = restored.cargo(meal.parent());
         assertEquals(meal.held(), restoredHeld);
         assertFalse(restored.returnCargo(restored.get(meal.home()), restoredHeld, stock,
@@ -401,6 +405,7 @@ final class MinecraftDailyFoodTest {
         var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
         var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
         assertTrue(restored.returnBlocked(parent));
+        assertNull(restored.visibleCargo(parent, home));
         assertNotNull(restored.cargo(parent));
         assertThrows(IllegalArgumentException.class,
                 () -> restored.prepareDelivery(restored.get(home), 1, restored.cargo(parent)));
@@ -437,5 +442,19 @@ final class MinecraftDailyFoodTest {
         assertEquals(3, ledger.get(home).units(infant, 1));
         assertNull(ledger.cargo(parent));
         assertFalse(pickup.transfer(stock, items -> fail("Repeated pickup")));
+    }
+
+    @Test
+    void onlyConfirmedCustodyIsVisibleAfterReloadAndHandoffClearsCueSource() {
+        var meal = pickedUpMeal();
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, meal.ledger()).getOrThrow();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        var held = restored.visibleCargo(meal.parent(), meal.home());
+        assertNotNull(held);
+        assertEquals(meal.held(), held);
+        assertEquals(MinecraftMealCargo.Food.BREAD, held.portions().getFirst().food());
+        restored.prepareDelivery(restored.get(meal.home()), 1, held).publish();
+        assertNull(restored.visibleCargo(meal.parent(), meal.home()));
+        assertEquals(3, restored.get(meal.home()).units(meal.infant(), 1));
     }
 }
