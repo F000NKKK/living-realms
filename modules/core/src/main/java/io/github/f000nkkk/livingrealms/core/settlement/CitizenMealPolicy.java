@@ -3,6 +3,9 @@ package io.github.f000nkkk.livingrealms.core.settlement;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 import static java.util.Objects.requireNonNull;
@@ -17,6 +20,34 @@ public final class CitizenMealPolicy {
     public static boolean independentVisit(CitizenLifeProfile life, long day) {
         requireNonNull(life);
         return day >= 0 && life.birthDay() <= day - CitizenLifeProfile.CHILD_AGE_DAYS;
+    }
+
+    /** Only born infants require this parent-assisted meal mechanism. */
+    public static boolean requiresCare(CitizenLifeProfile life, long day) {
+        requireNonNull(life);
+        return day >= 0 && life.birthDay() <= day && !independentVisit(life, day);
+    }
+
+    /** Adults and elders may care for infants; retirement does not remove parental care. */
+    public static boolean caregiverAge(CitizenLifeProfile life, long day) {
+        requireNonNull(life);
+        return day >= 0 && life.birthDay() <= day - CitizenLifeProfile.ADULT_AGE_DAYS;
+    }
+
+    /** At most two authoritative lineage lookups. Alternate preferred parent by day.
+     * The predicate must verify membership, age, physical presence and availability.
+     */
+    public static Optional<UUID> caregiver(UUID infant, CitizenLineage lineage, long day,
+            Predicate<UUID> available) {
+        requireNonNull(infant);
+        requireNonNull(lineage);
+        requireNonNull(available);
+        if (day < 0 || !(lineage instanceof CitizenLineage.Parents parents)
+                || infant.equals(parents.mother()) || infant.equals(parents.father())) return Optional.empty();
+        UUID first = day % 2 == 0 ? parents.mother() : parents.father();
+        UUID second = day % 2 == 0 ? parents.father() : parents.mother();
+        if (available.test(first)) return Optional.of(first);
+        return available.test(second) ? Optional.of(second) : Optional.empty();
     }
 
     /** Three hunger-priority admissions, then one ordinary projection-order admission. */
