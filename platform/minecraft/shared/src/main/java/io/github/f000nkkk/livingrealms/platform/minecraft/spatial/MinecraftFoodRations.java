@@ -229,6 +229,12 @@ final class MinecraftFoodRations extends SavedData {
 
     MinecraftMealCargo cargo(UUID carrier) { return cargo.get(carrier); }
 
+    /** A renderer may show only confirmed custody in the resident's own settlement. */
+    MinecraftMealCargo visibleCargo(UUID carrier, UUID settlement) {
+        var held = cargo.get(carrier);
+        return held != null && held.settlement().equals(settlement) && !returnBlocked(carrier) ? held : null;
+    }
+
     /** Detached bounded recovery candidates; physical authorization is not implied. */
     List<MinecraftMealCargo> cargoSnapshot() { return List.copyOf(cargo.values()); }
 
