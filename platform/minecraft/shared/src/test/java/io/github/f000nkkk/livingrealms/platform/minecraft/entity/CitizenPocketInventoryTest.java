@@ -343,6 +343,46 @@ final class CitizenPocketInventoryTest {
     }
 
     @Test
+    void confirmedNativeTransferAdvancesCoreAndReleasesClaimsOnlyAfterDelivery() {
+        var pockets = new CitizenPocketInventory();
+        var orders = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders();
+        var order = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Order(
+                new UUID(0, 100), new UUID(0, 200), new UUID(0, 300),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("test", "world"),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(0, 64, 0),
+                new io.github.f000nkkk.livingrealms.core.spatial.BlockPoint(1, 64, 0),
+                new io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId("minecraft", "cobblestone"),
+                65, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
+        var sample = new ItemStack(Items.COBBLESTONE, 1);
+        assertTrue(orders.submit(order));
+        var ticket = orders.assign(order.id(), FIRST, 128, 128, pockets.transportRoom(FIRST, sample)).orElseThrow();
+        assertTrue(pockets.reserveTransport(FIRST, order.id(), sample, 65));
+        var source = new net.minecraft.world.SimpleContainer(sample.copyWithCount(64), sample.copyWithCount(64));
+        var pickup = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP;
+        var deposit = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT;
+        var load = ResidentStockTransfer.prepare(source, pockets, FIRST, order.id(), sample, 65,
+                ResidentStockTransfer.Direction.PICKUP).orElseThrow();
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(ticket, pickup, () -> ResidentStockTransfer.complete(
+                        load.publish(items -> publishStock(source, items)), pockets, ticket, pickup)).orElseThrow());
+        var carrying = orders.current(order.id()).orElseThrow();
+        assertTrue(pockets.claim(FIRST, 0).isPresent());
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.NO_EFFECT,
+                orders.execute(carrying, deposit, () -> ResidentStockTransfer.complete(
+                        ResidentStockTransfer.Outcome.NO_EFFECT, pockets, carrying, deposit)).orElseThrow());
+        assertSame(carrying, orders.current(order.id()).orElseThrow());
+        var destination = new net.minecraft.world.SimpleContainer(2);
+        var unload = ResidentStockTransfer.prepare(destination, pockets, FIRST, order.id(), sample, 65,
+                ResidentStockTransfer.Direction.DEPOSIT).orElseThrow();
+        assertEquals(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(carrying, deposit, () -> ResidentStockTransfer.complete(
+                        unload.publish(items -> publishStock(destination, items)), pockets, carrying, deposit)).orElseThrow());
+        assertTrue(orders.current(order.id()).isEmpty());
+        assertTrue(pockets.claim(FIRST, 0).isEmpty());
+        assertEquals(65, destination.getItems().stream().mapToInt(ItemStack::getCount).sum());
+    }
+
+    @Test
     void stockTransferRejectsFullDestinationAndChangedCarrierBeforeAnyWrite() {
         var pockets = new CitizenPocketInventory();
         var order = new UUID(0, 100);

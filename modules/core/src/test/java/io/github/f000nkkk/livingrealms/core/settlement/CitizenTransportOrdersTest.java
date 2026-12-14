@@ -170,6 +170,93 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void nativePublicationExcludesReplayButDoesNotHoldTheWorldMonitor() throws Exception {
+        var orders = new CitizenTransportOrders();
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 2, 3, NORMAL);
+        assertTrue(orders.submit(a));
+        assertTrue(orders.submit(b));
+        var first = orders.assign(a.id(), id(90), 3, 3, 3).orElseThrow();
+        var second = orders.assign(b.id(), id(91), 3, 3, 3).orElseThrow();
+        assertTrue(orders.execute(first, CitizenTransportOrders.Transfer.DEPOSIT,
+                () -> fail("wrong phase")).isEmpty());
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var entered = new java.util.concurrent.CountDownLatch(1);
+            var resume = new java.util.concurrent.CountDownLatch(1);
+            var future = pool.submit(() -> orders.execute(first, CitizenTransportOrders.Transfer.PICKUP, () -> {
+                entered.countDown();
+                try {
+                    if (!resume.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new IllegalStateException("timeout");
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(error);
+                }
+                return CitizenTransportOrders.NativeOutcome.APPLIED;
+            }));
+            try {
+                assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                var independent = pool.submit(() -> {
+                    assertFalse(orders.interrupt(first));
+                    assertFalse(orders.uncertain(first));
+                    assertTrue(orders.pickedUp(first, 3).isEmpty());
+                    assertTrue(orders.execute(first, CitizenTransportOrders.Transfer.PICKUP,
+                            () -> fail("replay")).isEmpty());
+                    return orders.execute(second, CitizenTransportOrders.Transfer.PICKUP,
+                            () -> CitizenTransportOrders.NativeOutcome.APPLIED);
+                });
+                assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                        independent.get(3, java.util.concurrent.TimeUnit.SECONDS).orElseThrow());
+            } finally {
+                resume.countDown();
+            }
+            assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                    future.get(5, java.util.concurrent.TimeUnit.SECONDS).orElseThrow());
+        }
+        var carrying = orders.current(a.id()).orElseThrow();
+        assertEquals(CARRYING, carrying.phase());
+        assertTrue(orders.execute(first, CitizenTransportOrders.Transfer.PICKUP,
+                () -> fail("stale")).isEmpty());
+        assertEquals(CitizenTransportOrders.NativeOutcome.NO_EFFECT,
+                orders.execute(carrying, CitizenTransportOrders.Transfer.DEPOSIT,
+                        () -> CitizenTransportOrders.NativeOutcome.NO_EFFECT).orElseThrow());
+        assertSame(carrying, orders.current(a.id()).orElseThrow());
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(carrying, CitizenTransportOrders.Transfer.DEPOSIT,
+                        () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        assertTrue(orders.current(a.id()).isEmpty());
+    }
+
+    @Test
+    void ambiguousOrThrownNativePublicationKeepsClaimsAndRecoveryCanDeposit() {
+        var orders = new CitizenTransportOrders();
+        for (int i = 1; i <= 3; i++) assertTrue(orders.submit(order(i, i * 2, i * 2 + 1, NORMAL)));
+        var first = orders.assign(id(1), id(90), 3, 3, 3).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                orders.execute(first, CitizenTransportOrders.Transfer.PICKUP, () -> {
+                    throw new IllegalStateException("native publication interrupted");
+                }).orElseThrow());
+        var quarantined = orders.current(id(1)).orElseThrow();
+        assertEquals(UNCERTAIN, quarantined.phase());
+        assertTrue(orders.execute(quarantined, CitizenTransportOrders.Transfer.PICKUP,
+                () -> fail("quarantined")).isEmpty());
+        assertTrue(orders.assign(id(2), id(90), 3, 3, 3).isEmpty());
+        var second = orders.assign(id(2), id(91), 3, 3, 3).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(second, CitizenTransportOrders.Transfer.PICKUP,
+                        () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        var carrying = orders.current(id(2)).orElseThrow();
+        assertTrue(orders.interrupt(carrying));
+        assertEquals(CitizenTransportOrders.NativeOutcome.APPLIED,
+                orders.execute(orders.current(id(2)).orElseThrow(), CitizenTransportOrders.Transfer.DEPOSIT,
+                        () -> CitizenTransportOrders.NativeOutcome.APPLIED).orElseThrow());
+        var third = orders.assign(id(3), id(91), 3, 3, 3).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.UNCERTAIN,
+                orders.execute(third, CitizenTransportOrders.Transfer.PICKUP,
+                        () -> CitizenTransportOrders.NativeOutcome.UNCERTAIN).orElseThrow());
+        assertEquals(UNCERTAIN, orders.current(id(3)).orElseThrow().phase());
+    }
+
+    @Test
     void uncertainEffectsQuarantineEveryActivePhaseWithoutReleasingClaims() {
         for (var phase : List.of(TO_SOURCE, CARRYING, RECOVERY)) {
             var orders = new CitizenTransportOrders();

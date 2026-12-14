@@ -3,6 +3,7 @@ package io.github.f000nkkk.livingrealms.platform.minecraft.entity;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
 
 import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.BarrelInventoryInvoker;
 import net.minecraft.core.NonNullList;
@@ -104,6 +105,28 @@ final class ResidentStockTransfer {
         }
         if (remaining != 0) return Optional.empty();
         return Optional.of(new Plan(stock, inventory, resident, order, before, after, cargo.orElseThrow()));
+    }
+
+    /** Native effect called only inside the core phase publication hold. */
+    static CitizenTransportOrders.NativeOutcome execute(ServerLevel world, BarrelBlockEntity barrel,
+            CitizenPocketInventory inventory, CitizenTransportOrders.Ticket ticket, ItemStack sample,
+            CitizenTransportOrders.Transfer transfer) {
+        var direction = transfer == CitizenTransportOrders.Transfer.PICKUP ? Direction.PICKUP : Direction.DEPOSIT;
+        var order = ticket.order();
+        var plan = prepare(barrel, inventory, ticket.worker(), order.id(), sample, order.units(), direction);
+        if (plan.isEmpty()) return CitizenTransportOrders.NativeOutcome.NO_EFFECT;
+        return complete(apply(world, barrel, plan.orElseThrow()), inventory, ticket, transfer);
+    }
+
+    static CitizenTransportOrders.NativeOutcome complete(Outcome outcome, CitizenPocketInventory inventory,
+            CitizenTransportOrders.Ticket ticket, CitizenTransportOrders.Transfer transfer) {
+        return switch (outcome) {
+            case NO_EFFECT -> CitizenTransportOrders.NativeOutcome.NO_EFFECT;
+            case UNCERTAIN -> CitizenTransportOrders.NativeOutcome.UNCERTAIN;
+            case APPLIED -> transfer == CitizenTransportOrders.Transfer.DEPOSIT
+                    && !inventory.releaseEmptyTransport(ticket.worker(), ticket.order().id())
+                    ? CitizenTransportOrders.NativeOutcome.UNCERTAIN : CitizenTransportOrders.NativeOutcome.APPLIED;
+        };
     }
 
     /** The caller must additionally prove stock designation, ownership, worker and arrival. */

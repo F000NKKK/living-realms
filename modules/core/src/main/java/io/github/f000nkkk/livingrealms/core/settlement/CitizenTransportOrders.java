@@ -5,6 +5,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Supplier;
 import java.util.Map;
 import java.util.List;
 import java.util.Optional;
@@ -26,6 +29,8 @@ public final class CitizenTransportOrders {
 
     public enum Priority { URGENT, NORMAL, LOW }
     public enum Phase { QUEUED, TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN }
+    public enum Transfer { PICKUP, DEPOSIT }
+    public enum NativeOutcome { APPLIED, NO_EFFECT, UNCERTAIN }
 
     public record Order(UUID id, UUID kingdom, UUID settlement, NamespacedId dimension, BlockPoint source,
             BlockPoint destination, NamespacedId resource, int units, Priority priority) {
@@ -53,6 +58,7 @@ public final class CitizenTransportOrders {
     private final Map<Endpoint, UUID> endpoints = new HashMap<>();
     private final Map<UUID, UUID> workers = new HashMap<>();
     private final ScopedWorkQuota quota;
+    private final Set<UUID> publishing = new HashSet<>();
 
     public CitizenTransportOrders() { this(DEFAULT_LIMITS); }
 
@@ -147,13 +153,61 @@ public final class CitizenTransportOrders {
 
     private boolean held(Ticket expected, Phase phase) {
         requireNonNull(expected);
-        return entries.get(expected.order().id()) == expected && expected.phase() == phase;
+        return entries.get(expected.order().id()) == expected && expected.phase() == phase
+                && !publishing.contains(expected.order().id());
     }
 
     private Ticket replace(Ticket previous, UUID worker, Phase phase) {
         var next = new Ticket(previous.order(), worker, phase);
         entries.put(previous.order().id(), next);
         return next;
+    }
+
+    private synchronized boolean begin(Ticket expected, Transfer transfer) {
+        boolean ready = switch (transfer) {
+            case PICKUP -> held(expected, Phase.TO_SOURCE);
+            case DEPOSIT -> held(expected, Phase.CARRYING) || held(expected, Phase.RECOVERY);
+        };
+        return ready && publishing.add(expected.order().id());
+    }
+
+    private synchronized void finish(Ticket expected, Transfer transfer, NativeOutcome outcome) {
+        publishing.remove(expected.order().id());
+        switch (outcome) {
+            case NO_EFFECT -> { }
+            case UNCERTAIN -> replace(expected, expected.worker(), Phase.UNCERTAIN);
+            case APPLIED -> {
+                if (transfer == Transfer.PICKUP) replace(expected, expected.worker(), Phase.CARRYING);
+                else {
+                    releaseAssignment(expected);
+                    retire(expected);
+                }
+            }
+        }
+    }
+
+    /**
+     * Claim the current phase before invoking native work. The callback runs outside
+     * the domain monitor; other orders can progress, but this order cannot be
+     * cancelled, confirmed, or executed again until publication finishes.
+     * Empty means stale or in-flight ticket, with no callback. A thrown runtime
+     * exception is ambiguous, not a clean refusal. The host must authenticate
+     * native endpoints, custody and arrival, and report APPLIED only for all units.
+     */
+    public Optional<NativeOutcome> execute(Ticket expected, Transfer transfer, Supplier<NativeOutcome> nativeWork) {
+        requireNonNull(expected);
+        requireNonNull(transfer);
+        requireNonNull(nativeWork);
+        if (!begin(expected, transfer)) return Optional.empty();
+        NativeOutcome outcome = NativeOutcome.UNCERTAIN;
+        try {
+            outcome = requireNonNull(nativeWork.get());
+        } catch (RuntimeException error) {
+            outcome = NativeOutcome.UNCERTAIN;
+        } finally {
+            finish(expected, transfer, outcome);
+        }
+        return Optional.of(outcome);
     }
 
     /** Report only a fully confirmed physical withdrawal into the assigned resident inventory. */

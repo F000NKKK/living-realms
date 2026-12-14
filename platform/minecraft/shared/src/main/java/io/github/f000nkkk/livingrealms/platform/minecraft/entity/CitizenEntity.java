@@ -113,6 +113,51 @@ public final class CitizenEntity extends PathfinderMob {
         if (mainWork != null) mainWork.releaseEmpty();
     }
 
+    /** Host must authenticate the order's polity, worker, stock designation and route. */
+    public int transportRoom(ItemStack sample) {
+        return pockets == null || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread()
+                || !workCargo().isEmpty() ? 0 : pockets.transportRoom(getUUID(), sample);
+    }
+
+    /** Reserve real main inventory slots only for the current assigned source ticket. */
+    public boolean reserveTransport(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket, ItemStack sample) {
+        return transportTicket(ticket, sample)
+                && ticket.phase() == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Phase.TO_SOURCE
+                && orders.current(ticket.order().id()).orElse(null) == ticket
+                && workCargo().isEmpty()
+                && pockets.reserveTransport(getUUID(), ticket.order().id(), sample, ticket.order().units());
+    }
+
+    /** Only the owner-thread host may call after fresh stock authorization and arrival checks. */
+    public java.util.Optional<io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.NativeOutcome>
+            transferTransport(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+            net.minecraft.world.level.block.entity.BarrelBlockEntity barrel, ItemStack sample,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer transfer) {
+        if (!transportTicket(ticket, sample) || barrel == null || barrel.getLevel() != level()
+                || transfer == null) return java.util.Optional.empty();
+        var endpoint = transfer == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP
+                ? ticket.order().source() : ticket.order().destination();
+        var pos = barrel.getBlockPos();
+        if (pos.getX() != endpoint.x() || pos.getY() != endpoint.y() || pos.getZ() != endpoint.z()
+                || distanceToSqr(pos.getX() + .5, pos.getY() + .5, pos.getZ() + .5) > 6.25)
+            return java.util.Optional.empty();
+        return orders.execute(ticket, transfer, () -> ResidentStockTransfer.execute(
+                (ServerLevel) level(), barrel, pockets, ticket, sample, transfer));
+    }
+
+    private boolean transportTicket(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+            ItemStack sample) {
+        if (ticket == null || pockets == null || sample.isEmpty() || !sample.getComponentsPatch().isEmpty()
+                || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread()
+                || !isAlive() || isRemoved() || !getUUID().equals(ticket.worker())
+                || !ticket.order().settlement().equals(projectionSettlement)
+                || !ticket.order().dimension().toString().equals(world.dimension().identifier().toString())) return false;
+        var key = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(sample.getItem());
+        return key != null && ticket.order().resource().toString().equals(key.toString());
+    }
+
     // Transient server-only context of the last successfully published style.
     private CitizenWardrobe.Context appliedWardrobe;
     private UUID projectionSettlement;
