@@ -554,4 +554,39 @@ final class MinecraftDailyFoodTest {
         assertNull(ledger.cargo(meal.parent()));
         assertEquals(-1, receipt.units(meal.infant(), 1));
     }
+
+    @Test
+    void reassigningFoodStockPreservesCustodyDebtAndDailyEntitlement() {
+        var meal = pickedUpMeal();
+        var ledger = meal.ledger();
+        var settlement = new Settlement(meal.home(), meal.parent(), new NamespacedId("minecraft", "overworld"),
+                new Cuboid(new BlockPoint(0, 60, 0), new BlockPoint(32, 80, 32)), new Revision(1));
+        ledger.prepareMeal(ledger.get(meal.home()), 1, meal.parent(), 1).publish();
+        var previous = ledger.get(meal.home());
+        var preparedDelivery = ledger.prepareDelivery(previous, 1, meal.held());
+        var newStock = new BlockPoint(10, 64, 10);
+        assertFalse(ledger.enable(settlement, new BlockPoint(33, 64, 10)));
+        assertSame(previous, ledger.get(meal.home()));
+        assertTrue(ledger.enable(settlement, newStock));
+        assertEquals(newStock, ledger.get(meal.home()).point());
+        assertEquals(2, ledger.get(meal.home()).debt(meal.parent()));
+        assertFalse(ledger.due(ledger.get(meal.home()), 1, meal.parent()));
+        assertFalse(ledger.due(ledger.get(meal.home()), 1, meal.infant()));
+        assertSame(meal.held(), ledger.cargo(meal.parent()));
+        assertThrows(IllegalStateException.class, preparedDelivery::publish);
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+        var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        assertEquals(newStock, restored.get(meal.home()).point());
+        assertEquals(meal.held(), restored.cargo(meal.parent()));
+        assertEquals(2, restored.get(meal.home()).debt(meal.parent()));
+        var destination = new SimpleContainer(stack(Items.BREAD, 60), stack(Items.CARROT, 60));
+        assertTrue(restored.returnCargo(restored.get(meal.home()), restored.cargo(meal.parent()),
+                destination, items -> {
+                    for (int i = 0; i < items.size(); i++) destination.setItem(i, items.get(i));
+                }, food -> stack(food.item(), 1)));
+        assertEquals(61, destination.getItem(0).getCount());
+        assertEquals(62, destination.getItem(1).getCount());
+        assertTrue(restored.due(restored.get(meal.home()), 1, meal.infant()));
+        assertFalse(restored.due(restored.get(meal.home()), 1, meal.parent()));
+    }
 }
