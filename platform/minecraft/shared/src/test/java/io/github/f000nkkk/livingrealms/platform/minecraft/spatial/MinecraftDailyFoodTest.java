@@ -204,7 +204,18 @@ final class MinecraftDailyFoodTest {
                 MinecraftDailyFood.planMeal(stock, 3)));
 
         assertTrue(ledger.advanceDay(2));
-        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow();
+        var saved = MinecraftFoodRations.CODEC.encodeStart(JsonOps.INSTANCE, ledger).getOrThrow().getAsJsonObject();
+        var duplicate = saved.deepCopy();
+        var cargoRows = duplicate.getAsJsonArray("meal_cargo");
+        cargoRows.add(cargoRows.get(0).deepCopy());
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, duplicate).error().isPresent());
+        var invalidFood = saved.deepCopy();
+        invalidFood.getAsJsonArray("meal_cargo").get(0).getAsJsonObject()
+                .getAsJsonArray("portions").get(0).getAsJsonObject().addProperty("food", "DIAMOND");
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, invalidFood).error().isPresent());
+        var missingCargo = saved.deepCopy();
+        missingCargo.remove("meal_cargo");
+        assertTrue(MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, missingCargo).error().isPresent());
         var restored = MinecraftFoodRations.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
         var held = restored.cargo(parent);
         assertEquals(ledger.cargo(parent), held);
