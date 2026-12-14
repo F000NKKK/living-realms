@@ -2233,7 +2233,9 @@ public final class MinecraftRealmZones {
     private long skilledWorkTicks(UUID settlement, UUID citizen, CitizenSkills.Trade trade, long baseTicks, long minimumTicks) {
         var skills = citizens.skills(citizen).unwrapOr(CitizenSkills.EMPTY);
         long normal = CitizenWorkRate.duration(skills.rank(trade), baseTicks, minimumTicks);
-        return io.github.f000nkkk.livingrealms.core.settlement.CitizenRationAllocation.workTicks(normal, dailyRationUnits(settlement, citizen));
+        int effectiveRation = foodRations.toOptional().map(ledger -> ledger.get(settlement))
+                .map(receipt -> receipt.workUnits(citizen, citizens.day())).orElse(-1);
+        return io.github.f000nkkk.livingrealms.core.settlement.CitizenRationAllocation.workTicks(normal, effectiveRation);
     }
 
     /** Native work is already consumed/confirmed when this method runs.
