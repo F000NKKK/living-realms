@@ -127,17 +127,20 @@ final class MinecraftFoodRations extends SavedData {
             NUTRITION.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("nutrition").forGetter(Receipt::nutrition)
     ).apply(instance, Receipt::new));
 
-    private record Archive(List<Receipt> rations, List<MinecraftMealCargo> cargo, List<UUID> uncertainReturns) {}
+    private record Archive(List<Receipt> rations, List<MinecraftMealCargo> cargo, List<UUID> uncertainReturns,
+            List<UUID> uncertainPickups) {}
     private static final Codec<Archive> ARCHIVE = RecordCodecBuilder.create(instance -> instance.group(
             ENTRY.listOf(0, CAPACITY).fieldOf("rations").forGetter(Archive::rations),
             MinecraftMealCargo.CODEC.listOf(0, MinecraftMealCargo.CAPACITY)
                     .fieldOf("meal_cargo").forGetter(Archive::cargo),
             UUIDUtil.CODEC.listOf(0, MinecraftMealCargo.CAPACITY)
-                    .fieldOf("uncertain_returns").forGetter(Archive::uncertainReturns)
+                    .fieldOf("uncertain_returns").forGetter(Archive::uncertainReturns),
+            UUIDUtil.CODEC.listOf(0, MinecraftMealCargo.CAPACITY)
+                    .fieldOf("uncertain_pickups").forGetter(Archive::uncertainPickups)
     ).apply(instance, Archive::new));
     static final Codec<MinecraftFoodRations> CODEC = ARCHIVE.comapFlatMap(MinecraftFoodRations::decode,
             registry -> new Archive(new ArrayList<>(registry.entries.values()), new ArrayList<>(registry.cargo.values()),
-                    registry.uncertainReturns.stream().sorted().toList()));
+                    registry.uncertainReturns.stream().sorted().toList(), registry.uncertainPickups.stream().sorted().toList()));
     private static final SavedDataType<MinecraftFoodRations> TYPE =
             new SavedDataType<>(ID, MinecraftFoodRations::new, CODEC, DataFixTypes.SAVED_DATA_COMMAND_STORAGE);
     private final Map<UUID, Receipt> entries = new LinkedHashMap<>();
@@ -145,6 +148,7 @@ final class MinecraftFoodRations extends SavedData {
     // Temporary reentrancy guard; known uncertain outcomes persist across normal saves.
     private final Set<UUID> returning = new HashSet<>();
     private final Set<UUID> uncertainReturns = new HashSet<>();
+    private final Set<UUID> uncertainPickups = new HashSet<>();
 
     private static DataResult<MinecraftFoodRations> decode(Archive saved) {
         var registry = new MinecraftFoodRations();
@@ -166,6 +170,11 @@ final class MinecraftFoodRations extends SavedData {
         for (var carrier : saved.uncertainReturns()) {
             if (!registry.cargo.containsKey(carrier) || !registry.uncertainReturns.add(carrier))
                 return DataResult.error(() -> "Invalid or duplicate uncertain meal return");
+        }
+        for (var carrier : saved.uncertainPickups()) {
+            if (!registry.cargo.containsKey(carrier) || registry.uncertainReturns.contains(carrier)
+                    || !registry.uncertainPickups.add(carrier))
+                return DataResult.error(() -> "Invalid or duplicate uncertain meal pickup");
         }
         return DataResult.success(registry);
     }
@@ -224,14 +233,14 @@ final class MinecraftFoodRations extends SavedData {
     List<MinecraftMealCargo> cargoSnapshot() { return List.copyOf(cargo.values()); }
 
     boolean returnBlocked(UUID carrier) {
-        return returning.contains(carrier) || uncertainReturns.contains(carrier);
+        return returning.contains(carrier) || uncertainReturns.contains(carrier) || uncertainPickups.contains(carrier);
     }
 
     private boolean hasCargoFor(UUID beneficiary) {
         return cargo.values().stream().anyMatch(held -> held.beneficiary().equals(beneficiary));
     }
 
-    private boolean pickupAllowed(Receipt receipt, long day, UUID carrier, UUID beneficiary) {
+    boolean pickupAllowed(Receipt receipt, long day, UUID carrier, UUID beneficiary) {
         return due(receipt, day, beneficiary) && !cargo.containsKey(carrier)
                 && cargo.size() < MinecraftMealCargo.CAPACITY && !carrier.equals(beneficiary);
     }
@@ -245,6 +254,28 @@ final class MinecraftFoodRations extends SavedData {
             this.receipt = receipt;
             this.held = held;
             this.plan = plan;
+        }
+
+        /** Reserve uncertain custody before attempting native publication. On known refusal
+         * discard the intent; on exception keep it quarantined, never spend it automatically.
+         */
+        boolean transfer(Container stock, Consumer<NonNullList<ItemStack>> publish) {
+            if (attempted) return false;
+            attempted = true;
+            if (!pickupAllowed(receipt, held.pickupDay(), held.carrier(), held.beneficiary())) return false;
+            cargo.put(held.carrier(), held);
+            uncertainPickups.add(held.carrier());
+            setDirty();
+            if (!plan.commit(stock, publish)) {
+                cargo.remove(held.carrier());
+                uncertainPickups.remove(held.carrier());
+                setDirty();
+                return false;
+            }
+            if (!plan.claimCargo()) throw new IllegalStateException("Unconfirmed portable meal pickup");
+            uncertainPickups.remove(held.carrier());
+            setDirty();
+            return true;
         }
 
         /** Invoke only after the exact native stock debit succeeded. */
@@ -267,6 +298,17 @@ final class MinecraftFoodRations extends SavedData {
         if (!held.valid() || held.units() != plan.consumed()) throw new IllegalArgumentException("Invalid meal cargo");
         if (!plan.reserveCargo()) throw new IllegalArgumentException("Meal plan already reserved or attempted");
         return new PreparedPickup(receipt, held, plan);
+    }
+
+    /** Runtime pickup: exact barrel, single stock publication, persisted uncertain intent. */
+    boolean pickupFromStock(Receipt receipt, long day, UUID carrier, UUID beneficiary,
+            BarrelBlockEntity stock, MinecraftDailyFood.Plan plan) {
+        if (receipt == null || stock == null || !receipt.stock().equals(stock.getBlockPos())
+                || !(stock instanceof BarrelInventoryInvoker invoker)) return false;
+        return preparePickup(receipt, day, carrier, beneficiary, plan).transfer(stock, replacement -> {
+            invoker.livingRealms$replaceItems(replacement);
+            stock.setChanged();
+        });
     }
 
     /** Return only to the current authorized stock, including an explicitly reassigned barrel.
