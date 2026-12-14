@@ -468,7 +468,7 @@
   "message.livingrealms.realm.settlement_rail_rejected": "Rail survey rejected: %s.",
   "message.livingrealms.realm.settlement_rail_result": "Rail survey: %s rails, cost %s. No blocks changed.",
   "message.livingrealms.realm.settlement_rail_selection": "Hold the realm wand and select two corners inside your settlement; normalized min/max are the rail endpoints.",
-  "message.livingrealms.realm.settlement_ration_enabled": "Food service enabled: idle adult residents will visit the assigned stock.",
+  "message.livingrealms.realm.settlement_ration_enabled": "Food service enabled: idle residents from childhood onward will visit the assigned stock.",
   "message.livingrealms.realm.settlement_ration_stock": "Assign an accessible construction barrel inside the registered food supply area.",
   "message.livingrealms.realm.settlement_ration_unavailable": "Daily ration service unavailable in this environment.",
   "message.livingrealms.realm.settlement_rejected": "Settlement founding refused: %s",
