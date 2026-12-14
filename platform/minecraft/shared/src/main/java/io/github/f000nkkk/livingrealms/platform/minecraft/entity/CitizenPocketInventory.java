@@ -215,14 +215,31 @@ final class CitizenPocketInventory extends SavedData {
         return true;
     }
 
+    record Change(int index, ItemStack expected, ItemStack replacement) {
+        Change {
+            expected = requireNonNull(expected).copy();
+            replacement = requireNonNull(replacement).copy();
+        }
+    }
+
     /** Exact claim and before-image required. The host owns the physical transfer protocol. */
     boolean replaceClaimed(UUID resident, UUID order, int index, ItemStack expected, ItemStack replacement) {
+        return replaceClaimed(resident, order, List.of(new Change(index, expected, replacement)));
+    }
+
+    /** Validate every changed slot before publishing any change to the resident inventory. */
+    boolean replaceClaimed(UUID resident, UUID order, List<Change> changes) {
         requireNonNull(order);
         var inventory = rows.get(resident);
-        if (inventory == null || !indexValid(index) || !order.equals(inventory.claims[index])
-                || !ItemStack.matches(inventory.slots.getItem(index), expected)
-                || (!replacement.isEmpty() && !validStack(replacement))) return false;
-        inventory.slots.setItem(index, replacement.copy());
+        if (inventory == null || changes.isEmpty() || changes.size() > SLOTS) return false;
+        var seen = new HashSet<Integer>();
+        for (var change : changes) {
+            int index = change.index();
+            if (!indexValid(index) || !seen.add(index) || !order.equals(inventory.claims[index])
+                    || !ItemStack.matches(inventory.slots.getItem(index), change.expected())
+                    || (!change.replacement().isEmpty() && !validStack(change.replacement()))) return false;
+        }
+        for (var change : changes) inventory.slots.setItem(change.index(), change.replacement().copy());
         setDirty();
         return true;
     }

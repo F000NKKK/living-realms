@@ -90,7 +90,16 @@ final class CitizenPocketInventoryTest {
         for (int i = 0; i < 9; i++) {
             assertTrue(pockets.insert(FIRST, new ItemStack(Items.COBBLESTONE, 64)).isEmpty());
         }
-        var restored = roundTrip(pockets);
+        var ops = RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+                RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY));
+        var legacy = CitizenPocketInventory.CODEC.encodeStart(ops, pockets).getOrThrow().getAsJsonObject();
+        var row = legacy.getAsJsonArray("residents").get(0).getAsJsonObject();
+        var stacks = new com.google.gson.JsonArray();
+        for (var cell : row.getAsJsonArray("slots"))
+            stacks.add(cell.getAsJsonObject().get("stack").deepCopy());
+        row.remove("slots");
+        row.add("stacks", stacks);
+        var restored = CitizenPocketInventory.CODEC.parse(ops, legacy).getOrThrow();
         assertEquals(9, restored.contents(FIRST).size());
         assertTrue(restored.insert(FIRST, new ItemStack(Items.APPLE, 3)).isEmpty());
         assertEquals(10, restored.contents(FIRST).size());
@@ -133,6 +142,33 @@ final class CitizenPocketInventoryTest {
         assertEquals(0, restored.release(FIRST, order));
         assertTrue(restored.claim(FIRST, 35).isEmpty());
         assertEquals(4, restored.slot(FIRST, 35).getCount());
+    }
+
+    @Test
+    void batchRejectsAnyStaleOrForeignSlotBeforeMutatingTheFirst() {
+        var pockets = new CitizenPocketInventory();
+        var order = new UUID(0, 100);
+        var other = new UUID(0, 101);
+        assertTrue(pockets.reserve(FIRST, order, List.of(1, 2)));
+        assertTrue(pockets.reserve(FIRST, other, List.of(3)));
+        var first = new CitizenPocketInventory.Change(1, ItemStack.EMPTY, new ItemStack(Items.APPLE, 8));
+        var second = new CitizenPocketInventory.Change(2, ItemStack.EMPTY, new ItemStack(Items.COBBLESTONE, 64));
+        var foreign = new CitizenPocketInventory.Change(3, ItemStack.EMPTY, new ItemStack(Items.APPLE, 1));
+        assertFalse(pockets.replaceClaimed(FIRST, order, List.of(first, foreign)));
+        assertFalse(pockets.replaceClaimed(FIRST, order, List.of(first, first)));
+        assertTrue(pockets.slot(FIRST, 1).isEmpty());
+        assertTrue(pockets.slot(FIRST, 3).isEmpty());
+        assertTrue(pockets.replaceClaimed(FIRST, order, List.of(first, second)));
+        assertEquals(8, pockets.slot(FIRST, 1).getCount());
+        assertEquals(64, pockets.slot(FIRST, 2).getCount());
+        var clear = new CitizenPocketInventory.Change(1, pockets.slot(FIRST, 1), ItemStack.EMPTY);
+        assertFalse(pockets.replaceClaimed(FIRST, order, List.of(clear, second)));
+        assertEquals(8, pockets.slot(FIRST, 1).getCount());
+        assertEquals(64, pockets.slot(FIRST, 2).getCount());
+        assertFalse(pockets.replaceClaimed(FIRST, order, List.of()));
+        var restored = roundTrip(pockets);
+        assertEquals(8, restored.slot(FIRST, 1).getCount());
+        assertEquals(64, restored.slot(FIRST, 2).getCount());
     }
 
     @Test
