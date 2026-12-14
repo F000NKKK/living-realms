@@ -2150,6 +2150,12 @@ public final class MinecraftRealmZones {
     }
 
     private boolean busyForWork(UUID citizen) {
+        return busyForWorkIgnoringCargo(citizen) || (activeServer != null
+                && activeServer.overworld().getEntityInAnyDimension(citizen) instanceof CitizenEntity worker
+                && !worker.workCargo().getItem(0).isEmpty());
+    }
+
+    private boolean busyForWorkIgnoringCargo(UUID citizen) {
         return (lessons != null && lessons.busy(citizen)) || visitingSchool(citizen)
                 || busyOutsideLesson(citizen) || schoolDuty(citizen);
     }
@@ -2419,7 +2425,7 @@ public final class MinecraftRealmZones {
                     || uiTick - route.startedAt() >= ROUTE_TIMEOUT_TICKS) {
                 activeCitizenRoutes.remove(route.citizen(), route);
                 cancelCitizenRouteStep(server, route.citizen());
-                if (currentUiPlayer(player)) {
+                if (route.notifyOwner() && currentUiPlayer(player)) {
                     settlementFeedback(player, "walk_stopped");
                 }
                 continue;
@@ -4541,7 +4547,7 @@ public final class MinecraftRealmZones {
         UUID id = state.identity().citizen();
         // Keep loaded cargo carriers out of idle activity while they wait for a safe delivery.
         if (cargoRecovery != null || lastCitizenPathTick == uiTick || !privateScaffoldOwner(player)
-                || busyForWork(id) || !citizens.canWork(settlement.id(), id)
+                || busyForWorkIgnoringCargo(id) || !citizens.canWork(settlement.id(), id)
                 || !MinecraftCitizenProjection.atFeet(worker, rest.feet())
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return true;
         var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
