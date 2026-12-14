@@ -10,10 +10,16 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] CI 49195381753 at 004b132: all three loader builds, all three host integrations and population/routing passed for parallel meal visits; shared quality gate remains failed.
+- [x] Retain a representative actual debited food item in the private meal plan, with defensive copy and no cue for zero-unit shortage (896ef71, 491df0d). Publish a dedicated transient EATING renderer cue after confirmed inventory debit and receipt publication; shared model bends main arm and elbow, with a small periodic eating motion (d86f19d, f6b47df).
+- [x] Hold the existing meal reservation for at most 32 ticks of post-confirmation visual phase. No repeated debit, no equipped or stored food duplication, release on day rollover, invalid entity, lost authorization, movement or world stop (ca1614e).
+- [ ] Verify animation in all loader builds and actual Minecraft (hand alignment across body types and handedness, interruption, cue cleanup, no duplicate consumption). 32 ticks and representative first item are provisional presentation decisions; mixed meals do not display every consumed item. No sound or particle effect yet.
+
+
 - [x] CI 49194996578 at 8a9758e: physical meal implementation builds on Fabric/NeoForge/Forge, all three host integrations and population/routing pass; strict common coverage still fails WorldSpatialCitizenSession, AgeIndex and WorldCheckpoint. Runtime acceptance remains open.
 - [x] Introduce bounded Core CitizenMealVisits (capacity four), unique resident ownership and dimension/berth reservations, exact job release, detached iteration and lifecycle tests (fde4a62, a4d4983). Wire four retained meal routes into existing scheduler, reserve stationary berths against competing goals, serialize actual inventory mutations on owner thread and test two competing stock debits (4d92915, c5e81c1).
 - [x] Retire previous-day observations at the demographic boundary, preserve nutrition debt and advance the replay watermark even without visits. Cancel only matching meal-owned routes, test stale preparation and restart (df24b5f, a82af63, 9ba8fb8).
-- [ ] Verify new parallel meal dispatch and expiration in CI and in game. Four is a provisional global concurrency cap, not a population-scale throughput claim. Improve fairness, route pacing, sustained throughput, and cleanup of departed residents' sparse debt. Expiry resets current-day observed totals; no historical ration report is retained. Meal animations and non-adult feeding remain open.
+- [ ] Verify new parallel meal dispatch and expiration in CI and in game. Four is a provisional global concurrency cap, not a population-scale throughput claim. Improve fairness, route pacing, sustained throughput, and cleanup of departed residents' sparse debt. Expiry resets current-day observed totals; no historical ration report is retained. Meal animation implementation is pending visual acceptance; non-adult feeding remains open.
 
 
 - [x] CI 49193849679 at 2bd4278: seven of eight jobs passed, including Fabric/NeoForge/Forge, host integrations and population/routing. Shared quality gate remains failed.
