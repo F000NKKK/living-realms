@@ -4526,11 +4526,23 @@ public final class MinecraftRealmZones {
         });
     }
 
+    private BlockPoint farmStock(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint marker) {
+        var ledger = foodRations.toOptional().orElse(null);
+        return ledger == null ? null : ledger.productionStock(settlement, authorizedMealStock(player, settlement, marker),
+                constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null));
+    }
+
+    private BlockPoint recoveryStock(ServerPlayer player, SettlementRegistry.Settlement settlement,
+            BlockPoint marker, ItemStack held) {
+        return MinecraftFarmCargo.ordinary(held) ? farmStock(player, settlement, marker)
+                : constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+    }
+
     private int farmMaintenanceMenu(ServerPlayer player, SettlementRegistry.Settlement settlement, BlockPoint anchor) {
         var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
         if (!privateScaffoldOwner(player) || field == null || !field.matches(settlement, anchor))
             return settlementFeedback(player, "farm_selection");
-        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional()
+        var stock = java.util.Optional.ofNullable(farmStock(player, settlement, anchor))
                 .filter(point -> MinecraftStarterWorkshop.sameChunk(point, field.bounds().min())
                         && MinecraftStarterWorkshop.sameChunk(point, field.bounds().max())
                         && new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(point) != null);
@@ -4551,7 +4563,7 @@ public final class MinecraftRealmZones {
             if (farmAutoJob && farmOrder != null && farmOrder.settlement().id().equals(settlement.id())) finishFarmOrder(farmOrder, false);
             return farmMaintenanceMenu(player, settlement, anchor);
         }
-        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+        var stock = java.util.Optional.ofNullable(farmStock(player, settlement, anchor)).orElse(null);
         if (stock == null || !SettlementDialog.stockArgument(stock).equals(expectedStock)
                 || !SettlementDialog.trailArgument(field.bounds()).equals(expectedField)
                 || new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock) == null)
@@ -4583,7 +4595,7 @@ public final class MinecraftRealmZones {
         if (field == null || !field.matches(settlement, field.anchor()) || field.maintenance().isEmpty()
                 || !foundingMarkerAvailable(player, field.anchor(), field.capital())) return;
         var policy = field.maintenance().orElseThrow();
-        if (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(policy.source()::equals)) return;
+        if (!policy.source().equals(farmStock(player, settlement, field.anchor()))) return;
         var barrel = new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(policy.source());
         if (barrel == null) return;
         var crop = StarterFarm.Crop.fromId(policy.crop()).orElse(null);
@@ -4626,7 +4638,7 @@ public final class MinecraftRealmZones {
         var offers = plant ? MinecraftDemographicSupplyReader.plantingOffers(player, field.bounds(), settlement.territory(), crop)
                 : MinecraftDemographicSupplyReader.farmOffers(player, field.bounds(), settlement.territory());
         if (offers.isEmpty()) return farmFeedback(player, plant ? "farm_no_empty" : "farm_no_crop");
-        var stock = plant ? constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null) : null;
+        var stock = plant ? java.util.Optional.ofNullable(farmStock(player, settlement, anchor)).orElse(null) : null;
         var seedSlot = stock == null ? null : MinecraftStarterSeeding.reserve(
                 new MinecraftStarterWoodSurvey(player, settlement.territory()).barrel(stock), crop).orElse(null);
         if (plant && seedSlot == null) return farmFeedback(player, "farm_seed_missing");
@@ -4699,7 +4711,7 @@ public final class MinecraftRealmZones {
         }
         var field = farmRegions.toOptional().map(registry -> registry.get(settlement.id())).orElse(null);
         if (field == null || !field.matches(settlement, anchor)) return farmFeedback(player, "farm_selection");
-        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+        var stock = java.util.Optional.ofNullable(farmStock(player, settlement, anchor)).orElse(null);
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = stock == null ? null : survey.barrel(stock);
         if (barrel == null) return farmFeedback(player, "farm_collect_stock");
@@ -4770,8 +4782,7 @@ public final class MinecraftRealmZones {
             return;
         }
         if (farmAutoJob && (field.maintenance().isEmpty()
-                || !constructionStocks.andThen(stocks -> stocks.source(settlement))
-                        .isSomeAnd(field.maintenance().orElseThrow().source()::equals))) {
+                || !field.maintenance().orElseThrow().source().equals(farmStock(player, settlement, job.marker())))) {
             finishFarmOrder(job, false);
             return;
         }
@@ -4783,7 +4794,7 @@ public final class MinecraftRealmZones {
         }
         var seed = job.seed();
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
-        if (seed != null && (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(seed.stock()::equals)
+        if (seed != null && (!seed.stock().equals(farmStock(player, settlement, job.marker()))
                 || !MinecraftStarterSeeding.current(survey.barrel(seed.stock()), seed.slot()))) {
             finishFarmOrder(job, false);
             return;
@@ -4851,7 +4862,7 @@ public final class MinecraftRealmZones {
                 || busyForWorkIgnoringCargo(id) || !citizens.canWork(settlement.id(), id)
                 || !MinecraftCitizenProjection.atFeet(worker, rest.feet())
                 || activeCitizenRoutes.size() >= CitizenMotionReservations.CAPACITY) return true;
-        var stock = constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
+        var stock = recoveryStock(player, settlement, marker, held);
         if (stock == null) return true;
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = survey.barrel(stock);
@@ -5388,7 +5399,7 @@ public final class MinecraftRealmZones {
                 || !settlement.territory().contains(new BlockPoint(pos.getX(), pos.getY(), pos.getZ()))
                 || !settlements.markerAt(settlement.dimension(), job.marker()).isSomeAnd(settlement::equals)
                 || !(foundingMarkerAvailable(player, job.marker(), true) || foundingMarkerAvailable(player, job.marker(), false))
-                || !constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(job.stock()::equals)
+                || !job.stock().equals(recoveryStock(player, settlement, job.marker(), job.expected()))
                 || !(player.level().getEntityInAnyDimension(job.worker()) instanceof CitizenEntity worker)
                 || worker.level() != player.level() || !worker.isAlive() || !worker.belongsToProjection(settlement.id())
                 || !net.minecraft.world.item.ItemStack.matches(worker.workCargo().getItem(0), job.expected())) {
@@ -5435,7 +5446,7 @@ public final class MinecraftRealmZones {
         var settlement = job.settlement();
         var survey = new MinecraftStarterWoodSurvey(player, settlement.territory());
         var barrel = survey.barrel(delivery.stock());
-        if (!constructionStocks.andThen(stocks -> stocks.source(settlement)).isSomeAnd(delivery.stock()::equals)
+        if (!delivery.stock().equals(farmStock(player, settlement, job.marker()))
                 || barrel == null) {
             finishFarmOrder(job, false);
             return;
@@ -5490,12 +5501,9 @@ public final class MinecraftRealmZones {
     }
 
     private void releaseFarmCargo(FarmOrder job) {
-        var carrier = farmCarrier;
+        // The real work slot is persisted. Keep an interrupted crop load for bounded
+        // recovery rather than dropping it into the world on cancellation or shutdown.
         farmCarrier = null;
-        if (job.delivery() != null && carrier != null && carrier.level() instanceof ServerLevel world
-                && MinecraftFarmCargo.ordinary(carrier.workCargo().getItem(0))) {
-            MinecraftWorkCargo.release(carrier.workCargo(), world, carrier.position());
-        }
     }
 
     private void finishFarmOrder(FarmOrder job, boolean harvested) {
