@@ -147,6 +147,7 @@ final class MinecraftFoodRations extends SavedData {
     private final Map<UUID, MinecraftMealCargo> cargo = new LinkedHashMap<>();
     // Temporary reentrancy guard; known uncertain outcomes persist across normal saves.
     private final Set<UUID> returning = new HashSet<>();
+    private final Set<UUID> pickingUp = new HashSet<>();
     private final Set<UUID> uncertainReturns = new HashSet<>();
     private final Set<UUID> uncertainPickups = new HashSet<>();
 
@@ -250,7 +251,7 @@ final class MinecraftFoodRations extends SavedData {
 
     Review review(UUID carrier) {
         var held = cargo.get(carrier);
-        if (held == null || returning.contains(carrier)) return null;
+        if (held == null || returning.contains(carrier) || pickingUp.contains(carrier)) return null;
         if (uncertainPickups.contains(carrier)) return new Review(held, Uncertainty.PICKUP);
         if (uncertainReturns.contains(carrier)) return new Review(held, Uncertainty.RETURN);
         return null;
@@ -302,16 +303,21 @@ final class MinecraftFoodRations extends SavedData {
             cargo.put(held.carrier(), held);
             uncertainPickups.add(held.carrier());
             setDirty();
-            if (!plan.commit(stock, publish)) {
-                cargo.remove(held.carrier());
+            pickingUp.add(held.carrier());
+            try {
+                if (!plan.commit(stock, publish)) {
+                    cargo.remove(held.carrier());
+                    uncertainPickups.remove(held.carrier());
+                    setDirty();
+                    return false;
+                }
+                if (!plan.claimCargo()) throw new IllegalStateException("Unconfirmed portable meal pickup");
                 uncertainPickups.remove(held.carrier());
                 setDirty();
-                return false;
+                return true;
+            } finally {
+                pickingUp.remove(held.carrier());
             }
-            if (!plan.claimCargo()) throw new IllegalStateException("Unconfirmed portable meal pickup");
-            uncertainPickups.remove(held.carrier());
-            setDirty();
-            return true;
         }
 
         /** Invoke only after the exact native stock debit succeeded. */
