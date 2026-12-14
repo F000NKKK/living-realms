@@ -33,10 +33,7 @@ import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.level.storage.ValueOutput;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
@@ -97,30 +94,11 @@ public final class CitizenEntity extends PathfinderMob {
     private static final CitizenLifeProfile.Sex[] SEXES = CitizenLifeProfile.Sex.values();
     private static final CitizenLifeProfile.Stage[] STAGES = CitizenLifeProfile.Stage.values();
 
-    private static final String WORK_CARGO_SAVE_KEY = "LivingRealmsWorkCargo";
-    private final SimpleContainer workCargo = new SimpleContainer(1);
+    private SimpleContainer workCargo = new SimpleContainer(1);
 
-    /** One actual work item, separate from the synchronized rendering cue. */
+    /** Bound projections borrow the authoritative resident work slot. */
     public SimpleContainer workCargo() {
         return workCargo;
-    }
-
-    @Override
-    protected void addAdditionalSaveData(ValueOutput output) {
-        super.addAdditionalSaveData(output);
-        var item = workCargo.getItem(0);
-        if (!item.isEmpty()) output.store(WORK_CARGO_SAVE_KEY, ItemStack.CODEC, item);
-    }
-
-    @Override
-    protected void readAdditionalSaveData(ValueInput input) {
-        super.readAdditionalSaveData(input);
-        var item = input.read(WORK_CARGO_SAVE_KEY, ItemStack.CODEC).orElse(ItemStack.EMPTY);
-        if (((item.is(Items.OAK_LOG) || item.is(Items.COBBLESTONE) || item.is(Items.COAL) || item.is(Items.RAW_IRON))
-                && item.getCount() > 0 && item.getCount() <= 5 && item.getComponentsPatch().isEmpty())
-                || io.github.f000nkkk.livingrealms.platform.minecraft.spatial.MinecraftFarmCrops.cargo(item)) {
-            workCargo.setItem(0, item);
-        }
     }
 
     // Transient server-only context of the last successfully published style.
@@ -155,13 +133,20 @@ public final class CitizenEntity extends PathfinderMob {
     }
 
     /** Server-only transient ownership, never read from client data or native entity saves. */
-    public void bindProjection(UUID settlement, FamilyLookup lookup) {
+    public boolean bindProjection(UUID settlement, FamilyLookup lookup) {
         requireNonNull(settlement);
         if (projectionSettlement != null) {
             throw new IllegalStateException("Citizen projection already bound");
         }
-        familyLookup = requireNonNull(lookup);
+        requireNonNull(lookup);
+        if (!(level() instanceof ServerLevel world)) return false;
+        var inventory = CitizenWorkInventory.open(world.getServer());
+        var slot = inventory == null ? null : inventory.bind(getUUID(), settlement);
+        if (slot == null) return false;
+        workCargo = slot;
+        familyLookup = lookup;
         projectionSettlement = settlement;
+        return true;
     }
 
     @Override
