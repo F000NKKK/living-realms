@@ -365,6 +365,11 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         return referenceFor(citizen).andThen(ref -> new CitizenLifeStorage(store(ref), catalog).profile(ref));
     }
 
+    /** Direct immutable lineage; no settlement-wide family preview or native chunk load. */
+    public Option<CitizenLineage> lineage(UUID citizen) {
+        return referenceFor(citizen).andThen(ref -> new CitizenLineageStorage(store(ref), catalog).lineage(ref));
+    }
+
     /** No allocated profile means zero experience for an admitted resident. */
     public Option<CitizenSkills> skills(UUID citizen) {
         return referenceFor(citizen).map(ref ->
