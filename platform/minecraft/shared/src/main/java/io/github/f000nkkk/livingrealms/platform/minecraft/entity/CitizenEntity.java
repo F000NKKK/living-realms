@@ -233,6 +233,77 @@ public final class CitizenEntity extends PathfinderMob {
         });
     }
 
+    /** Diagnostic only. Neither a matching journal nor matching inventories authorize recovery. */
+    public enum TransportReviewState { WAITING, UNAVAILABLE, INVALID, BEFORE, AFTER, SPLIT, DIVERGED }
+
+    public static final class TransportReview {
+        private final CitizenEntity worker;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing;
+        private final io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Review review;
+
+        private TransportReview(CitizenEntity worker,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing,
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.Review review) {
+            this.worker = worker;
+            this.ticket = ticket;
+            this.selected = selected;
+            this.sealing = sealing;
+            this.review = review;
+        }
+    }
+
+    /** Host authenticates current polity, designation and the live loaded stock. */
+    public java.util.Optional<TransportReview> beginTransportReview(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing sealing) {
+        if (!reviewWorker(ticket)) return java.util.Optional.empty();
+        var selection = orders.recoverySelection(ticket);
+        if (selection.isEmpty()) return java.util.Optional.empty();
+        var selected = selection.orElseThrow();
+        return sealing.review(selected).map(review -> new TransportReview(this, ticket, selected, sealing, review));
+    }
+
+    /** Host may drain a review after authorization is lost, without inspecting either inventory. */
+    public TransportReviewState finishTransportReview(
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders orders,
+            TransportReview review, net.minecraft.world.level.block.entity.BarrelBlockEntity barrel,
+            boolean authorized) {
+        if (review.worker != this || !(level() instanceof ServerLevel world) || !world.getServer().isSameThread())
+            return TransportReviewState.UNAVAILABLE;
+        var result = review.sealing.takeReview(review.review, review.selected);
+        if (result.status() == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.ReviewStatus.WAITING)
+            return TransportReviewState.WAITING;
+        if (result.status() != io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportSealing.ReviewStatus.LOADED
+                || !authorized || !reviewWorker(review.ticket)
+                || !orders.recoverySelection(review.ticket).filter(review.selected::equals).isPresent()
+                || barrel == null || barrel.getLevel() != world) return TransportReviewState.UNAVAILABLE;
+        var endpoint = review.selected.transfer()
+                == io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP
+                ? review.selected.order().source() : review.selected.order().destination();
+        var pos = barrel.getBlockPos();
+        if (pos.getX() != endpoint.x() || pos.getY() != endpoint.y() || pos.getZ() != endpoint.z()
+                || world.getChunkSource().getChunkNow(Math.floorDiv(pos.getX(), 16), Math.floorDiv(pos.getZ(), 16)) == null
+                || world.getBlockEntity(pos) != barrel) return TransportReviewState.UNAVAILABLE;
+        var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE,
+                world.registryAccess());
+        return ResidentTransferEvidence.decode(result.evidence(), ops, review.selected)
+                .map(evidence -> TransportReviewState.valueOf(
+                        evidence.observe(barrel, pockets, getUUID(), review.selected.order().id()).name()))
+                .orElse(TransportReviewState.INVALID);
+    }
+
+    private boolean reviewWorker(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket) {
+        return ticket != null && pockets != null && level() instanceof ServerLevel world
+                && world.getServer().isSameThread() && isAlive() && !isRemoved() && getUUID().equals(ticket.worker())
+                && ticket.order().settlement().equals(projectionSettlement)
+                && ticket.order().dimension().toString().equals(world.dimension().identifier().toString());
+    }
+
     private boolean transportEndpoint(
             io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Ticket ticket,
             net.minecraft.world.level.block.entity.BarrelBlockEntity barrel, ItemStack sample,

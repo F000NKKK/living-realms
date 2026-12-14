@@ -18,6 +18,18 @@ import static java.util.Objects.requireNonNull;
 /** Owner-confined admission; independent cold writes execute without native world access. */
 public final class CitizenTransportSealing implements AutoCloseable {
     public enum Status { WAITING, SEALED, FAILED, STALE }
+    public enum ReviewStatus { WAITING, LOADED, FAILED, STALE }
+
+    /** Detached bytes, never permission to publish or retire a transport. */
+    public record ReviewResult(ReviewStatus status, byte[] evidence) {
+        public ReviewResult { evidence = evidence.clone(); }
+        @Override public byte[] evidence() { return evidence.clone(); }
+    }
+
+    public static final class Review {
+        private final CitizenTransportJournal.Selection selection;
+        private Review(CitizenTransportJournal.Selection selection) { this.selection = selection; }
+    }
 
     /** In-memory identity, never reconstructed from a journal file. */
     public static final class Attempt {
@@ -45,8 +57,28 @@ public final class CitizenTransportSealing implements AutoCloseable {
         }
     }
 
+    private static final class PendingReview {
+        final Review review;
+        final SingleFlight<ReviewResult> flight;
+        final ScopedWorkQuota.Lease quota;
+        final MemoryReservation memory;
+
+        PendingReview(Review review, Executor executor, ScopedWorkQuota.Lease quota, MemoryReservation memory) {
+            this.review = review;
+            this.flight = new SingleFlight<>(executor);
+            this.quota = quota;
+            this.memory = memory;
+        }
+
+        void release() {
+            memory.close();
+            quota.close();
+        }
+    }
+
     private final Thread owner = Thread.currentThread();
     private final Map<UUID, Pending> active = new LinkedHashMap<>();
+    private final Map<UUID, PendingReview> reviews = new LinkedHashMap<>();
     private final ScopedWorkQuota quota;
     private final MemoryBudget memory;
     private final DirectorySync sync;
@@ -95,7 +127,7 @@ public final class CitizenTransportSealing implements AutoCloseable {
         requireNonNull(selection);
         requireNonNull(evidence);
         var order = selection.order();
-        if (closed || active.containsKey(order.id()) || evidence.length == 0
+        if (closed || active.containsKey(order.id()) || reviews.containsKey(order.id()) || evidence.length == 0
                 || evidence.length > CitizenTransportJournal.MAX_EVIDENCE_BYTES) return Optional.empty();
         var lease = quota.acquire(new ScopedWorkQuota.Scope(order.kingdom(), order.settlement())).orElse(null);
         if (lease == null) return Optional.empty();
@@ -162,6 +194,71 @@ public final class CitizenTransportSealing implements AutoCloseable {
         return status;
     }
 
+    /** Read only an independently selected intent. No scan or discovery grants authority. */
+    public Optional<Review> review(CitizenTransportJournal.Selection selection) {
+        checkOwner();
+        if (worldRoot == null) return Optional.empty();
+        return review(intentPath(worldRoot, selection), selection);
+    }
+
+    Optional<Review> review(Path path, CitizenTransportJournal.Selection selection) {
+        checkOwner();
+        requireNonNull(path);
+        requireNonNull(selection);
+        var order = selection.order();
+        if (closed || active.containsKey(order.id()) || reviews.containsKey(order.id())) return Optional.empty();
+        var lease = quota.acquire(new ScopedWorkQuota.Scope(order.kingdom(), order.settlement())).orElse(null);
+        if (lease == null) return Optional.empty();
+        if (!lease.bindResident(selection.worker())) {
+            lease.close();
+            return Optional.empty();
+        }
+        // The size is not trusted until the bounded journal reader validates it.
+        var reservation = memory.reserve(8L * CitizenTransportJournal.MAX_EVIDENCE_BYTES + 32_768)
+                .ok().toOptional().orElse(null);
+        if (reservation == null) {
+            lease.close();
+            return Optional.empty();
+        }
+        var review = new Review(selection);
+        var pending = new PendingReview(review, executor, lease, reservation);
+        try {
+            var target = path.toAbsolutePath();
+            pending.flight.submit(() -> {
+                try {
+                    return new ReviewResult(ReviewStatus.LOADED, CitizenTransportJournal.load(target, selection));
+                } catch (IOException | RuntimeException error) {
+                    return new ReviewResult(ReviewStatus.FAILED, new byte[0]);
+                }
+            });
+            reviews.put(order.id(), pending);
+            return Optional.of(review);
+        } catch (RuntimeException | Error failure) {
+            pending.release();
+            throw failure;
+        }
+    }
+
+    /** Consume exactly once, with the original independent selection. */
+    public ReviewResult takeReview(Review review, CitizenTransportJournal.Selection expected) {
+        checkOwner();
+        requireNonNull(review);
+        var pending = reviews.get(review.selection.order().id());
+        if (pending == null || pending.review != review || !review.selection.equals(expected))
+            return new ReviewResult(ReviewStatus.STALE, new byte[0]);
+        try {
+            var result = pending.flight.poll().toOptional();
+            if (result.isEmpty()) return new ReviewResult(ReviewStatus.WAITING, new byte[0]);
+            reviews.remove(expected.order().id());
+            pending.release();
+            return result.orElseThrow();
+        } catch (RuntimeException failure) {
+            reviews.remove(expected.order().id());
+            pending.release();
+            return new ReviewResult(ReviewStatus.FAILED, new byte[0]);
+        }
+    }
+
     private void checkOwner() {
         if (Thread.currentThread() != owner) throw new IllegalStateException("Transport sealing owner mismatch");
     }
@@ -180,5 +277,15 @@ public final class CitizenTransportSealing implements AutoCloseable {
             }
         }
         active.clear();
+        for (var pending : reviews.values()) {
+            try {
+                if (pending.flight.isOccupied()) pending.flight.await();
+            } catch (RuntimeException failure) {
+                // A failed observation is not a recovery decision.
+            } finally {
+                pending.release();
+            }
+        }
+        reviews.clear();
     }
 }

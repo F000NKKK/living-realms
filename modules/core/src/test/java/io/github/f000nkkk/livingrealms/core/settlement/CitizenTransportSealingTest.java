@@ -76,6 +76,36 @@ final class CitizenTransportSealingTest {
     }
 
     @Test
+    void reviewUsesSharedAdmissionAndConsumesOnlyMatchingEvidence() throws Exception {
+        var tasks = new ArrayDeque<Runnable>();
+        var memory = new MemoryBudget(64L * 1024 * 1024);
+        var a = selection(1, 10, 11, 90);
+        var b = selection(2, 20, 21, 91);
+        var path = root.resolve("intent");
+        CitizenTransportJournal.seal(path, a, new byte[]{1, 2, 3}, directory -> DirectorySync.Outcome.FORCED);
+        try (var sealing = new CitizenTransportSealing(new ScopedWorkQuota.Limits(2, 2, 2, 1),
+                memory, directory -> DirectorySync.Outcome.FORCED, tasks::add)) {
+            var review = sealing.review(path, a).orElseThrow();
+            assertTrue(sealing.review(path, a).isEmpty());
+            assertTrue(sealing.submit(path, a, new byte[]{1}).isEmpty());
+            assertTrue(sealing.review(root.resolve("missing"), b).isEmpty());
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, b).status());
+            assertEquals(CitizenTransportSealing.ReviewStatus.WAITING, sealing.takeReview(review, a).status());
+            tasks.removeFirst().run();
+            var result = sealing.takeReview(review, a);
+            assertEquals(CitizenTransportSealing.ReviewStatus.LOADED, result.status());
+            result.evidence()[0] = 9;
+            assertArrayEquals(new byte[]{1, 2, 3}, result.evidence());
+            assertEquals(CitizenTransportSealing.ReviewStatus.STALE, sealing.takeReview(review, a).status());
+            assertEquals(0, memory.reservedBytes());
+            var missing = sealing.review(root.resolve("missing"), b).orElseThrow();
+            tasks.removeFirst().run();
+            assertEquals(CitizenTransportSealing.ReviewStatus.FAILED, sealing.takeReview(missing, b).status());
+            assertEquals(0, memory.reservedBytes());
+        }
+    }
+
+    @Test
     void failedWriteNeverGrantsReceiptAndMemoryRefusalDoesNotConsumeQuota() {
         var tasks = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(40_000);

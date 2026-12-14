@@ -79,6 +79,21 @@ final class ResidentTransferEvidence {
         return stockChanged;
     }
 
+    /** Decode only bounded, verified journal bytes on the native registry owner. */
+    static Optional<ResidentTransferEvidence> decode(byte[] bytes,
+            com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops,
+            io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected) {
+        if (bytes.length == 0 || bytes.length >
+                io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.MAX_EVIDENCE_BYTES)
+            return Optional.empty();
+        try {
+            var json = com.google.gson.JsonParser.parseString(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
+            return CODEC.parse(ops, json).result().filter(evidence -> evidence.authenticates(selected));
+        } catch (RuntimeException failure) {
+            return Optional.empty();
+        }
+    }
+
     /** Every changed slot must conserve the exact ordinary resource in the selected direction. */
     boolean authenticates(io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection selected) {
         var resource = selected.order().resource().toString();

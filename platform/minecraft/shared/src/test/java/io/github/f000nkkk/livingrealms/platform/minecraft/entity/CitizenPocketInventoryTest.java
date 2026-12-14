@@ -405,8 +405,16 @@ final class CitizenPocketInventoryTest {
                 100, io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Priority.NORMAL);
         var pickup = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.PICKUP;
         var deposit = io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders.Transfer.DEPOSIT;
-        assertTrue(evidence.authenticates(new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
-                selectedOrder, FIRST, pickup)));
+        var selected = new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                selectedOrder, FIRST, pickup);
+        assertTrue(evidence.authenticates(selected));
+        byte[] bytes = encoded.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(ResidentTransferEvidence.decode(bytes, ops, selected).isPresent());
+        assertTrue(ResidentTransferEvidence.decode(new byte[]{1}, ops, selected).isEmpty());
+        assertTrue(ResidentTransferEvidence.decode(new byte[0], ops, selected).isEmpty());
+        assertTrue(ResidentTransferEvidence.decode(bytes, ops,
+                new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
+                        selectedOrder, FIRST, deposit)).isEmpty());
         assertFalse(evidence.authenticates(new io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportJournal.Selection(
                 selectedOrder, FIRST, deposit)));
         var extra = roundTrip(pockets);
