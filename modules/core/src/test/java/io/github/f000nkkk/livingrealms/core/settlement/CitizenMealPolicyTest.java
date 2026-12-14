@@ -88,4 +88,23 @@ final class CitizenMealPolicyTest {
         assertTrue(CitizenMealPolicy.caregiver(mother, parents, 0, id -> fail("self parent")).isEmpty());
         assertTrue(CitizenMealPolicy.caregiver(father, parents, 0, id -> fail("self parent")).isEmpty());
     }
+
+    @Test
+    void handoffRequiresRecordedParentAndRejectsSelfOrUnrelatedCarrier() {
+        var infant = new java.util.UUID(0, 1);
+        var mother = new java.util.UUID(0, 2);
+        var father = new java.util.UUID(0, 3);
+        var other = new java.util.UUID(0, 4);
+        var parents = new CitizenLineage.Parents(mother, father);
+        assertTrue(CitizenMealPolicy.recordedParent(infant, parents, mother));
+        assertTrue(CitizenMealPolicy.recordedParent(infant, parents, father));
+        assertFalse(CitizenMealPolicy.recordedParent(infant, parents, other));
+        assertFalse(CitizenMealPolicy.recordedParent(infant, parents, infant));
+        assertFalse(CitizenMealPolicy.recordedParent(infant, new CitizenLineage.Founder(), mother));
+        assertFalse(CitizenMealPolicy.recordedParent(infant, new CitizenLineage.Parents(infant, father), father));
+        assertFalse(CitizenMealPolicy.recordedParent(infant, new CitizenLineage.Parents(mother, infant), mother));
+        assertThrows(NullPointerException.class, () -> CitizenMealPolicy.recordedParent(null, parents, mother));
+        assertThrows(NullPointerException.class, () -> CitizenMealPolicy.recordedParent(infant, null, mother));
+        assertThrows(NullPointerException.class, () -> CitizenMealPolicy.recordedParent(infant, parents, null));
+    }
 }
