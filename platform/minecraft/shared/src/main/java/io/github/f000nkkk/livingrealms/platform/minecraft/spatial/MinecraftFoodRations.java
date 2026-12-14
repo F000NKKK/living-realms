@@ -8,6 +8,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
+import net.minecraft.core.NonNullList;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import io.github.f000nkkk.livingrealms.platform.minecraft.mixin.BarrelInventoryInvoker;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -131,6 +139,8 @@ final class MinecraftFoodRations extends SavedData {
             new SavedDataType<>(ID, MinecraftFoodRations::new, CODEC, DataFixTypes.SAVED_DATA_COMMAND_STORAGE);
     private final Map<UUID, Receipt> entries = new LinkedHashMap<>();
     private final Map<UUID, MinecraftMealCargo> cargo = new LinkedHashMap<>();
+    // In-flight or uncertain returns cannot be delivered or replayed in this session.
+    private final Set<UUID> blockedReturns = new HashSet<>();
 
     private static DataResult<MinecraftFoodRations> decode(Archive saved) {
         var registry = new MinecraftFoodRations();
@@ -202,6 +212,11 @@ final class MinecraftFoodRations extends SavedData {
 
     MinecraftMealCargo cargo(UUID carrier) { return cargo.get(carrier); }
 
+    /** Detached bounded recovery candidates; physical authorization is not implied. */
+    List<MinecraftMealCargo> cargoSnapshot() { return List.copyOf(cargo.values()); }
+
+    boolean returnBlocked(UUID carrier) { return blockedReturns.contains(carrier); }
+
     private boolean hasCargoFor(UUID beneficiary) {
         return cargo.values().stream().anyMatch(held -> held.beneficiary().equals(beneficiary));
     }
@@ -244,9 +259,43 @@ final class MinecraftFoodRations extends SavedData {
         return new PreparedPickup(receipt, held, plan);
     }
 
+    /** Return only to the current authorized stock, including an explicitly reassigned barrel.
+     * Caller must establish live owner/settlement authorization and physical carrier arrival.
+     */
+    boolean returnToStock(Receipt receipt, MinecraftMealCargo held, BarrelBlockEntity stock) {
+        if (receipt == null || stock == null || !receipt.stock().equals(stock.getBlockPos())
+                || !(stock instanceof BarrelInventoryInvoker invoker)) return false;
+        return returnCargo(receipt, held, stock, replacement -> {
+            invoker.livingRealms$replaceItems(replacement);
+            stock.setChanged();
+        });
+    }
+
+    /** Owner-thread transaction. Test seam for the exact native inventory publication.
+     * A throwing callback has an uncertain outcome; retain cargo and quarantine it for this session.
+     */
+    boolean returnCargo(Receipt receipt, MinecraftMealCargo held, Container stock,
+            Consumer<NonNullList<ItemStack>> publish) {
+        if (held == null || receipt == null || cargo.get(held.carrier()) != held
+                || !receipt.settlement().equals(held.settlement()) || get(held.settlement()) != receipt
+                || blockedReturns.contains(held.carrier())) return false;
+        var plan = MinecraftMealReturn.prepare(stock, held);
+        if (plan == null) return false;
+        blockedReturns.add(held.carrier());
+        // Intentionally keep the block on exception: native publication may have occurred.
+        if (!plan.commit(stock, publish)) {
+            blockedReturns.remove(held.carrier());
+            return false;
+        }
+        cargo.remove(held.carrier());
+        setDirty();
+        blockedReturns.remove(held.carrier());
+        return true;
+    }
+
     /** Caller verifies live caregiver, recipient, membership and actual delivery reach. */
     Prepared prepareDelivery(Receipt receipt, long day, MinecraftMealCargo held) {
-        if (held == null || cargo.get(held.carrier()) != held || !held.valid()
+        if (held == null || cargo.get(held.carrier()) != held || returnBlocked(held.carrier()) || !held.valid()
                 || receipt == null || !receipt.settlement().equals(held.settlement())
                 || day < held.pickupDay() || !observationDue(receipt, day, held.beneficiary()))
             throw new IllegalArgumentException("Invalid meal delivery");
@@ -280,7 +329,8 @@ final class MinecraftFoodRations extends SavedData {
             if (attempted) throw new IllegalStateException("Meal preparation already consumed");
             attempted = true;
             if (!observationDue(previous, next.day(), beneficiary) || !fits(next)
-                    || (delivery == null ? hasCargoFor(beneficiary) : cargo.get(delivery.carrier()) != delivery))
+                    || (delivery == null ? hasCargoFor(beneficiary) : cargo.get(delivery.carrier()) != delivery
+                            || returnBlocked(delivery.carrier())))
                 throw new IllegalStateException("Stale meal preparation");
             entries.put(next.settlement(), next);
             if (delivery != null) cargo.remove(delivery.carrier());
