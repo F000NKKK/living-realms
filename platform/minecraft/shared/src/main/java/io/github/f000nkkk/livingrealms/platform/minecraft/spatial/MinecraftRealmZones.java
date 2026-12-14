@@ -356,6 +356,11 @@ public final class MinecraftRealmZones {
         @Override public int rationUnits(UUID settlement, UUID citizen) {
             return dailyRationUnits(settlement, citizen);
         }
+        @Override public int nutritionDebt(UUID settlement, UUID citizen) {
+            if (citizens == null) return -1;
+            return foodRations.toOptional().map(ledger -> ledger.get(settlement))
+                    .map(receipt -> receipt.knownDebt(citizen, citizens.day())).orElse(-1);
+        }
     };
     private final CitizenMotionReservations citizenMotionReservations = new CitizenMotionReservations();
     private final Map<UUID, ActiveCitizenRoute> activeCitizenRoutes = new LinkedHashMap<>();
