@@ -203,6 +203,76 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void constructionChecksEveryRungOnATallShaftWithoutScanningTheTerrain() {
+        var top = new BlockPoint(START.x(), START.y() + 10, START.z());
+        var budget = new MemoryBudget(0);
+        var reads = new AtomicInteger();
+        CitizenPathSearch.Reader noWalking = (from, to) -> fail("shaft does not inspect horizontal detours");
+        CitizenPathSearch.Reader shaft = (from, to) -> {
+            assertEquals(from.x(), to.x());
+            assertEquals(from.z(), to.z());
+            assertEquals(1, Math.abs(to.y() - from.y()));
+            reads.incrementAndGet();
+            return CitizenPathSearch.Edge.PASSABLE;
+        };
+        var firstUp = new BlockPoint(START.x(), START.y() + 1, START.z());
+        var firstDown = new BlockPoint(top.x(), top.y() - 1, top.z());
+        assertEquals(new CitizenPathSearch.Route(firstUp, 10),
+                CitizenPathSearch.findConstruction(TERRITORY, START, top, budget, noWalking, shaft)
+                        .ok().toOptional().orElseThrow());
+        assertEquals(10, reads.getAndSet(0));
+        assertEquals(new CitizenPathSearch.Route(firstDown, 10),
+                CitizenPathSearch.findConstruction(TERRITORY, top, START, budget, noWalking, shaft)
+                        .ok().toOptional().orElseThrow());
+        assertEquals(10, reads.get());
+        assertEquals(0, budget.reservedBytes());
+        assertTrue(CitizenPathSearch.findWithScaffolding(TERRITORY, START, top, budget, noWalking,
+                (from, to) -> fail("normal walks retain the small window"))
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+    }
+
+    @Test
+    void missingOrUnloadedRungDoesNotTurnATallShaftIntoAWalkableRoute() {
+        var top = new BlockPoint(START.x(), START.y() + 10, START.z());
+        var broken = new BlockPoint(START.x(), START.y() + 5, START.z());
+        var budget = new MemoryBudget(0);
+        CitizenPathSearch.Reader noWalking = (from, to) -> fail("this only checks same-column rungs");
+        for (var edge : new CitizenPathSearch.Edge[] {
+                CitizenPathSearch.Edge.BLOCKED, CitizenPathSearch.Edge.UNAVAILABLE }) {
+            var reads = new AtomicInteger();
+            var failure = edge == CitizenPathSearch.Edge.UNAVAILABLE
+                    ? CitizenPathSearch.Failure.INCOMPLETE : CitizenPathSearch.Failure.NO_PATH;
+            assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, top, budget, noWalking, (from, to) -> {
+                reads.incrementAndGet();
+                return to.equals(broken) ? edge : CitizenPathSearch.Edge.PASSABLE;
+            }).isErrAnd(failure::equals));
+            assertEquals(5, reads.get());
+        }
+        assertEquals(10, CitizenPathSearch.findConstruction(TERRITORY, START, top, budget, noWalking,
+                (from, to) -> CitizenPathSearch.Edge.PASSABLE).ok().toOptional().orElseThrow().distance());
+    }
+
+    @Test
+    void tallShaftRespectsTerritoryClearanceAndTheExistingRouteLegBudget() {
+        var budget = new MemoryBudget(0);
+        CitizenPathSearch.Reader unread = (from, to) -> fail("do not query cells outside a route leg");
+        for (var goal : new BlockPoint[] {
+                new BlockPoint(0, 100, 0), new BlockPoint(0, 0, 0),
+                new BlockPoint(21, 74, 0), new BlockPoint(0, 97, 0) }) {
+            assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, goal, budget, unread, unread)
+                    .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        }
+        var outside = new BlockPoint(0, 100, 0);
+        var inside = new BlockPoint(0, 95, 0);
+        assertTrue(CitizenPathSearch.findConstruction(TERRITORY, outside, inside, budget, unread, unread)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+        var legEnd = new BlockPoint(0, 96, 0);
+        assertEquals(CitizenRouteTask.MAX_STEPS, CitizenPathSearch.findConstruction(TERRITORY, START, legEnd,
+                budget, unread, (from, to) -> CitizenPathSearch.Edge.PASSABLE)
+                .ok().toOptional().orElseThrow().distance());
+    }
+
+    @Test
     void constructionReachesTheFarSideAndDetoursWithoutExpandingOrdinaryWalks() {
         var goal = new BlockPoint(7, 64, 0);
         var blocked = new BlockPoint(3, 64, 0);

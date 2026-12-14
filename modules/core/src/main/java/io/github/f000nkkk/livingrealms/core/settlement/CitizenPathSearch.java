@@ -65,10 +65,43 @@ public final class CitizenPathSearch {
         return find(territory, start, goal, budget, reader, requireNonNull(shaft), HORIZONTAL_RADIUS);
     }
 
-    /** A bounded larger window for moving among approved work and escape cells. */
+    /** A bounded work window, plus direct checked shafts longer than its ordinary vertical margin. */
     public static Result<Route, Failure> findConstruction(Cuboid territory, BlockPoint start, BlockPoint goal,
             MemoryBudget budget, Reader reader, Reader shaft) {
-        return find(territory, start, goal, budget, reader, requireNonNull(shaft), CONSTRUCTION_RADIUS);
+        requireNonNull(territory);
+        requireNonNull(start);
+        requireNonNull(goal);
+        requireNonNull(budget);
+        requireNonNull(reader);
+        requireNonNull(shaft);
+        long height = (long) goal.y() - start.y();
+        if (start.x() == goal.x() && start.z() == goal.z() && Math.abs(height) > VERTICAL_RADIUS) {
+            if (Math.abs(height) > CitizenRouteTask.MAX_STEPS || !territory.contains(start)
+                    || Math.min(start.y(), goal.y()) <= territory.min().y()
+                    || Math.max(start.y(), goal.y()) >= territory.max().y()) {
+                return err(Failure.OUTSIDE_WINDOW);
+            }
+            return directScaffold(start, goal, shaft, (int) height);
+        }
+        return find(territory, start, goal, budget, reader, shaft, CONSTRUCTION_RADIUS);
+    }
+
+    /** At most one existing route leg, no expanded search volume or speculative jump. */
+    private static Result<Route, Failure> directScaffold(BlockPoint start, BlockPoint goal, Reader shaft, int height) {
+        int step = Integer.signum(height);
+        var first = new BlockPoint(start.x(), start.y() + step, start.z());
+        var from = start;
+        var to = first;
+        while (true) {
+            switch (requireNonNull(shaft.read(from, to))) {
+                case UNAVAILABLE -> { return err(Failure.INCOMPLETE); }
+                case BLOCKED -> { return err(Failure.NO_PATH); }
+                case PASSABLE -> { }
+            }
+            if (to.equals(goal)) return ok(new Route(first, Math.abs(height)));
+            from = to;
+            to = new BlockPoint(from.x(), from.y() + step, from.z());
+        }
     }
 
     /** Larger work/escape window without inferring any scaffold transitions. */
