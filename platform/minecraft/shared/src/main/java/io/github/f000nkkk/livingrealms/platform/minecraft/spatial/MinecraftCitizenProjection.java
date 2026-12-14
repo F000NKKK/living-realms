@@ -573,7 +573,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
     private CitizenEntity prepareProjection(UUID citizen, UUID settlement, BlockPoint point) {
         var entity = new CitizenEntity(CitizenEntities.type(), level);
         entity.setUUID(citizen);
-        entity.bindProjection(settlement, familyLookup);
+        if (!entity.bindProjection(settlement, familyLookup)) return null;
         appearances.apply(citizen).inspect(appearance -> entity.applyAppearance(appearance, wardrobe(citizen, point)));
         entity.setNoGravity(true);
         return entity;
@@ -588,6 +588,7 @@ final class MinecraftCitizenProjection implements CitizenProjectionBatch.Adapter
             return false;
         }
         var entity = prepareProjection(citizen, settlement, point);
+        if (entity == null) return false;
         float yaw = arrivals.yawAt(citizen, settlement, point);
         var feet = rest.feet();
         entity.snapTo(feet.x(), feet.y(), feet.z(), yaw, 0.0F);
