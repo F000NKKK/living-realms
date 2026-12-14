@@ -885,6 +885,19 @@ public final class WorldSpatialCitizenSession implements AutoCloseable {
         }
     }
 
+    /** Cold ration roster; includes unplaced residents, no native entities or profiles. */
+    public List<UUID> residentIds(UUID settlement) {
+        checkOpen();
+        requireNonNull(settlement);
+        var ids = new ArrayList<UUID>();
+        for (var partition : registry.snapshot()) {
+            var storage = registry.storage(partition).toOptional().orElseThrow();
+            ids.addAll(new CitizenPopulation(storage, catalog).residentIds(settlement).ok().toOptional().orElseThrow());
+        }
+        ids.sort(Comparator.naturalOrder());
+        return List.copyOf(ids);
+    }
+
     /** Aggregate only identity columns; resource checks never need detached citizen profiles. */
     public Map<UUID, Integer> populationBySettlement() {
         checkOpen();
