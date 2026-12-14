@@ -157,4 +157,25 @@ final class MinecraftFoodRationsTest {
         assertEquals(0, restored.get(ID).debt(A));
         assertFalse(restored.due(restored.get(ID), 3, A));
     }
+
+    @Test
+    void assistedMealBelongsToInfantAndDoesNotUseParentsDailyEntitlement() {
+        var ledger = enabled();
+        var infant = new UUID(0, 12);
+        var parent = A;
+        visit(ledger, 1, parent, 3);
+        var receipt = ledger.get(ID);
+        assertTrue(ledger.due(receipt, 1, infant));
+        ledger.prepareMeal(receipt, 1, infant, 1).publish();
+        assertEquals(3, ledger.get(ID).units(parent, 1));
+        assertEquals(0, ledger.get(ID).debt(parent));
+        assertEquals(1, ledger.get(ID).units(infant, 1));
+        assertEquals(2, ledger.get(ID).debt(infant));
+        assertFalse(ledger.due(ledger.get(ID), 1, infant));
+        assertFalse(ledger.due(ledger.get(ID), 1, parent));
+        assertEquals(-1, ledger.get(ID).units(B, 1));
+        var restored = roundTrip(ledger);
+        assertFalse(restored.due(restored.get(ID), 1, infant));
+        assertEquals(4, restored.get(ID).consumed());
+    }
 }
