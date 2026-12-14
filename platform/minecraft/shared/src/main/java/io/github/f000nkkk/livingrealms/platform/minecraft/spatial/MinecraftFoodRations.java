@@ -214,18 +214,20 @@ final class MinecraftFoodRations extends SavedData {
     final class PreparedPickup {
         private final Receipt receipt;
         private final MinecraftMealCargo held;
+        private final MinecraftDailyFood.Plan plan;
         private boolean attempted;
-        private PreparedPickup(Receipt receipt, MinecraftMealCargo held) {
+        private PreparedPickup(Receipt receipt, MinecraftMealCargo held, MinecraftDailyFood.Plan plan) {
             this.receipt = receipt;
             this.held = held;
+            this.plan = plan;
         }
 
         /** Invoke only after the exact native stock debit succeeded. */
         void publish() {
             if (attempted) throw new IllegalStateException("Meal pickup already consumed");
             attempted = true;
-            if (!pickupAllowed(receipt, held.pickupDay(), held.carrier(), held.beneficiary()))
-                throw new IllegalStateException("Stale meal pickup");
+            if (!pickupAllowed(receipt, held.pickupDay(), held.carrier(), held.beneficiary()) || !plan.claimCargo())
+                throw new IllegalStateException("Stale or unconfirmed meal pickup");
             cargo.put(held.carrier(), held);
             setDirty();
         }
@@ -238,7 +240,8 @@ final class MinecraftFoodRations extends SavedData {
             throw new IllegalArgumentException("Invalid meal pickup");
         var held = new MinecraftMealCargo(receipt.settlement(), carrier, beneficiary, day, receipt.stock(), plan.portions());
         if (!held.valid() || held.units() != plan.consumed()) throw new IllegalArgumentException("Invalid meal cargo");
-        return new PreparedPickup(receipt, held);
+        if (!plan.reserveCargo()) throw new IllegalArgumentException("Meal plan already reserved or attempted");
+        return new PreparedPickup(receipt, held, plan);
     }
 
     /** Caller verifies live caregiver, recipient, membership and actual delivery reach. */
@@ -264,18 +267,20 @@ final class MinecraftFoodRations extends SavedData {
     final class Prepared {
         private final Receipt previous;
         private final Receipt next;
+        private final UUID beneficiary;
         private final MinecraftMealCargo delivery;
         private boolean attempted;
-        private Prepared(Receipt previous, Receipt next, MinecraftMealCargo delivery) {
+        private Prepared(Receipt previous, Receipt next, UUID beneficiary, MinecraftMealCargo delivery) {
             this.previous = previous;
             this.next = next;
+            this.beneficiary = beneficiary;
             this.delivery = delivery;
         }
         void publish() {
             if (attempted) throw new IllegalStateException("Meal preparation already consumed");
             attempted = true;
-            if (get(previous.settlement()) != previous || !fits(next)
-                    || (delivery != null && cargo.get(delivery.carrier()) != delivery))
+            if (!observationDue(previous, next.day(), beneficiary) || !fits(next)
+                    || (delivery == null ? hasCargoFor(beneficiary) : cargo.get(delivery.carrier()) != delivery))
                 throw new IllegalStateException("Stale meal preparation");
             entries.put(next.settlement(), next);
             if (delivery != null) cargo.remove(delivery.carrier());
@@ -303,7 +308,7 @@ final class MinecraftFoodRations extends SavedData {
         var next = new Receipt(receipt.settlement(), receipt.founder(), receipt.dimension(), receipt.stock(),
                 day, meals, nutrition);
         if (!fits(next)) throw new IllegalArgumentException("Meal ledger capacity exceeded");
-        return new Prepared(receipt, next, delivery);
+        return new Prepared(receipt, next, citizen, delivery);
     }
 
     void queueSave(MinecraftServer server) { server.getDataStorage().set(TYPE, this); }
