@@ -179,4 +179,23 @@ final class MinecraftFoodRationsTest {
         assertEquals(0, ledger.get(ID).knownDebt(resident, 2));
         assertEquals(-1, ledger.get(ID).knownDebt(resident, 3));
     }
+
+    @Test
+    void preparedReceiptDoesNotPublishUntilConfirmedAndRejectsStaleOrRepeatedPublication() {
+        var ledger = new MinecraftFoodRations();
+        var resident = new UUID(0, 10);
+        var roster = java.util.List.of(resident);
+        assertTrue(ledger.enable(SETTLEMENT, FIRST));
+        var original = ledger.get(ID);
+        assertThrows(IllegalArgumentException.class, () -> ledger.prepare(original, 1, 3, 4, roster));
+        var prepared = ledger.prepare(original, 1, 3, 1, roster);
+        var stale = ledger.prepare(original, 1, 3, 0, roster);
+        assertSame(original, ledger.get(ID));
+        prepared.publish();
+        assertEquals(1, ledger.get(ID).units(resident, 1));
+        assertEquals(2, ledger.get(ID).debt(resident));
+        assertThrows(IllegalStateException.class, prepared::publish);
+        assertThrows(IllegalStateException.class, stale::publish);
+        assertEquals(1, ledger.get(ID).consumed());
+    }
 }
