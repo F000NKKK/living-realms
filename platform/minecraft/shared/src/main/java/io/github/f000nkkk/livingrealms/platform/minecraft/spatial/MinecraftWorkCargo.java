@@ -11,8 +11,14 @@ import net.minecraft.world.phys.Vec3;
 public final class MinecraftWorkCargo {
     private MinecraftWorkCargo() {}
 
-    public static boolean recoverable(ItemStack stack) {
+    /** Food recovery routes to the current authorized production stock. */
+    static boolean food(ItemStack stack) {
         return MinecraftFarmCrops.cargo(stack)
+                || ordinary(stack, net.minecraft.world.item.Items.BREAD, 1);
+    }
+
+    public static boolean recoverable(ItemStack stack) {
+        return food(stack)
                 || (!stack.isEmpty() && stack.getCount() <= 5 && stack.getComponentsPatch().isEmpty()
                     && (stack.is(net.minecraft.world.item.Items.OAK_LOG)
                         || stack.is(net.minecraft.world.item.Items.COBBLESTONE)

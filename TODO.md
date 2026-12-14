@@ -10,9 +10,13 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] Bread work now withdraws three real wheat at the stock, replaces the resident's retained work cargo with one vanilla bread at the bench, and deposits it at the authorized stock on return. Unfinished ingredients or output remain in the UUID-owned saved slot and use bounded food cargo recovery on cancellation or reload. Reject changed ingredients, wrong cargo and full destination; allow delivery of an already-produced loaf if the reserve fills en route.
+- [x] Add pickup, one-time crafting, full destination and work cargo archive regression tests.
+- [ ] Verify CI and native in-game transfer, interrupted routes, stock reassignment, recipe changes and restart at each phase. Barrel and resident saved-data writes are not a cross-file crash-atomic transaction; a forced process/power loss between saves remains an open durability problem. Separate production/input/output stocks remain open.
+
 - [x] Route manual bread orders, automatic bakery configuration/dispatch, development dialog and active bread jobs through the same authorized food production stock as farms. Use construction only before the first food assignment; pause old bakery policies on reassignment and require explicit reconfiguration. Preserve construction routing for other workshop tasks and the existing same-chunk bench and real recipe checks.
 - [x] Add bakery policy regression coverage for bootstrap, independent food stock, stale authorization and saved policy; update English/Russian guidance.
-- [ ] Verify CI and in-game farm-to-bread-to-meal cycle, including interrupted bakery orders and full/unloaded stock. Bread currently commits the existing single-barrel recipe upon the resident's return; carried visuals are not a physical ingredient/output transfer protocol. Multi-stock transport, long-distance routing and capacity planning remain open.
+- [ ] Verify CI and in-game farm-to-bread-to-meal cycle, including interrupted bakery orders and full/unloaded stock. Physical bread custody is implemented in the increment above; native verification remains pending. Multi-stock transport, long-distance routing and capacity planning remain open.
 
 - [x] CI 49288095568 at 05d6037: independent food stock and sorted localization pass all three loader jobs, host integrations, population/routing (7/8); strict common coverage remains failed. 
 - [x] Use the explicitly assigned food stock for farm collection, planting material, maintenance configuration and revalidation, and recovered ordinary crop stacks. Before any ration assignment only, allow the existing construction barrel bootstrap. If the assigned food stock cannot be authorized, do not silently fall back. Non-crop work cargo still targets construction. Existing farm policies pause on stock change until reconfigured (33046af, 4105833).

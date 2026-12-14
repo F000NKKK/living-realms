@@ -65,6 +65,45 @@ final class MinecraftStarterBreadTest {
     }
 
     @Test
+    void pickupRemovesOnlyWheatAndRejectsChangedStock() {
+        var stock = new SimpleContainer(stack(Items.WHEAT, 1), stack(Items.WHEAT, 2),
+                stack(Items.WHEAT_SEEDS, 64));
+        var output = stack(Items.BREAD, 1);
+        var plan = MinecraftStarterBread.plan(stock, output).orElseThrow();
+        var pickup = MinecraftStarterBread.pickupSlots(stock, plan, output).orElseThrow();
+        assertTrue(pickup.get(0).isEmpty());
+        assertTrue(pickup.get(1).isEmpty());
+        assertEquals(64, pickup.get(2).getCount());
+        assertEquals(1, stock.getItem(0).getCount());
+        assertEquals(2, stock.getItem(1).getCount());
+        stock.getItem(1).shrink(1);
+        assertTrue(MinecraftStarterBread.pickupSlots(stock, plan, output).isEmpty());
+    }
+
+    @Test
+    void physicalCargoCraftsOnceAndWaitsForRoomBeforeDelivery() {
+        var cargo = new SimpleContainer(stack(Items.WHEAT, 3));
+        var output = stack(Items.BREAD, 1);
+        assertFalse(MinecraftStarterBread.craftCargo(cargo, stack(Items.BREAD, 2)));
+        assertTrue(MinecraftStarterBread.ingredients(cargo));
+        assertTrue(MinecraftStarterBread.craftCargo(cargo, output));
+        assertTrue(MinecraftStarterBread.product(cargo));
+        assertFalse(MinecraftStarterBread.craftCargo(cargo, output));
+        assertTrue(MinecraftWorkCargo.food(cargo.getItem(0)));
+        assertTrue(MinecraftWorkCargo.recoverable(cargo.getItem(0)));
+        assertFalse(MinecraftWorkCargo.recoverable(stack(Items.BREAD, 2)));
+        var stock = new SimpleContainer(stack(Items.WHEAT_SEEDS, 64));
+        assertFalse(MinecraftStarterBread.deliver(stock, cargo));
+        assertTrue(MinecraftStarterBread.product(cargo));
+        stock.setItem(0, ItemStack.EMPTY);
+        assertTrue(MinecraftStarterBread.deliver(stock, cargo));
+        assertTrue(cargo.getItem(0).isEmpty());
+        assertEquals(1, stock.getItem(0).getCount());
+        assertTrue(stock.getItem(0).is(Items.BREAD));
+        assertFalse(MinecraftStarterBread.deliver(stock, cargo));
+    }
+
+    @Test
     void reserveStopsAtSelectedTargetAndResumesAfterRealConsumption() {
         var stock = new SimpleContainer(stack(Items.BREAD, 10), stack(Items.BREAD, 6),
                 stack(Items.WHEAT, 64));

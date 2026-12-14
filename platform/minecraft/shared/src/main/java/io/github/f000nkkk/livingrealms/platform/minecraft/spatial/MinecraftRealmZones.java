@@ -4534,7 +4534,7 @@ public final class MinecraftRealmZones {
 
     private BlockPoint recoveryStock(ServerPlayer player, SettlementRegistry.Settlement settlement,
             BlockPoint marker, ItemStack held) {
-        return MinecraftFarmCargo.ordinary(held) ? foodProductionStock(player, settlement, marker)
+        return MinecraftWorkCargo.food(held) ? foodProductionStock(player, settlement, marker)
                 : constructionStocks.andThen(stocks -> stocks.source(settlement)).toOptional().orElse(null);
     }
 
@@ -8194,10 +8194,17 @@ public final class MinecraftRealmZones {
                     && (!job.automaticTool() || MinecraftStarterTools.needsStarterPickaxe(barrel))
                     && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
             case BreadMaterials material -> bakeryCurrent(job)
-                    && (bakeryJob == null || MinecraftStarterBread.needsRestock(barrel, bakeryJob.target()))
                     && breadSupplyCurrent(settlement, job.marker(), job.stock())
-                    && MinecraftStarterBread.current(barrel, material.plan())
-                    && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target());
+                    && MinecraftStarterWorkshop.installed(player, settlement.territory(), job.stock(), job.target())
+                    && (workshopPhase == WorkshopPhase.RETURNING
+                            || bakeryJob == null || MinecraftStarterBread.needsRestock(barrel, bakeryJob.target()))
+                    && switch (workshopPhase) {
+                        case TO_STOCK -> worker.workCargo().getItem(0).isEmpty()
+                                && MinecraftStarterBread.current(barrel, material.plan());
+                        case TO_SITE -> MinecraftStarterBread.ingredients(worker.workCargo());
+                        case RETURNING -> MinecraftStarterBread.product(worker.workCargo())
+                                && MinecraftWorkCargo.room(barrel, worker.workCargo().getItem(0));
+                    };
             case StoneMaterials material -> workshopPhase == WorkshopPhase.RETURNING ? workshopStoneCarrier == worker
                     : MinecraftStarterWoodSurvey.dropsEnabled(player) && MinecraftStarterStone.current(barrel, material.order())
                     && material.order().target().equals(
@@ -8230,8 +8237,12 @@ public final class MinecraftRealmZones {
                 worker.showWorkItem(mined.order().pick().expected());
                 return;
             }
-            if (job.materials() instanceof BreadMaterials) {
-                worker.showWorkItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.WHEAT));
+            if (job.materials() instanceof BreadMaterials bread) {
+                if (!MinecraftStarterBread.pickup(player.level(), barrel, bread.plan(), worker.workCargo())) {
+                    finishStarterWorkshop(job, false);
+                    return;
+                }
+                worker.showWorkItem(worker.workCargo().getItem(0));
                 return;
             }
             worker.showWorkProp(switch (job.materials()) {
@@ -8273,8 +8284,12 @@ public final class MinecraftRealmZones {
                 finishStarterWorkshop(job, false);
                 return;
             }
+            if (!MinecraftStarterBread.craft(player.level(), worker.workCargo())) {
+                finishStarterWorkshop(job, false);
+                return;
+            }
             workshopPhase = WorkshopPhase.RETURNING;
-            worker.showWorkItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BREAD));
+            worker.showWorkItem(worker.workCargo().getItem(0));
             return;
         }
         starterWorkshop = null; // Spend the one attempt before invoking the native path.
@@ -8285,8 +8300,7 @@ public final class MinecraftRealmZones {
                         job.target(), barrel, material.slot());
                 case PickaxeMaterials material -> barrel != null
                         && MinecraftStarterTools.apply(player.level(), barrel, material.plan());
-                case BreadMaterials material -> barrel != null
-                        && MinecraftStarterBread.apply(player.level(), barrel, material.plan());
+                case BreadMaterials ignored -> MinecraftStarterBread.deliver(barrel, worker.workCargo());
                 case StoneMaterials material -> workshopStoneCarrier == worker
                         && MinecraftStarterStone.deposit(barrel, worker.workCargo(), material.order().drop());
             };

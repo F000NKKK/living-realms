@@ -13,7 +13,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 
-/** A single approved bread recipe; no output without verified ingredients and storage. */
+/** A single approved bread recipe with real ingredient and output custody. */
 final class MinecraftStarterBread {
     private static final Identifier RECIPE = Identifier.withDefaultNamespace("bread");
     record Slot(int index, ItemStack before, ItemStack after) {}
@@ -67,17 +67,50 @@ final class MinecraftStarterBread {
                         && ItemStack.matches(stock.getItem(slot.index()), slot.before()));
     }
 
-    static boolean apply(ServerLevel world, BarrelBlockEntity stock, Plan approved) {
-        if (!world.getServer().isSameThread() || !(stock instanceof BarrelInventoryInvoker invoker)
-                || !current(stock, approved)) return false;
-        var fresh = vanilla(world).flatMap(output -> plan(stock, output));
-        if (fresh.isEmpty() || !same(approved, fresh.orElseThrow())) return false;
+    /** Revalidate the approved recipe and capacity, but remove only ingredients at pickup. */
+    static Optional<NonNullList<ItemStack>> pickupSlots(Container stock, Plan approved, ItemStack output) {
+        if (!current(stock, approved)) return Optional.empty();
+        var fresh = plan(stock, output);
+        if (fresh.isEmpty() || !same(approved, fresh.orElseThrow())) return Optional.empty();
         var replacement = NonNullList.withSize(stock.getContainerSize(), ItemStack.EMPTY);
         for (int i = 0; i < replacement.size(); i++) replacement.set(i, stock.getItem(i).copy());
-        for (var slot : approved.slots()) replacement.set(slot.index(), slot.after().copy());
-        invoker.livingRealms$replaceItems(replacement);
+        return MinecraftStarterTools.take(replacement, Items.WHEAT, 3)
+                ? Optional.of(replacement) : Optional.empty();
+    }
+
+    static boolean pickup(ServerLevel world, BarrelBlockEntity stock, Plan approved, Container cargo) {
+        if (!world.getServer().isSameThread() || !(stock instanceof BarrelInventoryInvoker invoker)
+                || !cargo.getItem(0).isEmpty()) return false;
+        var replacement = vanilla(world).flatMap(output -> pickupSlots(stock, approved, output));
+        if (replacement.isEmpty()) return false;
+        invoker.livingRealms$replaceItems(replacement.orElseThrow());
         stock.setChanged();
+        cargo.setItem(0, new ItemStack(Items.WHEAT, 3));
         return true;
+    }
+
+    static boolean ingredients(Container cargo) {
+        return MinecraftWorkCargo.ordinary(cargo.getItem(0), Items.WHEAT, 3);
+    }
+
+    static boolean product(Container cargo) {
+        return MinecraftWorkCargo.ordinary(cargo.getItem(0), Items.BREAD, 1);
+    }
+
+    /** The recipe transforms exactly one retained ingredient stack, not the remote barrel. */
+    static boolean craftCargo(Container cargo, ItemStack output) {
+        if (!ingredients(cargo) || !MinecraftWorkCargo.ordinary(output, Items.BREAD, 1)) return false;
+        cargo.setItem(0, output.copy());
+        return true;
+    }
+
+    static boolean craft(ServerLevel world, Container cargo) {
+        return world.getServer().isSameThread() && vanilla(world).filter(output -> craftCargo(cargo, output)).isPresent();
+    }
+
+    static boolean deliver(Container stock, Container cargo) {
+        return product(cargo) && MinecraftWorkCargo.room(stock, cargo.getItem(0))
+                && MinecraftWorkCargo.deposit(cargo, stock) == 1;
     }
 
     private static boolean same(Plan a, Plan b) {

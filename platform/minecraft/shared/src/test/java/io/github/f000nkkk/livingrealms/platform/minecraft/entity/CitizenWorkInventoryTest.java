@@ -59,6 +59,24 @@ final class CitizenWorkInventoryTest {
     }
 
     @Test
+    void breadAndWheatCustodySurviveReloadWithoutDuplicatingSlots() {
+        var inventory = new CitizenWorkInventory();
+        var other = new UUID(0, 4);
+        inventory.bind(RESIDENT, HOME).setItem(0, new ItemStack(Items.BREAD, 1));
+        inventory.bind(other, HOME).setItem(0, new ItemStack(Items.WHEAT, 3));
+        var encoded = CitizenWorkInventory.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE,
+                inventory).getOrThrow();
+        var restored = CitizenWorkInventory.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE, encoded).getOrThrow();
+        var bread = restored.bind(RESIDENT, HOME);
+        assertSame(bread, restored.bind(RESIDENT, HOME));
+        assertTrue(bread.getItem(0).is(Items.BREAD));
+        assertEquals(1, bread.getItem(0).getCount());
+        assertTrue(restored.bind(other, HOME).getItem(0).is(Items.WHEAT));
+        assertEquals(3, restored.bind(other, HOME).getItem(0).getCount());
+        assertNull(restored.bind(RESIDENT, new UUID(0, 5)));
+    }
+
+    @Test
     void emptySlotsAreNotWrittenToTheWorldArchive() {
         var inventory = new CitizenWorkInventory();
         assertNotNull(inventory.bind(RESIDENT, HOME));
