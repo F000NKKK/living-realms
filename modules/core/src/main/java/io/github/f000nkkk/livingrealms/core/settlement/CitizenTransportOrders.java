@@ -51,6 +51,16 @@ public final class CitizenTransportOrders {
     /** Identity is a capability for this domain and phase only, not native authority. */
     public record Ticket(Order order, UUID worker, Phase phase) {}
 
+    /** Detached persistence row, never an executable phase capability. */
+    public record SavedOrder(Order order, UUID worker, Phase phase) {
+        public SavedOrder {
+            requireNonNull(order);
+            requireNonNull(phase);
+            if ((phase == Phase.QUEUED) != (worker == null))
+                throw new IllegalArgumentException("Invalid saved transport worker");
+        }
+    }
+
     private record Endpoint(NamespacedId dimension, BlockPoint point) {}
     private final LinkedHashMap<UUID, Ticket> entries = new LinkedHashMap<>();
     private final Map<UUID, ScopedWorkQuota.Lease> leases = new HashMap<>();
@@ -58,12 +68,47 @@ public final class CitizenTransportOrders {
     private final Map<Endpoint, UUID> endpoints = new HashMap<>();
     private final Map<UUID, UUID> workers = new HashMap<>();
     private final ScopedWorkQuota quota;
+    private final ScopedWorkQuota.Limits limits;
     private final Set<UUID> publishing = new HashSet<>();
 
     public CitizenTransportOrders() { this(DEFAULT_LIMITS); }
 
     public CitizenTransportOrders(ScopedWorkQuota.Limits limits) {
+        this.limits = requireNonNull(limits);
         quota = new ScopedWorkQuota(limits);
+    }
+
+    public ScopedWorkQuota.Limits limits() { return limits; }
+
+    /** Stable insertion order. In-flight native effects are never persisted as retryable. */
+    public synchronized List<SavedOrder> snapshot() {
+        var result = new ArrayList<SavedOrder>(entries.size());
+        for (var entry : entries.values()) {
+            var phase = publishing.contains(entry.order().id()) ? Phase.UNCERTAIN : entry.phase();
+            result.add(new SavedOrder(entry.order(), entry.worker(), phase));
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Cold all-or-nothing reconstruction; only queued rows are immediately executable.
+     * Every assigned row is quarantined until the host reconciles physical custody.
+     * No inventory mutation, identity authentication or cross-file crash guarantee.
+     */
+    public static Optional<CitizenTransportOrders> restore(ScopedWorkQuota.Limits limits, List<SavedOrder> saved) {
+        requireNonNull(saved);
+        var domain = new CitizenTransportOrders(limits);
+        if (saved.size() > limits.world()) return Optional.empty();
+        for (var row : saved) {
+            var order = row.order();
+            if (!domain.submit(order)) return Optional.empty();
+            if (row.phase() == Phase.QUEUED) continue;
+            // These counts reconstruct logical claims, not proof of available physical stock.
+            var ticket = domain.assign(order.id(), row.worker(), order.units(), order.units(), order.units());
+            if (ticket.isEmpty()) return Optional.empty();
+            domain.replace(ticket.orElseThrow(), row.worker(), Phase.UNCERTAIN);
+        }
+        return Optional.of(domain);
     }
 
     private static ScopedWorkQuota.Scope scope(Order order) {

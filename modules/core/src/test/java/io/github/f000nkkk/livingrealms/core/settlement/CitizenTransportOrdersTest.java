@@ -257,6 +257,71 @@ final class CitizenTransportOrdersTest {
     }
 
     @Test
+    void coldRestoreRebuildsQuotasAndEndpointClaimsWithoutReplayingAssignedOrders() {
+        var limits = new ScopedWorkQuota.Limits(8, 8, 8, 1);
+        var orders = new CitizenTransportOrders(limits);
+        for (int i = 1; i <= 5; i++) assertTrue(orders.submit(order(i, i * 2, i * 2 + 1, NORMAL)));
+        var source = orders.assign(id(1), id(90), 3, 3, 3).orElseThrow();
+        var carrying = orders.pickedUp(orders.assign(id(2), id(91), 3, 3, 3).orElseThrow(), 3).orElseThrow();
+        var recovery = orders.pickedUp(orders.assign(id(3), id(92), 3, 3, 3).orElseThrow(), 3).orElseThrow();
+        assertTrue(orders.interrupt(recovery));
+        assertTrue(orders.uncertain(orders.assign(id(4), id(93), 3, 3, 3).orElseThrow()));
+        var snapshot = orders.snapshot();
+        assertEquals(List.of(TO_SOURCE, CARRYING, RECOVERY, UNCERTAIN, QUEUED),
+                snapshot.stream().map(CitizenTransportOrders.SavedOrder::phase).toList());
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
+        var restored = CitizenTransportOrders.restore(limits, snapshot).orElseThrow();
+        assertEquals(limits, restored.limits());
+        for (int i = 1; i <= 4; i++) {
+            var ticket = restored.current(id(i)).orElseThrow();
+            assertEquals(UNCERTAIN, ticket.phase());
+            assertEquals(id(89 + i), ticket.worker());
+            assertFalse(restored.interrupt(ticket));
+            assertTrue(restored.execute(ticket, CitizenTransportOrders.Transfer.PICKUP,
+                    () -> fail("quarantined")).isEmpty());
+        }
+        assertFalse(restored.interrupt(source));
+        assertFalse(restored.deposited(carrying, 3));
+        assertEquals(List.of(order(5, 10, 11, NORMAL)), restored.pending());
+        assertTrue(restored.assign(id(5), id(90), 3, 3, 3).isEmpty());
+        assertTrue(restored.submit(order(6, 2, 20, LOW)));
+        assertTrue(restored.assign(id(6), id(99), 3, 3, 3).isEmpty());
+        assertTrue(restored.assign(id(5), id(99), 3, 3, 3).isPresent());
+        assertEquals(5, snapshot.size());
+    }
+
+    @Test
+    void inFlightSnapshotIsQuarantinedAndInconsistentArchivesAreRejected() {
+        var limits = new ScopedWorkQuota.Limits(4, 4, 4, 1);
+        var orders = new CitizenTransportOrders(limits);
+        var a = order(1, 0, 1, NORMAL);
+        var b = order(2, 1, 2, LOW);
+        var c = order(3, 3, 4, LOW);
+        assertTrue(orders.submit(a));
+        var ticket = orders.assign(a.id(), id(90), 3, 3, 3).orElseThrow();
+        assertEquals(CitizenTransportOrders.NativeOutcome.NO_EFFECT,
+                orders.execute(ticket, CitizenTransportOrders.Transfer.PICKUP, () -> {
+                    assertEquals(UNCERTAIN, orders.snapshot().getFirst().phase());
+                    return CitizenTransportOrders.NativeOutcome.NO_EFFECT;
+                }).orElseThrow());
+        assertEquals(TO_SOURCE, orders.snapshot().getFirst().phase());
+        var saved = new CitizenTransportOrders.SavedOrder(a, id(90), TO_SOURCE);
+        var queued = new CitizenTransportOrders.SavedOrder(c, null, QUEUED);
+        assertThrows(IllegalArgumentException.class, () -> new CitizenTransportOrders.SavedOrder(a, id(90), QUEUED));
+        assertThrows(IllegalArgumentException.class, () -> new CitizenTransportOrders.SavedOrder(a, null, CARRYING));
+        assertTrue(CitizenTransportOrders.restore(limits, List.of(saved, saved)).isEmpty());
+        assertTrue(CitizenTransportOrders.restore(limits, List.of(saved,
+                new CitizenTransportOrders.SavedOrder(b, id(91), CARRYING))).isEmpty());
+        assertTrue(CitizenTransportOrders.restore(limits, List.of(saved,
+                new CitizenTransportOrders.SavedOrder(c, id(90), RECOVERY))).isEmpty());
+        assertTrue(CitizenTransportOrders.restore(new ScopedWorkQuota.Limits(1, 1, 1, 1),
+                List.of(saved, queued)).isEmpty());
+        assertTrue(CitizenTransportOrders.restore(new ScopedWorkQuota.Limits(4, 1, 1, 1),
+                List.of(saved, queued)).isEmpty());
+        assertTrue(CitizenTransportOrders.restore(limits, List.of()).orElseThrow().snapshot().isEmpty());
+    }
+
+    @Test
     void uncertainEffectsQuarantineEveryActivePhaseWithoutReleasingClaims() {
         for (var phase : List.of(TO_SOURCE, CARRYING, RECOVERY)) {
             var orders = new CitizenTransportOrders();

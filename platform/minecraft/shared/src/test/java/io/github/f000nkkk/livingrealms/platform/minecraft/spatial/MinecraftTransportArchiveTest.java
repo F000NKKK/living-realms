@@ -1,0 +1,53 @@
+package io.github.f000nkkk.livingrealms.platform.minecraft.spatial;
+
+import java.util.UUID;
+import com.mojang.serialization.JsonOps;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenTransportOrders;
+import io.github.f000nkkk.livingrealms.core.settlement.ScopedWorkQuota;
+import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+final class MinecraftTransportArchiveTest {
+    private static UUID id(int n) { return new UUID(0, n); }
+    private static final ScopedWorkQuota.Limits LIMITS = new ScopedWorkQuota.Limits(10, 5, 3, 1);
+    private static CitizenTransportOrders.Order order(int n) {
+        return new CitizenTransportOrders.Order(id(n), id(10), id(20), new NamespacedId("minecraft", "overworld"),
+                new BlockPoint(n * 2, 64, 0), new BlockPoint(n * 2 + 1, 64, 0),
+                new NamespacedId("minecraft", "wheat"), 180, CitizenTransportOrders.Priority.NORMAL);
+    }
+
+    @Test
+    void archiveRoundTripRetainsOrderIdentityAndQuarantinesActiveCustody() {
+        var orders = new CitizenTransportOrders(LIMITS);
+        assertTrue(orders.submit(order(1)));
+        assertTrue(orders.submit(order(2)));
+        var ticket = orders.assign(id(1), id(90), 180, 180, 180).orElseThrow();
+        assertTrue(orders.pickedUp(ticket, 180).isPresent());
+        var archive = new MinecraftTransportArchive();
+        archive.capture(orders);
+        assertTrue(archive.isDirty());
+        var encoded = MinecraftTransportArchive.CODEC.encodeStart(JsonOps.INSTANCE, archive).getOrThrow();
+        var restored = MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, encoded).getOrThrow();
+        var domain = restored.restore(LIMITS).orElseThrow();
+        assertEquals(order(1), domain.current(id(1)).orElseThrow().order());
+        assertEquals(CitizenTransportOrders.Phase.UNCERTAIN, domain.current(id(1)).orElseThrow().phase());
+        assertEquals(id(90), domain.current(id(1)).orElseThrow().worker());
+        assertEquals(java.util.List.of(order(2)), domain.pending());
+        assertTrue(domain.assign(id(2), id(90), 180, 180, 180).isEmpty());
+        assertTrue(restored.restore(new ScopedWorkQuota.Limits(1, 1, 1, 1)).isEmpty());
+        var bad = encoded.getAsJsonObject().deepCopy();
+        bad.addProperty("version", 99);
+        assertTrue(MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, bad).error().isPresent());
+        bad = encoded.getAsJsonObject().deepCopy();
+        var rows = bad.getAsJsonArray("orders");
+        rows.get(0).getAsJsonObject().addProperty("phase", "UNKNOWN");
+        assertTrue(MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, bad).error().isPresent());
+        bad = encoded.getAsJsonObject().deepCopy();
+        rows = bad.getAsJsonArray("orders");
+        rows.add(rows.get(0).deepCopy());
+        assertTrue(MinecraftTransportArchive.CODEC.parse(JsonOps.INSTANCE, bad).error().isPresent());
+    }
+}
