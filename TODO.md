@@ -10,6 +10,12 @@ For each development increment, update this file in the same commit, split the a
 
 ## Current increment: resident nutrition and persistence
 
+- [x] CI 49198659824 at 43d516e: priority meal admission builds pass on Fabric/NeoForge/Forge; host integrations and population/routing pass; common quality gate remains failed.
+- [x] Core infant-care policy: born infants below childhood threshold, adult/elder caregiver age, recorded parent selection with alternating daily preference and fallback, reject self-parent/unknown lineage. At most two parent lookups (a3a8901, 8d3252d).
+- [x] Initial physical parent-assisted meal slice: when a projected infant and an available recorded parent are both near the designated stock, validate membership, current owner authorization, settled native and ECS positions, parent safe berth, range and line of sight. Debit real food through the shared single-use confirmation path and attribute it to infant only (8de75c4, a81b1a0). No remote feeding or invented delivery; zero-unit confirmed shortage remains distinct from unknown observation.
+- [ ] Verify infant care on all loaders and in actual Minecraft, including unavailable/absent parent, elder parent, blocked line of sight, stale membership and repeat debit. Current care requires co-location near stock; no caregiver routing, portable meal cargo or feeding pose yet. Add durable beneficiary-bound cargo custody with cancellation/restart recovery before enabling delivery away from stock. Three units per infant is provisional; age-specific nutrition and non-parent guardianship remain undefined.
+
+
 - [x] CI 49197474128 at f4c4597: age-inclusive food visits build on Fabric/NeoForge/Forge; all three host integrations and population/routing pass. Strict coverage still fails WorldSpatialCitizenSession, AgeIndex and WorldCheckpoint.
 - [x] Add bounded Core meal admission preference: descending confirmed cumulative debt, stable ties in projection order, one ordinary-order admission after three prioritized admissions. Advance phase only on actual admission; validate phase and bound candidates to eight (82e5715, 95357ab).
 - [x] Arbitrate meal offers within the existing reconciled projection batch before idle/lesson fallback; revalidate live projection, maintain shared route-search gate, retain cargo recovery precedence and ordinary fallback order (a2b8400).
