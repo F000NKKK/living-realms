@@ -54,9 +54,14 @@ final class CitizenWorkInventory extends SavedData {
     }
 
     private Slot newSlot(UUID settlement, ItemStack stack) {
-        var container = new SimpleContainer(1);
-        container.setItem(0, stack);
-        container.addListener(ignored -> setDirty());
+        var container = new SimpleContainer(1) {
+            @Override
+            public void setChanged() {
+                super.setChanged();
+                CitizenWorkInventory.this.setDirty();
+            }
+        };
+        if (!stack.isEmpty()) container.setItem(0, stack);
         return new Slot(settlement, container);
     }
 
