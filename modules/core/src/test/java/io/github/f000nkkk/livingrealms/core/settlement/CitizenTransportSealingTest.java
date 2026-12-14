@@ -73,6 +73,8 @@ final class CitizenTransportSealingTest {
             assertTrue(java.nio.file.Files.exists(CitizenTransportSealing.intentPath(root, chosen)));
             assertTrue(java.nio.file.Files.exists(CitizenTransportJournal.receiptPath(
                     CitizenTransportSealing.intentPath(root, chosen))));
+            assertTrue(java.nio.file.Files.exists(CitizenTransportJournal.admissionPath(
+                    CitizenTransportSealing.intentPath(root, chosen))));
             assertTrue(sealing.submit(deposit, new byte[]{1}).isEmpty());
         }
     }
@@ -108,7 +110,7 @@ final class CitizenTransportSealingTest {
     }
 
     @Test
-    void secondDurabilityBarrierFailureNeverGrantsPublication() {
+    void intentDurabilityBarrierFailureNeverGrantsPublication() {
         var tasks = new ArrayDeque<Runnable>();
         var memory = new MemoryBudget(40_000);
         var calls = new java.util.concurrent.atomic.AtomicInteger();

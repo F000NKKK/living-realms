@@ -54,6 +54,7 @@ final class CitizenTransportJournalTest {
         CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync);
         var receipt = CitizenTransportJournal.receiptPath(path);
         assertArrayEquals(evidence, CitizenTransportJournal.loadForReview(path, chosen));
+        assertEquals(chosen, CitizenTransportJournal.inspectAdmission(path, chosen.order().id(), chosen.transfer()));
         assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path,
                 selection(5, CitizenTransportOrders.Transfer.PICKUP)));
         assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(path, chosen, evidence, sync));
@@ -70,11 +71,11 @@ final class CitizenTransportJournalTest {
         var path = root.resolve("intent");
         var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
         var calls = new java.util.concurrent.atomic.AtomicInteger();
-        DirectorySync sync = directory -> calls.incrementAndGet() == 1
+        DirectorySync sync = directory -> calls.incrementAndGet() < 3
                 ? DirectorySync.Outcome.FORCED : DirectorySync.Outcome.UNSUPPORTED;
         assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
                 path, chosen, new byte[]{1}, sync));
-        assertEquals(2, calls.get());
+        assertEquals(3, calls.get());
         assertTrue(Files.exists(path));
         var receipt = CitizenTransportJournal.receiptPath(path);
         assertTrue(Files.exists(receipt));
@@ -82,8 +83,51 @@ final class CitizenTransportJournalTest {
         Files.delete(path);
         assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
                 path, chosen, new byte[]{2}, directory -> DirectorySync.Outcome.FORCED));
+        assertFalse(Files.exists(path));
         assertArrayEquals(originalReceipt, Files.readAllBytes(receipt));
         assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+    }
+
+    @Test
+    void admissionSurvivesInterruptedIntentAndIsNeverAuthorityByItself() throws IOException {
+        var path = root.resolve("intent");
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        var admission = CitizenTransportJournal.admissionPath(path);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                path, chosen, new byte[]{1}, directory -> DirectorySync.Outcome.UNSUPPORTED));
+        assertFalse(Files.exists(path));
+        assertFalse(Files.exists(CitizenTransportJournal.receiptPath(path)));
+        assertEquals(chosen, CitizenTransportJournal.inspectAdmission(path, chosen.order().id(), chosen.transfer()));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(path, id(99), chosen.transfer()));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(
+                path, chosen.order().id(), CitizenTransportOrders.Transfer.DEPOSIT));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+        assertThrows(IOException.class, () -> CitizenTransportJournal.sealForPublication(
+                path, chosen, new byte[]{1}, sync));
+        byte[] bytes = Files.readAllBytes(admission);
+        bytes[bytes.length - 1] ^= 1;
+        Files.write(admission, bytes);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(
+                path, chosen.order().id(), chosen.transfer()));
+        Files.delete(admission);
+        CitizenTransportJournal.sealForPublication(path, chosen, new byte[]{1}, sync);
+        Files.delete(admission);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.loadForReview(path, chosen));
+    }
+
+    @Test
+    void admissionReaderRejectsInvalidMarkerAndOversizedRecord() throws IOException {
+        var path = root.resolve("intent");
+        var chosen = selection(4, CitizenTransportOrders.Transfer.PICKUP);
+        var admission = CitizenTransportJournal.admissionPath(path);
+        DirectorySync sync = directory -> DirectorySync.Outcome.FORCED;
+        CitizenTransportJournal.seal(admission, chosen, new byte[]{2}, sync);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(
+                path, chosen.order().id(), chosen.transfer()));
+        Files.write(admission, new byte[8192]);
+        assertThrows(IOException.class, () -> CitizenTransportJournal.inspectAdmission(
+                path, chosen.order().id(), chosen.transfer()));
     }
 
     @Test

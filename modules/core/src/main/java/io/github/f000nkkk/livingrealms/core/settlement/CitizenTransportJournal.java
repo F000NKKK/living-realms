@@ -1,6 +1,8 @@
 package io.github.f000nkkk.livingrealms.core.settlement;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -15,6 +17,7 @@ import java.util.Arrays;
 import java.util.UUID;
 
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
+import io.github.f000nkkk.livingrealms.foundation.identity.NamespacedId;
 import io.github.f000nkkk.livingrealms.foundation.persistence.file.DirectorySync;
 
 import static java.util.Objects.requireNonNull;
@@ -26,6 +29,8 @@ public final class CitizenTransportJournal {
     private static final int MAX_HEADER_BYTES = 4096;
     private static final int DIGEST_BYTES = 32;
     private static final String RECEIPT_SUFFIX = ".receipt";
+    private static final String ADMISSION_SUFFIX = ".admission";
+    private static final byte ADMISSION_MARKER = 1;
     private static final int MAGIC = 0x4c52544a; // LRTJ
     private static final int VERSION = 1;
 
@@ -62,35 +67,48 @@ public final class CitizenTransportJournal {
         }
         if (host.force(target.getParent()) != DirectorySync.Outcome.FORCED)
             throw new IOException("Transport journal directory durability unavailable");
-        if (!Arrays.equals(payload, load(target, selection)))
+        if (!Arrays.equals(payload, load(target, selection, payload.length)))
             throw new IOException("Transport journal readback differs");
     }
 
     /**
-     * Seal both the intent and its separately retained, selection-bound payload digest
-     * before permitting publication. Neither record may be overwritten on retry.
+     * Seal the admission, intent and separately retained selection-bound payload digest
+     * before permitting publication. No record may be overwritten on retry.
      * Failure leaves any created records in place for conservative reconciliation.
      */
     static void sealForPublication(Path path, Selection selection, byte[] evidence, DirectorySync host)
             throws IOException {
         // The queue owns this detached payload; no native state is read here.
+        if (evidence.length == 0 || evidence.length > MAX_EVIDENCE_BYTES) {
+            throw new IOException("Transport evidence exceeds record profile");
+        }
+        // Persist the selected order independently before creating any physical intent.
+        seal(admissionPath(path), selection, new byte[]{ADMISSION_MARKER}, host);
         seal(path, selection, evidence, host);
         seal(receiptPath(path), selection, digest().digest(evidence), host);
-        if (!Arrays.equals(evidence, loadForReview(path, selection))) {
+        if (!Arrays.equals(evidence, loadForReview(path, selection, evidence.length))) {
             throw new IOException("Transport publication evidence differs");
         }
     }
 
     /**
-     * Read-only evidence requires both records and the independently supplied selection.
-     * A valid pair cannot establish that a native effect actually happened.
+     * Read-only evidence requires all three records and the independently supplied selection.
+     * Valid records cannot establish that a native effect actually happened.
      */
     static byte[] loadForReview(Path path, Selection selection) throws IOException {
-        byte[] receipt = load(receiptPath(path), selection);
+        return loadForReview(path, selection, MAX_EVIDENCE_BYTES);
+    }
+
+    private static byte[] loadForReview(Path path, Selection selection, int maximumEvidence) throws IOException {
+        byte[] admission = load(admissionPath(path), selection, 1);
+        if (admission[0] != ADMISSION_MARKER) {
+            throw new IOException("Invalid transport admission");
+        }
+        byte[] receipt = load(receiptPath(path), selection, DIGEST_BYTES);
         if (receipt.length != DIGEST_BYTES) {
             throw new IOException("Invalid transport publication receipt");
         }
-        byte[] evidence = load(path, selection);
+        byte[] evidence = load(path, selection, maximumEvidence);
         if (!MessageDigest.isEqual(receipt, digest().digest(evidence))) {
             throw new IOException("Transport publication receipt differs");
         }
@@ -101,21 +119,93 @@ public final class CitizenTransportJournal {
         return path.resolveSibling(path.getFileName() + RECEIPT_SUFFIX);
     }
 
+    static Path admissionPath(Path path) {
+        return path.resolveSibling(path.getFileName() + ADMISSION_SUFFIX);
+    }
+
+    /**
+     * Cold, read-only reconstruction of a candidate selection for a known order ID
+     * and direction. The caller must independently authenticate the order, worker,
+     * scope and custody. Neither this record nor its checksum grants native authority.
+     */
+    public static Selection inspectAdmission(Path intent, UUID orderId, CitizenTransportOrders.Transfer transfer)
+            throws IOException {
+        requireNonNull(orderId);
+        requireNonNull(transfer);
+        byte[] bytes = readBounded(admissionPath(intent), 1);
+        try (var data = new DataInputStream(new ByteArrayInputStream(bytes))) {
+            if (data.readInt() != MAGIC || data.readInt() != VERSION) {
+                throw new IOException("Unsupported transport admission");
+            }
+            var id = readUuid(data);
+            var kingdom = readUuid(data);
+            var settlement = readUuid(data);
+            var worker = readUuid(data);
+            var dimension = readName(data);
+            var source = readPoint(data);
+            var destination = readPoint(data);
+            var resource = readName(data);
+            int units = data.readInt();
+            var priority = CitizenTransportOrders.Priority.valueOf(data.readUTF());
+            var selectedTransfer = CitizenTransportOrders.Transfer.valueOf(data.readUTF());
+            if (!orderId.equals(id) || selectedTransfer != transfer) {
+                throw new IOException("Foreign transport admission");
+            }
+            var selected = new Selection(new CitizenTransportOrders.Order(id, kingdom, settlement,
+                    dimension, source, destination, resource, units, priority), worker, selectedTransfer);
+            byte[] marker = verify(bytes, selected, 1);
+            if (marker[0] != ADMISSION_MARKER) {
+                throw new IOException("Invalid transport admission");
+            }
+            return selected;
+        } catch (IllegalArgumentException error) {
+            throw new IOException("Invalid transport admission", error);
+        }
+    }
+
+    private static UUID readUuid(DataInputStream data) throws IOException {
+        return new UUID(data.readLong(), data.readLong());
+    }
+
+    private static BlockPoint readPoint(DataInputStream data) throws IOException {
+        return new BlockPoint(data.readInt(), data.readInt(), data.readInt());
+    }
+
+    private static NamespacedId readName(DataInputStream data) throws IOException {
+        return NamespacedId.parse(data.readUTF()).ok().toOptional()
+                .orElseThrow(() -> new IOException("Invalid transport identifier"));
+    }
+
     /** Integrity and selection checks, not authorization inferred from disk. */
     public static byte[] load(Path path, Selection selection) throws IOException {
-        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+        return load(path, selection, MAX_EVIDENCE_BYTES);
+    }
+
+    private static byte[] load(Path path, Selection selection, int maximumEvidence) throws IOException {
+        return verify(readBounded(path, maximumEvidence), selection, maximumEvidence);
+    }
+
+    private static byte[] readBounded(Path path, int maximumEvidence) throws IOException {
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Missing transport journal");
-        int maximum = MAX_HEADER_BYTES + MAX_EVIDENCE_BYTES + DIGEST_BYTES;
-        byte[] bytes;
-        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = input.readNBytes(maximum + 1);
         }
+        int maximum = MAX_HEADER_BYTES + maximumEvidence + DIGEST_BYTES;
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] bytes = input.readNBytes(maximum + 1);
+            if (bytes.length > maximum) {
+                throw new IOException("Transport journal exceeds record profile");
+            }
+            return bytes;
+        }
+    }
+
+    private static byte[] verify(byte[] bytes, Selection selection, int maximumEvidence) throws IOException {
         byte[] emptyHeader = header(selection, 0);
         int prefixSize = emptyHeader.length;
-        if (bytes.length > maximum || bytes.length <= prefixSize + DIGEST_BYTES)
+        if (bytes.length <= prefixSize + DIGEST_BYTES)
             throw new IOException("Invalid transport journal length");
         int length = ByteBuffer.wrap(bytes, prefixSize - Integer.BYTES, Integer.BYTES).getInt();
-        if (length < 1 || length > MAX_EVIDENCE_BYTES || bytes.length != prefixSize + length + DIGEST_BYTES
+        if (length < 1 || length > maximumEvidence || bytes.length != prefixSize + length + DIGEST_BYTES
                 || !Arrays.equals(header(selection, length), Arrays.copyOf(bytes, prefixSize)))
             throw new IOException("Transport journal differs from selected operation");
         var digest = digest();
