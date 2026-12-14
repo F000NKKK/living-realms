@@ -242,6 +242,36 @@ final class MinecraftFoodRations extends SavedData {
         return returning.contains(carrier) || uncertainReturns.contains(carrier) || uncertainPickups.contains(carrier);
     }
 
+    enum Uncertainty { PICKUP, RETURN }
+    enum Reconciliation { IN_CUSTODY, NOT_IN_CUSTODY }
+
+    /** Immutable observation of one exact quarantined record. No stock or ration mutation. */
+    record Review(MinecraftMealCargo held, Uncertainty uncertainty) {}
+
+    Review review(UUID carrier) {
+        var held = cargo.get(carrier);
+        if (held == null || returning.contains(carrier)) return null;
+        if (uncertainPickups.contains(carrier)) return new Review(held, Uncertainty.PICKUP);
+        if (uncertainReturns.contains(carrier)) return new Review(held, Uncertainty.RETURN);
+        return null;
+    }
+
+    /** Operator assertion after external inventory reconciliation. Never insert food into a
+     * barrel or credit nutrition. Caller authenticates the world owner and consumes a review ticket.
+     */
+    boolean reconcile(Review expected, Reconciliation decision) {
+        if (expected == null || decision == null) return false;
+        var held = expected.held();
+        var current = review(held.carrier());
+        if (current == null || current.held() != held || current.uncertainty() != expected.uncertainty())
+            return false;
+        if (decision == Reconciliation.NOT_IN_CUSTODY) cargo.remove(held.carrier());
+        uncertainPickups.remove(held.carrier());
+        uncertainReturns.remove(held.carrier());
+        setDirty();
+        return true;
+    }
+
     private boolean hasCargoFor(UUID beneficiary) {
         return cargo.values().stream().anyMatch(held -> held.beneficiary().equals(beneficiary));
     }
