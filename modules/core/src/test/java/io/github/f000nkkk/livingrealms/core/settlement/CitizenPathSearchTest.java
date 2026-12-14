@@ -273,6 +273,42 @@ final class CitizenPathSearchTest {
     }
 
     @Test
+    void tallConstructionRouteCanEnterOrExitAShaftOnAnAdjacentDeck() {
+        var deck = new BlockPoint(1, 74, 0);
+        var top = new BlockPoint(0, 74, 0);
+        var budget = new MemoryBudget(0);
+        CitizenPathSearch.Reader shaft = (from, to) ->
+                from.x() == 0 && to.x() == 0 ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        CitizenPathSearch.Reader walk = (from, to) ->
+                from.y() == 74 && to.y() == 74 ? CitizenPathSearch.Edge.PASSABLE : CitizenPathSearch.Edge.BLOCKED;
+        assertEquals(new CitizenPathSearch.Route(new BlockPoint(0, 65, 0), 11),
+                CitizenPathSearch.findConstruction(TERRITORY, START, deck, budget, walk, shaft)
+                        .ok().toOptional().orElseThrow());
+        assertEquals(new CitizenPathSearch.Route(top, 11),
+                CitizenPathSearch.findConstruction(TERRITORY, deck, START, budget, walk, shaft)
+                        .ok().toOptional().orElseThrow());
+        assertEquals(0, budget.reservedBytes());
+    }
+
+    @Test
+    void tallConstructionRouteDoesNotAssumeAnUnloadedOrBlockedDeckIsWalkable() {
+        var deck = new BlockPoint(1, 74, 0);
+        var budget = new MemoryBudget(0);
+        CitizenPathSearch.Reader shaft = (from, to) -> CitizenPathSearch.Edge.PASSABLE;
+        CitizenPathSearch.Reader unknownTop = (from, to) ->
+                to.equals(deck) ? CitizenPathSearch.Edge.UNAVAILABLE : CitizenPathSearch.Edge.BLOCKED;
+        assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, deck, budget, unknownTop, shaft)
+                .isErrAnd(CitizenPathSearch.Failure.INCOMPLETE::equals));
+        assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, deck, budget,
+                (a, b) -> CitizenPathSearch.Edge.BLOCKED, shaft)
+                .isErrAnd(CitizenPathSearch.Failure.NO_PATH::equals));
+        var beyondOneLeg = new BlockPoint(1, 96, 0);
+        CitizenPathSearch.Reader unread = (from, to) -> fail("outside the bounded work leg");
+        assertTrue(CitizenPathSearch.findConstruction(TERRITORY, START, beyondOneLeg, budget, unread, unread)
+                .isErrAnd(CitizenPathSearch.Failure.OUTSIDE_WINDOW::equals));
+    }
+
+    @Test
     void constructionReachesTheFarSideAndDetoursWithoutExpandingOrdinaryWalks() {
         var goal = new BlockPoint(7, 64, 0);
         var blocked = new BlockPoint(3, 64, 0);

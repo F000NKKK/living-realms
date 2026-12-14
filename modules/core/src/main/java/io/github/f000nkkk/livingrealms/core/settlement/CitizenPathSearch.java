@@ -65,7 +65,7 @@ public final class CitizenPathSearch {
         return find(territory, start, goal, budget, reader, requireNonNull(shaft), HORIZONTAL_RADIUS);
     }
 
-    /** A bounded work window, plus direct checked shafts longer than its ordinary vertical margin. */
+    /** A bounded work window, plus long checked shafts with at most one deck step. */
     public static Result<Route, Failure> findConstruction(Cuboid territory, BlockPoint start, BlockPoint goal,
             MemoryBudget budget, Reader reader, Reader shaft) {
         requireNonNull(territory);
@@ -75,15 +75,40 @@ public final class CitizenPathSearch {
         requireNonNull(reader);
         requireNonNull(shaft);
         long height = (long) goal.y() - start.y();
-        if (start.x() == goal.x() && start.z() == goal.z() && Math.abs(height) > VERTICAL_RADIUS) {
-            if (Math.abs(height) > CitizenRouteTask.MAX_STEPS || !territory.contains(start)
+        long across = Math.abs((long) goal.x() - start.x()) + Math.abs((long) goal.z() - start.z());
+        if (Math.abs(height) > VERTICAL_RADIUS && across <= 1) {
+            if (Math.abs(height) + across > CitizenRouteTask.MAX_STEPS
+                    || !territory.contains(start) || !territory.contains(goal)
                     || Math.min(start.y(), goal.y()) <= territory.min().y()
                     || Math.max(start.y(), goal.y()) >= territory.max().y()) {
                 return err(Failure.OUTSIDE_WINDOW);
             }
-            return directScaffold(start, goal, shaft, (int) height);
+            return across == 0 ? directScaffold(start, goal, shaft, (int) height)
+                    : scaffoldWithDeck(start, goal, reader, shaft, (int) height);
         }
         return find(territory, start, goal, budget, reader, shaft, CONSTRUCTION_RADIUS);
+    }
+
+    /** Check the two shortest possible shapes without opening a larger search window. */
+    private static Result<Route, Failure> scaffoldWithDeck(BlockPoint start, BlockPoint goal,
+            Reader walk, Reader shaft, int height) {
+        var top = new BlockPoint(start.x(), goal.y(), start.z());
+        var bottom = new BlockPoint(goal.x(), start.y(), goal.z());
+        var climbFirst = requireNonNull(walk.read(top, goal));
+        var walkFirst = requireNonNull(walk.read(start, bottom));
+        boolean incomplete = climbFirst == Edge.UNAVAILABLE || walkFirst == Edge.UNAVAILABLE;
+        int distance = Math.abs(height) + 1;
+        if (climbFirst == Edge.PASSABLE) {
+            var route = directScaffold(start, top, shaft, height);
+            if (route.isOk()) return route.map(value -> new Route(value.next(), distance));
+            incomplete |= route.isErrAnd(Failure.INCOMPLETE::equals);
+        }
+        if (walkFirst == Edge.PASSABLE) {
+            var route = directScaffold(bottom, goal, shaft, height);
+            if (route.isOk()) return ok(new Route(bottom, distance));
+            incomplete |= route.isErrAnd(Failure.INCOMPLETE::equals);
+        }
+        return err(incomplete ? Failure.INCOMPLETE : Failure.NO_PATH);
     }
 
     /** At most one existing route leg, no expanded search volume or speculative jump. */
