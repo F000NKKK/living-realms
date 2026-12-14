@@ -104,4 +104,25 @@ final class MinecraftFarmCargoTest {
         var poisoned = new SimpleContainer(stack(Items.POISONOUS_POTATO, 5));
         assertTrue(MinecraftStarterSeeding.reserve(poisoned, crops[2]).isEmpty());
     }
+
+    @Test
+    void recoveryAcceptsOnlySavedCargoAndChecksFullStackCapacity() {
+        for (var item : new Item[]{Items.OAK_LOG, Items.COBBLESTONE, Items.COAL, Items.RAW_IRON}) {
+            assertTrue(MinecraftWorkCargo.recoverable(stack(item, 5)));
+            assertFalse(MinecraftWorkCargo.recoverable(stack(item, 6)));
+        }
+        assertFalse(MinecraftWorkCargo.recoverable(ItemStack.EMPTY));
+        assertFalse(MinecraftWorkCargo.recoverable(stack(Items.BREAD, 1)));
+        assertTrue(MinecraftWorkCargo.recoverable(stack(Items.CARROT, 64)));
+        var carrier = new SimpleContainer(stack(Items.OAK_LOG, 3));
+        var stock = new SimpleContainer(stack(Items.OAK_LOG, 62));
+        assertFalse(MinecraftWorkCargo.room(stock, carrier.getItem(0)));
+        assertFalse(MinecraftWorkCargo.room(null, carrier.getItem(0)));
+        assertEquals(3, carrier.getItem(0).getCount());
+        stock.getItem(0).shrink(1);
+        assertTrue(MinecraftWorkCargo.room(stock, carrier.getItem(0)));
+        assertEquals(3, MinecraftWorkCargo.deposit(carrier, stock));
+        assertTrue(carrier.getItem(0).isEmpty());
+        assertEquals(64, stock.getItem(0).getCount());
+    }
 }
