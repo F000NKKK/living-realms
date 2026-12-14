@@ -4,6 +4,17 @@ This is the canonical actionable backlog. Specifications and the roadmap retain 
 
 For each development increment, update this file in the same commit, split the active item into concrete subtasks as needed, and retain every unfinished subtask. Record verification separately from implementation. Completed items may be checked and later archived with evidence; do not silently delete open items. CI status is historical at the stated commit, not a live dashboard.
 
+## Current increment: resident nutrition and persistence
+
+- [x] Add bounded cumulative nutrition debt to confirmed individual daily ration receipts, retain debt independently from expired daily roster and supply reassignment, decode legacy saves without invented hunger, and reject invalid/duplicate nutrition rows (5e1d0d1).
+- [x] Apply cumulative debt to future work intervals with the existing maximum 50% duration penalty, preserving displayed actual daily allocation and unknown-day semantics (74dfe15, dd8ab1a).
+- [x] Add regression fixtures for accumulated debt, saturation, full-ration recovery, skipped days, settlement isolation, departed residents, legacy decoding and malformed nutrition (f1fe86f).
+- [ ] Verify all loader builds and new test results in CI. In-game verification must include real inventory debit, save/reload, unavailable stock, stock reassignment and recovery without repeated food debit.
+- [ ] Move nutrition rules into an independently tested Core policy if they grow; expose persistent deficit in authorized resident inspection, add bounded lifecycle cleanup for inactive settlement ledgers and define migration semantics before cross-settlement transfer. No simulated meals, starvation mortality or punitive work exclusion yet.
+- [x] Cover a short Anvil chunk header with a valid sector allocation (1475723); verification pending.
+- [ ] Restore strict JaCoCo coverage reported by CI 49188803110 at d3c3e3f: WorldSpatialCitizenSession, WorldSpatialCitizenSession.AgeIndex, WorldCheckpoint and AnvilChunkPayload. Seven of eight jobs passed, including three loader builds and three OS Core integrations; shared quality gate failed. Do not lower thresholds.
+- [ ] Verify native nonempty cargo archive codec, actual Minecraft restart and save consistency; independent native SavedData and chunk archives are not crash-atomic.
+
 ## Current: Realm Wand / custom UI (S4.7.6)
 
 - [x] S4.7.6.10 Typed client/server transport and feature-specific packages; Fabric, NeoForge, Forge.
