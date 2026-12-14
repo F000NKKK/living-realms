@@ -12,6 +12,7 @@ import com.mojang.serialization.DataResult;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.f000nkkk.livingrealms.core.settlement.SettlementRegistry.Settlement;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenRationAllocation;
+import io.github.f000nkkk.livingrealms.core.settlement.CitizenNutritionPolicy;
 import io.github.f000nkkk.livingrealms.core.settlement.CitizenResourcePolicy;
 import io.github.f000nkkk.livingrealms.core.spatial.BlockPoint;
 import io.github.f000nkkk.livingrealms.foundation.types.Option;
@@ -31,7 +32,6 @@ import static io.github.f000nkkk.livingrealms.foundation.prelude.Prelude.some;
 final class MinecraftFoodRations extends SavedData {
     private static final int CAPACITY = 256;
     static final int MAX_DAILY_RESIDENTS = 8192;
-    static final int MAX_FOOD_DEBT = 12;
     private static final Identifier ID = Identifier.fromNamespaceAndPath("livingrealms", "food_rations");
     /** Positive, bounded deficit from confirmed ration days only. */
     record Nutrition(UUID citizen, int debt) {}
@@ -45,7 +45,7 @@ final class MinecraftFoodRations extends SavedData {
             if (nutrition.size() > MAX_DAILY_RESIDENTS || (day < 0 && !nutrition.isEmpty())) return false;
             UUID previous = null;
             for (var entry : nutrition) {
-                if (entry.debt() <= 0 || entry.debt() > MAX_FOOD_DEBT
+                if (entry.debt() == 0 || !CitizenNutritionPolicy.validDebt(entry.debt())
                         || (previous != null && previous.compareTo(entry.citizen()) >= 0)) return false;
                 previous = entry.citizen();
             }
@@ -72,11 +72,7 @@ final class MinecraftFoodRations extends SavedData {
         }
         /** Preserve the daily fatigue floor, and allow accumulated debt to prolong recovery. */
         int workUnits(UUID citizen, long currentDay) {
-            int units = units(citizen, currentDay);
-            if (units < 0) return units;
-            int full = CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN;
-            int penalty = (debt(citizen) * full + MAX_FOOD_DEBT - 1) / MAX_FOOD_DEBT;
-            return Math.min(units, full - penalty);
+            return CitizenNutritionPolicy.workUnits(debt(citizen), units(citizen, currentDay));
         }
         Receipt withoutRoster() {
             return roster.isEmpty() ? this : new Receipt(settlement, founder, dimension, stock, day, demand, consumed, List.of(), nutrition);
@@ -101,8 +97,8 @@ final class MinecraftFoodRations extends SavedData {
             Codec.LONG.fieldOf("day").forGetter(Receipt::day),
             Codec.LONG.fieldOf("demand").forGetter(Receipt::demand),
             Codec.INT.fieldOf("consumed").forGetter(Receipt::consumed),
-            UUIDUtil.CODEC.listOf(0, MAX_DAILY_RESIDENTS).optionalFieldOf("roster", List.of()).forGetter(Receipt::roster),
-            NUTRITION.listOf(0, MAX_DAILY_RESIDENTS).optionalFieldOf("nutrition", List.of()).forGetter(Receipt::nutrition)
+            UUIDUtil.CODEC.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("roster").forGetter(Receipt::roster),
+            NUTRITION.listOf(0, MAX_DAILY_RESIDENTS).fieldOf("nutrition").forGetter(Receipt::nutrition)
     ).apply(instance, Receipt::new));
 
     static final Codec<MinecraftFoodRations> CODEC = ENTRY.listOf(0, CAPACITY)
@@ -176,9 +172,7 @@ final class MinecraftFoodRations extends SavedData {
         } else {
             for (var citizen : roster) {
                 int units = candidate.units(citizen, day);
-                int full = CitizenResourcePolicy.FOOD_UNITS_PER_CITIZEN;
-                int debt = units == full ? Math.max(0, receipt.debt(citizen) - full)
-                        : Math.min(MAX_FOOD_DEBT, receipt.debt(citizen) + full - units);
+                int debt = CitizenNutritionPolicy.nextDebt(receipt.debt(citizen), units);
                 if (debt > 0) nutrition.add(new Nutrition(citizen, debt));
             }
         }
